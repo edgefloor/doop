@@ -1,3 +1,4 @@
+import { env } from './env.ts'
 import type { Canvas } from '../shared/types.ts'
 import { canManageCanvas, hasDurableCanvasAccess, mayFileIn } from './access.ts'
 import { afterCommit } from './journal.ts'
@@ -59,6 +60,7 @@ export async function moveCanvasWorkspace(
   canvas: Canvas,
   target: string | null,
 ): Promise<Refusal | { sharingClosed: boolean }> {
+  if (env.TONDO_HOSTED) return { status: 403, error: 'Canvases stay in their original organization' }
   if (!(await canManageCanvas(userId, canvas)))
     return { status: 403, error: 'only the canvas owner or a workspace admin can move it' }
   if (target === (canvas.workspaceId ?? null)) return { sharingClosed: false }

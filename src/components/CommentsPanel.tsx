@@ -1,3 +1,4 @@
+import { agentDisplayName, commentAuthor } from '../lib/roleDisplayName'
 import { useMemo, useRef, useState } from 'react'
 import { colorFor } from '../../shared/types'
 import { canCommentOpenCanvas, useStore } from '../lib/store'
@@ -172,17 +173,17 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
             <Pressable
               focus="none"
               className="absolute inset-0 -z-10 rounded-control"
-              aria-label={`${root.from}: ${root.text}`}
+              aria-label={`${commentAuthor(root)}: ${root.text}`}
             />
             <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
               <span
                 aria-hidden
                 className="grid size-4 flex-none place-items-center rounded-full text-badge font-medium text-white"
-                style={{ background: colorFor(root.from) }}
+                style={{ background: colorFor(commentAuthor(root)) }}
               >
-                {root.from.slice(0, 1).toUpperCase()}
+                {commentAuthor(root).slice(0, 1).toUpperCase()}
               </span>
-              <b className="truncate font-medium text-ink">{root.from}</b>
+              <b className="truncate font-medium text-ink">{commentAuthor(root)}</b>
             </span>
             <span className="text-caption text-ink-faint tabular-nums">
               {root.editedAt && <>{t('stage.commentEdited')} · </>}
@@ -208,7 +209,7 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
                 {resolved && root.resolvedBy && (
                   <span className="min-w-0 truncate">
                     {frame ? '· ' : ''}
-                    {t('stage.resolvedBy', { name: root.resolvedBy })}
+                    {t('stage.resolvedBy', { name: agentDisplayName(root.resolvedBy) })}
                   </span>
                 )}
               </span>
@@ -231,7 +232,7 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
             {thread.replies.map((reply) => (
               <li key={reply.id}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-medium text-ink">{reply.from}</span>
+                  <span className="truncate font-medium text-ink">{commentAuthor(reply)}</span>
                   <span className="shrink-0 text-caption text-ink-faint">
                     {reply.editedAt && <>{t('stage.commentEdited')} · </>}
                     {timeAgo(reply.at)}
@@ -254,7 +255,7 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
               inputSize="auto"
               className="h-7 w-full min-w-0 rounded-row bg-surface px-2.5 shadow-ring focus:shadow-elevation-1-focus desktop:text-label"
               placeholder={t('stage.replyPanelPlaceholder')}
-              aria-label={t('stage.replyTo', { name: root.from })}
+              aria-label={t('stage.replyTo', { name: commentAuthor(root) })}
               value={draft}
               disabled={sending}
               onChange={(e) => {

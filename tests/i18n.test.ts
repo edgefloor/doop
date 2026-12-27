@@ -165,3 +165,12 @@ describe('locale', () => {
     expect(i18n.getLocale()).toBe('en')
   })
 })
+
+it('keeps upstream branding out of translated copy while preserving wire names', () => {
+  for (const catalog of [en, ptBR, ru, zhCN]) {
+    for (const [key, message] of entries(catalog)) {
+      const copy = JSON.stringify(message).replaceAll('X-Doop-Timestamp', '').replaceAll('data-doop-mask', '')
+      expect(copy, key).not.toMatch(/doop/i)
+    }
+  }
+})

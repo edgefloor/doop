@@ -18,6 +18,7 @@ import {
   SparkIcon,
 } from './ui/icons'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
+import { DOCS_URL } from '../lib/siteLinks'
 import { openSupportChat } from '../lib/posthog'
 import { AccountMenu } from './DashShell'
 import { useT } from '../lib/i18n'
@@ -112,11 +113,13 @@ export function SideRail({
             </DropdownMenuTrigger>
           </Tooltip>
           <DropdownMenuContent side="left" align="end" width="sm">
-            <DropdownMenuItem asChild>
-              <a href="/docs" target="_blank" rel="noopener noreferrer">
-                <BookOpenIcon /> {t('canvas.docs')}
-              </a>
-            </DropdownMenuItem>
+            {DOCS_URL && (
+              <DropdownMenuItem asChild>
+                <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">
+                  <BookOpenIcon /> {t('canvas.docs')}
+                </a>
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => openSupportChat()}>
               <CommentIcon /> {t('canvas.contactSupport')}
             </DropdownMenuItem>

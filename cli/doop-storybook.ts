@@ -1,14 +1,14 @@
 /**
- * doop-storybook: a Storybook only this machine reaches (localhost, behind a VPN) into Doop
+ * tondo-storybook: a Storybook only this machine reaches (localhost, behind a VPN) into Tondo
  * components. It renders the stories here, with the Playwright or Puppeteer the project already
- * has, captures them the way Doop's server does, and sends the captures to Doop's
+ * has, captures them the way Tondo's server does, and sends the captures to Tondo's
  * `import_storybook` over MCP with an agent key. Spec: .context/specs/storybook-import.md.
  *
- *   node doop-storybook.mjs list <storybook url>
- *   DOOP_KEY=… node doop-storybook.mjs push <storybook url> --canvas <id> [--server <origin>]
+ *   node tondo-storybook.mjs list <storybook url>
+ *   TONDO_KEY=… node tondo-storybook.mjs push <storybook url> --canvas <id> --server <origin>
  *       [--only "Components/Button,Components/Card"] [--match <regex>]
  *
- * Built to public/cli/doop-storybook.mjs by scripts/build-storybook-cli.mjs; served by Doop.
+ * Built to public/cli/doop-storybook.mjs by scripts/build-storybook-cli.mjs; served by Tondo.
  */
 import { createRequire } from 'node:module'
 import { existsSync } from 'node:fs'
@@ -23,7 +23,7 @@ const MAX_BATCH_BYTES = 8_000_000
 const VIEWPORT = { width: 1280, height: 900 }
 
 function fail(message: string): never {
-  console.error(`doop-storybook: ${message}`)
+  console.error(`tondo-storybook: ${message}`)
   process.exit(1)
 }
 
@@ -164,7 +164,7 @@ function wrap(page: AnyPage, colorScheme: (dark: boolean) => Promise<void>, idle
 }
 
 /* ------------------------------------------------------------------ */
-/* Doop over MCP                                                       */
+/* Tondo over MCP                                                       */
 
 async function callTool(server: string, key: string, name: string, args: Record<string, unknown>) {
   const response = await fetch(new URL('/mcp', server), {
@@ -178,11 +178,11 @@ async function callTool(server: string, key: string, name: string, args: Record<
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name, arguments: { agent_name: 'doop-storybook', ...args } },
+      params: { name, arguments: { agent_name: 'tondo-storybook', ...args } },
     }),
   })
-  if (response.status === 401) fail('Doop refused the key: make one in Settings → Agent keys and pass it as DOOP_KEY')
-  if (!response.ok) fail(`Doop answered ${response.status}: ${(await response.text()).slice(0, 300)}`)
+  if (response.status === 401) fail('Tondo refused the key: make one in Settings → Agent keys and pass it as TONDO_KEY')
+  if (!response.ok) fail(`Tondo answered ${response.status}: ${(await response.text()).slice(0, 300)}`)
   const body = (await response.json()) as {
     result?: { content: { type: string; text?: string }[]; isError?: boolean }
     error?: { message: string }
@@ -257,9 +257,9 @@ async function readComponents(raw: string): Promise<{ base: URL; components: Sto
 async function main() {
   const [command, url, ...args] = process.argv.slice(2)
   if (!command || !url || !['list', 'push'].includes(command)) {
-    console.log('usage: doop-storybook list <storybook url>')
+    console.log('usage: tondo-storybook list <storybook url>')
     console.log(
-      '       DOOP_KEY=… doop-storybook push <storybook url> --canvas <id> [--server <origin>] [--only "A,B"] [--match <regex>]',
+      '       TONDO_KEY=… tondo-storybook push <storybook url> --canvas <id> --server <origin> [--only "A,B"] [--match <regex>]',
     )
     process.exit(command ? 1 : 0)
   }
@@ -272,8 +272,9 @@ async function main() {
     return
   }
   const canvasId = flag(args, '--canvas') ?? fail('pass --canvas <id> (the canvas’s id is in its URL: /c/<id>)')
-  const key = process.env.DOOP_KEY ?? flag(args, '--key') ?? fail('pass an agent key as DOOP_KEY')
-  const server = flag(args, '--server') ?? 'https://doop.design'
+  const key =
+    process.env.TONDO_KEY ?? process.env.DOOP_KEY ?? flag(args, '--key') ?? fail('pass an agent key as TONDO_KEY')
+  const server = flag(args, '--server') ?? process.env.TONDO_SERVER ?? fail('pass your Tondo origin with --server')
   const only = flag(args, '--only')
     ?.split(',')
     .map((title) => title.trim())

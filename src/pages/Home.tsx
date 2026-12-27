@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ClientCanvas, CanvasMeta, WorkspaceSummary } from '../../shared/types'
 import { folderRoleAllows, type FolderSummary } from '../../shared/folders'
@@ -5,9 +6,12 @@ import { colorFor } from '../../shared/types'
 import { MAX_CANVAS_NAME } from '../../shared/pages'
 import { api, errorMessage, paywalledWorkspace } from '../lib/api'
 import { authClient } from '../lib/auth'
+import { focusComposerOnClick } from '../hooks/use-mobile'
 import { useUserEvents } from '../hooks/use-user-events'
 import { navigate } from '../lib/navigate'
 import { timeAgo } from '../lib/time'
+import { useCanvasPreferences } from '../lib/canvasPreferences'
+import { setPromptBoxHidden, usePromptBoxHidden } from '../lib/homePreferences'
 import { useStore } from '../lib/store'
 import { isResidentLimit } from '../components/TeamAllowance'
 import { canvasNameFromPrompt, draftsCardTitle, type DraftCount } from '../lib/homePrompt'
@@ -27,8 +31,6 @@ import { ConnectModal } from '../components/ConnectModal'
 import { FramePreview, FrameThumb } from '../components/FramePreview'
 import { HomeHero } from '../components/HomeHero'
 import { useOnboardingAsk } from '../hooks/use-onboarding'
-import { IosAppPrompt } from '../components/NativeAppPromo'
-import { StarCard } from '../components/StarCard'
 import { SourcePicker } from '../components/ImportSources'
 import { importSources } from '../components/importSourceList'
 import { Modal, ModalActions, ModalTitle } from '../components/ui/modal'
@@ -65,9 +67,12 @@ import {
   FolderIcon,
   FolderPlusIcon,
   GridIcon,
+  HistoryIcon,
   LockIcon,
   ListIcon,
   MoreHorizontalIcon,
+  PinIcon,
+  PinOffIcon,
   PlusIcon,
   ShareIcon,
   TrashIcon,
@@ -123,9 +128,12 @@ export function Home() {
   /* a prompt or import on its way to a fresh canvas */
   const [starting, setStarting] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
-  /* the rail's "Ask Doop" and ⌘/ hand the keyboard to the composer */
+  /* Touch opens the composer without immediately bringing up the keyboard. */
   const [composerFocusAt, setComposerFocusAt] = useState(0)
   const { data: session } = authClient.useSession()
+  const { pins, setPinned, trash, setTrashed } = useCanvasPreferences(session?.user.id)
+  const inTrash = scope === 'trash'
+  const promptHidden = usePromptBoxHidden()
   const onboarding = useOnboardingAsk(session?.user.id)
   const t = useT()
 
@@ -149,17 +157,23 @@ export function Home() {
     if (workspaceId) loadFolders(workspaceId)
   })
 
+  function askOrbit(focus = true) {
+    setPromptBoxHidden(false)
+    setComposerFocusAt(focus ? Date.now() : 0)
+  }
+
   /* ⌘/ hands the keyboard to the composer; ⌘K opens the rail's search */
   useEffect(() => {
+    if (inTrash) return
     function onKey(e: KeyboardEvent) {
       if (pressedKey(e) === '/' && (e.metaKey || e.ctrlKey) && !e.altKey) {
         e.preventDefault()
-        setComposerFocusAt(Date.now())
+        askOrbit()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [inTrash])
 
   /* inside a workspace view the new canvas is filed there — and a workspace
      without a plan answers with the wall instead */
@@ -393,6 +407,29 @@ export function Home() {
     else if (scopedFolder && folderList && !currentFolder) setScope(`ws:${scopedWorkspace}`, { replace: true })
   }, [scopedWorkspace, workspacesLoaded, currentWorkspace, scopedFolder, folderList, currentFolder, setScope])
 
+  function canvasActions(c: CanvasMeta, compact = false) {
+    return (
+      <CanvasActions
+        compact={compact}
+        pinned={pins.has(c.id)}
+        onPin={() => setPinned(c.id, !pins.has(c.id))}
+        onRestore={inTrash ? () => setTrashed(c.id, false) : undefined}
+        onTrash={() => {
+          setTrashed(c.id, true)
+          showToast(t('home.trashed'))
+        }}
+        canvas={c}
+        duplicating={duplicatingId === c.id}
+        onShare={() => share(c)}
+        onDuplicate={() => duplicate(c)}
+        onRename={() => setRenameCanvas(c)}
+        onMove={workspaces.length && canManage(c) ? () => setMoveCanvas(c) : undefined}
+        onMoveToFolder={c.workspaceId && canManage(c) ? () => setFolderMove(c) : undefined}
+        onDelete={canManage(c) ? () => setDeleteCanvas(c) : undefined}
+      />
+    )
+  }
+
   const visible = useMemo(() => {
     const { workspaceId: ws, folderId } = scopeParts(scope)
     /* a canvas in a folder this person cannot open (one they were invited to) shows on the top level */
@@ -401,13 +438,17 @@ export function Home() {
       folderId
         ? c.folderId === folderId
         : c.workspaceId === ws && (!c.folderId || (!!folderList && !known.has(c.folderId)))
-    const list = (canvases ?? []).filter((c) =>
-      ws ? inView(c) : scope === 'mine' ? !c.shared : scope === 'shared' ? !!c.shared : true,
-    )
+    const list = (canvases ?? []).filter((c) => {
+      if (trash.has(c.id)) return scope === 'trash'
+      if (ws) return inView(c)
+      if (scope === 'mine') return !c.shared
+      if (scope === 'shared') return !!c.shared
+      return scope === 'all'
+    })
     if (sort === 'name') return [...list].sort((a, b) => a.name.localeCompare(b.name))
     if (sort === 'created') return [...list].sort((a, b) => b.createdAt - a.createdAt)
     return list
-  }, [canvases, scope, sort, folderList])
+  }, [canvases, scope, sort, folderList, trash])
 
   /* the folders shown above the canvases: the workspace's top-level ones, or the one in view's own */
   const shownFolders = scopedWorkspace ? (folderList ?? []).filter((f) => f.parentId === scopedFolder) : []
@@ -415,14 +456,16 @@ export function Home() {
   /* a new folder goes where the person is, if they may add there */
   const mayAddFolder = !!currentWorkspace && (!currentFolder || folderRoleAllows(currentFolder.role, 'edit'))
 
-  const empty = canvases !== null && canvases.length === 0
-  const listTitle = currentWorkspace
-    ? currentWorkspace.name
-    : scope === 'mine'
-      ? t('home.ownedByMe')
-      : scope === 'shared'
-        ? t('home.sharedWithMe')
-        : t('home.allCanvases')
+  const empty = !inTrash && canvases !== null && canvases.length === 0
+  const listTitle = inTrash
+    ? t('rail.trash')
+    : currentWorkspace
+      ? currentWorkspace.name
+      : scope === 'mine'
+        ? t('home.ownedByMe')
+        : scope === 'shared'
+          ? t('home.sharedWithMe')
+          : t('home.allCanvases')
 
   return (
     <DashLayout className={railLayout}>
@@ -435,35 +478,64 @@ export function Home() {
         onCreateWorkspace={() => setCreatingWorkspace(true)}
       />
       <DashMain className="[background:var(--paper)]">
-        <DashHeader variant="bare">
-          <span className="flex-1" />
-          <Button variant="default" size="bar" disabled={starting} onClick={() => setImporting(true)}>
-            <UploadIcon width={15} height={15} className="text-ink-soft" /> {t('home.import')}
-          </Button>
-          <Button variant="primary" size="bar" onClick={createCanvas}>
-            <PlusIcon width={15} height={15} strokeWidth={1.75} />
-            <span className="max-md:hidden">{t('home.newCanvas')}</span>
-            <span className="hidden max-md:inline">{t('home.newShort')}</span>
-          </Button>
+        <DashHeader
+          variant="bare"
+          className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto_auto] md:h-auto md:pt-11 md:pl-6 md:pr-11"
+        >
+          <h1 className="row-start-2 min-w-0 flex-1 truncate text-heading font-semibold tracking-tight md:text-workspace">
+            {listTitle}
+          </h1>
+          {!inTrash && (
+            <>
+              {promptHidden && (
+                <Button
+                  variant="bare"
+                  size="bar"
+                  onClick={(e) => askOrbit(focusComposerOnClick(e))}
+                  className="col-span-2 col-start-2 row-start-1 justify-self-end"
+                >
+                  {t('panels.promptAria')}
+                </Button>
+              )}
+              <Button
+                className="row-start-2"
+                variant="default"
+                size="bar"
+                disabled={starting}
+                onClick={() => setImporting(true)}
+              >
+                <UploadIcon width={15} height={15} className="text-ink-soft" /> {t('home.import')}
+              </Button>
+              <Button className="row-start-2" variant="primary" size="bar" onClick={createCanvas}>
+                <PlusIcon width={15} height={15} strokeWidth={1.75} />
+                <span className="max-md:hidden">{t('home.newCanvas')}</span>
+                <span className="hidden max-md:inline">{t('home.newShort')}</span>
+              </Button>
+            </>
+          )}
         </DashHeader>
 
         <DashContent className="px-0 pt-0 md:px-0 md:pt-0">
-          <HomeHero
-            firstName={first}
-            busy={starting}
-            focusAt={composerFocusAt}
-            skillScope={scopedWorkspace ? { workspaceId: scopedWorkspace } : { personal: true }}
-            actions={{
-              onPrompt: promptCanvas,
-              onImport: () => setImporting(true),
-              onConnectAgents: () => setShowConnect(true),
-              onAutomations: () => navigate('/automations'),
-              onIntegrations: () => navigate('/integrations'),
-              onCommunity: () => navigate('/community'),
-            }}
-          />
+          {inTrash ? (
+            <p className="px-4 pt-4 text-body text-ink-soft md:pl-6 md:pr-11">{t('home.trashDescription')}</p>
+          ) : (
+            <HomeHero
+              firstName={first}
+              busy={starting}
+              focusAt={composerFocusAt}
+              skillScope={scopedWorkspace ? { workspaceId: scopedWorkspace } : { personal: true }}
+              actions={{
+                onPrompt: promptCanvas,
+                onImport: () => setImporting(true),
+                onConnectAgents: () => setShowConnect(true),
+                onAutomations: () => navigate('/automations'),
+                onIntegrations: () => navigate('/integrations'),
+                onCommunity: () => navigate('/community'),
+              }}
+            />
+          )}
 
-          <div className="px-4 pt-8 md:px-8 md:pt-10">
+          <div className="px-4 pt-5 md:pl-6 md:pr-11 md:pt-8">
             {currentWorkspace && !currentWorkspace.active && (
               <Callout className="mb-5 flex max-w-[760px] flex-col gap-2 sm:flex-row sm:items-center">
                 <span className="flex-1">
@@ -512,21 +584,16 @@ export function Home() {
                     {accessSummary(currentFolder.access, currentWorkspace.name)}
                   </span>
                 </nav>
-              ) : (
-                <h2 className="min-w-0 flex-1 truncate text-body font-medium text-ink">
-                  {currentWorkspace && listTitle}
-                  {currentWorkspace && (
-                    <span className="ml-2 font-normal text-ink-faint">
-                      {t('home.people', { count: currentWorkspace.memberCount })} ·{' '}
-                      {currentWorkspace.plan === 'team' && currentWorkspace.active
-                        ? t('home.teamPlan')
-                        : currentWorkspace.active
-                          ? t('home.sharedWorkspace')
-                          : t('home.noPlanYet')}
-                    </span>
-                  )}
-                </h2>
-              )}
+              ) : currentWorkspace ? (
+                <div className="min-w-0 flex-1 truncate text-body text-ink-faint">
+                  {t('home.people', { count: currentWorkspace.memberCount })} ·{' '}
+                  {currentWorkspace.plan === 'team' && currentWorkspace.active
+                    ? t('home.teamPlan')
+                    : currentWorkspace.active
+                      ? t('home.sharedWorkspace')
+                      : t('home.noPlanYet')}
+                </div>
+              ) : null}
               {mayAddFolder && (
                 <Button size="sm" onClick={() => setNaming(currentFolder ? { parent: currentFolder } : {})}>
                   <FolderPlusIcon width={14} height={14} className="text-ink-soft" /> {t('folders.newFolder')}
@@ -561,11 +628,15 @@ export function Home() {
               )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <MenuButton aria-label={t('home.sortAria', { label: t(SORT_LABELS[sort]) })}>
+                  <MenuButton
+                    variant="quiet"
+                    className="-ml-1.5"
+                    aria-label={t('home.sortAria', { label: t(SORT_LABELS[sort]) })}
+                  >
                     {t(SORT_LABELS[sort])}
                   </MenuButton>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" width="sm">
+                <DropdownMenuContent align={currentWorkspace ? 'end' : 'start'} width="sm">
                   <DropdownMenuRadioGroup value={sort} onValueChange={(next) => isSort(next) && setSort(next)}>
                     {(Object.keys(SORT_LABELS) as Sort[]).map((key) => (
                       <DropdownMenuRadioItem key={key} value={key}>
@@ -576,7 +647,7 @@ export function Home() {
                 </DropdownMenuContent>
               </DropdownMenu>
               <SegmentedIcons
-                className="flex-none"
+                className="ml-auto flex-none"
                 aria-label={t('home.viewAria')}
                 value={view}
                 onValueChange={(next) => setView(next as 'grid' | 'list')}
@@ -632,22 +703,26 @@ export function Home() {
             ) : canvases !== null && visible.length === 0 ? (
               shownFolders.length ? null : (
                 <p className="mt-7 text-copy text-ink-soft">
-                  {currentFolder ? t('folders.emptyFolder') : t('home.nothingHere')}
+                  {inTrash ? t('home.trashEmpty') : currentFolder ? t('folders.emptyFolder') : t('home.nothingHere')}
                 </p>
               )
             ) : view === 'grid' ? (
-              <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-3.5 xs:grid-cols-[repeat(auto-fill,minmax(230px,1fr))] md:gap-[18px]">
-                {canvases === null && [0, 1, 2, 3].map((i) => <Skeleton key={i} index={i} shape="tile" aspect="5/3" />)}
+              <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-x-6 gap-y-8 xs:grid-cols-2 min-[76rem]:grid-cols-3 min-[112rem]:grid-cols-4">
+                {canvases === null &&
+                  [0, 1, 2, 3].map((i) => <Skeleton key={i} index={i} shape="tile" aspect="16/10" />)}
                 {visible.map((c) => (
-                  <Tile key={c.id}>
+                  <Tile key={c.id} className="rounded-none bg-transparent shadow-none hover:shadow-none">
                     <Pressable onClick={() => open(c.id, c.name)}>
-                      <TileCover aspect="5/3">
+                      <TileCover
+                        aspect="16/10"
+                        className="rounded-panel border border-line-soft transition-colors group-hover:border-brand"
+                      >
                         <FramePreview frameId={c.previewFrameId} fit={c.fitPreview} />
                         <AgentStack canvas={c} />
                       </TileCover>
-                      <TileBody className="flex items-center gap-2.5">
+                      <TileBody className="flex items-center gap-2.5 px-0.5 pt-3 pb-0 pr-9">
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-body font-medium">{c.name}</div>
+                          <div className="truncate text-copy font-semibold tracking-tight">{c.name}</div>
                           <Meta
                             canvas={c}
                             onClaim={reload}
@@ -657,30 +732,9 @@ export function Home() {
                         <PeopleStack canvas={c} />
                       </TileBody>
                     </Pressable>
-                    <CanvasActions
-                      canvas={c}
-                      duplicating={duplicatingId === c.id}
-                      onShare={() => share(c)}
-                      onDuplicate={() => duplicate(c)}
-                      onRename={() => setRenameCanvas(c)}
-                      onMove={workspaces.length && canManage(c) ? () => setMoveCanvas(c) : undefined}
-                      onMoveToFolder={c.workspaceId && canManage(c) ? () => setFolderMove(c) : undefined}
-                      onDelete={canManage(c) ? () => setDeleteCanvas(c) : undefined}
-                    />
+                    {canvasActions(c)}
                   </Tile>
                 ))}
-                {canvases !== null && (
-                  <Pressable
-                    className="grid min-h-[132px] place-items-center content-center gap-2.5 rounded-panel border border-dashed border-line p-6 text-body text-ink-faint transition-colors hover:border-ink-faint hover:text-ink xs:min-h-full"
-                    aria-label={t('home.createNewCanvasAria')}
-                    onClick={createCanvas}
-                  >
-                    <span className="grid size-7 place-items-center rounded-full bg-surface text-ink-soft shadow-ring">
-                      <PlusIcon width={14} height={14} />
-                    </span>
-                    {t('home.newCanvas')}
-                  </Pressable>
-                )}
               </div>
             ) : (
               <div className="mt-4 overflow-hidden rounded-panel border border-line bg-surface shadow-card">
@@ -707,19 +761,7 @@ export function Home() {
                         {timeAgo(c.updatedAt)}
                       </span>
                     </Pressable>
-                    <div className="mr-3 flex-none md:mr-3.5">
-                      <CanvasActions
-                        canvas={c}
-                        compact
-                        duplicating={duplicatingId === c.id}
-                        onShare={() => share(c)}
-                        onDuplicate={() => duplicate(c)}
-                        onRename={() => setRenameCanvas(c)}
-                        onMove={workspaces.length && canManage(c) ? () => setMoveCanvas(c) : undefined}
-                        onMoveToFolder={c.workspaceId && canManage(c) ? () => setFolderMove(c) : undefined}
-                        onDelete={canManage(c) ? () => setDeleteCanvas(c) : undefined}
-                      />
-                    </div>
+                    <div className="mr-3 flex-none md:mr-3.5">{canvasActions(c, true)}</div>
                   </div>
                 ))}
               </div>
@@ -870,8 +912,6 @@ export function Home() {
         }}
       />
       {toast && <Toast>{toast}</Toast>}
-      <IosAppPrompt held={onboarding.pending || !!onboarding.survey} />
-      <StarCard held={onboarding.pending || !!onboarding.survey} />
     </DashLayout>
   )
 }
@@ -898,7 +938,7 @@ function AgentStack({ canvas }: { canvas: CanvasMeta }) {
   return (
     <span className="absolute left-2 top-2 flex gap-1">
       {agents.map((a) => (
-        <i key={a.name} className="flex" title={a.name}>
+        <i key={a.name} className="flex" title={agentDisplayName(a.name)}>
           <AgentTile name={a.name} size={20} />
         </i>
       ))}
@@ -956,6 +996,10 @@ function Meta({ canvas: c, onClaim, workspace }: { canvas: CanvasMeta; onClaim: 
 
 function CanvasActions({
   canvas,
+  pinned,
+  onPin,
+  onTrash,
+  onRestore,
   compact = false,
   duplicating,
   onShare,
@@ -967,6 +1011,10 @@ function CanvasActions({
 }: {
   canvas: CanvasMeta
   compact?: boolean
+  pinned: boolean
+  onPin: () => void
+  onTrash: () => void
+  onRestore?: () => void
   duplicating: boolean
   onShare: () => void
   onDuplicate: () => void
@@ -982,43 +1030,53 @@ function CanvasActions({
       <DropdownMenuTrigger asChild>
         <IconButton
           aria-label={t('home.actionsFor', { name: canvas.name })}
-          variant={compact ? 'quiet' : 'frosted'}
+          variant="quiet"
           shape={compact ? 'round' : 'square'}
-          className={
-            compact
-              ? 'text-ink-faint focus-visible:ring-brand'
-              : /* the frosted chip over the preview, revealed by the tile's hover */
-                'absolute right-2 top-2 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100'
-          }
+          className={compact ? 'text-ink-faint focus-visible:ring-brand' : 'absolute right-0 bottom-5 text-ink-soft'}
         >
           <MoreHorizontalIcon className="size-4" />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent width="md">
-        <DropdownMenuItem onSelect={onShare}>
-          <ShareIcon className="size-4" /> {t('home.share')}
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={duplicating} onSelect={onDuplicate}>
-          <CopyIcon className="size-4" /> {duplicating ? t('home.duplicating') : t('home.duplicate')}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onRename}>
-          <EditIcon className="size-4" /> {t('home.rename')}
-        </DropdownMenuItem>
-        {onMove && (
-          <DropdownMenuItem onSelect={onMove}>
-            <BuildingIcon className="size-4" /> {canvas.workspaceId ? t('home.move') : t('home.moveToWorkspace')}
+        {onRestore ? (
+          <DropdownMenuItem onSelect={onRestore}>
+            <HistoryIcon className="size-4" /> {t('home.restoreCanvas')}
           </DropdownMenuItem>
+        ) : (
+          <>
+            <DropdownMenuItem onSelect={onPin}>
+              {pinned ? <PinOffIcon /> : <PinIcon />} {t(pinned ? 'rail.unpin' : 'rail.pin')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onShare}>
+              <ShareIcon className="size-4" /> {t('home.share')}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={duplicating} onSelect={onDuplicate}>
+              <CopyIcon className="size-4" /> {duplicating ? t('home.duplicating') : t('home.duplicate')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onRename}>
+              <EditIcon className="size-4" /> {t('home.rename')}
+            </DropdownMenuItem>
+            {onMove && (
+              <DropdownMenuItem onSelect={onMove}>
+                <BuildingIcon className="size-4" /> {canvas.workspaceId ? t('home.move') : t('home.moveToWorkspace')}
+              </DropdownMenuItem>
+            )}
+            {onMoveToFolder && (
+              <DropdownMenuItem onSelect={onMoveToFolder}>
+                <FolderIcon className="size-4" /> {t('folders.moveToFolder')}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onTrash}>
+              <TrashIcon className="size-4" /> {t('home.moveToTrash')}
+            </DropdownMenuItem>
+          </>
         )}
-        {onMoveToFolder && (
-          <DropdownMenuItem onSelect={onMoveToFolder}>
-            <FolderIcon className="size-4" /> {t('folders.moveToFolder')}
-          </DropdownMenuItem>
-        )}
-        {onDelete && (
+        {onRestore && onDelete && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem tone="danger" onSelect={onDelete}>
-              <TrashIcon className="size-4" /> {t('common.delete')}
+              <TrashIcon className="size-4" /> {t('home.deleteForever')}
             </DropdownMenuItem>
           </>
         )}

@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useState } from 'react'
 import { api, errorMessage } from '../lib/api'
 import { posthog } from '../lib/posthog'
@@ -60,7 +61,7 @@ function health(hook: WebhookInfo, t: Translate): { text: string; tone?: 'error'
 function scope(hook: WebhookInfo, t: Translate): string {
   const canvas = hook.canvasName ?? t('webhooks.canvasGone')
   return hook.createdByAgent !== null
-    ? t('webhooks.madeByAgent', { agent: hook.createdByAgent, canvas })
+    ? t('webhooks.madeByAgent', { agent: agentDisplayName(hook.createdByAgent), canvas })
     : t('webhooks.scopedToCanvas', { canvas })
 }
 
@@ -89,7 +90,7 @@ function EventPicker({ value, onChange }: { value: WebhookEventType[]; onChange:
   )
 }
 
-/** The "Webhooks" pane of /settings: register URLs doop POSTs canvas events
+/** The "Webhooks" pane of /settings: register URLs tondo POSTs canvas events
  *  to, see whether they answer, rotate their secrets. The secret appears once,
  *  on creation or rotation — the list never carries it. */
 export function Webhooks() {
@@ -223,7 +224,7 @@ export function Webhooks() {
               setUrl(e.target.value)
               setError('')
             }}
-            placeholder="https://hooks.example.com/doop"
+            placeholder="https://hooks.example.com/tondo"
             inputMode="url"
             aria-label={t('webhooks.urlAria')}
           />

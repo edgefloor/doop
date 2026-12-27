@@ -1,3 +1,4 @@
+import { agentDisplayName, peerDisplayName } from '../../lib/roleDisplayName'
 import { useContext } from 'react'
 import { createPortal } from 'react-dom'
 import { rotatedBounds } from '../../../shared/frameRotation'
@@ -126,11 +127,11 @@ export function FrameTitle({ frame, editors, stream, stack, cursor, onPointerDow
           <span
             className={EDITOR_CHIP}
             style={{ background: stream.color }}
-            title={t('stage.isDesigning', { name: stream.name })}
+            title={t('stage.isDesigning', { name: agentDisplayName(stream.name) })}
           >
             <AgentIcon name={stream.name} size={9} color="#fff" />
             <span className={EDITOR_CHIP_TEXT}>
-              {t('stage.isDesigning', { name: stream.name })}
+              {t('stage.isDesigning', { name: agentDisplayName(stream.name) })}
               <span className="after:content-['…'] after:[animation:ellipsis_1.2s_steps(4)_infinite]" />
             </span>
           </span>
@@ -138,13 +139,13 @@ export function FrameTitle({ frame, editors, stream, stack, cursor, onPointerDow
         {editors
           .filter((p) => p.name !== stream?.name)
           .map((p) => (
-            <span key={p.clientId} className={EDITOR_CHIP} style={{ background: p.color }} title={p.name}>
+            <span key={p.clientId} className={EDITOR_CHIP} style={{ background: p.color }} title={peerDisplayName(p)}>
               {p.kind === 'agent' ? (
                 <AgentIcon name={p.name} brand={p.brand} size={9} color="#fff" />
               ) : (
                 <EditIcon size={9} />
               )}
-              <span className={EDITOR_CHIP_TEXT}>{p.name}</span>
+              <span className={EDITOR_CHIP_TEXT}>{peerDisplayName(p)}</span>
             </span>
           ))}
       </span>

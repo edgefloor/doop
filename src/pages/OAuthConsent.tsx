@@ -1,3 +1,4 @@
+import { useTondo } from '../lib/tondo'
 import { useEffect, useState } from 'react'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import { Button } from '../components/ui/button'
@@ -28,6 +29,7 @@ export function OAuthConsent({ email }: { email: string }) {
   const t = useT()
   /* the authorize request, signed by the server, which opened this page with it as its
      query; the server reads the client from it and records the answer against it */
+  const hosted = useTondo()
   const oauthQuery = location.search.replace(/^\?/, '')
   const [client, setClient] = useState<{ name: string } | null>(null)
   const [error, setError] = useState<Failure | null>(null)
@@ -54,7 +56,7 @@ export function OAuthConsent({ email }: { email: string }) {
       const res = await fetch('/api/mcp-consent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accept, oauth_query: oauthQuery }),
+        body: JSON.stringify({ accept, oauth_query: oauthQuery, workspaceId: hosted?.org.id }),
       })
       if (!res.ok) throw new ConsentError('auth.consentFinishFailedRetry')
       const result = (await res.json()) as { redirectURI: string }
@@ -69,7 +71,14 @@ export function OAuthConsent({ email }: { email: string }) {
     <AuthScreen>
       <AuthCard title={client ? t('auth.consentTitle', { name: client.name }) : t('auth.consentTitleGeneric')}>
         <AuthCardText className="break-all">{t('auth.consentSignedInAs', { email })}</AuthCardText>
-        <AuthCardText>{t('auth.consentScope')}</AuthCardText>
+        {hosted ? (
+          <AuthCardText>
+            This client can read and edit the canvases you can access in <strong>{hosted.org.name}</strong>. You can
+            revoke access in Settings.
+          </AuthCardText>
+        ) : (
+          <AuthCardText>{t('auth.consentScope')}</AuthCardText>
+        )}
         {error && <Callout tone="error">{'key' in error ? t(error.key) : error.text}</Callout>}
         <div className="flex justify-end gap-2">
           <Button disabled={!client || busy} onClick={() => void respond(false)}>

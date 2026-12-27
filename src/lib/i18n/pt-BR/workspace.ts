@@ -89,7 +89,7 @@ export const workspace: Catalog['workspace'] = {
   billingDescription:
     'O Pro é cobrado por assento: cada pessoa no workspace, mensal ou anualmente. Os assentos acompanham a lista de pessoas — adicione alguém e a próxima fatura aumenta, remova e ela diminui.',
   billingDisabledDescription:
-    'A cobrança não está configurada neste servidor. Workspaces estão incluídos no doop auto-hospedado; não há nada a pagar aqui.',
+    'A cobrança não está configurada neste servidor. Workspaces estão incluídos no Tondo auto-hospedado; não há nada a pagar aqui.',
   plan: 'Plano',
   planTeam: 'Pro',
   planPersonal: 'Pessoal',
@@ -167,30 +167,30 @@ export const workspace: Catalog['workspace'] = {
   deleteConfirmDescription: 'Os canvases voltam aos donos e a assinatura termina agora. Isso não pode ser desfeito.',
 
   codexManual: 'Rode isto em um terminal com o Codex CLI instalado:',
-  codexAdding: 'Adicionando o Doop…',
+  codexAdding: 'Adicionando o Tondo…',
   codexAdded: 'Adicionado ao Codex',
   codexAdd: 'Adicionar ao Codex',
-  codexConfigured: 'O Doop está configurado. Abra um novo chat do Codex e entre no Doop quando for solicitado.',
-  codexUpdateDesktop: 'Atualize o Doop Desktop para adicionar o Codex direto, ou use a configuração manual abaixo.',
-  openDesktop: 'Abrir o Doop Desktop',
+  codexConfigured: 'O Tondo está configurado. Abra um novo chat do Codex e entre no Tondo quando for solicitado.',
+  codexUpdateDesktop: 'Atualize o Tondo Desktop para adicionar o Codex direto, ou use a configuração manual abaixo.',
+  openDesktop: 'Abrir o Tondo Desktop',
   codexNeedsDesktop:
-    'Requer o app desktop do Doop atualizado. Clique em Adicionar ao Codex lá para concluir. Se o app não abrir, use a configuração manual abaixo.',
+    'Requer o app desktop do Tondo atualizado. Clique em Adicionar ao Codex lá para concluir. Se o app não abrir, use a configuração manual abaixo.',
 
   vibeManual: 'Rode isto em um terminal com o Vibe CLI instalado:',
-  vibeAdding: 'Adicionando o Doop…',
+  vibeAdding: 'Adicionando o Tondo…',
   vibeAdded: 'Adicionado ao Vibe',
   vibeAdd: 'Adicionar ao Vibe',
-  vibeConfigured: 'O Doop está configurado. Abra uma nova sessão do Vibe e entre no Doop quando for solicitado.',
-  vibeUpdateDesktop: 'Atualize o Doop Desktop para adicionar o Vibe direto, ou use a configuração manual abaixo.',
+  vibeConfigured: 'O Tondo está configurado. Abra uma nova sessão do Vibe e entre no Tondo quando for solicitado.',
+  vibeUpdateDesktop: 'Atualize o Tondo Desktop para adicionar o Vibe direto, ou use a configuração manual abaixo.',
   vibeNeedsDesktop:
-    'Requer o app desktop do Doop atualizado. Clique em Adicionar ao Vibe lá para concluir. Se o app não abrir, use a configuração manual abaixo.',
+    'Requer o app desktop do Tondo atualizado. Clique em Adicionar ao Vibe lá para concluir. Se o app não abrir, use a configuração manual abaixo.',
 
   claudeOpening: 'Abrindo o Claude…',
   claudeOpenAgain: 'Abrir o Claude de novo',
   claudeAdd: 'Adicionar ao Claude',
   claudeNeedsDesktop:
-    'Abra este servidor em um app desktop do Doop atualizado para adicionar o Claude direto. No navegador, você pode usar a instalação manual abaixo.',
-  claudeConfirm: 'Confirme a instalação no Claude e depois aprove o login no Doop.',
+    'Abra este servidor em um app desktop do Tondo atualizado para adicionar o Claude direto. No navegador, você pode usar a instalação manual abaixo.',
+  claudeConfirm: 'Confirme a instalação no Claude e depois aprove o login no Tondo.',
   installManually: 'Instalar manualmente',
   downloadExtension: 'Baixe a extensão',
   claudeManualOpen: ' e abra com o Claude Desktop. Defina',
@@ -202,5 +202,5 @@ export const workspace: Catalog['workspace'] = {
   cursorHelpBefore: 'Se o Cursor não abrir, abra o painel',
   cursorHelpMiddle: 'e adicione um servidor MCP personalizado. Mescle a entrada',
   cursorHelpAfter:
-    'na sua configuração MCP, mantendo os servidores existentes. Se o Doop já estiver conectado por um plugin, use essa conexão.',
+    'na sua configuração MCP, mantendo os servidores existentes. Se o Tondo já estiver conectado por um plugin, use essa conexão.',
 }

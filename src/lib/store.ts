@@ -480,7 +480,19 @@ function newestRendering(incoming: Frame, held: Frame | undefined): Frame {
  *  (component stylesheets, token values) is composed in where a frame is shown
  *  (src/lib/frameCompose.ts), so a frame that arrives carrying those blocks (stored before
  *  lean storage, or sent by a server that still writes them) is taken without them. */
-function asSource<F extends { html?: string }>(frame: F, components: readonly SharedComponent[] | undefined): F {
+function asSource<F extends Partial<Pick<Frame, 'html' | 'demo' | 'name' | 'updatedBy'>>>(
+  frame: F,
+  components: readonly SharedComponent[] | undefined,
+): F {
+  // Existing accounts may still have the original onboarding frame. Only adapt
+  // that system-authored demo in this browser, leaving the saved frame alone.
+  if (frame.demo && frame.name === 'Welcome to Doop' && frame.updatedBy === 'Doop') {
+    frame = {
+      ...frame,
+      name: 'Welcome to Tondo',
+      ...(frame.html !== undefined && { html: frame.html.replace('— Doop</span>', '— Orbit</span>') }),
+    }
+  }
   if (typeof frame.html !== 'string') return frame
   const html = sourceOf(frame.html, components ?? [])
   return html === frame.html ? frame : { ...frame, html }

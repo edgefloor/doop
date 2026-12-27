@@ -21,15 +21,15 @@ function desktopCardShowing(): boolean {
   return !!platform && platform !== 'ios' && !desktopCardDismissed()
 }
 
-/** The "Enjoying Doop?" card asking for a GitHub star, bottom right on Home,
- *  once someone has used Doop on a few days (src/lib/githubStar.ts). `held`
+/** The "Enjoying Tondo?" card asking for a GitHub star, bottom right on Home,
+ *  once someone has used Tondo on a few days (src/lib/githubStar.ts). `held`
  *  keeps it back while another modal (the onboarding questions) is up. */
 export function StarCard({ held = false }: { held?: boolean }) {
   const [due, setDue] = useState(false)
   const [closed, setClosed] = useState(false)
   useEffect(() => {
     noteActiveDay()
-    if (!starPromptDue() || desktopCardShowing()) return
+    if (!GITHUB_REPO_URL || !starPromptDue() || desktopCardShowing()) return
     const timer = window.setTimeout(() => setDue(true), PROMPT_DELAY_MS)
     return () => window.clearTimeout(timer)
   }, [])

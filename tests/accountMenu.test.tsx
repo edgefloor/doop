@@ -36,17 +36,19 @@ async function openMenu(): Promise<Map<string, string | null>> {
   return new Map(links.map((a) => [a.textContent?.trim() ?? '', a.getAttribute('href')]))
 }
 
-it('links the desktop download and the website from the account menu', async () => {
+it('omits unconfigured download and website links', async () => {
   const links = await openMenu()
-  expect(links.get('Get desktop app')).toBe('https://doop.design/download')
-  expect(links.get('Doop website')).toBe('https://doop.design/?site')
+  expect(links.has('Get desktop app')).toBe(false)
+  expect(links.has('Tondo website')).toBe(false)
+  expect([...links.values()].join(' ')).not.toContain('doop.design')
 })
 
 it('offers no download inside the desktop app', async () => {
   shell.desktop = true
   const links = await openMenu()
   expect(links.has('Get desktop app')).toBe(false)
-  expect(links.get('Doop website')).toBe('https://doop.design/?site')
+  expect(links.has('Tondo website')).toBe(false)
+  expect([...links.values()].join(' ')).not.toContain('doop.design')
 })
 
 it('opens from anywhere on the named rail row, name included', async () => {

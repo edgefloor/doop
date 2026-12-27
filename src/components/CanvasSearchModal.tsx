@@ -61,7 +61,7 @@ export function CanvasSearchModal({
       /* the field takes the keyboard as it opens: left to Radix, focus lands on the × */
       onOpenAutoFocus={(e) => {
         e.preventDefault()
-        inputRef.current?.focus()
+        inputRef.current?.focus({ preventScroll: true })
       }}
     >
       <SearchField
@@ -75,9 +75,13 @@ export function CanvasSearchModal({
         onKeyDown={onKeyDown}
         placeholder={t('rail.searchCanvases')}
         aria-label={t('rail.searchCanvases')}
-        inputClassName="text-copy desktop:text-copy"
+        inputClassName="desktop:text-copy"
       />
-      <div className="max-h-[60vh] overflow-y-auto p-2" role="listbox" aria-label={t('rail.results')}>
+      <div
+        className="max-h-[calc(var(--app-height)*0.6)] overflow-y-auto p-2"
+        role="listbox"
+        aria-label={t('rail.results')}
+      >
         {results.length === 0 ? (
           <p className="px-3 py-6 text-center text-body text-ink-faint">{t('rail.noMatch', { query: query.trim() })}</p>
         ) : (

@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { AgentTask } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -384,7 +385,7 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
   const userId = authClient.useSession().data?.user.id
   /* a waiting card has no agent yet: name who it waits for, whose it is */
   const agentLabel =
-    task.agentName ||
+    (task.agentName && agentDisplayName(task.agentName)) ||
     (!task.payload?.outside
       ? t('panels.activityDoopAgent')
       : task.queuedByUserId === userId
@@ -555,7 +556,7 @@ export function ActivityList() {
           <div className="min-w-0">
             <div>
               <span className="font-medium">
-                {a.actorName}
+                {a.actorKind === 'agent' ? agentDisplayName(a.actorName) : a.actorName}
                 <span className="ml-[5px] text-caption font-normal text-ink-faint">{a.actorKind}</span>
               </span>{' '}
               <span className="text-ink-soft">{a.message}</span>

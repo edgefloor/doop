@@ -1,3 +1,4 @@
+import { TondoBoundary } from './components/TondoMembership'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import './lib/posthog'
@@ -33,7 +34,9 @@ void Promise.all([initLocale(), localSignIn]).then(() =>
       <TooltipProvider>
         {/* the last resort: a failure no inner boundary caught */}
         <ErrorBoundary>
-          <App />
+          <TondoBoundary>
+            <App />
+          </TondoBoundary>
         </ErrorBoundary>
         <UpdateCard />
       </TooltipProvider>

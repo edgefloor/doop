@@ -61,6 +61,13 @@ export const home: Catalog['home'] = {
   frames: { one: '{count} frame', other: '{count} frames' },
 
   /* delete */
+  moveToTrash: 'Mover para a lixeira',
+  trashed: 'Movido para a lixeira deste navegador',
+  restoreCanvas: 'Restaurar',
+  deleteForever: 'Excluir permanentemente',
+  trashEmpty: 'A lixeira está vazia',
+  trashDescription:
+    'A lixeira oculta os canvases no painel deste navegador. Os links compartilhados e o acesso de outras pessoas continuam iguais.',
   deleteTitle: 'Excluir “{name}”?',
   deleteFallbackName: 'canvas',
   deleteDescription: 'Isso exclui permanentemente o canvas e tudo o que há nele. Não dá para desfazer.',
@@ -97,7 +104,7 @@ export const home: Catalog['home'] = {
   chipIntegrations: 'Explorar integrações',
   chipTemplates: 'Explorar modelos',
   composerPlaceholder: 'Descreva uma tela, um fluxo ou um site inteiro…',
-  composerAria: 'Diga ao Doop o que desenhar',
+  composerAria: 'Diga ao Orbit o que desenhar',
   attachTitle: 'Anexe um design para começar',
   files: 'Arquivos',
   draftsAria: 'Rascunhos por prompt: {count}',
@@ -114,31 +121,31 @@ export const home: Catalog['home'] = {
   connectDesigns: 'Conecte seus designs existentes para resultados melhores',
 
   /* agent allowance */
-  meterGeminiCloud: 'Doop Agent na sua conexão do Gemini na nuvem',
-  meterClaudeLocal: 'Doop Agent no seu Claude CLI local',
-  meterCliAgent: 'Doop Agent no seu {agent} local',
-  meterChatgpt: 'Doop Agent no seu ChatGPT',
-  meterProviderKey: 'Doop Agent na sua chave da {provider}',
-  meterCustomProvider: 'Doop Agent em {provider}',
-  meterCustomProviderUnnamed: 'Doop Agent no seu provedor personalizado',
-  meterNoFreeTier: 'Conecte um plano em Configurações para usar o Doop Agent',
-  meterUsedUp: 'Tarefas gratuitas do Doop Agent esgotadas — conecte o ChatGPT para continuar',
-  meterUsedUpLine: 'tarefas gratuitas do Doop Agent esgotadas — conecte o ChatGPT para continuar',
+  meterGeminiCloud: 'Orbit na sua conexão do Gemini na nuvem',
+  meterClaudeLocal: 'Orbit no seu Claude CLI local',
+  meterCliAgent: 'Orbit no seu {agent} local',
+  meterChatgpt: 'Orbit no seu ChatGPT',
+  meterProviderKey: 'Orbit na sua chave da {provider}',
+  meterCustomProvider: 'Orbit em {provider}',
+  meterCustomProviderUnnamed: 'Orbit no seu provedor personalizado',
+  meterNoFreeTier: 'Conecte um plano em Configurações para usar o Orbit',
+  meterUsedUp: 'Tarefas gratuitas do Orbit esgotadas — conecte o ChatGPT para continuar',
+  meterUsedUpLine: 'tarefas gratuitas do Orbit esgotadas — conecte o ChatGPT para continuar',
   meterLeft: {
-    one: '{left} de {count} tarefa gratuita do Doop Agent restante',
-    other: '{left} de {count} tarefas gratuitas do Doop Agent restantes',
+    one: '{left} de {count} tarefa gratuita do Orbit restante',
+    other: '{left} de {count} tarefas gratuitas do Orbit restantes',
   },
-  wallUsedUpTitle: 'Suas tarefas gratuitas do Doop Agent acabaram',
-  wallConnectTitle: 'Conecte um plano para usar o Doop Agent',
+  wallUsedUpTitle: 'Suas tarefas gratuitas do Orbit acabaram',
+  wallConnectTitle: 'Conecte um plano para usar o Orbit',
   wallUsedUpBefore: 'Essas foram por nossa conta. Conecte sua',
   wallUsedUpBold: 'assinatura do ChatGPT',
   wallUsedUpAfter:
-    'e o Doop Agent continua trabalhando exatamente como agora — mesmo canvas, mesmo agente, rodando no seu plano em vez do nosso.',
-  wallConnectBefore: 'O Doop Agent desenha nos seus canvases usando uma assinatura que você já tem. Conecte o',
+    'e o Orbit continua trabalhando exatamente como agora — mesmo canvas, mesmo agente, rodando no seu plano em vez do nosso.',
+  wallConnectBefore: 'O Orbit desenha nos seus canvases usando uma assinatura que você já tem. Conecte o',
   wallConnectAfter: 'uma vez e cada tarefa roda no seu plano — nada medido, nenhuma cobrança à parte.',
   wallConnectButton: 'Conectar seu plano',
   wallMcp:
-    'Prefere conduzir o canvas você mesmo pelo Claude Code, Codex ou outro cliente MCP? Esse agente desenha conforme você o instrui — as tarefas na fila ficam com o Doop Agent.',
+    'Prefere conduzir o canvas você mesmo pelo Claude Code, Codex ou outro cliente MCP? Esse agente desenha conforme você o instrui — as tarefas na fila ficam com o Orbit.',
   wallMcpLink: 'Veja como conectá-lo',
 
   /* create a workspace */
@@ -155,7 +162,7 @@ export const home: Catalog['home'] = {
   plansFor: 'Planos para {name}',
   unlock: 'Desbloquear {name}',
   plans: 'Planos',
-  upgradeDefaultReason: 'Workspaces compartilhados são a parte paga do doop.',
+  upgradeDefaultReason: 'Workspaces compartilhados são a parte paga do Tondo.',
   upgradeLede:
     'Todos em um workspace abrem qualquer canvas dele — sem convites por canvas, sem links para repassar. Os assentos são cobrados conforme as pessoas entram e reembolsados conforme saem.',
   billingOff:

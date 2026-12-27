@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../lib/roleDisplayName'
 import { canvasPages } from '../../shared/pages'
 import { isAgentsTask } from '../../shared/agentIdentity'
 import { useStore } from '../lib/store'
@@ -49,7 +50,9 @@ export function GhostFrames() {
           {/* the label counter-scales against the viewport zoom, like .frame-label */}
           <div className="absolute inset-x-0 -top-[26px] flex cursor-default select-none items-center gap-2 origin-bottom-left whitespace-nowrap text-label/4.5 font-semibold [color:color-mix(in_srgb,var(--ghost-color,var(--ink-soft))_80%,var(--ink-soft))] [transform:scale(min(calc(1/var(--zoom,1)),2.4))]">
             <AgentIcon name={p.name} brand={p.brand} size={13} color={p.color} />
-            <span className="overflow-hidden text-ellipsis">{t('stage.isOnIt', { name: p.name })}</span>
+            <span className="overflow-hidden text-ellipsis">
+              {t('stage.isOnIt', { name: agentDisplayName(p.name) })}
+            </span>
           </div>
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-[18px] p-8">
             <div className="flex w-[min(60%,280px)] flex-col gap-2.5">

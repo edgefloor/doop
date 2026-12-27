@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useState } from 'react'
 import type { Frame, FrameVersion, FrameVersionInfo } from '../../shared/types'
 import { api, errorMessage } from '../lib/api'
@@ -168,7 +169,7 @@ function Author({ name, kind }: { name: string; kind?: FrameVersion['savedByKind
   return (
     <span className="inline-flex items-center gap-1">
       {kind === 'agent' && <AgentIcon name={name} size={11} />}
-      {name}
+      {kind === 'user' ? name : agentDisplayName(name)}
     </span>
   )
 }

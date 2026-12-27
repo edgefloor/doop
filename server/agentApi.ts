@@ -1,3 +1,5 @@
+import { env } from './env.ts'
+import { scope, credentialScope } from './tondo/membership.ts'
 import express from 'express'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
@@ -130,9 +132,9 @@ async function written({ frame, review }: DocumentSaved, actor: Actor) {
 function agentNameOf(req: express.Request): string {
   const raw = req.get(AGENT_HEADER)?.trim() ?? ''
   try {
-    return decodeURIComponent(raw).slice(0, 80) || 'Doop CLI'
+    return decodeURIComponent(raw).slice(0, 80) || 'Tondo CLI'
   } catch {
-    return raw.slice(0, 80) || 'Doop CLI'
+    return raw.slice(0, 80) || 'Tondo CLI'
   }
 }
 
@@ -164,6 +166,11 @@ export function mountAgentApi(app: express.Express): void {
       captureThrottled(key.userId, 'custom_agent_used', {
         first_tool: `api ${req.method} ${req.route?.path ?? req.path}`,
       })
+      if (env.TONDO_HOSTED) {
+        const access = await credentialScope(key.userId, 'key:' + key.keyId)
+        if (!access) return fail(res, 403, 'forbidden', 'Organization access required')
+        return scope.run(access, next)
+      }
       next()
     } catch (error) {
       next(error)

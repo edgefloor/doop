@@ -1,3 +1,4 @@
+import { rendererAssets } from './tondo/assets.ts'
 import { env, windowsBrowserDirectories } from './env.ts'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -261,6 +262,7 @@ function frameDocument(frame: Frame): string {
      inherits the page origin; here a <base> stands in for it — unless the
      frame brought its own (website imports do). */
   let html = withHostedPhotos(withHostedIcons(renderDocument(frame)))
+  if (env.TONDO_HOSTED) html = rendererAssets(html, frame.canvasId)
   /* the editor morphs every design into a standards-mode document (FRAME_BOOTSTRAP in
      src/lib/frameRuntime.ts), so a design without a doctype renders the same way here */
   if (!/^\s*<!doctype/i.test(html)) html = `<!doctype html>${html}`

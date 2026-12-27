@@ -1,3 +1,4 @@
+import { DOWNLOAD_URL } from '../lib/siteLinks'
 import { useState } from 'react'
 import { addToCodex, canAddToCodex, codexDesktopLink } from '../lib/codexConnection'
 import { isDesktopShell } from '../lib/shell'
@@ -28,7 +29,7 @@ export function CodexInstall({ mcpUrl, canvasId }: { mcpUrl: string; canvasId?: 
   const manual = (
     <>
       <p>{t('workspace.codexManual')}</p>
-      <CodeBlock text={`codex mcp add doop --url ${mcpUrl}`} className="mt-2" />
+      <CodeBlock text={`codex mcp add tondo --url ${mcpUrl}`} className="mt-2" />
     </>
   )
 
@@ -53,6 +54,7 @@ export function CodexInstall({ mcpUrl, canvasId }: { mcpUrl: string; canvasId?: 
   if (isDesktopShell()) {
     return <InstallBlock action={<p>{t('workspace.codexUpdateDesktop')}</p>} manual={manual} />
   }
+  if (!DOWNLOAD_URL) return manual
   return (
     <InstallBlock
       action={

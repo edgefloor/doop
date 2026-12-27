@@ -30,6 +30,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { MentionText, useAgentMention, useMentionPicker } from './MentionPicker'
 import { copyCommentLink } from '../lib/commentLink'
 import { RoleMark } from './RoleMark'
+import { roleDisplayName, roleHandle, agentDisplayName, commentAuthor } from '../lib/roleDisplayName'
 import { useSkillMenu } from './SkillMenu'
 import { useT, type Translate } from '../lib/i18n'
 import { usePointerGesture } from './stage/usePointerGesture'
@@ -274,7 +275,7 @@ export function CommentPin({
   }
 
   const count = thread.length - 1
-  const label = `${root.from}: ${root.text}${count ? t('stage.pinReplies', { count }) : ''}`
+  const label = `${commentAuthor(root)}: ${root.text}${count ? t('stage.pinReplies', { count }) : ''}`
   const fill = colorFor(root.from)
   const threadView = showThread && (
     <ThreadAnchor anchorRef={anchorRef} onDismiss={onToggle} layered={!!threadLayer}>
@@ -349,7 +350,7 @@ export function CommentPin({
         label={
           <div data-comment-preview>
             <p className="truncate font-medium" style={{ color: commentAuthorColor(root.from) }}>
-              {root.from}
+              {commentAuthor(root)}
             </p>
             <p className="mt-1 line-clamp-3 whitespace-pre-line wrap-anywhere text-caption">{root.text}</p>
             {count > 0 && <p className="mt-1 text-ink-soft">{t('stage.replies', { count })}</p>}
@@ -449,10 +450,12 @@ export function CommentComposer({
               variant="ghost"
               size="pill"
               className="border-dashed px-2 font-semibold text-ink-soft hover:border-brand hover:bg-transparent hover:text-brand"
-              title={`${role.name} — ${role.blurb}`}
-              onClick={() => setText((current) => (current ? current.replace(/\s*$/, ' ') : '') + `@${role.id} `)}
+              title={`${roleDisplayName(role)} — ${role.blurb}`}
+              onClick={() =>
+                setText((current) => (current ? current.replace(/\s*$/, ' ') : '') + `@${roleHandle(role, roster)} `)
+              }
             >
-              <RoleMark role={role} size={13} /> @{role.id}
+              <RoleMark role={role} size={13} /> @{roleHandle(role, roster)}
             </Button>
           ))}
         </div>
@@ -461,7 +464,7 @@ export function CommentComposer({
         {mentioned && (
           <span className="mr-auto inline-flex items-center gap-1 text-caption font-semibold text-brand">
             <RoleMark role={mentioned} size={13} />
-            {t('stage.willPickUp', { name: mentioned.name })}
+            {t('stage.willPickUp', { name: roleDisplayName(mentioned) })}
           </span>
         )}
         <Button
@@ -480,20 +483,20 @@ export function CommentComposer({
 
 /** Where an @agent request in the thread stands, or null for a human note. */
 function agentStatus(c: ElementComment, t: Translate): ReactNode {
-  const target = c.targetAgent ?? DEFAULT_ROLE_NAME
+  const target = agentDisplayName(c.targetAgent ?? DEFAULT_ROLE_NAME)
   if (c.failedAt) return t('stage.agentStopped', { name: target })
   if (c.resolvedAt)
     return c.forAgent ? (
       <>
         <CheckIcon size={12} />
-        {c.resolvedBy ?? target}
+        {c.resolvedBy ? agentDisplayName(c.resolvedBy) : target}
       </>
     ) : null
   if (c.claimedBy)
     return (
       <>
         <SparkIcon size={12} />
-        {t('stage.isOnIt', { name: c.claimedBy })}
+        {t('stage.isOnIt', { name: agentDisplayName(c.claimedBy) })}
       </>
     )
   return c.forAgent ? (
@@ -546,7 +549,7 @@ export function CommentThread({
             <div key={c.id} className={cn(i > 0 && 'mt-2 border-t border-line-soft pt-2')}>
               <div className="flex items-center justify-between gap-2 text-label">
                 <b className="min-w-0 truncate font-medium" style={{ color: commentAuthorColor(c.from) }}>
-                  {c.from}
+                  {commentAuthor(c)}
                 </b>
                 <span className="flex flex-none items-center gap-1">
                   {status && (
@@ -769,10 +772,10 @@ function ThreadReply({
         {mentioned && (
           <span
             className="ml-auto inline-flex min-w-0 items-center gap-1 truncate text-caption font-semibold text-brand"
-            title={t('stage.willPickUp', { name: mentioned.name })}
+            title={t('stage.willPickUp', { name: roleDisplayName(mentioned) })}
           >
             <RoleMark role={mentioned} size={13} />
-            <span className="truncate">{mentioned.name}</span>
+            <span className="truncate">{roleDisplayName(mentioned)}</span>
           </span>
         )}
         <Button

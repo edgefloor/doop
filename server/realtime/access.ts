@@ -1,3 +1,5 @@
+import { env } from '../env.ts'
+import { refreshLiveSeats } from '../tondo/membership.ts'
 import { store } from '../store.ts'
 import * as actions from '../actions.ts'
 import { connectionsAccess } from '../access.ts'
@@ -136,6 +138,13 @@ export function startAccessChecks(): void {
     void refreshRoomRoles(canvasId).then(() => teamChanged && actions.announceTeam(canvasId))
   })
 
+  if (env.TONDO_HOSTED) {
+    // Idle editors have no HTTP traffic. Refresh sponsors before stale seats are closed.
+    setInterval(() => {
+      const users = new Set([...connections()].flatMap((c) => (c.userId ? [c.userId] : [])))
+      void refreshLiveSeats([...users]).catch(() => {})
+    }, 15_000).unref()
+  }
   setInterval(
     () => void recheckOpenAccess().catch((error: unknown) => console.error('[access] re-check failed', error)),
     ACCESS_RECHECK_MS,

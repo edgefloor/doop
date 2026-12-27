@@ -1,3 +1,5 @@
+import { useTondo } from '../lib/tondo'
+import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import type { CanvasMeta, WorkspaceSummary } from '../../shared/types'
 import type { FolderSummary } from '../../shared/folders'
@@ -11,6 +13,15 @@ import { openCanvasTab } from '../lib/desktop'
 import { useT } from '../lib/i18n'
 import { MOBILE_QUERY } from '../hooks/use-mobile'
 import { cn } from '@/lib/utils'
+import { useCanvasPreferences } from '../lib/canvasPreferences'
+import { FrameThumb } from './FramePreview'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from './ui/dropdown-menu'
 import { AgentTile } from './AgentIcon'
 import { AccountMenu } from './DashShell'
 import { offersUpgrade, useMe } from '../lib/me'
@@ -18,14 +29,14 @@ import { openUpgrade } from '../lib/upgrade'
 import { offersFeedback, openFeedback } from '../lib/feedback'
 import { CanvasSearchModal } from './CanvasSearchModal'
 import { ConnectModal } from './ConnectModal'
-import { NativeAppCard } from './NativeAppPromo'
+import { Pressable } from './ui/pressable'
 import { DashNavItem, DashSection, DashSidebar, DashSidebarBrand } from './ui/dash'
-import { Dot } from './ui/dot'
 import { IconButton } from './ui/icon-button'
 import { Button } from './ui/button'
 import { Sheet, SheetContent, SheetTitle } from './ui/sheet'
 import { pressedKey } from '../lib/keys'
 import {
+  ChevronDownIcon,
   BlocksIcon,
   BuildingIcon,
   CirclePlusIcon,
@@ -40,6 +51,7 @@ import {
   PanelExpandIcon,
   SearchIcon,
   TextIcon,
+  TrashIcon,
   BotIcon,
   BookOpenIcon,
   UserIcon,
@@ -154,6 +166,9 @@ export function AppRail({
 }) {
   const t = useT()
   const { feedback, upgrade } = useRailOffers()
+  const hosted = useTondo()
+  const { data: session } = authClient.useSession()
+  const { pins, trash } = useCanvasPreferences(session?.user.id)
   const [own, setOwn] = useState<RailLists | null>(() => lastLists)
   const needsOwn = canvases === undefined || workspaces === undefined
   useEffect(() => {
@@ -162,13 +177,14 @@ export function AppRail({
       .then(([c, w]) => setOwn({ canvases: c, workspaces: w.workspaces }))
       .catch(console.error)
   }, [needsOwn])
-  const list = useMemo(() => canvases ?? own?.canvases ?? [], [canvases, own])
+  const all = useMemo(() => canvases ?? own?.canvases ?? [], [canvases, own])
+  const list = useMemo(() => all.filter((c) => !trash.has(c.id)), [all, trash])
   const spaces = useMemo(() => workspaces ?? own?.workspaces ?? [], [workspaces, own])
   /* only real lists are kept: a page still loading passes null, never an empty stand-in */
   useEffect(() => {
     if ((canvases ?? own?.canvases) && (workspaces ?? own?.workspaces))
-      lastLists = { canvases: list, workspaces: spaces }
-  }, [canvases, workspaces, own, list, spaces])
+      lastLists = { canvases: all, workspaces: spaces }
+  }, [canvases, workspaces, own, all, spaces])
 
   const [open, setOpen] = useState(readRailOpen)
   const drawer = useRailDrawer((s) => s.open)
@@ -242,12 +258,14 @@ export function AppRail({
   }
 
   function createWorkspace() {
+    if (hosted) return location.assign('/organization')
     setDrawer(false)
     if (onCreateWorkspace) onCreateWorkspace()
     else navigate('/?workspace=new')
   }
 
   function openPane(workspaceId: string, pane: WorkspacePane) {
+    if (hosted && pane === 'members') return location.assign('/organization')
     setDrawer(false)
     if (onWorkspacePane) onWorkspacePane(pane)
     else navigate(`/w/${workspaceId}?pane=${pane}`)
@@ -255,6 +273,10 @@ export function AppRail({
 
   /* the workspace in view, which opens its rows under its own */
   const { workspaceId: openWorkspace = null, folderId: activeFolder } = scopeParts(active)
+  const currentSpace = spaces.find((space) => space.id === openWorkspace)
+  const pinned = list.filter(
+    (canvas) => pins.has(canvas.id) && (!openWorkspace || canvas.workspaceId === openWorkspace),
+  )
   const [fetchedFolders, setFetchedFolders] = useState<FolderSummary[] | null>(() =>
     openWorkspace ? (lastFolders.get(openWorkspace) ?? null) : null,
   )
@@ -390,13 +412,15 @@ export function AppRail({
             ))}
         </div>
       ))}
-      <IconButton aria-label={t('rail.newWorkspace')} onClick={createWorkspace}>
+      <IconButton aria-label={hosted ? 'Organization' : t('rail.newWorkspace')} onClick={createWorkspace}>
         <FolderPlusIcon size="rail" />
       </IconButton>
       <Rule />
-      <IconButton aria-label={t('rail.community')} on={active === 'community'} onClick={() => go('/community')}>
-        <WebIcon size="rail" />
-      </IconButton>
+      {!hosted && (
+        <IconButton aria-label={t('rail.community')} on={active === 'community'} onClick={() => go('/community')}>
+          <WebIcon size="rail" />
+        </IconButton>
+      )}
       <IconButton aria-label={t('rail.automations')} on={active === 'automations'} onClick={() => go('/automations')}>
         <WorkflowIcon size="rail" />
       </IconButton>
@@ -409,7 +433,7 @@ export function AppRail({
       </IconButton>
       <Rule />
       {agents.map((a) => (
-        <span key={a.name} className="grid size-8 place-items-center" title={a.name}>
+        <span key={a.name} className="grid size-8 place-items-center" title={agentDisplayName(a.name)}>
           <AgentTile name={a.name} />
         </span>
       ))}
@@ -436,6 +460,12 @@ export function AppRail({
             <RocketIcon size="rail" className="text-brand" />
           </IconButton>
         )}
+        <IconButton aria-label={t('rail.trash')} on={active === 'trash'} onClick={() => scope('trash')}>
+          <TrashIcon size="rail" />
+        </IconButton>
+        <IconButton aria-label={t('shell.settings')} onClick={() => go('/settings')}>
+          <GearIcon size="rail" />
+        </IconButton>
         <AccountMenu face side="top" align="start" />
       </div>
     </div>
@@ -452,7 +482,7 @@ export function AppRail({
         toggled && 'animate-[fade-in_0.25s_ease] motion-reduce:animate-none',
       )}
     >
-      <DashSidebarBrand onHome={() => go('/')}>
+      <DashSidebarBrand expanded onHome={() => go('/')}>
         <span className="ml-auto flex items-center gap-2.5 text-ink-soft">
           <IconButton size="sm" aria-label={t('rail.searchCanvasesShortcut')} onClick={openSearch}>
             <SearchIcon width={15} height={15} />
@@ -467,11 +497,56 @@ export function AppRail({
         </span>
       </DashSidebarBrand>
 
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Pressable layout="inline" focus="ring" className="studio-switcher" aria-label={t('rail.workspaces')}>
+            <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" className="shrink-0">
+              <rect width="32" height="32" rx="9" fill="var(--silver)" />
+              {[0, 30, 60, 90, 120, 150].map((angle) => (
+                <rect
+                  key={angle}
+                  x="14.3"
+                  y="5"
+                  width="3.4"
+                  height="22"
+                  rx="1.7"
+                  fill="var(--graphite)"
+                  transform={`rotate(${angle} 16 16)`}
+                />
+              ))}
+            </svg>
+            <span className="flex-1 truncate text-left">
+              {hosted?.org.name ?? currentSpace?.name ?? t('rail.workspaces')}
+            </span>
+            <ChevronDownIcon size="rail" />
+          </Pressable>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" width="md">
+          <DropdownMenuItem onSelect={() => scope('all')}>
+            <GridIcon />
+            {t('rail.allCanvases')}
+          </DropdownMenuItem>
+          {spaces.map((w) => (
+            <DropdownMenuItem key={w.id} onSelect={() => scope(`ws:${w.id}`)}>
+              <BuildingIcon />
+              <span className="truncate">{w.name}</span>
+              {!w.active && <LockIcon aria-label={t('rail.noPlanYet')} />}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={createWorkspace}>
+            <FolderPlusIcon />
+            {hosted ? 'Organization' : t('rail.newWorkspace')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
       <nav className="flex flex-col gap-0.5">
         <DashNavItem
           density="rail"
           icon={<GridIcon size="rail" />}
           active={active === 'all'}
+          count={list.length}
           onClick={() => scope('all')}
         >
           {t('rail.allCanvases')}
@@ -494,88 +569,82 @@ export function AppRail({
         </DashNavItem>
       </nav>
 
-      <DashSection id="workspaces" label={t('rail.workspaces')}>
-        <nav className="flex flex-col gap-0.5">
-          {spaces.map((w) => (
-            <div key={w.id} className="contents">
-              <DashNavItem
-                density="rail"
-                icon={<BuildingIcon size="rail" />}
-                count={
-                  w.active ? undefined : (
-                    <span className="inline-flex items-center gap-1" title={t('rail.noPlanYet')}>
-                      <LockIcon width={12} height={12} aria-hidden />
-                    </span>
-                  )
-                }
-                active={active === `ws:${w.id}` && openWorkspace !== w.id}
-                className={cn(openWorkspace === w.id && 'text-ink')}
-                aria-expanded={openWorkspace === w.id}
-                onClick={() => scope(`ws:${w.id}`)}
-              >
-                {w.name}
-              </DashNavItem>
-              {openWorkspace === w.id && (
-                <div role="group" aria-label={w.name} className="flex flex-col gap-0.5 pl-[18px]">
-                  <DashNavItem
-                    density="rail"
-                    icon={<GridIcon size="rail" />}
-                    active={!workspacePane && !activeFolder}
-                    onClick={() => scope(`ws:${w.id}`)}
-                  >
-                    {t('rail.workspaceCanvases')}
-                  </DashNavItem>
-                  {openFolders
-                    .filter((f) => !f.parentId)
-                    .map((f) => (
-                      <DashNavItem
-                        key={f.id}
-                        density="rail"
-                        icon={<FolderIcon size="rail" />}
-                        active={!workspacePane && activeTop === f.id}
-                        trailing={
-                          f.access === 'none' ? (
-                            <LockIcon width={12} height={12} className="text-ink-faint" aria-hidden />
-                          ) : undefined
-                        }
-                        onClick={() => scope(`ws:${w.id}/${f.id}`)}
-                      >
-                        {f.name}
-                      </DashNavItem>
-                    ))}
-                  {workspacePanesFor(w.role).map((p) => (
-                    <DashNavItem
-                      key={p}
-                      density="rail"
-                      icon={paneRows[p].icon}
-                      active={workspacePane === p}
-                      onClick={() => openPane(w.id, p)}
-                    >
-                      {paneRows[p].label}
-                    </DashNavItem>
-                  ))}
-                </div>
-              )}
-            </div>
+      {pinned.length > 0 && (
+        <DashSection id="pinned" label={t('rail.pinned')}>
+          {pinned.map((canvas) => (
+            <DashNavItem
+              key={canvas.id}
+              density="rail"
+              className="h-11"
+              icon={<FrameThumb frameId={canvas.previewFrameId} fit={canvas.fitPreview} className="h-7 w-10" />}
+              onClick={() => {
+                setDrawer(false)
+                openCanvas(canvas)
+              }}
+            >
+              {canvas.name}
+            </DashNavItem>
           ))}
-          <DashNavItem density="rail" icon={<FolderPlusIcon size="rail" />} onClick={createWorkspace}>
-            {spaces.length ? t('rail.newWorkspace') : t('rail.createWorkspace')}
-          </DashNavItem>
-        </nav>
-      </DashSection>
+        </DashSection>
+      )}
+      {currentSpace && (
+        <DashSection id="workspaces" label={t('rail.workspaces')}>
+          <div role="group" aria-label={currentSpace.name} className="flex flex-col gap-0.5">
+            <DashNavItem
+              density="rail"
+              icon={<GridIcon size="rail" />}
+              active={!workspacePane && !activeFolder}
+              onClick={() => scope(`ws:${currentSpace.id}`)}
+            >
+              {t('rail.workspaceCanvases')}
+            </DashNavItem>
+            {openFolders
+              .filter((f) => !f.parentId)
+              .map((f) => (
+                <DashNavItem
+                  key={f.id}
+                  density="rail"
+                  icon={<FolderIcon size="rail" />}
+                  active={!workspacePane && activeTop === f.id}
+                  trailing={
+                    f.access === 'none' ? (
+                      <LockIcon width={12} height={12} className="text-ink-faint" aria-hidden />
+                    ) : undefined
+                  }
+                  onClick={() => scope(`ws:${currentSpace.id}/${f.id}`)}
+                >
+                  {f.name}
+                </DashNavItem>
+              ))}
+            {workspacePanesFor(currentSpace.role).map((p) => (
+              <DashNavItem
+                key={p}
+                density="rail"
+                icon={paneRows[p].icon}
+                active={workspacePane === p}
+                onClick={() => openPane(currentSpace.id, p)}
+              >
+                {paneRows[p].label}
+              </DashNavItem>
+            ))}
+          </div>
+        </DashSection>
+      )}
 
-      <DashSection id="explore" label={t('rail.explore')}>
-        <nav className="flex flex-col gap-0.5">
-          <DashNavItem
-            density="rail"
-            icon={<WebIcon size="rail" />}
-            active={active === 'community'}
-            onClick={() => go('/community')}
-          >
-            {t('rail.community')}
-          </DashNavItem>
-        </nav>
-      </DashSection>
+      {!hosted && (
+        <DashSection id="explore" label={t('rail.explore')}>
+          <nav className="flex flex-col gap-0.5">
+            <DashNavItem
+              density="rail"
+              icon={<WebIcon size="rail" />}
+              active={active === 'community'}
+              onClick={() => go('/community')}
+            >
+              {t('rail.community')}
+            </DashNavItem>
+          </nav>
+        </DashSection>
+      )}
 
       <DashSection id="resources" label={t('rail.resources')}>
         <nav className="flex flex-col gap-0.5">
@@ -618,14 +687,17 @@ export function AppRail({
               title={t('rail.agentCanvases', { count: a.canvases })}
               icon={<AgentTile name={a.name} />}
               trailing={
-                a.lastAt > 0 && now - a.lastAt < LIVE_WINDOW ? (
-                  <Dot size="sm" className="bg-success" title={t('rail.workingNow')} />
-                ) : (
-                  <span className="text-caption text-ink-faint">{a.lastAt > 0 ? timeAgo(a.lastAt) : ''}</span>
+                a.lastAt > 0 && (
+                  <span
+                    className="text-caption text-ink-faint"
+                    title={now - a.lastAt < LIVE_WINDOW ? t('rail.workingNow') : undefined}
+                  >
+                    {timeAgo(a.lastAt)}
+                  </span>
                 )
               }
             >
-              {a.name}
+              {agentDisplayName(a.name)}
             </DashNavItem>
           ))}
           <DashNavItem
@@ -642,7 +714,19 @@ export function AppRail({
         </div>
       </DashSection>
 
-      <RailFooter inDrawer={inDrawer} />
+      <RailFooter>
+        <DashNavItem
+          density="rail"
+          icon={<TrashIcon size="rail" />}
+          active={active === 'trash'}
+          onClick={() => scope('trash')}
+        >
+          {t('rail.trash')}
+        </DashNavItem>
+        <DashNavItem density="rail" icon={<GearIcon size="rail" />} onClick={() => go('/settings')}>
+          {t('shell.settings')}
+        </DashNavItem>
+      </RailFooter>
     </div>
   )
 
@@ -664,7 +748,7 @@ export function AppRail({
         <SheetContent
           side="left"
           showCloseButton={false}
-          className="w-[280px] max-w-[85vw] gap-0 overflow-y-auto bg-sub px-3 pb-3 pt-3.5 text-ink md:hidden"
+          className="studio-rail m-2.5 rounded-rail data-[side=left]:h-auto data-[side=left]:w-[244px] data-[side=left]:border-r-0 max-w-[85vw] gap-0 overflow-y-auto px-3 pb-3 pt-5 md:hidden"
         >
           <SheetTitle className="sr-only">{t('rail.navigation')}</SheetTitle>
           {wide(true)}
@@ -698,19 +782,17 @@ function useRailOffers() {
 }
 
 /**
- * The foot of a full-width rail: the desktop-app card, feedback, the way to
+ * The foot of a full-width rail: feedback, the way to
  * Pro and the account row (face, name, chevron). The app rail ends on it, and
  * so do Settings and Admin, which draw their own rails, so every rail closes
  * the same way.
  */
-export function RailFooter({ inDrawer = false }: { inDrawer?: boolean }) {
+export function RailFooter({ children }: { children?: ReactNode }) {
   const t = useT()
   const { feedback, upgrade } = useRailOffers()
+  const hosted = useTondo()
   return (
     <div className="mt-auto flex flex-col pt-4">
-      {/* the desktop app, on a computer's browser only; the phone drawer
-          leaves it to the App Store sheet */}
-      {!inDrawer && <NativeAppCard className="mb-3" />}
       {feedback && (
         <DashNavItem density="rail" className="mb-3" icon={<MegaphoneIcon size="rail" />} onClick={feedback}>
           {t('shell.feedback')}
@@ -723,7 +805,16 @@ export function RailFooter({ inDrawer = false }: { inDrawer?: boolean }) {
           <RocketIcon size="rail" className="text-brand" /> {t('plans.upgradeToPro')}
         </Button>
       )}
-      <AccountMenu named side="top" align="start" />
+      {children}
+      <div className="mt-2 border-t border-line-soft pt-3">
+        {hosted && (
+          <div className="mb-2 flex items-center justify-between px-2 text-caption text-ink-soft">
+            <a href="/organization">Organization</a>
+            <a href={hosted.config.source}>Source code</a>
+          </div>
+        )}
+        <AccountMenu named side="top" align="start" />
+      </div>
     </div>
   )
 }

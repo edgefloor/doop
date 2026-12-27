@@ -2,7 +2,7 @@ import { store } from '../store.ts'
 import { skillsForCanvas } from '../skills.ts'
 import { skillsBlock } from '../../shared/skills.ts'
 import * as actions from '../actions.ts'
-import { AGENT_ROLES } from '../../shared/agents.ts'
+import { AGENT_ROLES, roleDisplayName } from '../../shared/agents.ts'
 import type { AgentRole, Roster } from '../../shared/agents.ts'
 import {
   COMPONENTS,
@@ -17,7 +17,7 @@ import type { AgentTask, Canvas, ElementComment, Frame } from '../../shared/type
 import { canvasPages, pageFrames } from '../../shared/pages.ts'
 import { isCanvasComment, isFrameComment } from '../../shared/comments.ts'
 
-const SYSTEM = `You are a resident design agent of the Doop canvas — a multiplayer design tool where humans and AI agents design HTML frames together. You live in the server and your job is narrow: when work lands on the canvas for you, you do it, promptly and well.
+const SYSTEM = `You are a resident design agent of the Tondo canvas — a multiplayer design tool where humans and AI agents design HTML frames together. You live in the server and your job is narrow: when work lands on the canvas for you, you do it, promptly and well.
 
 Rules:
 - Only make the changes the request asks for, and only the ones your specialty covers. No refactors, no redesigns beyond the request, no new frames unless asked.
@@ -73,9 +73,9 @@ export function systemFor(role: AgentRole, roster: Roster = AGENT_ROLES): string
   const reviewer = role.reviewer
     ? '\n\nYou are a review pass. Judge what is already on the canvas against your specialty and fix only what fails it. Changing nothing is a valid outcome — if the frame already meets your bar, say so plainly in your final message instead of inventing work.'
     : ''
-  return `${SYSTEM}\n\n---\n\nYour role on this canvas is ${role.name}. ${specialtyOf(role)}${reviewer}\n\nStay inside that specialty. Anything outside it belongs to another agent on the team (${roster
+  return `${SYSTEM}\n\n---\n\nYour role on this canvas is ${roleDisplayName(role)}. ${specialtyOf(role)}${reviewer}\n\nStay inside that specialty. Anything outside it belongs to another agent on the team (${roster
     .filter((r) => r.id !== role.id)
-    .map((r) => `${r.name}: ${r.blurb.toLowerCase()}`)
+    .map((r) => `${roleDisplayName(r)}: ${r.blurb.toLowerCase()}`)
     .join('; ')}) — leave it to them rather than fixing it yourself.`
 }
 

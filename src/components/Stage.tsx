@@ -25,7 +25,7 @@ import { PrototypeOverlay } from './PrototypeOverlay'
 import { PrototypeAnchorPreview } from './PrototypeAnchorPreview'
 import { clientIntegrations } from '../integrations'
 import { GhostFrames } from './GhostFrames'
-import { DoopMark } from './Logo'
+import { TondoMark } from './Logo'
 import { Cursors } from './Cursors'
 import { FollowFrame } from './FollowFrame'
 import {
@@ -205,7 +205,7 @@ function StageLoading({ opening, area }: { opening: boolean; area: StageInsets }
         className="flex flex-col items-center gap-[7px] rounded-control bg-canvas px-3 py-2 text-body text-ink-soft motion-safe:animate-[fade-in_140ms_ease-out]"
       >
         {/* The menu's 14px mark plus a pixel of headroom for the dot's hop. */}
-        <DoopMark animated size={15} className="block" />
+        <TondoMark animated size={15} className="block" />
         {/* Reveal the dots without moving the label or changing the live region's text. */}
         <span className="whitespace-nowrap">
           {label.replace(/…$/, '')}
@@ -239,6 +239,9 @@ export function Stage({
   hideTools?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const isPhone = useCanvasLayout() === 'phone'
+  // Desktop margins would take nearly half the width of a small phone.
+  const fitPadding = isPhone ? 24 : undefined
   /* read by the fit callbacks, which outlive a render */
   const insetsRef = useRef(insets)
   /* a fit that opens a panel (a frame link opens the Inspector) runs once
@@ -262,11 +265,17 @@ export function Stage({
   /* the camera that fits a world box into the open part of the stage */
   const fitView = useCallback(
     (el: HTMLElement, box: { x: number; y: number; width: number; height: number }, maxZoom: number) =>
-      fitBox(box, { width: el.clientWidth, height: el.clientHeight }, insetsRef.current, {
-        min: MIN_ZOOM,
-        max: Math.min(MAX_ZOOM, maxZoom),
-      }),
-    [],
+      fitBox(
+        box,
+        { width: el.clientWidth, height: el.clientHeight },
+        insetsRef.current,
+        {
+          min: MIN_ZOOM,
+          max: Math.min(MAX_ZOOM, maxZoom),
+        },
+        fitPadding,
+      ),
+    [fitPadding],
   )
   const drawing = useCanvasDrawing(ref)
   const worldRef = useRef<HTMLDivElement>(null)
@@ -298,7 +307,6 @@ export function Stage({
   /* ⌘. — the tool pill and the zoom pill go with the rest of the chrome */
   const uiHidden = useStore((s) => s.uiHidden)
   /* ⇧R — phones have no room for rulers (nor a keyboard to ask for them) */
-  const isPhone = useCanvasLayout() === 'phone'
   const showRulers = useStore((s) => s.rulers) && !uiHidden && !isPhone
   const tool = useStore((s) => s.tool)
   /* view links get Select and Hand, comment links add the Comment tool */
@@ -703,14 +711,20 @@ export function Stage({
       const box = { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
       const start =
         entering && columnLeft < columnRight
-          ? fitColumnStart(box, { width: el.clientWidth, height: el.clientHeight }, insetsRef.current, {
-              min: MIN_ZOOM,
-              max: 1,
-            })
+          ? fitColumnStart(
+              box,
+              { width: el.clientWidth, height: el.clientHeight },
+              insetsRef.current,
+              {
+                min: MIN_ZOOM,
+                max: 1,
+              },
+              fitPadding,
+            )
           : null
       setViewport(start ?? fitView(el, box, 1.25))
     },
-    [setViewport, fitView],
+    [setViewport, fitView, fitPadding],
   )
 
   const fit = useCallback(() => {
@@ -1131,6 +1145,7 @@ export function Stage({
             on its side, centred 8px off the bottom, on phones and tablets: the zoom
             pill, the working-now line and the access banner stack from its 48px top */}
       <div
+        data-canvas-tools=""
         className={cn(
           'absolute bottom-[calc(8px+env(safe-area-inset-bottom))] left-1/2 z-[35] -translate-x-1/2',
           'desktop:pointer-events-none desktop:top-[var(--chrome-top,0px)] desktop:bottom-0 desktop:left-[var(--rail-left,14px)] desktop:w-10 desktop:translate-x-0',

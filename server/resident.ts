@@ -1,3 +1,6 @@
+import { env } from './env.ts'
+import { canEditCanvas } from './access.ts'
+import { membership } from './tondo/membership.ts'
 import { scopeTargets } from '../shared/cardScope.ts'
 import { isAgentsTask } from '../shared/agentIdentity.ts'
 import type Anthropic from '@anthropic-ai/sdk'
@@ -11,7 +14,15 @@ import {
 } from './agentModel.ts'
 import { RESIDENT_TASK_LIMIT } from './allowance.ts'
 import * as actions from './actions.ts'
-import { AGENT_ROLES, DEFAULT_ROLE_ID, roleById, roleByAgentName, roleName } from '../shared/agents.ts'
+import {
+  AGENT_ROLES,
+  agentDisplayName,
+  roleDisplayName,
+  DEFAULT_ROLE_ID,
+  roleById,
+  roleByAgentName,
+  roleName,
+} from '../shared/agents.ts'
 import { runnerKey } from '../shared/agentRunner.ts'
 import { referencedUrls } from './website.ts'
 import { isAutomationCard } from '../shared/automations.ts'
@@ -197,6 +208,13 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
   /* Only work that predates per-user attribution falls back to the canvas
      owner — a real requester never bills a collaborator or the owner. */
   const canvasOwner = store.getCanvas(canvasId)?.ownerId
+  const allowed = async () =>
+    !env.TONDO_HOSTED ||
+    !!(payer && (await membership(payer)).selected && (await canEditCanvas(payer, { id: canvasId })))
+  if (!(await allowed())) {
+    stalled.add(key)
+    return 'idle'
+  }
   const model = await pickModel(payer || canvasOwner, runner)
   if (!model) {
     stalled.add(key)
@@ -209,7 +227,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
   const actor = actions.resolveActor({ name: role.name, kind: 'agent' })
   if (!model.userId && RESIDENT_TASK_LIMIT <= 0) {
     const reason =
-      'The Doop Agent needs a connected account — connect your ChatGPT subscription or an OpenAI, OpenRouter, Gemini, DeepSeek, Kimi or Claude API key in Settings, then retry.'
+      'Orbit needs a connected account — connect your ChatGPT subscription or an OpenAI, OpenRouter, Gemini, DeepSeek, Kimi or Claude API key in Settings, then retry.'
     for (const f of await actions.takeResidentFeedbackFor(canvasId, role.name, payer, runnerFilter))
       await actions.failTaskFeedback(canvasId, f.id, reason)
     for (const c of actions.takeAgentCommentsFor(canvasId, role.name, payer, runnerFilter))
@@ -255,7 +273,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
          failure outside any card, so none stays claimed forever */
       console.error('[resident] repo cards errored', err)
       for (const c of repoCards)
-        await actions.failCard(canvasId, c.id, 'Doop hit a snag before finishing. Retry when you are ready.')
+        await actions.failCard(canvasId, c.id, 'Orbit hit a snag before finishing. Retry when you are ready.')
     }
     if (claimed.length === 0 && comments.length === 0 && cards.length === 0) {
       clearInterval(heartbeat)
@@ -320,7 +338,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
               const stage = Math.min(c.stage ?? 0, pipeline.length - 1)
               const route =
                 pipeline.length > 1
-                  ? ` [stage ${stage + 1} of ${pipeline.length}: ${pipeline.map((id) => roleName(id, roster)).join(' → ')}` +
+                  ? ` [stage ${stage + 1} of ${pipeline.length}: ${pipeline.map((id) => agentDisplayName(roleName(id, roster))).join(' → ')}` +
                     (stage > 0 ? `; earlier stages have already run — build on what they left]` : `]`)
                   : ''
               const attached = (c.attachments ?? [])
@@ -476,7 +494,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
             },
           ]
       /* no turn limit on the person's own connection; a server-tier run is
-         paid by Doop and keeps the turn backstop. Both stop at the time limit. */
+         paid by Orbit and keeps the turn backstop. Both stop at the time limit. */
       const maxTurns = model.userId
         ? Infinity
         : REDESIGN_RE.test(workText)
@@ -485,11 +503,13 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       const deadline = Date.now() + RUN_TIME_LIMIT_MS
       /* the model call's own failures, the only errors a card may quote as the
          connection's words; anything else in the run is ours */
-      const runModel = (request: AgentTurnRequest) =>
-        model.run(request).catch((err: unknown) => {
+      const runModel = async (request: AgentTurnRequest) => {
+        if (!(await allowed())) throw new Error('Organization access required')
+        return model.run(request).catch((err: unknown) => {
           if (err && typeof err === 'object') connectionErrors.add(err)
           throw err
         })
+      }
       if (model.runHarness) {
         const result = await model.runHarness({
           canvasId,
@@ -788,25 +808,25 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       if (staleAccount) {
         reason =
           accountError ??
-          `${model.label} turned down the connected account. Reconnect it in Settings → Doop Agent, then retry.${blockedWebsiteAccess ? ` ${blockedWebsiteAccess}` : ''}`
+          `${model.label} turned down the connected account. Reconnect it in Settings → Orbit, then retry.${blockedWebsiteAccess ? ` ${blockedWebsiteAccess}` : ''}`
       } else if (unavailableModel) {
         reason = `${model.label} is not available on your connected account yet. Pick another model in Settings, then retry.`
       } else if (blockedWebsiteAccess) {
         reason = blockedWebsiteAccess
       } else if (refused) {
-        reason = `${role.name} could not take this request. Retry when you are ready.`
+        reason = `${roleDisplayName(role)} could not take this request. Retry when you are ready.`
       } else if (crashed) {
-        reason = doopReason ?? crashReason(role.name, model.label, crashDetail)
+        reason = doopReason ?? crashReason(roleDisplayName(role), model.label, crashDetail)
         if (crashDetail)
           console.log(
             `[resident] crash detail canvas=${canvasId} provider=${model.provider} ${failureDetail(crashDetail)}`,
           )
       } else if (exhausted) {
-        reason = `${role.name} hit its limit before the work was done. Anything it made is still on the canvas; retry to have it continue.`
+        reason = `${roleDisplayName(role)} hit its limit before the work was done. Anything it made is still on the canvas; retry to have it continue.`
       } else if (noMutation) {
-        reason = `${role.name} finished without changing a frame or a token. Retry when you are ready.`
+        reason = `${roleDisplayName(role)} finished without changing a frame or a token. Retry when you are ready.`
       } else {
-        reason = `${role.name} changed a frame but could not verify it. Retry when you are ready.`
+        reason = `${roleDisplayName(role)} changed a frame but could not verify it. Retry when you are ready.`
       }
       for (const f of claimed) await actions.failTaskFeedback(canvasId, f.id, reason)
       await settleComments(canvasId, comments, actor, { ok: false, reason }, runState)

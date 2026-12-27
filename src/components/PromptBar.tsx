@@ -12,7 +12,7 @@ import { Input } from './ui/input'
 import { Textarea } from './ui/textarea'
 import { Note } from './ui/note'
 import { Tooltip } from './ui/tooltip'
-import { DoopMark } from './Logo'
+import { TondoMark } from './Logo'
 import { ArrowUpIcon, AttachmentIcon, BookOpenIcon, FrameIcon, XIcon } from './ui/icons'
 import { ModelPicker } from './ModelPicker'
 import { navigate } from '../lib/navigate'
@@ -295,7 +295,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
      request is a timestamp so a composer mounted later (a tab switch some
      minutes on) does not re-run an old one. */
   useEffect(() => {
-    if (focusAt && Date.now() - focusAt < FOCUS_REQUEST_TTL_MS) inputRef.current?.focus()
+    if (focusAt && Date.now() - focusAt < FOCUS_REQUEST_TTL_MS) inputRef.current?.focus({ preventScroll: true })
   }, [focusAt])
 
   /* previews are object URLs — release whatever is still held on unmount
@@ -483,7 +483,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
           variant="bare"
           rows={1}
           aria-label={t('panels.promptAria')}
-          className="block overflow-y-auto px-0.5 text-body placeholder:text-ink-ghost desktop:text-body"
+          className="block overflow-y-auto px-0.5 placeholder:text-ink-ghost desktop:text-body"
           value={text}
           disabled={busy}
           placeholder={
@@ -578,7 +578,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
             </Note>
           ) : (
             <Note size="sm" className="text-caption text-ink-soft">
-              <DoopMark size={11} /> {t('panels.promptSent')}
+              <TondoMark size={11} /> {t('panels.promptSent')}
             </Note>
           )}
         </div>

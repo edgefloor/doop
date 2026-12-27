@@ -1,3 +1,4 @@
+import { peerDisplayName } from '../lib/roleDisplayName'
 import { useStore } from '../lib/store'
 import { agentFollowFrame, followedAgent, followedLeader } from '../lib/follow'
 import { AgentIcon } from './AgentIcon'
@@ -37,7 +38,7 @@ export function FollowFrame() {
               <AgentIcon name={leader.name} brand={leader.brand} size={11} color="#fff" />{' '}
             </>
           )}
-          {leader.name}
+          {peerDisplayName(leader)}
           {waiting && <span className="font-normal opacity-80"> · {t('canvas.followIdle')}</span>}
         </span>
         <Pressable

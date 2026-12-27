@@ -116,7 +116,7 @@ let anthropic: Anthropic | null = null
 function anthropicTier(model: string = ANTHROPIC_MODEL): AgentModel | null {
   if (!env.ANTHROPIC_API_KEY) {
     warnOnce(
-      '[doop-agent] ANTHROPIC_API_KEY not set — the free Doop Agent tier is off. Users who connect a model account of their own still get the agent; everyone else sees queued cards and @mentions go unpicked. See README → "The Doop Agent".',
+      '[doop-agent] ANTHROPIC_API_KEY not set — the free Orbit tier is off. Users who connect a model account of their own still get the agent; everyone else sees queued cards and @mentions go unpicked. See README → "Orbit".',
     )
     return null
   }
@@ -124,7 +124,7 @@ function anthropicTier(model: string = ANTHROPIC_MODEL): AgentModel | null {
   const client = anthropic
   return {
     provider: 'anthropic',
-    label: `Doop (${model})`,
+    label: `Orbit (${model})`,
     run: (req) => runAnthropicTurn(client, model, req),
   }
 }
@@ -179,14 +179,14 @@ function azureTier(): AgentModel | null {
   const apiKey = env.AZURE_OPENAI_API_KEY
   if (!endpoint || !deployment || !apiKey) {
     warnOnce(
-      '[doop-agent] DOOP_AGENT_PROVIDER=azure needs AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT and AZURE_OPENAI_API_KEY — the free Doop Agent tier is off until all three are set.',
+      '[doop-agent] DOOP_AGENT_PROVIDER=azure needs AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT and AZURE_OPENAI_API_KEY — the free Orbit tier is off until all three are set.',
     )
     return null
   }
   const config = { endpoint, deployment, apiKey }
   return {
     provider: 'azure',
-    label: `Doop (${deployment})`,
+    label: `Orbit (${deployment})`,
     async run(req) {
       try {
         return await runAzureTurn(config, {
@@ -220,14 +220,14 @@ function azureTier(): AgentModel | null {
 function mistralTier(model: string = env.DOOP_AGENT_MISTRAL_MODEL): AgentModel | null {
   if (!env.MISTRAL_API_KEY) {
     warnOnce(
-      '[doop-agent] DOOP_AGENT_PROVIDER=mistral needs MISTRAL_API_KEY — the free Doop Agent tier is off. Users who connect a model account of their own still get the agent. See README → "The Doop Agent".',
+      '[doop-agent] DOOP_AGENT_PROVIDER=mistral needs MISTRAL_API_KEY — the free Orbit tier is off. Users who connect a model account of their own still get the agent. See README → "Orbit".',
     )
     return null
   }
   const apiKey = env.MISTRAL_API_KEY
   return {
     provider: 'mistral',
-    label: `Doop (${model})`,
+    label: `Orbit (${model})`,
     vision: true,
     async run(req) {
       try {
@@ -265,7 +265,7 @@ function serverProvider(): ServerProvider {
  *  and whether it actually can. */
 export function serverTierInfo(): { provider: ServerProvider; ready: boolean } {
   const provider = serverProvider()
-  return { provider, ready: serverTiers[provider]() !== null }
+  return { provider, ready: !env.TONDO_HOSTED && serverTiers[provider]() !== null }
 }
 
 const warnedAbout = new Set<string>()
@@ -553,7 +553,7 @@ function byoModel(account: ModelAccount): AgentModel {
  * switched off, runs on their default (agentDefaults.ts).
  */
 export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<AgentModel | null> {
-  if (!payerId) return serverTiers[serverProvider()]()
+  if (!payerId) return env.TONDO_HOSTED ? null : serverTiers[serverProvider()]()
   const worker = geminiCloudWorkerFor(payerId)
   if (worker) {
     return {
@@ -623,7 +623,7 @@ export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<Ag
     if (account.kind === 'mistral-sub') await lechatMenu(account)
     return byoModel(accountWithPick(account, own))
   }
-  return serverTiers[serverProvider()]()
+  return env.TONDO_HOSTED ? null : serverTiers[serverProvider()]()
 }
 
 /* ---------------------------------------------------------------- */

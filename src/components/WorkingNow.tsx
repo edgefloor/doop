@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../lib/roleDisplayName'
 import { useMemo, type CSSProperties } from 'react'
 import { useStore } from '../lib/store'
 import { AgentIcon } from './AgentIcon'
@@ -28,7 +29,7 @@ export function WorkingNow({ style, className }: { style?: CSSProperties; classN
         <div
           key={p.clientId}
           className="pointer-events-auto flex h-7 max-w-full min-w-0 animate-[chip-in_0.2s_ease] items-center gap-2 rounded-control bg-surface pr-2.5 pl-2 text-label text-ink-soft shadow-ring"
-          title={`${p.name}${p.owner ? ` (${t('canvas.agentOf', { owner: p.owner })})` : ''}: ${p.status}`}
+          title={`${agentDisplayName(p.name)}${p.owner ? ` (${t('canvas.agentOf', { owner: p.owner })})` : ''}: ${p.status}`}
         >
           {p.kind === 'agent' ? (
             <span className="grid size-[13px] flex-none place-items-center">
@@ -37,7 +38,7 @@ export function WorkingNow({ style, className }: { style?: CSSProperties; classN
           ) : (
             <span className="size-2 flex-none rounded-full" style={{ background: p.color }} />
           )}
-          <b className="flex-none font-medium text-ink">{p.name}</b>
+          <b className="flex-none font-medium text-ink">{agentDisplayName(p.name)}</b>
           <span className="truncate">{p.status}</span>
           {streaming.has(p.name) && (
             <span className="size-1.5 flex-none animate-[status-pulse_1.6s_ease-in-out_infinite] rounded-full bg-success" />

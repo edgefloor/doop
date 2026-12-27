@@ -1,3 +1,4 @@
+import { membership } from './tondo/membership.ts'
 import express from 'express'
 import { and, desc, eq, inArray, isNotNull, lte, ne } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
@@ -479,7 +480,7 @@ async function queueAgent(
   step: Extract<Step, { type: 'agent' }>,
 ) {
   const gate = await allowance.consumeResidentTask(row.ownerId)
-  if (!gate.ok) throw new StepError('no model account connected — the Doop Agent has nothing to run on')
+  if (!gate.ok) throw new StepError('no model account connected — Orbit has nothing to run on')
   let committed = false
   try {
     const sourceBrief = state.sources.length
@@ -590,6 +591,8 @@ export async function advanceRun(id: string): Promise<void> {
     try {
       const [row] = await db.select().from(automations).where(eq(automations.id, run.automationId))
       if (!row || !row.enabled) throw new StepError('The automation was turned off or deleted')
+      if (env.TONDO_HOSTED && !(await membership(row.ownerId)).selected)
+        throw new StepError('Organization access required')
       if (await isBanned(row.ownerId)) throw new StepError('The automation owner’s account is suspended')
       const incomplete = incompleteReason(state.steps)
       if (incomplete) throw new StepError(incomplete)
@@ -705,6 +708,7 @@ export async function runAutomation(
     .from(automations)
     .where(eq(automations.id, id))
   if (!owner) return undefined
+  if (env.TONDO_HOSTED && !(await membership(owner.ownerId)).selected) return undefined
   const { reaches, release } = await reachOf(owner.ownerId, owner)
   const run = await db
     .transaction(async (tx) => {

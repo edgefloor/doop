@@ -1,3 +1,9 @@
+import { ticketOwner } from '../tondo/assets.ts'
+import { db } from '../db/index.ts'
+import { assets } from '../db/schema.ts'
+import { eq } from 'drizzle-orm'
+import { canAccessCanvas, canEditCanvas } from '../access.ts'
+import { organizations } from '../tondo/membership.ts'
 import { extensions } from '../extensions.ts'
 import { rateLimiter } from '../rateLimit.ts'
 import { env } from '../env.ts'
@@ -22,6 +28,13 @@ import { holdForResponse, loadCanvas } from '../middleware/canvasLoading.ts'
 import { requireCanvas } from '../middleware/canvasAccess.ts'
 import { sendRenderFailure } from '../middleware/errors.ts'
 
+async function privateResource(req: express.Request, canvasId: string | null, ownerId?: string | null) {
+  const s = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
+  if (!s) return false
+  if (canvasId) return canAccessCanvas(s.user.id, { id: canvasId })
+  return ownerId === s.user.id && !!(await organizations(s.user.id)).length
+}
+
 export function mountFrameImageRoutes(app: express.Express): void {
   /* ------------------------------------------------------------------ */
   /* Public frame images: /i/<frameId>.png|jpg — shareable/hotlinkable   */
@@ -39,7 +52,7 @@ export function mountFrameImageRoutes(app: express.Express): void {
 
   /* how long a browser may keep a frame's image: a frame changes, its URL does not */
   const FRAME_IMAGE_MAX_AGE = 60
-  const FRAME_IMAGE_CACHE = `public, max-age=${FRAME_IMAGE_MAX_AGE}`
+  const FRAME_IMAGE_CACHE = env.TONDO_HOSTED ? 'private, no-store' : `public, max-age=${FRAME_IMAGE_MAX_AGE}`
 
   app.get('/i/:id.:ext', async (req, res) => {
     const { id, ext } = req.params as { id: string; ext: string }
@@ -50,6 +63,7 @@ export function mountFrameImageRoutes(app: express.Express): void {
        its actor's content), and kept in memory until the image is sent */
     const frame = store.getFrame(id) ?? (await store.openFrame(id))
     if (!frame) return res.status(404).end()
+    if (env.TONDO_HOSTED && !(await privateResource(req, frame.canvasId))) return res.sendStatus(404)
     holdForResponse(res, frame.canvasId, NO_PAGES)
 
     if (req.query.capture !== undefined) {
@@ -89,7 +103,7 @@ export function mountFrameImageRoutes(app: express.Express): void {
     const preview = !layer && ext === 'jpg' && req.query.preview !== undefined
     const scale = layer || preview ? requested : fullFrameRenderScale(frame, requested)
     const download = req.query.download !== undefined
-    const redirect = req.method === 'GET' && !download && req.query.card === undefined
+    const redirect = !env.TONDO_HOSTED && req.method === 'GET' && !download && req.query.card === undefined
     let result: Awaited<ReturnType<typeof getImage>>
     try {
       result = await getImage(frame, {
@@ -173,11 +187,23 @@ export function mountPublicAssetRoutes(app: express.Express): void {
   app.get('/a/:id.:ext', async (req, res) => {
     const { id, ext } = req.params as { id: string; ext: string }
     try {
-      if (await redirectToBucket(req, res, id, ext)) return
+      if (env.TONDO_HOSTED) {
+        const [asset] = await db
+          .select({ canvasId: assets.canvasId, ownerId: assets.ownerId })
+          .from(assets)
+          .where(eq(assets.id, id))
+        if (!asset) return res.sendStatus(404)
+        const owner = ticketOwner(req.query.td_asset, id, asset.canvasId)
+        const permitted =
+          owner === undefined
+            ? await privateResource(req, asset.canvasId, asset.ownerId)
+            : owner === null || (await canAccessCanvas(owner, { id: asset.canvasId! }))
+        if (!permitted) return res.sendStatus(404)
+      } else if (await redirectToBucket(req, res, id, ext)) return
       const found = await getAsset(id)
       if (!found || found.meta.ext !== ext) return res.status(404).end()
       res.set('Content-Type', found.meta.mime)
-      res.set('Cache-Control', 'public, max-age=31536000, immutable')
+      res.set('Cache-Control', env.TONDO_HOSTED ? 'private, no-store' : 'public, max-age=31536000, immutable')
       res.set('X-Content-Type-Options', 'nosniff')
       /* CSS mask-image fetches
          with CORS, and frames render in sandboxed iframes whose origin is
@@ -241,6 +267,8 @@ export function mountPublicAssetRoutes(app: express.Express): void {
     try {
       /* on any early rejection, destroy the request stream — otherwise curl
          keeps sending a body nobody reads and the connection deadlocks */
+      if (env.TONDO_HOSTED && (!ticket.ownerId || !(await canEditCanvas(ticket.ownerId, { id: ticket.canvasId }))))
+        return res.sendStatus(403)
       const font = ticket.kind === 'font'
       /* the ticket's canvas, kept in memory while the file comes in */
       if (store.canvasIfLoaded(ticket.canvasId) ?? (await store.open(ticket.canvasId)))

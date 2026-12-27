@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../lib/roleDisplayName'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useStore } from '../lib/store'
 import { authClient } from '../lib/auth'
@@ -74,7 +75,7 @@ function ChatExchange({ turn }: { turn: ChatTurn }) {
               )}
             >
               <AgentIcon name={turn.agentName} size={14} />
-              {turn.agentName}
+              {agentDisplayName(turn.agentName)}
             </span>
           </Tooltip>
           <AgentAnswer turn={turn} />

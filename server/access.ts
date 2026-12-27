@@ -1,3 +1,5 @@
+import { env } from './env.ts'
+import { scopedTo } from './tondo/membership.ts'
 import { isWidePreview } from '../shared/canvasPreview.ts'
 import type { Canvas, CanvasMeta, ClientMessage } from '../shared/types.ts'
 import { higherRole, roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
@@ -65,6 +67,7 @@ export function isAdmin(user: { role?: string | null } | undefined): boolean {
 
 /** What this person may do on this canvas, or null for no access at all. */
 function roleFrom(person: PersonAccess | undefined, canvas: CanvasAccess | undefined): CanvasRole | null {
+  if (env.TONDO_HOSTED) return durableFrom(person, canvas)
   if (!canvas) return null
   if (!canvas.ownerId) return 'edit'
   if (!person) return null
@@ -75,6 +78,14 @@ function roleFrom(person: PersonAccess | undefined, canvas: CanvasAccess | undef
  *  member, or through its workspace and folder — never counting the share link. */
 function durableFrom(person: PersonAccess | undefined, canvas: CanvasAccess | undefined): CanvasRole | null {
   if (!person || !canvas?.ownerId) return null
+  if (env.TONDO_HOSTED) {
+    const id = canvas.workspaceId
+    if (!id || !person.workspaces.has(id) || !scopedTo(person.userId, id)) return null
+    if (canvas.ownerId === person.userId) return 'edit'
+    if (!canvas.organizationShared) return null
+    const role = workspaceRoleOn(person, canvas)
+    return role && canvasRoleOf(role)
+  }
   const invited = canvas.invites.get(person.userId) ?? null
   /* a personal canvas, or one whose workspace is gone, is its owner's */
   if (!canvas.workspaceId) return canvas.ownerId === person.userId ? 'edit' : invited
@@ -139,7 +150,7 @@ function approverFrom(person: PersonAccess | undefined, canvas: CanvasAccess | u
  *  signed in can claim it. Only the room grants this: REST and MCP still
  *  need a session. */
 function guestRoleFrom(canvas: CanvasAccess | undefined): 'view' | null {
-  if (!canvas?.ownerId) return null
+  if (env.TONDO_HOSTED || !canvas?.ownerId) return null
   return sharedLinkLevel(canvas) ? 'view' : null
 }
 
@@ -189,7 +200,7 @@ export async function guestCanvasRole(canvas: Canvas): Promise<'view' | null> {
 }
 
 /** May this user read the canvas (open it, join its room, see its frames)? */
-export async function canAccessCanvas(userId: string | undefined, canvas: Canvas): Promise<boolean> {
+export async function canAccessCanvas(userId: string | undefined, canvas: Pick<Canvas, 'id'>): Promise<boolean> {
   return (await canvasRole(userId, canvas)) !== null
 }
 
@@ -200,7 +211,7 @@ export async function canCommentCanvas(userId: string | undefined, canvas: Canva
 
 /** May this user change the canvas: frames, pages, docs, assets, imports,
  *  agent work, approvals, versions? */
-export async function canEditCanvas(userId: string | undefined, canvas: Canvas): Promise<boolean> {
+export async function canEditCanvas(userId: string | undefined, canvas: Pick<Canvas, 'id'>): Promise<boolean> {
   return roleAllows(await canvasRole(userId, canvas), 'edit')
 }
 
@@ -378,6 +389,7 @@ export async function ownsCanvas(userId: string | undefined, canvas: Canvas): Pr
 export async function canManageCanvas(userId: string | undefined, canvas: Canvas): Promise<boolean> {
   if (!userId) return false
   const [person, access] = await both(userId, canvas)
+  if (env.TONDO_HOSTED) return ownsFrom(person, access)
   const role = access?.workspaceId ? person?.workspaces.get(access.workspaceId) : undefined
   return (!!role && role !== 'member') || ownsFrom(person, access)
 }
@@ -387,7 +399,7 @@ export async function canManageCanvas(userId: string | undefined, canvas: Canvas
 /** What this person may do in a folder: null when they may not see it at all. */
 function folderRoleOn(person: PersonAccess, folderId: string): FolderRole | null {
   const folder = person.folders.get(folderId)
-  if (!folder) return null
+  if (!folder || !scopedTo(person.userId, folder.workspaceId)) return null
   if (person.workspaces.get(folder.workspaceId) !== 'member') return 'approve'
   return memberFolderRole(person, folderId)
 }
@@ -407,13 +419,13 @@ export async function folderAccess(userId: string | undefined): Promise<{
        admins' alone */
     manages: (folderId) => {
       const folder = person?.folders.get(folderId)
-      if (!person || !folder) return false
+      if (!person || !folder || !scopedTo(person.userId, folder.workspaceId)) return false
       if (person.workspaces.get(folder.workspaceId) !== 'member') return true
       return !!folder.parentId && folderRoleAllows(folderRoleOn(person, folderId), 'edit')
     },
     /* a new canvas, or one moved, in this workspace: in this folder or on its top level */
     mayFileIn: (workspaceId, folderId) => {
-      if (!person?.workspaces.has(workspaceId)) return false
+      if (!scopedTo(userId, workspaceId) || !person?.workspaces.has(workspaceId)) return false
       if (!folderId) return true
       const folder = person.folders.get(folderId)
       return !!folder && folder.workspaceId === workspaceId && folderRoleAllows(folderRoleOn(person, folderId), 'edit')

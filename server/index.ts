@@ -39,13 +39,8 @@ wireServices()
 
 const app = createApp(shutdown.trackRequests)
 startLiveActivityDelivery()
-const DESKTOP_UPDATE_FEED = 'https://github.com/doop-design/doop/releases/download/desktop-updates/latest.json'
-/* the official desktop shell's update feed (tauri.conf.json `plugins.updater`):
-     desktop-release.yml keeps the newest latest.json on one fixed release, and
-     this indirection lets the feed move without shipping a new shell */
-app.get('/desktop/latest.json', (_req, res) => {
-  res.set('Cache-Control', 'no-cache').redirect(302, DESKTOP_UPDATE_FEED)
-})
+/* This deployment has no signed desktop update feed. */
+app.get('/desktop/latest.json', (_req, res) => res.sendStatus(204))
 for (const extension of extensions) await extension.mountAppRoutes?.(app)
 mountFallbacks(app)
 
@@ -55,7 +50,7 @@ shutdown.attach(server, wss)
 
 server.listen({ port: PORT, host: HOST }, () => {
   const displayHost = HOST?.includes(':') ? `[${HOST}]` : (HOST ?? 'localhost')
-  console.log(`⟡ doop server     http://${displayHost}:${PORT}`)
+  console.log(`⟡ Tondo server     http://${displayHost}:${PORT}`)
   startRoomEviction()
   startBackfills(data)
   console.log(`⟡ mcp endpoint      http://localhost:${PORT}/mcp`)

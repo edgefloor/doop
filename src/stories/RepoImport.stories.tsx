@@ -3,7 +3,7 @@ import { Modal } from '@/components/ui/modal'
 import { RepoAgentGuide, type RepoGuideState } from '@/components/RepoAgentGuide'
 
 /**
- * A GitHub repo import for someone with no Doop Agent plan: first who should
+ * A GitHub repo import for someone with no Orbit plan: first who should
  * build it, then the person's own agent opened with the prompt filled in.
  */
 const meta = { title: 'Flows/Repo import' } satisfies Meta
@@ -31,7 +31,7 @@ export const WhoBuildsIt: Story = { render: () => <Guide state={{ stage: 'connec
 
 /** Their own agent is Claude Code: a deep link plus the terminal command. */
 export const ClaudeCode: Story = {
-  render: () => <Guide state={{ stage: 'agent', cardIds: [], client: 'Claude Code (doop)' }} />,
+  render: () => <Guide state={{ stage: 'agent', cardIds: [], client: 'Claude Code (tondo)' }} />,
 }
 
 /** Their own agent is Claude (the connector). */

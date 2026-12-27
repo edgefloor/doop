@@ -20,6 +20,28 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     return page.setViewport({ width, height: 916, isMobile: touch, hasTouch: touch })
   }
 
+  it('shows the original welcome frame as Tondo above the phone tools', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 400, height: 710, isMobile: true, hasTouch: true })
+    const demo = {
+      ...canvasFrame({ id: 'welcome', name: 'Welcome to Doop', x: 120, y: 120, width: 760, height: 560 }),
+      demo: true,
+      updatedBy: 'Doop',
+      html: '<body><span class="sig">— Doop</span></body>',
+    }
+    await openCanvasPage(page, [demo])
+    await page.waitForSelector('::-p-text(Welcome to Tondo)')
+    const box = await page.evaluate(() => {
+      const frame = document.querySelector('iframe')!.getBoundingClientRect()
+      const tools = Array.from(document.querySelectorAll('[data-canvas-tools]'))
+      const top = Math.min(...tools.map((el) => el.getBoundingClientRect().top))
+      return { above: frame.bottom < top, width: frame.width, text: document.body.innerText }
+    })
+    expect(box.above).toBe(true)
+    expect(box.width).toBeCloseTo(352, 0)
+    expect(box.text).not.toContain('Welcome to Doop')
+  })
+
   it.each([
     { width: 639, pointer: 'mouse', rail: 'bottom' },
     { width: 640, pointer: 'mouse', rail: 'side' },
@@ -197,7 +219,7 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
 
     const [exportAction] = await page.$$(`${items}::-p-text(Export)`)
     await exportAction!.click()
-    await page.waitForSelector('[role="dialog"] ::-p-text(Export from Doop)')
+    await page.waitForSelector('[role="dialog"] ::-p-text(Export from Tondo)')
   })
 
   it.each(layouts)('leaves Import out for a viewer at $width px with a $pointer', async ({ width, pointer, items }) => {

@@ -26,7 +26,7 @@ import { isDesktopShell } from '../lib/shell'
 /**
  * "Connect AI" is about agents that join the canvas from outside: Claude Code,
  * Codex, Cursor, the Claude or ChatGPT apps, or any MCP client. Pick the agent,
- * then follow its own three steps. Running the built-in Doop Agent on your own
+ * then follow its own three steps. Running Orbit on your own
  * ChatGPT or Claude plan is an account setting and lives in Settings, next to
  * the prompt bar's allowance meter — not here.
  */
@@ -41,15 +41,15 @@ type McpConnection = 'browser' | 'key'
 type AgentOption = {
   id: AgentId
   blurb: PlainMessageKey
-  /** its app icon, as Settings → Doop Agent shows the providers */
+  /** its app icon, as Settings → Orbit shows the providers */
   icon: AppIconBrand
 } & ({ name: string } | { nameKey: PlainMessageKey })
 
 const AGENTS: AgentOption[] = [
+  { id: 'codex', name: 'Codex', blurb: 'connect.blurbCodex', icon: 'codex' },
   { id: 'claude-code', name: 'Claude Code', blurb: 'connect.blurbClaudeCode', icon: 'claude-code' },
   { id: 'claude', name: 'Claude', blurb: 'connect.blurbClaude', icon: 'claude' },
   { id: 'chatgpt', name: 'ChatGPT', blurb: 'connect.blurbChatgpt', icon: 'openai' },
-  { id: 'codex', name: 'Codex', blurb: 'connect.blurbCodex', icon: 'codex' },
   { id: 'vibe', name: 'Mistral Vibe', blurb: 'connect.blurbVibe', icon: 'mistral' },
   { id: 'cursor', name: 'Cursor', blurb: 'connect.blurbCursor', icon: 'cursor' },
   { id: 'mcp', nameKey: 'connect.otherClientName', blurb: 'connect.blurbOtherClient', icon: 'mcp' },
@@ -136,7 +136,7 @@ interface StepOptions {
 /** An agent with no browser to sign in with: an agent key, sent as a bearer header. */
 function agentKeySteps(t: Translate, mcpUrl: string, pointAt: Step, openAgentKeys: () => void) {
   const config = JSON.stringify(
-    { mcpServers: { doop: { type: 'http', url: mcpUrl, headers: { Authorization: 'Bearer dpk_…' } } } },
+    { mcpServers: { tondo: { type: 'http', url: mcpUrl, headers: { Authorization: 'Bearer dpk_…' } } } },
     null,
     2,
   )
@@ -165,7 +165,7 @@ function agentSteps(
   prompt: string,
   { claudeConnection, mcpConnection, canvasId, openAgentKeys }: StepOptions,
 ): { lede: string; steps: Step[] } {
-  const jsonConfig = JSON.stringify({ mcpServers: { doop: { type: 'http', url: mcpUrl } } }, null, 2)
+  const jsonConfig = JSON.stringify({ mcpServers: { tondo: { type: 'http', url: mcpUrl } } }, null, 2)
   const pointAt: Step = {
     title: t('connect.pointAtTitle'),
     body: prompt ? t('connect.pointAtWithPrompt') : t('connect.pointAtNoPrompt'),
@@ -181,11 +181,11 @@ function agentSteps(
             body: (
               <>
                 {t('connect.claudeCodeAddBefore')}
-                <code>doop</code>
+                <code>tondo</code>
                 {t('connect.claudeCodeAddAfter')}
               </>
             ),
-            code: `claude mcp add --transport http doop "${mcpUrl}"`,
+            code: `claude mcp add --transport http tondo "${mcpUrl}"`,
           },
           {
             title: t('connect.claudeCodeSignInTitle'),
@@ -194,7 +194,7 @@ function agentSteps(
                 {t('connect.claudeCodeSignInBefore')}
                 <code>/mcp</code>
                 {t('connect.claudeCodeSignInPick')}
-                <strong>doop</strong>
+                <strong>tondo</strong>
                 {t('connect.claudeCodeSignInThen')}
                 {/* Claude Code's own menu label, which it shows in English */}
                 <strong>Authenticate</strong>
@@ -319,7 +319,7 @@ function agentSteps(
             body: (
               <>
                 {t('connect.chatgptAddBefore')}
-                <strong>Doop</strong>
+                <strong>Tondo</strong>
                 {t('connect.chatgptAddDescribe')}
                 <strong>OAuth</strong>
                 {t('connect.chatgptAddReview')}
@@ -348,7 +348,7 @@ function agentSteps(
           {
             title: t('connect.codexSignInTitle'),
             body: t('connect.codexSignInBody'),
-            code: 'codex mcp login doop',
+            code: 'codex mcp login tondo',
           },
           pointAt,
         ],
@@ -365,7 +365,7 @@ function agentSteps(
           {
             title: t('connect.vibeSignInTitle'),
             body: t('connect.vibeSignInBody'),
-            code: '/mcp login doop',
+            code: '/mcp login tondo',
           },
           pointAt,
         ],
@@ -401,7 +401,7 @@ function agentSteps(
             body: (
               <>
                 {t('connect.mcpConfigBefore')}
-                <code>doop</code>
+                <code>tondo</code>
                 {t('connect.mcpConfigAfter')}
               </>
             ),
@@ -441,7 +441,7 @@ function AgentSteps({
      rest lives behind get_guide. The only thing this prompt knows that they don't is
      which canvas the human is looking at. */
   const prompt = canvasId
-    ? `Work on Doop canvas ${canvasId}. Start with get_guide({ topic: "doop-instructions" }) and follow it.`
+    ? `Work on Tondo canvas ${canvasId}. Start with get_guide({ topic: "tondo-instructions" }) and follow it.`
     : ''
   const [mcpConnection, setMcpConnection] = useState<McpConnection>('browser')
   /* a browser keeps these steps open beside the new tab; the desktop shell's

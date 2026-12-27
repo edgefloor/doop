@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tondo — Dough studies</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--foreground, #131215);
+        font:
+          14px/1.35 -apple-system,
+          BlinkMacSystemFont,
+          'Helvetica Neue',
+          Arial,
+          sans-serif;
+      }
+      main {
+        max-width: 970px;
+        margin: auto;
+        --rad: var(--radius, 14px);
+        --paper: #f9f6ec;
+        --ink: #131215;
+        --lilac: #cdc3fc;
+      }
+      svg {
+        display: block;
+        width: 100%;
+        fill: currentColor;
+      }
+      button,
+      a {
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        padding: 0;
+        border: 0;
+        background: none;
+        text-decoration: none;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 2px solid #9876ed;
+        outline-offset: 3px;
+      }
+      .flex,
+      .index,
+      .colors,
+      .options,
+      .details,
+      .mini,
+      .ask,
+      .miniLogo,
+      .toolbar {
+        display: flex;
+        align-items: center;
+      }
+      .flex,
+      .toolbar,
+      .details {
+        justify-content: space-between;
+      }
+      .small {
+        font:
+          500 10px/1.35 ui-monospace,
+          Menlo,
+          monospace;
+        text-transform: uppercase;
+        letter-spacing: 0.085em;
+      }
+      #display {
+        padding: 18px;
+        border-radius: var(--rad);
+        background: var(--paper);
+        color: var(--ink);
+      }
+      .colors {
+        gap: 9px;
+      }
+      .colors button {
+        width: 18px;
+        height: 18px;
+        box-shadow: 0 0 0 1px #8886;
+        border-radius: 50%;
+      }
+      .colors button[aria-pressed='true'] {
+        outline: 1px solid currentColor;
+        outline-offset: 3px;
+        box-shadow: none;
+      }
+      #work {
+        height: clamp(150px, 33vw, 320px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      #work svg {
+        width: 68%;
+        height: auto;
+      }
+      #work[data-show='signature'] svg {
+        width: 81%;
+      }
+      #work[data-show='icon'] svg {
+        height: 69%;
+        width: auto;
+      }
+      .options {
+        gap: 4px;
+      }
+      .options button,
+      .save {
+        font-size: 12px;
+        border-radius: 6px;
+        padding: 6px 10px;
+        letter-spacing: -0.02em;
+      }
+      .options button[aria-pressed='true'] {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      .options button[aria-pressed='false']:hover,
+      .save:hover {
+        background: #8882;
+      }
+      .save {
+        border: 1px solid #9997;
+      }
+      #choices {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        margin: 9px 0 0;
+      }
+      #choices button {
+        text-align: left;
+        padding: 14px;
+        background: var(--lilac);
+        color: #16141e;
+        border-radius: var(--rad);
+      }
+      #choices button[aria-pressed='false'] {
+        background: var(--secondary, #eeedf0);
+        color: var(--secondary-foreground, #1b1921);
+      }
+      #choices button[aria-pressed='false']:hover {
+        box-shadow: inset 0 0 0 1px #a694d8;
+      }
+      .index {
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 550;
+      }
+      .index:after {
+        content: '';
+        margin-left: auto;
+        border: 1px solid #8889;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+      }
+      [aria-pressed='true'] .index:after {
+        background: currentColor;
+        border-color: transparent;
+      }
+      .index span {
+        font-size: 10px;
+        font-weight: 500;
+        opacity: 0.63;
+        font-family: ui-monospace, monospace;
+      }
+      .thumb {
+        height: clamp(60px, 12vw, 115px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .thumb svg {
+        width: 96%;
+      }
+      #description {
+        font-size: 14px;
+        letter-spacing: -0.01em;
+        line-height: 1.45;
+        margin: 13px 1px;
+        min-height: 2.9em;
+      }
+      .stage {
+        background: #111114;
+        color: #f6f5f2;
+        overflow: hidden;
+        border-radius: var(--rad);
+        padding: 16px;
+      }
+      .details {
+        padding: 5px 4px 21px;
+      }
+      .mini {
+        gap: 17px;
+      }
+      .mini .small {
+        opacity: 0.58;
+      }
+      .miniLogo {
+        gap: 10px;
+      }
+      .miniLogo svg {
+        width: var(--w);
+      }
+      #smallword {
+        width: 83px;
+      }
+      .toolbar {
+        border: 1px solid #ffffff0f;
+        border-radius: 10px;
+        background: #1f1f22;
+        padding: 12px 14px;
+        gap: 12px;
+      }
+      #product {
+        width: 26px;
+        flex-shrink: 0;
+      }
+      .slash {
+        background: #ffffff24;
+        height: 21px;
+        width: 1px;
+      }
+      .name {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        letter-spacing: -0.02em;
+        font-size: 13px;
+        margin-right: auto;
+      }
+      .name span {
+        color: #aaa9b1;
+      }
+      .ask {
+        font-size: 13px;
+        background: #302d37;
+        padding: 1px 14px 1px 5px;
+        border-radius: 9px;
+        color: #f5f1ff;
+        white-space: nowrap;
+        gap: 4px;
+      }
+      #micro {
+        width: 34px;
+        height: 34px;
+      }
+      #orb {
+        display: none;
+      }
+      #motion {
+        font-size: 11px;
+        color: #b9b8c0;
+      }
+      #motion:hover {
+        color: white;
+      }
+      @media (max-width: 520px) {
+        #display,
+        .stage {
+          padding: 14px;
+        }
+        .options button,
+        .save {
+          font-size: 11px;
+          padding: 6px 7px;
+        }
+        .colors {
+          gap: 8px;
+        }
+        .colors button {
+          width: 16px;
+          height: 16px;
+        }
+        #choices {
+          gap: 5px;
+        }
+        #choices button {
+          padding: 10px 8px;
+        }
+        .index {
+          gap: 4px;
+          font-size: 11px;
+        }
+        .index span {
+          font-size: 9px;
+        }
+        .index:after {
+          height: 7px;
+          width: 7px;
+        }
+        .thumb svg,
+        #work[data-show='signature'] svg {
+          width: 100%;
+        }
+        #work svg {
+          width: 86%;
+        }
+        .details {
+          padding: 2px 0 14px;
+        }
+        .mini {
+          gap: 10px;
+        }
+        .miniLogo {
+          gap: 5px;
+        }
+        #smallword {
+          width: 61px;
+        }
+        .mini .small {
+          display: none;
+        }
+        .toolbar {
+          gap: 9px;
+          padding: 9px;
+        }
+        .name span {
+          display: none;
+        }
+        #description {
+          min-height: 4.35em;
+          font-size: 13px;
+        }
+        .ask {
+          padding-right: 10px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section id="display">
+        <div class="flex">
+          <span id="label" class="small"></span>
+          <div class="colors" aria-label="Background"></div>
+        </div>
+        <div id="work" role="img" aria-label="Tondo"></div>
+        <div class="flex">
+          <div class="options">
+            <button data-show="word">Wordmark</button><button data-show="icon">Symbol</button
+            ><button data-show="signature">Together</button>
+          </div>
+          <a id="export" class="save" download>SVG ↓</a>
+        </div>
+      </section>
+      <div id="choices" aria-label="Dough variations"></div>
+      <div id="description" aria-live="polite"></div>
+      <div class="stage">
+        <div class="details">
+          <div class="mini">
+            <div class="miniLogo" style="--w: 16px" id="i16"></div>
+            <div class="miniLogo" style="--w: 24px" id="i24"></div>
+            <div class="miniLogo" style="--w: 32px" id="i32"></div>
+            <div class="slash"></div>
+            <div id="smallword"></div>
+          </div>
+          <button id="pause"><span id="motion"></span></button>
+        </div>
+        <div class="toolbar">
+          <div id="product"></div>
+          <div class="slash"></div>
+          <div class="name">Più Uno <span> &nbsp; / &nbsp; Brand identity</span></div>
+          <div class="ask"><canvas width="96" height="96" id="micro"></canvas>Ask Orbit</div>
+        </div>
+        <canvas id="orb" width="400" height="400"></canvas>
+      </div>
+    </main>
+    <script>
+      const data = [
+        {
+          id: 'original',
+          name: 'Original',
+          icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 124" fill="#111110" fill-rule="evenodd"><g transform="translate(2 2)"><path d="M117 69C115 103 93 120 57 119C16 118 -2 96 2 57C5 22 27 -1 64 1C102 3 120 32 117 69ZM47 36C25 40 23 55 38 75C53 95 64 101 76 82C85 68 98 49 84 39C77 34 62 33 47 36Z" /></g></svg>',
+          word: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 504 140" fill="#111110" fill-rule="evenodd"><g transform="translate(3 4)"><path d="M17 33C18 13 22 6 40 6C61 6 62 13 59 33L78 32C95 31 95 49 90 60C86 68 70 67 57 65C52 89 54 99 68 95C79 92 80 87 83 71L103 90C93 121 72 132 51 132C14 132 8 103 14 66C2 66 -1 58 1 45C3 34 8 33 17 33Z" /><g transform="translate(80 0)"><path d="M1 82C1 53 24 32 54 32C84 32 104 56 104 83C104 114 83 132 53 132C24 132 1 113 1 82ZM40 81C40 91 45 98 54 98C62 98 66 92 66 83C66 73 60 66 52 66C44 66 40 73 40 81Z" /></g><g transform="translate(187 0)"><path d="M4 78C4 58 -7 46 5 37C16 29 34 28 37 48C44 37 53 31 68 31C94 31 100 50 97 71C93 95 109 116 96 127C85 137 55 133 57 112C58 92 63 68 50 68C36 68 44 103 42 116C40 136 6 138 2 120C0 111 4 96 4 78Z" /></g><g transform="translate(291 0)"><path d="M61 45C59 26 41 14 55 5C65 -3 91 -2 96 12C106 38 86 82 100 111C110 133 76 140 65 121C56 132 47 133 37 132C11 130 1 108 1 83C1 54 21 32 42 32Q53 32 61 45ZM39 81C39 92 45 99 54 99C62 99 67 91 65 81C64 72 59 65 51 65C43 65 39 73 39 81Z" /></g><g transform="translate(394 0)"><path d="M1 82C1 53 24 32 54 32C84 32 104 56 104 83C104 114 83 132 53 132C24 132 1 113 1 82ZM40 81C40 91 45 98 54 98C62 98 66 92 66 83C66 73 60 66 52 66C44 66 40 73 40 81Z" /></g></g></svg>',
+          signature:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 648 152" fill="#111110" fill-rule="evenodd"><g transform="translate(3 14) scale(1.0333333333333334)"><path d="M117 69C115 103 93 120 57 119C16 118 -2 96 2 57C5 22 27 -1 64 1C102 3 120 32 117 69ZM47 36C25 40 23 55 38 75C53 95 64 101 76 82C85 68 98 49 84 39C77 34 62 33 47 36Z" /></g><g transform="translate(145 10)"><path d="M17 33C18 13 22 6 40 6C61 6 62 13 59 33L78 32C95 31 95 49 90 60C86 68 70 67 57 65C52 89 54 99 68 95C79 92 80 87 83 71L103 90C93 121 72 132 51 132C14 132 8 103 14 66C2 66 -1 58 1 45C3 34 8 33 17 33Z" /><g transform="translate(80 0)"><path d="M1 82C1 53 24 32 54 32C84 32 104 56 104 83C104 114 83 132 53 132C24 132 1 113 1 82ZM40 81C40 91 45 98 54 98C62 98 66 92 66 83C66 73 60 66 52 66C44 66 40 73 40 81Z" /></g><g transform="translate(187 0)"><path d="M4 78C4 58 -7 46 5 37C16 29 34 28 37 48C44 37 53 31 68 31C94 31 100 50 97 71C93 95 109 116 96 127C85 137 55 133 57 112C58 92 63 68 50 68C36 68 44 103 42 116C40 136 6 138 2 120C0 111 4 96 4 78Z" /></g><g transform="translate(291 0)"><path d="M61 45C59 26 41 14 55 5C65 -3 91 -2 96 12C106 38 86 82 100 111C110 133 76 140 65 121C56 132 47 133 37 132C11 130 1 108 1 83C1 54 21 32 42 32Q53 32 61 45ZM39 81C39 92 45 99 54 99C62 99 67 91 65 81C64 72 59 65 51 65C43 65 39 73 39 81Z" /></g><g transform="translate(394 0)"><path d="M1 82C1 53 24 32 54 32C84 32 104 56 104 83C104 114 83 132 53 132C24 132 1 113 1 82ZM40 81C40 91 45 98 54 98C62 98 66 92 66 83C66 73 60 66 52 66C44 66 40 73 40 81Z" /></g></g></svg>',
+        },
+        {
+          id: 'soft',
+          name: 'Soft',
+          icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 124" fill="#121114" fill-rule="evenodd"><g transform="translate(2 2)"><path d="M0 61C0 25 26 0 61 0C97 0 120 26 120 60C120 96 95 120 60 120C23 120 0 96 0 61ZM39 39C28 44 29 55 35 68C43 84 51 91 60 91C69 91 78 80 84 64C89 50 85 41 74 38C65 35 48 35 39 39Z"/></g></svg>',
+          word: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 141" fill="#121114" fill-rule="evenodd"><g transform="translate(4 4)"><path d="M18 34C20 14 26 6 43 6C61 6 63 17 60 34L72 33C85 32 88 40 85 53C83 65 76 67 57 66C53 91 58 98 68 98C80 98 84 88 86 76C90 50 110 32 140 32C172 32 192 54 192 82C192 113 170 133 139 133C121 133 106 127 96 115C86 127 72 133 54 133C21 133 8 111 14 66C3 66 -1 60 1 49C3 38 7 34 18 34ZM126 69C119 72 119 79 123 88C128 99 133 103 139 103C145 103 151 96 155 85C158 76 156 70 148 68C142 66 132 66 126 69Z"/><g transform="translate(195 0)"><path d="M3 78C3 61 -2 54 1 45C4 36 13 32 23 32C33 32 39 38 40 48C47 37 57 32 71 32C93 32 103 47 102 73C101 93 105 102 104 115C103 127 96 133 83 133C67 133 62 126 62 111L62 85C62 72 59 67 52 67C44 67 41 74 41 87L42 112C42 127 36 133 21 133C7 133 0 127 0 114C0 103 3 93 3 78Z"/></g><g transform="translate(305 0)"><path d="M64 44C64 28 54 22 54 13C54 5 62 0 76 0C95 0 105 10 105 31C105 46 101 69 101 86C101 103 107 109 107 117C107 127 99 133 86 133C76 133 70 130 66 121C60 129 51 133 39 133C16 133 0 112 0 83C0 52 18 32 42 32C51 32 59 36 64 44ZM37 82C37 94 43 102 52 102C61 102 66 94 66 83C66 72 60 63 51 63C42 63 37 71 37 82Z"/></g><g transform="translate(416 0)"><path d="M0 83C0 53 22 32 54 32C86 32 106 54 106 82C106 113 84 133 53 133C21 133 0 113 0 83ZM40 69C33 72 33 79 37 88C42 99 47 103 53 103C59 103 65 96 69 85C72 76 70 70 62 68C56 66 46 66 40 69Z"/></g></g></svg>',
+          signature:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 689 149" fill="#121114" fill-rule="evenodd"><g transform="translate(3 14)"><path d="M0 61C0 25 26 0 61 0C97 0 120 26 120 60C120 96 95 120 60 120C23 120 0 96 0 61ZM39 39C28 44 29 55 35 68C43 84 51 91 60 91C69 91 78 80 84 64C89 50 85 41 74 38C65 35 48 35 39 39Z"/></g><g transform="translate(163 8)"><path d="M18 34C20 14 26 6 43 6C61 6 63 17 60 34L72 33C85 32 88 40 85 53C83 65 76 67 57 66C53 91 58 98 68 98C80 98 84 88 86 76C90 50 110 32 140 32C172 32 192 54 192 82C192 113 170 133 139 133C121 133 106 127 96 115C86 127 72 133 54 133C21 133 8 111 14 66C3 66 -1 60 1 49C3 38 7 34 18 34ZM126 69C119 72 119 79 123 88C128 99 133 103 139 103C145 103 151 96 155 85C158 76 156 70 148 68C142 66 132 66 126 69Z"/><g transform="translate(195 0)"><path d="M3 78C3 61 -2 54 1 45C4 36 13 32 23 32C33 32 39 38 40 48C47 37 57 32 71 32C93 32 103 47 102 73C101 93 105 102 104 115C103 127 96 133 83 133C67 133 62 126 62 111L62 85C62 72 59 67 52 67C44 67 41 74 41 87L42 112C42 127 36 133 21 133C7 133 0 127 0 114C0 103 3 93 3 78Z"/></g><g transform="translate(305 0)"><path d="M64 44C64 28 54 22 54 13C54 5 62 0 76 0C95 0 105 10 105 31C105 46 101 69 101 86C101 103 107 109 107 117C107 127 99 133 86 133C76 133 70 130 66 121C60 129 51 133 39 133C16 133 0 112 0 83C0 52 18 32 42 32C51 32 59 36 64 44ZM37 82C37 94 43 102 52 102C61 102 66 94 66 83C66 72 60 63 51 63C42 63 37 71 37 82Z"/></g><g transform="translate(416 0)"><path d="M0 83C0 53 22 32 54 32C86 32 106 54 106 82C106 113 84 133 53 133C21 133 0 113 0 83ZM40 69C33 72 33 79 37 88C42 99 47 103 53 103C59 103 65 96 69 85C72 76 70 70 62 68C56 66 46 66 40 69Z"/></g></g></svg>',
+        },
+        {
+          id: 'tilt',
+          name: 'Tilt',
+          icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 124" fill="#121114" fill-rule="evenodd"><g transform="translate(2 2)"><path d="M0 64C0 28 28 0 68 0C101 0 120 22 120 54C120 91 91 120 52 120C19 120 0 98 0 64ZM31 55C28 69 42 95 53 94C66 93 92 59 92 44C92 34 84 31 73 32C51 34 34 41 31 55Z"/></g></svg>',
+          word: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 542 141" fill="#121114" fill-rule="evenodd"><g transform="translate(4 4)"><g transform="translate(15 0) skewX(-6)"><path d="M16 33C18 14 25 6 43 6C59 6 63 15 60 33L77 31C89 30 93 39 90 52C87 65 77 63 57 65C52 93 58 101 71 97C80 94 85 85 87 74C92 48 114 31 143 31C172 31 192 50 192 78C192 110 169 133 137 133C118 133 104 127 94 115C83 127 69 133 50 133C19 133 7 111 13 68C1 68 -1 61 1 50C2 39 7 34 16 33ZM124 83C124 94 129 101 138 101C147 101 154 92 154 81C154 70 149 64 141 64C131 64 124 72 124 83Z"/><g transform="translate(197 0)"><path d="M2 85C5 60 -4 57 2 44C7 33 36 22 41 46C52 34 63 31 74 31C103 31 106 53 102 80C98 112 112 123 91 131C74 137 60 131 60 113C60 97 70 67 55 67C36 67 48 114 38 126C29 138 -1 135 0 117Z"/></g><g transform="translate(306 0)"><path d="M66 41C68 21 43 25 50 10C55 -1 83 -3 96 4C117 16 100 59 102 97C103 112 114 119 101 129C90 137 69 134 65 119C56 130 46 133 35 133C13 133 0 114 0 89C0 55 21 31 46 31C55 31 62 35 66 41ZM38 84C38 95 42 101 50 101C59 101 66 92 66 80C66 69 62 63 54 63C45 63 38 72 38 84Z"/></g><g transform="translate(417 0)"><path d="M0 86C0 55 23 31 57 31C86 31 105 50 105 78C105 110 82 133 50 133C20 133 0 115 0 86ZM32 80C31 90 43 106 50 105C59 104 74 81 74 72C74 65 69 62 61 63C46 65 33 70 32 80Z"/></g></g></g></svg>',
+          signature:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 701 149" fill="#121114" fill-rule="evenodd"><g transform="translate(3 14)"><path d="M0 64C0 28 28 0 68 0C101 0 120 22 120 54C120 91 91 120 52 120C19 120 0 98 0 64ZM31 55C28 69 42 95 53 94C66 93 92 59 92 44C92 34 84 31 73 32C51 34 34 41 31 55Z"/></g><g transform="translate(163 8)"><g transform="translate(15 0) skewX(-6)"><path d="M16 33C18 14 25 6 43 6C59 6 63 15 60 33L77 31C89 30 93 39 90 52C87 65 77 63 57 65C52 93 58 101 71 97C80 94 85 85 87 74C92 48 114 31 143 31C172 31 192 50 192 78C192 110 169 133 137 133C118 133 104 127 94 115C83 127 69 133 50 133C19 133 7 111 13 68C1 68 -1 61 1 50C2 39 7 34 16 33ZM124 83C124 94 129 101 138 101C147 101 154 92 154 81C154 70 149 64 141 64C131 64 124 72 124 83Z"/><g transform="translate(197 0)"><path d="M2 85C5 60 -4 57 2 44C7 33 36 22 41 46C52 34 63 31 74 31C103 31 106 53 102 80C98 112 112 123 91 131C74 137 60 131 60 113C60 97 70 67 55 67C36 67 48 114 38 126C29 138 -1 135 0 117Z"/></g><g transform="translate(306 0)"><path d="M66 41C68 21 43 25 50 10C55 -1 83 -3 96 4C117 16 100 59 102 97C103 112 114 119 101 129C90 137 69 134 65 119C56 130 46 133 35 133C13 133 0 114 0 89C0 55 21 31 46 31C55 31 62 35 66 41ZM38 84C38 95 42 101 50 101C59 101 66 92 66 80C66 69 62 63 54 63C45 63 38 72 38 84Z"/></g><g transform="translate(417 0)"><path d="M0 86C0 55 23 31 57 31C86 31 105 50 105 78C105 110 82 133 50 133C20 133 0 115 0 86ZM32 80C31 90 43 106 50 105C59 104 74 81 74 72C74 65 69 62 61 63C46 65 33 70 32 80Z"/></g></g></g></svg>',
+        },
+      ]
+      const $ = (id) => document.getElementById(id)
+      const notes = [
+        'The first sketch has a tight join between the t and o, with a round opening in each o. The triangular cutout belongs to the standalone symbol.',
+        'Both o’s carry the triangular cutout. The shorter crossbar gives the t room to curve into the first o, even at toolbar size.',
+        'The wordmark leans forward, and only the final o carries the symbol. The curled d gives the lettering a little extra bounce.',
+      ]
+      const colors = [
+        ['Cream', '#f9f6ec', '#131215'],
+        ['Lilac', '#cdc3fc', '#191329'],
+        ['Ink', '#131215', '#f9f6ec'],
+        ['Orange', '#ff663a', '#180e0c'],
+      ]
+      let chosen = 1,
+        show = 'word',
+        color = 0
+      data.forEach((v, i) => {
+        const b = document.createElement('button')
+        b.innerHTML =
+          '<span class="index"><span>0' +
+          (i + 1) +
+          '</span>' +
+          v.name +
+          '</span><span class="thumb">' +
+          v.signature +
+          '</span>'
+        b.onclick = () => {
+          chosen = i
+          render()
+        }
+        $('choices').append(b)
+      })
+      colors.forEach(([name, paper], i) => {
+        const b = document.createElement('button')
+        b.title = name
+        b.setAttribute('aria-label', name)
+        b.style.background = paper
+        b.onclick = () => {
+          color = i
+          render()
+        }
+        document.querySelector('.colors').append(b)
+      })
+      document.querySelectorAll('.options button').forEach(
+        (b) =>
+          (b.onclick = () => {
+            show = b.dataset.show
+            render()
+          }),
+      )
+      function render() {
+        const v = data[chosen],
+          [name, paper, ink] = colors[color]
+        $('display').style.setProperty('--paper', paper)
+        $('display').style.setProperty('--ink', ink)
+        $('label').textContent = 'Dough    /    0' + (chosen + 1) + '   ' + v.name
+        $('work').dataset.show = show
+        $('work').innerHTML = v[show]
+        $('product').innerHTML = v.icon
+        $('smallword').innerHTML = v.word
+        for (const n of [16, 24, 32]) $('i' + n).innerHTML = v.icon + '<span class="small">' + n + '</span>'
+        $('description').innerHTML = '<b>' + v.name + '</b> &nbsp;' + notes[chosen]
+        $('export').href =
+          'data:image/svg+xml;charset=utf-8,' +
+          encodeURIComponent(v[show].replace(/fill="#[a-f0-9]+"/, 'fill="' + ink + '"'))
+        $('export').download = 'tondo-dough-' + v.id + '-' + show + '-' + name.toLowerCase() + '.svg'
+        document.querySelectorAll('.colors button').forEach((b, i) => b.setAttribute('aria-pressed', color === i))
+        document.querySelectorAll('#choices button').forEach((b, i) => b.setAttribute('aria-pressed', chosen === i))
+        document
+          .querySelectorAll('.options button')
+          .forEach((b) => b.setAttribute('aria-pressed', show === b.dataset.show))
+      }
+      render()
+      function orbit(t) {
+        const ctx = $('orb').getContext('2d')
+        ctx.clearRect(0, 0, 400, 400)
+        const tau = Math.PI * 2
+        ctx.globalCompositeOperation = 'lighter'
+        for (let i = 0; i < 80; i++) {
+          const q = (i / 80) * tau
+          ctx.beginPath()
+          for (let j = 0; j <= 140; j++) {
+            const a = (j / 140) * tau
+            const twist = 2 * a + q + t * 1.6
+            const radius = 111 + 34 * Math.cos(twist) + 8 * Math.sin(3 * a + t)
+            const z = 42 * Math.sin(twist) + 41 * Math.cos(2 * a + 0.5 * t)
+            const x = radius * Math.cos(a),
+              y = radius * Math.sin(a) * 0.78 - z * 0.63
+            const r = -0.67 + 0.12 * Math.sin(t)
+            ctx.lineTo(200 + x * Math.cos(r) - y * Math.sin(r), 200 + y * Math.cos(r) + x * Math.sin(r))
+          }
+          ctx.lineWidth = 2.1
+          ctx.strokeStyle =
+            'hsla(' + (257 + 34 * Math.sin(q + t)) + ',98%,72%,' + (0.35 + 0.18 * Math.cos(3 * q - t)) + ')'
+          ctx.stroke()
+        }
+      }
+
+      let paused = matchMedia('(prefers-reduced-motion: reduce)').matches,
+        time = 5.98,
+        last = 0
+      const mini = $('micro').getContext('2d')
+      function frame() {
+        orbit(time)
+        mini.clearRect(0, 0, 96, 96)
+        mini.drawImage($('orb'), 0, 0, 96, 96)
+      }
+      function tick(t) {
+        if (paused) return
+        if (t - last > 55) {
+          time += Math.min(0.08, (t - last) * 0.001) * 0.66
+          last = t
+          frame()
+        }
+        requestAnimationFrame(tick)
+      }
+      function button() {
+        $('motion').textContent = paused ? 'Play Orbit' : 'Pause Orbit'
+      }
+      $('pause').onclick = () => {
+        paused = !paused
+        button()
+        if (!paused) requestAnimationFrame(tick)
+      }
+      button()
+      frame()
+      if (!paused) requestAnimationFrame(tick)
+    </script>
+  </body>
+</html>

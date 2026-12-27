@@ -1,5 +1,6 @@
 import { startLocalAgent } from './lib/localAgent'
 import { useEffect, useRef, useState } from 'react'
+import { useKeyboardViewport } from './hooks/use-mobile'
 import { Home } from './pages/Home'
 import { Community } from './pages/Community'
 import { Settings } from './pages/Settings'
@@ -59,6 +60,7 @@ function reportProviderSignup() {
 }
 
 export function App() {
+  useKeyboardViewport()
   const [route, setRoute] = useState(location.pathname + location.search)
   const path = route.split('?')[0]!
   const { data: session, isPending } = authClient.useSession()
@@ -265,14 +267,16 @@ export function App() {
       {/* --app-inset is the contract with fixed-position screens: the canvas
           workspace is `fixed inset-0` and ignores this padding, so it offsets
           itself by the same variable instead of hardcoding the banner height */}
-      <div className="h-dvh overflow-auto pt-14 [--app-inset:56px] sm:pt-10 sm:[--app-inset:40px]">{page}</div>
+      <div className="h-[var(--app-height)] overflow-auto pt-14 [--app-inset:56px] sm:pt-10 sm:[--app-inset:40px]">
+        {page}
+      </div>
     </>
   ) : isDesktopShell() ? (
     /* the desktop shell's tab strip uses the same --app-inset contract as
        the banner: fixed screens (the canvas workspace) offset themselves */
     <>
       <DesktopTabs path={path} />
-      <div className="h-dvh overflow-auto pt-10 [--app-inset:40px]">{page}</div>
+      <div className="h-[var(--app-height)] overflow-auto pt-10 [--app-inset:40px]">{page}</div>
     </>
   ) : (
     page

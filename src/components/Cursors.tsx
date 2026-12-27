@@ -1,3 +1,4 @@
+import { peerDisplayName } from '../lib/roleDisplayName'
 import { memo } from 'react'
 import { useStore } from '../lib/store'
 import { getIdentity } from '../lib/identity'
@@ -43,7 +44,7 @@ export const Cursors = memo(function Cursors() {
                   <AgentIcon name={p.name} brand={p.brand} size={9} color="#fff" />{' '}
                 </>
               )}
-              {p.name}
+              {peerDisplayName(p)}
             </span>
           </div>
         )

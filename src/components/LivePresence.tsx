@@ -1,3 +1,4 @@
+import { peerDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useState } from 'react'
 import type { Presence } from '../../shared/types'
 import { BarPill } from './TopBar'
@@ -42,7 +43,7 @@ export function LivePresence({
   return (
     <BarPill
       className="max-w-full gap-0 pr-3 pl-2"
-      title={others.map((p) => p.name).join(', ') || t('canvas.justYou')}
+      title={others.map(peerDisplayName).join(', ') || t('canvas.justYou')}
       aria-live="polite"
     >
       <span className="flex h-6 shrink-0 items-center">
@@ -68,7 +69,7 @@ export function LivePresence({
             key={speaking.clientId + tick}
             className="ml-2 max-w-[340px] min-w-0 animate-[status-in_0.35s_ease] truncate leading-4 motion-reduce:animate-none"
           >
-            <b className="font-medium text-ink">{speaking.name}</b> {speaking.status}
+            <b className="font-medium text-ink">{peerDisplayName(speaking)}</b> {speaking.status}
           </span>
         </>
       ) : (

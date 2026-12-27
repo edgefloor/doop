@@ -1,3 +1,5 @@
+import { env } from '../env.ts'
+import { scope, credentialScope } from '../tondo/membership.ts'
 import { reportError } from '../errorReports.ts'
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -80,9 +82,11 @@ export async function serveMcpRequest(
      sending a headless client into OAuth discovery helps nobody. Everything
      else falls through to the OAuth gate below. */
   const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]
-  let session: { userId?: string | null; clientId?: string | null } | null
+  let credential = ''
+  let session: { keyId?: string; userId?: string | null; clientId?: string | null } | null
   if (bearer && isAgentKeySecret(bearer)) {
     session = await verifyAgentKey(bearer)
+    if (session) credential = 'key:' + session.keyId
     if (!session) {
       res.status(401).json({
         jsonrpc: '2.0',
@@ -96,6 +100,7 @@ export async function serveMcpRequest(
        browser approval flow in MCP clients (RFC 9728 discovery). */
     const grant = bearer ? await mcpGrant(bearer).catch(() => null) : null
     if (grant) touchMcpToken(grant.id)
+    if (grant?.sessionId) credential = 'oauth:' + grant.sessionId + ':' + grant.clientId
     session = grant
   }
   /* ChatGPT re-fetches a rendered card's component template (resources/read)
@@ -164,6 +169,14 @@ export async function serveMcpRequest(
       }
     }
   }
+  const access =
+    env.TONDO_HOSTED && session?.userId && credential ? await credentialScope(session.userId, credential) : undefined
+  if (env.TONDO_HOSTED && !anonymous && !access) {
+    res
+      .status(403)
+      .json({ jsonrpc: '2.0', error: { code: -32003, message: 'Connect Tondo to an active organization.' }, id: null })
+    return
+  }
   const owner = session?.userId ? await getUserName(session.userId) : undefined
   const oauthClientId = session?.clientId
   const clientName =
@@ -184,7 +197,8 @@ export async function serveMcpRequest(
   })
   try {
     await server.connect(transport)
-    await transport.handleRequest(req, res, req.body)
+    const dispatch = () => transport.handleRequest(req, res, req.body)
+    await (access ? scope.run(access, dispatch) : dispatch())
   } catch (e) {
     reportError(e, { where: 'mcp.request', req })
     if (!res.headersSent) {

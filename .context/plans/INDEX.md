@@ -6,6 +6,8 @@ lists every file in this folder.
 
 ## Active
 
+- [white-label.md](white-label.md) - Sell access to Tondo through Whop. Include Orbit as the built-in agent,
+  teach with Codex, support other tools and expand from one seat to owner-paid teams. Proposed.
 - [database-first.md](database-first.md) - Store a change before answering it and read it from Postgres: billing,
   comments, agent tasks, tokens, folders and workspaces, in six packages with their order. In progress.
 - [canvas-performance.md](canvas-performance.md) - Smooth big canvases in the browser: a two-build benchmark in a

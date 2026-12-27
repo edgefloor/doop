@@ -36,7 +36,7 @@ export const SignedOutCard: Story = {
       <AuthScreen className="h-auto min-h-0">
         <AuthCard title="Something went wrong.">
           <Callout tone="error">
-            Could not hand the sign-in over to the doop app. Go back to the app and try again.
+            Could not hand the sign-in over to the Tondo app. Go back to the app and try again.
           </Callout>
         </AuthCard>
       </AuthScreen>
@@ -56,12 +56,12 @@ export const Install: Story = {
     <div className="flex max-w-[420px] flex-col gap-8">
       <InstallBlock
         action={<Button variant="solid">Add to Codex</Button>}
-        manual={<CodeBlock text="codex mcp add doop --url https://doop.design/mcp" />}
+        manual={<CodeBlock text="codex mcp add tondo --url https://tondo.example.com/mcp" />}
       />
       <InstallBlock
         action={<Button variant="solid">Added to Codex</Button>}
-        status="Doop is configured. Open a new Codex chat, then sign in to Doop when prompted."
-        manual={<CodeBlock text="codex mcp add doop --url https://doop.design/mcp" />}
+        status="Tondo is configured. Open a new Codex chat, then sign in to Tondo when prompted."
+        manual={<CodeBlock text="codex mcp add tondo --url https://tondo.example.com/mcp" />}
       />
       <InstallBlock
         action={<Button variant="solid">Add to Claude</Button>}

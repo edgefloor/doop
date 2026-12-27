@@ -27,9 +27,9 @@ export const Cards: Story = {
     <div className="flex max-w-[640px] flex-col gap-4">
       <Card>
         <CardHeader>
-          <CardTitle>Doop Agent</CardTitle>
+          <CardTitle>Orbit</CardTitle>
           <CardDescription>
-            Choose how the Doop Agent runs on your canvases: a connected model account or Claude CLI on your desktop.
+            Choose how Orbit runs on your canvases: a connected model account or Claude CLI on your desktop.
           </CardDescription>
         </CardHeader>
         <CardBody>
@@ -109,8 +109,8 @@ export const Notices: Story = {
         </Badge>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Badge shape="pill">kgoedecke/doop@main</Badge>
-        <Badge shape="pill">doop.design</Badge>
+        <Badge shape="pill">studio/tondo@main</Badge>
+        <Badge shape="pill">tondo.example.com</Badge>
         <Badge shape="pill">A Figma file with a name long enough to truncate at the pill’s limit</Badge>
       </div>
       <div className="flex flex-wrap items-center gap-4">
@@ -223,8 +223,8 @@ export const Loading: Story = {
 export const Code: Story = {
   render: () => (
     <div className="flex max-w-[520px] flex-col gap-3">
-      <CodeBlock text="claude mcp add --transport http doop https://doop.design/mcp" />
-      <CodeBlock density="rail" text="claude mcp add --transport http doop https://doop.design/mcp" />
+      <CodeBlock text="claude mcp add --transport http tondo https://tondo.example.com/mcp" />
+      <CodeBlock density="rail" text="claude mcp add --transport http tondo https://tondo.example.com/mcp" />
     </div>
   ),
 }

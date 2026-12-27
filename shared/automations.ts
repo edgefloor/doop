@@ -533,7 +533,7 @@ export const AUTOMATION_EXAMPLES: AutomationExample[] = [
   {
     id: 'ad-variants',
     name: 'Ad variants',
-    blurb: 'Pull this week’s creatives, then have Doop spin up five variants of each.',
+    blurb: 'Pull this week’s creatives, then have Orbit spin up five variants of each.',
     schedule: { kind: 'weekly', weekday: 1, hour: 9, minute: 0 },
     steps: [
       { type: 'pull', provider: 'meta', accountId: '', filter: 'active' },
@@ -550,7 +550,7 @@ export const AUTOMATION_EXAMPLES: AutomationExample[] = [
   {
     id: 'posthog-frustration',
     name: 'Fix what frustrates visitors',
-    blurb: 'When rage clicks on a page climb, Doop drafts a fix from the data.',
+    blurb: 'When rage clicks on a page climb, Orbit drafts a fix from the data.',
     trigger: 'posthog',
     schedule: { kind: 'weekly', weekday: 1, hour: 9, minute: 0 },
     steps: [

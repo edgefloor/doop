@@ -1,3 +1,4 @@
+import { mountTondoPublic, mountTondoSession } from './tondo/routes.ts'
 import { localAgentRouter } from './localAgent.ts'
 import express from 'express'
 import { emptyBodyByDefault, routeErrorAnswer } from './http.ts'
@@ -63,6 +64,7 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   mountHealthRoutes(app)
 
   /* Keep compressed relay traffic, raw auth and signed webhooks ahead of the JSON parser. */
+  mountTondoPublic(app)
   mountRelayRoutes(app)
   mountFrameImageRoutes(app)
   mountPublicAssetRoutes(app)
@@ -85,6 +87,7 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   app.get('/api/integrations/:provider/callback', relayDesktopCallback)
   app.use('/api/live-activities', logLiveActivityRequests)
   app.use('/api', requireSession)
+  mountTondoSession(app)
   mountEditorSessionRoutes(app)
   mountCliSessionRoutes(app)
 

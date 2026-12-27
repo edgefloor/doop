@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tondo — Four directions</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--foreground, #1b1b1c);
+        font:
+          14px/1.35 -apple-system,
+          BlinkMacSystemFont,
+          'Helvetica Neue',
+          Arial,
+          sans-serif;
+      }
+      main {
+        max-width: 1080px;
+        margin: auto;
+        padding-block: 6px;
+        --paper: #f8f6f0;
+        --ink: #131315;
+        --rad: var(--radius, 12px);
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        background: none;
+        border: none;
+      }
+      button,
+      select,
+      a {
+        -webkit-tap-highlight-color: transparent;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      a:focus-visible {
+        outline: 2px solid #8e75fc;
+        outline-offset: 3px;
+      }
+      svg {
+        display: block;
+        width: 100%;
+        height: auto;
+        fill: currentColor;
+      }
+      .bar,
+      .row,
+      .line,
+      .tabs,
+      .app,
+      .ask,
+      .cluster,
+      .modes,
+      .label {
+        display: flex;
+        align-items: center;
+      }
+      .bar {
+        justify-content: space-between;
+        margin: 0 0 12px;
+      }
+      .tiny {
+        font:
+          500 10px/1.25 ui-monospace,
+          Menlo,
+          monospace;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .tabs {
+        gap: 2px;
+        background: var(--secondary, #eeece7);
+        border-radius: 8px;
+        padding: 3px;
+      }
+      .tabs button,
+      select,
+      .save {
+        font-weight: 500;
+        letter-spacing: -0.02em;
+        font-size: 12px;
+        padding: 6px 11px;
+        border-radius: 6px;
+      }
+      .tabs button[aria-pressed='true'] {
+        color: var(--background, #fff);
+        background: var(--foreground, #151515);
+      }
+      #board {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 9px;
+      }
+      .tile {
+        padding: 16px;
+        border-radius: var(--rad);
+        text-align: left;
+        background: var(--paper);
+        color: var(--ink);
+        position: relative;
+        transition:
+          background 0.15s,
+          color 0.15s;
+      }
+      .tile[aria-pressed='true'] {
+        box-shadow: inset 0 0 0 2px #9876ee;
+      }
+      .tile:not([aria-pressed='true']):hover {
+        box-shadow: inset 0 0 0 1px #9995;
+      }
+      .tile .label {
+        justify-content: space-between;
+        font-size: 13px;
+        font-weight: 550;
+        letter-spacing: -0.03em;
+      }
+      .num {
+        margin-right: 8px;
+        opacity: 0.63;
+        font-weight: 450;
+        letter-spacing: 0;
+        font-size: 11px;
+      }
+      .dot {
+        width: 12px;
+        height: 12px;
+        border: 1px solid #89888780;
+        border-radius: 50%;
+      }
+      .tile[aria-pressed='true'] .dot {
+        background: #966aea;
+        border: 0;
+      }
+      .plate {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        aspect-ratio: 2.73;
+      }
+      .plate svg {
+        width: 87%;
+      }
+      .preview {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .small {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .small svg:nth-child(1) {
+        width: 16px;
+      }
+      .small svg:nth-child(2) {
+        width: 24px;
+      }
+      .small svg:nth-child(3) {
+        width: 32px;
+      }
+      .caption {
+        opacity: 0.68;
+        font-size: 10px;
+        font-family: ui-monospace, monospace;
+      }
+      .controls {
+        margin: 20px 0 12px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      .modes {
+        gap: 14px;
+      }
+      .modes label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+      }
+      select,
+      .save {
+        border: 1px solid var(--border, #bbb);
+        background: var(--background, #fff);
+        color: var(--foreground, #181818);
+      }
+      .save {
+        display: inline-block;
+        text-decoration: none;
+      }
+      #stage {
+        color: #f6f4f0;
+        border-radius: var(--rad);
+        overflow: hidden;
+        background: #0c0c0e;
+      }
+      .app {
+        padding: 12px 20px;
+        gap: 12px;
+        font-size: 12px;
+        border-bottom: 1px solid #ffffff20;
+        background: #18181c;
+        letter-spacing: -0.01em;
+      }
+      .app .glyph {
+        width: 24px;
+      }
+      .divider {
+        height: 16px;
+        width: 1px;
+        background: #ffffff30;
+      }
+      .app .muted {
+        color: #b3b0bb;
+      }
+      .ask {
+        margin-left: auto;
+        gap: 3px;
+        background: #282730;
+        border: 1px solid #ffffff1a;
+        border-radius: 9px;
+        padding: 2px 12px 2px 6px;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .ask canvas {
+        width: 32px;
+        height: 32px;
+      }
+      .duo {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6%;
+        padding: 5% 0;
+        background: #050505;
+      }
+      #selected {
+        width: 49%;
+      }
+      #orb {
+        width: 18%;
+        aspect-ratio: 1/1;
+      }
+      .duo .divider {
+        height: 50px;
+      }
+      .line {
+        justify-content: space-between;
+        gap: 7px;
+        padding: 12px 18px;
+        font-size: 11px;
+        color: #b6b5bf;
+        letter-spacing: 0.01em;
+      }
+      .line button {
+        color: #f1eef9;
+        font-size: 11px;
+        padding: 4px 0;
+      }
+      #note {
+        min-height: 2.8em;
+        margin: 11px 1px 0;
+        font-size: 13px;
+        letter-spacing: -0.005em;
+      }
+      @media (max-width: 540px) {
+        #note {
+          min-height: 4.1em;
+        }
+      }
+      #note strong {
+        margin-right: 5px;
+      }
+      @media (max-width: 540px) {
+        #board {
+          gap: 6px;
+        }
+        .tile {
+          padding: 11px;
+        }
+        .tile .label {
+          font-size: 12px;
+        }
+        .num {
+          font-size: 10px;
+          margin-right: 5px;
+        }
+        .plate {
+          aspect-ratio: 2.05;
+        }
+        .plate svg {
+          width: 100%;
+        }
+        .caption {
+          display: none;
+        }
+        .small {
+          gap: 10px;
+        }
+        .small svg:nth-child(3) {
+          display: none;
+        }
+        .bar .tiny {
+          font-size: 9px;
+        }
+        .tabs button {
+          padding: 6px 9px;
+        }
+        .modes {
+          gap: 7px;
+        }
+        .modes label {
+          font-size: 11px;
+          gap: 4px;
+        }
+        .controls {
+          gap: 5px;
+          margin: 14px 0 9px;
+        }
+        .controls select,
+        .save {
+          padding: 6px;
+          font-size: 11px;
+        }
+        .app {
+          padding: 10px 12px;
+          gap: 8px;
+        }
+        .app .muted {
+          display: none;
+        }
+        .ask {
+          padding-right: 8px;
+        }
+        .duo {
+          padding: 10% 0;
+        }
+        .duo .divider {
+          height: 32px;
+        }
+        .line {
+          padding: 9px 12px;
+        }
+        .app .glyph {
+          width: 22px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="bar">
+        <span class="tiny">Select a direction</span>
+        <div class="tabs" aria-label="Logo background">
+          <button aria-pressed="true" data-paper="#f8f6f0" data-ink="#131315">Paper</button
+          ><button aria-pressed="false" data-paper="#161619" data-ink="#f9f8f5">Ink</button
+          ><button aria-pressed="false" data-paper="#d5cdff" data-ink="#1b1234">Lilac</button>
+        </div>
+      </div>
+      <div id="board"></div>
+      <div class="controls">
+        <div class="modes">
+          <label
+            >Mark
+            <select id="mark"></select
+          ></label>
+          <label
+            >Type
+            <select id="type"></select
+          ></label>
+        </div>
+        <a class="save" id="save" title="Save black SVG on transparent background" href="#" download="tondo.svg"
+          >SVG ↓</a
+        >
+      </div>
+      <div id="stage">
+        <div class="app">
+          <div class="glyph" id="glyph"></div>
+          <div class="divider"></div>
+          <span>Più Uno</span><span class="muted">/ &nbsp; Brand identity</span>
+          <div class="ask"><canvas width="96" height="96" id="micro"></canvas>Ask Orbit</div>
+        </div>
+        <div class="duo">
+          <div aria-label="Tondo" id="selected"></div>
+          <div class="divider"></div>
+          <canvas id="orb" width="400" height="400" aria-label="Original animated Orbit mark from the course"></canvas>
+        </div>
+        <div class="line"><span id="pairing"></span><button id="pause">Pause Orbit</button></div>
+      </div>
+      <div id="note" aria-live="polite"></div>
+    </main>
+    <script>
+      const data = [
+        {
+          name: 'Disc',
+          icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 124" fill="#111110" fill-rule="evenodd"><g transform="translate(2 2)"><path d="M103.72 101.1A60 60 0 1 0 100.34 104.42C81 107 69 107 61 105C44 101 34 88 34 69V56H23V36H34V18H56V36H76V56H56V68C56 80 61 85 74 85C88 85 96 89 103.72 101.1Z" /></g></svg>',
+          lettering:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 498 140" fill="#111110" fill-rule="evenodd"><g transform="translate(3 4)"><path d="M0 7H32V32H61V61H32V78C32 93 39 100 52 100H55C67 100 76 111 80 130H51Q0 130 0 81Z" /><g transform="translate(74 0)"><path d="M0 81a51 51 0 1 0 102 0a51 51 0 1 0 -102 0M33 81a18 18 0 1 0 36 0a18 18 0 1 0 -36 0" /></g><g transform="translate(182 0)"><path d="M0 130V78C0 49 18 30 47 30S94 49 94 78V130H61V80C61 68 56 62 47 62S33 68 33 80V130Z" /></g><g transform="translate(282 0)"><path d="M69 0H102V81A51 51 0 1 1 50 30Q62 30 69 35ZM33 81a18 18 0 1 0 36 0a18 18 0 1 0 -36 0" /></g><g transform="translate(390 0)"><path d="M0 81a51 51 0 1 0 102 0a51 51 0 1 0 -102 0M33 81a18 18 0 1 0 36 0a18 18 0 1 0 -36 0" /></g></g></svg>',
+          combined:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 662 152" fill="#111110" fill-rule="evenodd"><g transform="translate(3 12) scale(1.0666666666666667)"><path d="M103.72 101.1A60 60 0 1 0 100.34 104.42C81 107 69 107 61 105C44 101 34 88 34 69V56H23V36H34V18H56V36H76V56H56V68C56 80 61 85 74 85C88 85 96 89 103.72 101.1Z" /></g><g transform="translate(165 10)"><path d="M0 7H32V32H61V61H32V78C32 93 39 100 52 100H55C67 100 76 111 80 130H51Q0 130 0 81Z" /><g transform="translate(74 0)"><path d="M0 81a51 51 0 1 0 102 0a51 51 0 1 0 -102 0M33 81a18 18 0 1 0 36 0a18 18 0 1 0 -36 0" /></g><g transform="translate(182 0)"><path d="M0 130V78C0 49 18 30 47 30S94 49 94 78V130H61V80C61 68 56 62 47 62S33 68 33 80V130Z" /></g><g transform="translate(282 0)"><path d="M69 0H102V81A51 51 0 1 1 50 30Q62 30 69 35ZM33 81a18 18 0 1 0 36 0a18 18 0 1 0 -36 0" /></g><g transform="translate(390 0)"><path d="M0 81a51 51 0 1 0 102 0a51 51 0 1 0 -102 0M33 81a18 18 0 1 0 36 0a18 18 0 1 0 -36 0" /></g></g></svg>',
+        },
+        {
+          name: 'Turn',
+          icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 124" fill="#111110" fill-rule="evenodd"><g transform="translate(2 2)"><path d="M55 57C30 60 19 88 33 108C9 107 -3 87 1 66C6 41 36 34 55 57Z" transform="rotate(0 60 60)"/><path d="M55 57C30 60 19 88 33 108C9 107 -3 87 1 66C6 41 36 34 55 57Z" transform="rotate(120 60 60)"/><path d="M55 57C30 60 19 88 33 108C9 107 -3 87 1 66C6 41 36 34 55 57Z" transform="rotate(240 60 60)"/></g></svg>',
+          lettering:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 508 140" fill="#111110" fill-rule="evenodd"><g transform="translate(3 4)"><g transform="translate(40 0) skewX(-16)"><path d="M4 38C17 35 24 27 33 13C38 5 42 3 48 3Q54 3 54 9V34H76L74 42H54V104C54 120 62 120 75 102L78 105C69 124 58 132 43 132C30 132 23 124 23 107V42H0Z" /><g transform="translate(70 0)"><path d="M5 81C5 51 26 31 54 31C81 31 94 51 94 77C94 108 74 132 45 132C18 132 5 112 5 81ZM36 86C36 116 40 127 49 127C60 127 63 107 63 75C63 49 60 36 51 36C41 36 36 56 36 86Z" /></g><g transform="translate(171 0)"><path d="M-8 54C-3 40 8 31 20 31C34 31 38 39 34 61C44 41 55 31 69 31C84 31 90 40 90 57V109C90 119 95 120 104 108L107 111C101 125 90 132 78 132C65 132 59 125 59 109V59C59 47 56 46 52 49C45 54 34 76 34 99V126L3 132V55C3 44 0 44 -5 56Z" /></g><g transform="translate(275 0)"><path d="M61 38V18C61 9 56 5 49 6C59 25 32 33 31 17C30 7 42 0 58 0C79 0 92 5 92 22V110C92 121 97 120 105 109L108 112C99 129 90 132 79 132C63 132 60 121 61 104C55 120 45 132 29 132C11 132 2 114 2 91C2 54 23 31 46 31Q56 31 61 38ZM61 56Q61 37 52 37C39 37 33 65 33 92C33 107 35 116 41 116C51 116 61 86 61 56Z" /></g><g transform="translate(374 0)"><path d="M5 81C5 51 26 31 54 31C81 31 94 51 94 77C94 108 74 132 45 132C18 132 5 112 5 81ZM36 86C36 116 40 127 49 127C60 127 63 107 63 75C63 49 60 36 51 36C41 36 36 56 36 86Z" /></g></g></g></svg>',
+          combined:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 648 152" fill="#111110" fill-rule="evenodd"><g transform="translate(3 13.5) scale(1.0416666666666667)"><path d="M55 57C30 60 19 88 33 108C9 107 -3 87 1 66C6 41 36 34 55 57Z" transform="rotate(0 60 60)"/><path d="M55 57C30 60 19 88 33 108C9 107 -3 87 1 66C6 41 36 34 55 57Z" transform="rotate(120 60 60)"/><path d="M55 57C30 60 19 88 33 108C9 107 -3 87 1 66C6 41 36 34 55 57Z" transform="rotate(240 60 60)"/></g><g transform="translate(141 10)"><g transform="translate(40 0) skewX(-16)"><path d="M4 38C17 35 24 27 33 13C38 5 42 3 48 3Q54 3 54 9V34H76L74 42H54V104C54 120 62 120 75 102L78 105C69 124 58 132 43 132C30 132 23 124 23 107V42H0Z" /><g transform="translate(70 0)"><path d="M5 81C5 51 26 31 54 31C81 31 94 51 94 77C94 108 74 132 45 132C18 132 5 112 5 81ZM36 86C36 116 40 127 49 127C60 127 63 107 63 75C63 49 60 36 51 36C41 36 36 56 36 86Z" /></g><g transform="translate(171 0)"><path d="M-8 54C-3 40 8 31 20 31C34 31 38 39 34 61C44 41 55 31 69 31C84 31 90 40 90 57V109C90 119 95 120 104 108L107 111C101 125 90 132 78 132C65 132 59 125 59 109V59C59 47 56 46 52 49C45 54 34 76 34 99V126L3 132V55C3 44 0 44 -5 56Z" /></g><g transform="translate(275 0)"><path d="M61 38V18C61 9 56 5 49 6C59 25 32 33 31 17C30 7 42 0 58 0C79 0 92 5 92 22V110C92 121 97 120 105 109L108 112C99 129 90 132 79 132C63 132 60 121 61 104C55 120 45 132 29 132C11 132 2 114 2 91C2 54 23 31 46 31Q56 31 61 38ZM61 56Q61 37 52 37C39 37 33 65 33 92C33 107 35 116 41 116C51 116 61 86 61 56Z" /></g><g transform="translate(374 0)"><path d="M5 81C5 51 26 31 54 31C81 31 94 51 94 77C94 108 74 132 45 132C18 132 5 112 5 81ZM36 86C36 116 40 127 49 127C60 127 63 107 63 75C63 49 60 36 51 36C41 36 36 56 36 86Z" /></g></g></g></svg>',
+        },
+        {
+          name: 'Offset',
+          icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 124" fill="#111110" fill-rule="evenodd"><g transform="translate(2 2)"><g transform="rotate(-23 60 60)"><ellipse cx="66" cy="23" rx="49" ry="15"/><ellipse cx="60" cy="60" rx="60" ry="17"/><ellipse cx="54" cy="97" rx="49" ry="15"/></g></g></svg>',
+          lettering:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 447 140" fill="#111110" fill-rule="evenodd"><g transform="translate(3 4)"><path d="M11 6H32V32H61V51H32V94Q32 111 49 111H65V130H47Q11 130 11 95V51H0V32H11Z" /><g transform="translate(72 0)"><path d="M0 70C0 44 16 30 42 30S84 44 84 70V92C84 118 68 132 42 132S0 118 0 92ZM21 70V92Q21 113 42 113T63 92V70Q63 49 42 49T21 70Z" /></g><g transform="translate(167 0)"><path d="M0 130V70C0 44 16 30 42 30S84 44 84 70V130H63V70Q63 49 42 49T21 70V130Z" /></g><g transform="translate(262 0)"><path d="M63 0H84V92C84 118 68 132 42 132S0 118 0 92V70C0 44 16 30 40 30Q55 30 63 38ZM21 70V92Q21 113 42 113T63 92V70Q63 49 42 49T21 70Z" /></g><g transform="translate(357 0)"><path d="M0 70C0 44 16 30 42 30S84 44 84 70V92C84 118 68 132 42 132S0 118 0 92ZM21 70V92Q21 113 42 113T63 92V70Q63 49 42 49T21 70Z" /></g></g></svg>',
+          combined:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 597 152" fill="#111110" fill-rule="evenodd"><g transform="translate(3 15) scale(1.0166666666666666)"><g transform="rotate(-23 60 60)"><ellipse cx="66" cy="23" rx="49" ry="15"/><ellipse cx="60" cy="60" rx="60" ry="17"/><ellipse cx="54" cy="97" rx="49" ry="15"/></g></g><g transform="translate(151 10)"><path d="M11 6H32V32H61V51H32V94Q32 111 49 111H65V130H47Q11 130 11 95V51H0V32H11Z" /><g transform="translate(72 0)"><path d="M0 70C0 44 16 30 42 30S84 44 84 70V92C84 118 68 132 42 132S0 118 0 92ZM21 70V92Q21 113 42 113T63 92V70Q63 49 42 49T21 70Z" /></g><g transform="translate(167 0)"><path d="M0 130V70C0 44 16 30 42 30S84 44 84 70V130H63V70Q63 49 42 49T21 70V130Z" /></g><g transform="translate(262 0)"><path d="M63 0H84V92C84 118 68 132 42 132S0 118 0 92V70C0 44 16 30 40 30Q55 30 63 38ZM21 70V92Q21 113 42 113T63 92V70Q63 49 42 49T21 70Z" /></g><g transform="translate(357 0)"><path d="M0 70C0 44 16 30 42 30S84 44 84 70V92C84 118 68 132 42 132S0 118 0 92ZM21 70V92Q21 113 42 113T63 92V70Q63 49 42 49T21 70Z" /></g></g></svg>',
+        },
+        {
+          name: 'Dough',
+          icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 124" fill="#111110" fill-rule="evenodd"><g transform="translate(2 2)"><path d="M117 69C115 103 93 120 57 119C16 118 -2 96 2 57C5 22 27 -1 64 1C102 3 120 32 117 69ZM47 36C25 40 23 55 38 75C53 95 64 101 76 82C85 68 98 49 84 39C77 34 62 33 47 36Z" /></g></svg>',
+          lettering:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 504 140" fill="#111110" fill-rule="evenodd"><g transform="translate(3 4)"><path d="M17 33C18 13 22 6 40 6C61 6 62 13 59 33L78 32C95 31 95 49 90 60C86 68 70 67 57 65C52 89 54 99 68 95C79 92 80 87 83 71L103 90C93 121 72 132 51 132C14 132 8 103 14 66C2 66 -1 58 1 45C3 34 8 33 17 33Z" /><g transform="translate(80 0)"><path d="M1 82C1 53 24 32 54 32C84 32 104 56 104 83C104 114 83 132 53 132C24 132 1 113 1 82ZM40 81C40 91 45 98 54 98C62 98 66 92 66 83C66 73 60 66 52 66C44 66 40 73 40 81Z" /></g><g transform="translate(187 0)"><path d="M4 78C4 58 -7 46 5 37C16 29 34 28 37 48C44 37 53 31 68 31C94 31 100 50 97 71C93 95 109 116 96 127C85 137 55 133 57 112C58 92 63 68 50 68C36 68 44 103 42 116C40 136 6 138 2 120C0 111 4 96 4 78Z" /></g><g transform="translate(291 0)"><path d="M61 45C59 26 41 14 55 5C65 -3 91 -2 96 12C106 38 86 82 100 111C110 133 76 140 65 121C56 132 47 133 37 132C11 130 1 108 1 83C1 54 21 32 42 32Q53 32 61 45ZM39 81C39 92 45 99 54 99C62 99 67 91 65 81C64 72 59 65 51 65C43 65 39 73 39 81Z" /></g><g transform="translate(394 0)"><path d="M1 82C1 53 24 32 54 32C84 32 104 56 104 83C104 114 83 132 53 132C24 132 1 113 1 82ZM40 81C40 91 45 98 54 98C62 98 66 92 66 83C66 73 60 66 52 66C44 66 40 73 40 81Z" /></g></g></svg>',
+          combined:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 648 152" fill="#111110" fill-rule="evenodd"><g transform="translate(3 14) scale(1.0333333333333334)"><path d="M117 69C115 103 93 120 57 119C16 118 -2 96 2 57C5 22 27 -1 64 1C102 3 120 32 117 69ZM47 36C25 40 23 55 38 75C53 95 64 101 76 82C85 68 98 49 84 39C77 34 62 33 47 36Z" /></g><g transform="translate(145 10)"><path d="M17 33C18 13 22 6 40 6C61 6 62 13 59 33L78 32C95 31 95 49 90 60C86 68 70 67 57 65C52 89 54 99 68 95C79 92 80 87 83 71L103 90C93 121 72 132 51 132C14 132 8 103 14 66C2 66 -1 58 1 45C3 34 8 33 17 33Z" /><g transform="translate(80 0)"><path d="M1 82C1 53 24 32 54 32C84 32 104 56 104 83C104 114 83 132 53 132C24 132 1 113 1 82ZM40 81C40 91 45 98 54 98C62 98 66 92 66 83C66 73 60 66 52 66C44 66 40 73 40 81Z" /></g><g transform="translate(187 0)"><path d="M4 78C4 58 -7 46 5 37C16 29 34 28 37 48C44 37 53 31 68 31C94 31 100 50 97 71C93 95 109 116 96 127C85 137 55 133 57 112C58 92 63 68 50 68C36 68 44 103 42 116C40 136 6 138 2 120C0 111 4 96 4 78Z" /></g><g transform="translate(291 0)"><path d="M61 45C59 26 41 14 55 5C65 -3 91 -2 96 12C106 38 86 82 100 111C110 133 76 140 65 121C56 132 47 133 37 132C11 130 1 108 1 83C1 54 21 32 42 32Q53 32 61 45ZM39 81C39 92 45 99 54 99C62 99 67 91 65 81C64 72 59 65 51 65C43 65 39 73 39 81Z" /></g><g transform="translate(394 0)"><path d="M1 82C1 53 24 32 54 32C84 32 104 56 104 83C104 114 83 132 53 132C24 132 1 113 1 82ZM40 81C40 91 45 98 54 98C62 98 66 92 66 83C66 73 60 66 52 66C44 66 40 73 40 81Z" /></g></g></svg>',
+        },
+      ]
+      const $ = (id) => document.getElementById(id)
+      const descriptions = [
+        'The foot of the t cuts through the circle. The t kicks out toward the first o.',
+        'Three turning shapes pick up Orbit’s movement. An italic d curls back over the lettering.',
+        'Three tilted sheets suggest the layers of a canvas. Narrow letters leave room in a toolbar.',
+        'A soft triangle echoes Orbit’s opening. The t flows into the first o like a single stroke of ink.',
+      ]
+      const mark = $('mark'),
+        word = $('type')
+      data.forEach(({ name, icon, combined }, i) => {
+        const tile = document.createElement('button')
+        tile.className = 'tile'
+        tile.innerHTML =
+          '<span class="label"><span><span class="num">0' +
+          (i + 1) +
+          '</span>' +
+          name +
+          '</span><span class="dot"></span></span><span class="plate">' +
+          combined +
+          '</span><span class="preview"><span class="small">' +
+          icon.repeat(3) +
+          '</span><span class="caption">16 · 24 · 32</span></span>'
+        tile.onclick = () => {
+          mark.value = word.value = i
+          update()
+        }
+        $('board').appendChild(tile)
+        for (const s of [mark, word]) s.add(new Option(name, i))
+      })
+      mark.add(new Option('Type only', -1))
+      function update() {
+        const i = +mark.value,
+          j = +word.value,
+          a = data[i],
+          b = data[j]
+        Array.from($('board').children).forEach((el, k) => el.setAttribute('aria-pressed', i === k && j === k))
+        const mixed =
+          i === -1
+            ? b.lettering
+            : i === j
+              ? a.combined
+              : '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' +
+                (+b.lettering.split('viewBox="0 0 ')[1].split(' ')[0] + 149) +
+                ' 152" fill="#111110" fill-rule="evenodd"><g transform="translate(2 14)">' +
+                a.icon.split('evenodd">')[1].split('</svg>')[0] +
+                '</g><g transform="translate(149 6)">' +
+                b.lettering.split('evenodd">')[1].split('</svg>')[0] +
+                '</g></svg>'
+        $('selected').innerHTML = mixed
+        $('glyph').style.width = i === -1 ? '67px' : ''
+        $('glyph').innerHTML = i === -1 ? b.lettering : a.icon
+        $('pairing').textContent =
+          'Tondo   /   ' +
+          (i === -1 ? b.name + ' type' : i === j ? a.name : a.name + ' + ' + b.name) +
+          '     ×     Orbit'
+        $('note').innerHTML =
+          i === -1
+            ? '<strong>' + b.name + '</strong> ' + descriptions[j].split('. ')[1]
+            : '<strong>' +
+              a.name +
+              '</strong> ' +
+              (i === j ? descriptions[i] : descriptions[i].split('. ')[0] + '. ' + descriptions[j].split('. ')[1])
+        $('save').href = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(mixed)
+        $('save').download = 'tondo-' + (i === -1 ? 'type' : a.name.toLowerCase()) + '-' + b.name.toLowerCase() + '.svg'
+      }
+      mark.onchange = word.onchange = update
+      update()
+      const tabs = document.querySelectorAll('.tabs button')
+      tabs.forEach(
+        (b) =>
+          (b.onclick = () => {
+            for (const t of tabs) t.setAttribute('aria-pressed', t === b)
+            const host = document.querySelector('main').style
+            host.setProperty('--ink', b.dataset.ink)
+            host.setProperty('--paper', b.dataset.paper)
+          }),
+      )
+      // Original course mark. Same drawing and colors as the teaser.
+      function orbit(t) {
+        const ctx = $('orb').getContext('2d')
+        ctx.clearRect(0, 0, 400, 400)
+        const tau = Math.PI * 2
+        ctx.globalCompositeOperation = 'lighter'
+        for (let i = 0; i < 80; i++) {
+          const q = (i / 80) * tau
+          ctx.beginPath()
+          for (let j = 0; j <= 140; j++) {
+            const a = (j / 140) * tau
+            const twist = 2 * a + q + t * 1.6
+            const radius = 111 + 34 * Math.cos(twist) + 8 * Math.sin(3 * a + t)
+            const z = 42 * Math.sin(twist) + 41 * Math.cos(2 * a + 0.5 * t)
+            const x = radius * Math.cos(a),
+              y = radius * Math.sin(a) * 0.78 - z * 0.63
+            const r = -0.67 + 0.12 * Math.sin(t)
+            ctx.lineTo(200 + x * Math.cos(r) - y * Math.sin(r), 200 + y * Math.cos(r) + x * Math.sin(r))
+          }
+          ctx.lineWidth = 2.1
+          ctx.strokeStyle =
+            'hsla(' + (257 + 34 * Math.sin(q + t)) + ',98%,72%,' + (0.35 + 0.18 * Math.cos(3 * q - t)) + ')'
+          ctx.stroke()
+        }
+      }
+
+      let paused = matchMedia('(prefers-reduced-motion: reduce)').matches,
+        time = 5.98,
+        last = 0
+      const mini = $('micro').getContext('2d')
+      function frame() {
+        orbit(time)
+        mini.clearRect(0, 0, 96, 96)
+        mini.drawImage($('orb'), 0, 0, 96, 96)
+      }
+      function tick(t) {
+        if (paused) return
+        if (t - last > 55) {
+          time += Math.min(0.08, (t - last) * 0.001) * 0.66
+          last = t
+          frame()
+        }
+        requestAnimationFrame(tick)
+      }
+      function button() {
+        $('pause').textContent = paused ? 'Play Orbit' : 'Pause Orbit'
+      }
+      $('pause').onclick = () => {
+        paused = !paused
+        button()
+        if (!paused) requestAnimationFrame(tick)
+      }
+      button()
+      frame()
+      if (!paused) requestAnimationFrame(tick)
+    </script>
+  </body>
+</html>

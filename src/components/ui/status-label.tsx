@@ -1,14 +1,14 @@
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
-import { Dot } from './dot'
+import { CheckIcon } from './icons'
 
 export interface StatusLabelProps extends React.ComponentProps<'span'> {
-  /** `done` is the green dot and the softer ink; `muted` the grey dot and faint ink */
+  /** Confirm a connection with a quiet check next to its label. */
   tone?: 'done' | 'muted'
 }
 
-/** A dot and a caption saying whether something is live: the "connected /
+/** A caption saying whether something is live: the "connected /
  *  not connected" line on an integration card or an automation step. */
 function StatusLabel({ tone = 'muted', className, children, ...props }: StatusLabelProps) {
   return (
@@ -21,7 +21,7 @@ function StatusLabel({ tone = 'muted', className, children, ...props }: StatusLa
       )}
       {...props}
     >
-      <Dot tone={tone} size="sm" />
+      {tone === 'done' && <CheckIcon aria-hidden size={12} />}
       {children}
     </span>
   )

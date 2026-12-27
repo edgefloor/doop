@@ -1,3 +1,4 @@
+import { useTondo } from '../lib/tondo'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { authClient } from '../lib/auth'
 import { api } from '../lib/api'
@@ -150,6 +151,7 @@ function OnboardingSettings() {
  *  get back into one, and, last, deleting the account. Mostly better-auth's
  *  own account surface. */
 export function AccountSettings() {
+  const hosted = useTondo()
   const t = useT()
   const { data: session, refetch: refetchSession } = authClient.useSession()
   const user = session?.user
@@ -186,11 +188,12 @@ export function AccountSettings() {
   const [hasPassword, setHasPassword] = useState<boolean | null>(null)
   useEffect(() => {
     let live = true
+    if (hosted) return
     accountHasPassword().then((has) => live && setHasPassword(has), console.error)
     return () => {
       live = false
     }
-  }, [])
+  }, [hosted])
   const [changingEmail, setChangingEmail] = useState(false)
   const [emailNote, setEmailNote] = useState<EmailNote | null>(() => {
     const landing = readEmailChangeLanding(location.search)
@@ -393,7 +396,7 @@ export function AccountSettings() {
                 </Button>
               )}
               <EmailChangeOffer
-                hasPassword={hasPassword}
+                hasPassword={hosted ? false : hasPassword}
                 available={me ? me.emailChange === true : null}
                 verified={!!user?.emailVerified}
                 onOpen={() => setChangingEmail(true)}
@@ -447,57 +450,61 @@ export function AccountSettings() {
         </CardRow>
       </SettingsCard>
 
-      <SettingsCard>
-        <CardHeader>
-          <CardTitle>{t('account.passwordTitle')}</CardTitle>
-          <CardDescription>{t('account.passwordDescription')}</CardDescription>
-        </CardHeader>
-        <CardRow
-          label={t('account.currentPassword')}
-          control={
-            <Input
-              type="password"
-              value={current}
-              onChange={(e) => {
-                setCurrent(e.target.value)
-                setPwError(null)
-              }}
-              autoComplete="current-password"
-              aria-label={t('account.currentPassword')}
+      {!hosted && (
+        <>
+          <SettingsCard>
+            <CardHeader>
+              <CardTitle>{t('account.passwordTitle')}</CardTitle>
+              <CardDescription>{t('account.passwordDescription')}</CardDescription>
+            </CardHeader>
+            <CardRow
+              label={t('account.currentPassword')}
+              control={
+                <Input
+                  type="password"
+                  value={current}
+                  onChange={(e) => {
+                    setCurrent(e.target.value)
+                    setPwError(null)
+                  }}
+                  autoComplete="current-password"
+                  aria-label={t('account.currentPassword')}
+                />
+              }
             />
-          }
-        />
-        <CardRow
-          label={t('account.newPassword')}
-          action={
-            <Button size="sm" disabled={savingPw || !current || next.length < 8} onClick={savePassword}>
-              {savingPw ? t('account.updatingPassword') : t('account.updatePassword')}
-            </Button>
-          }
-          control={
-            <Input
-              type="password"
-              value={next}
-              onChange={(e) => {
-                setNext(e.target.value)
-                setPwError(null)
-              }}
-              autoComplete="new-password"
-              aria-label={t('account.newPassword')}
-            />
-          }
-        >
-          {pwError ? (
-            <Note tone="error">{noticeText(t, pwError)}</Note>
-          ) : pwNote ? (
-            <Note tone="success">{noticeText(t, pwNote)}</Note>
-          ) : (
-            <Note>{t('account.passwordMinLength')}</Note>
-          )}
-        </CardRow>
-      </SettingsCard>
+            <CardRow
+              label={t('account.newPassword')}
+              action={
+                <Button size="sm" disabled={savingPw || !current || next.length < 8} onClick={savePassword}>
+                  {savingPw ? t('account.updatingPassword') : t('account.updatePassword')}
+                </Button>
+              }
+              control={
+                <Input
+                  type="password"
+                  value={next}
+                  onChange={(e) => {
+                    setNext(e.target.value)
+                    setPwError(null)
+                  }}
+                  autoComplete="new-password"
+                  aria-label={t('account.newPassword')}
+                />
+              }
+            >
+              {pwError ? (
+                <Note tone="error">{noticeText(t, pwError)}</Note>
+              ) : pwNote ? (
+                <Note tone="success">{noticeText(t, pwNote)}</Note>
+              ) : (
+                <Note>{t('account.passwordMinLength')}</Note>
+              )}
+            </CardRow>
+          </SettingsCard>
 
-      <DeleteAccountCard />
+          <DeleteAccountCard />
+        </>
+      )}
     </>
   )
 }

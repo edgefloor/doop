@@ -40,10 +40,10 @@ const ago = (at: number | null) => {
 }
 
 function cliCommand(canvasId: string) {
-  const origin = typeof location === 'undefined' ? 'https://doop.design' : location.origin
+  const origin = typeof location === 'undefined' ? 'https://tondo.example.com' : location.origin
   return [
-    `curl -fsSL ${origin}/cli/doop-storybook.mjs -o doop-storybook.mjs`,
-    `DOOP_KEY=<agent key> node doop-storybook.mjs push http://localhost:6006 \\`,
+    `curl -fsSL ${origin}/cli/tondo-storybook.mjs -o tondo-storybook.mjs`,
+    `TONDO_KEY='<agent key>' node tondo-storybook.mjs push http://localhost:6006 \\`,
     `  --canvas ${canvasId} --server ${origin}`,
   ].join('\n')
 }
@@ -235,7 +235,7 @@ function StorybookReview({
       </div>
       <ModalLede>
         {discovery.components.length} {discovery.components.length === 1 ? 'component' : 'components'} found. Each lands
-        as a Doop component with its controls as variants; up to {MAX_STORYBOOK_COMPONENTS} per import.
+        as a Tondo component with its controls as variants; up to {MAX_STORYBOOK_COMPONENTS} per import.
       </ModalLede>
       <SearchField
         className="mt-4"
@@ -398,7 +398,7 @@ export function StorybookImportSection({ canvasId, setReview, onClose, onBack }:
     <>
       <ImportStepHeader icon={<AppIcon brand="storybook" size={40} />} title="Import from Storybook" />
       <ModalLede>
-        Paste the address your Storybook is published at. Its components land as Doop components with their controls as
+        Paste the address your Storybook is published at. Its components land as Tondo components with their controls as
         variants, linked to their source files, and its theme becomes the canvas’s tokens. Import again to sync.
       </ModalLede>
       <Field className="mt-[22px]" label="Storybook URL" labelVariant="form" htmlFor="storybook-url">

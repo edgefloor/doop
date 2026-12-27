@@ -101,7 +101,7 @@ export function Settings() {
     <DashLayout className={railLayout}>
       {/* Settings is its own screen: a rail of its panes, and the way back */}
       <DashSidebar variant="rail">
-        <DashSidebarBrand />
+        <DashSidebarBrand expanded />
         <nav className="flex flex-col gap-0.5">
           <DashNavItem density="rail" icon={<ChevronLeftIcon size="rail" />} onClick={() => navigate(back)}>
             {back === '/' ? t('settings.backToCanvases') : t('settings.backToCanvas')}

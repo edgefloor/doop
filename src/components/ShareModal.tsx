@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useTondo } from '../lib/tondo'
+import { useCallback, useEffect, useState } from 'react'
 import { COMMUNITY_CATEGORIES, type ClientCanvas, type CommunityCategory } from '../../shared/types'
 import { toLinkAccess, type CanvasRole, type LinkAccess } from '../../shared/canvasRole'
 import type { FolderSummary } from '../../shared/folders'
@@ -77,7 +78,96 @@ const INVITE_ROLE_ORDER: readonly CanvasRole[] = ['view', 'comment', 'edit']
 
 /* One sharing surface for the canvas and dashboard. The caller owns canvas
    state; this component reports optimistic access changes back to it. */
-export function ShareModal({
+type ShareProps = {
+  canvas: ShareableCanvas
+  onChange: (patch: SharePatch) => void
+  onClose: () => void
+  onCopied: () => void
+}
+export function ShareModal(props: ShareProps) {
+  const hosted = useTondo()
+  if (!hosted) return <SelfHostedShare {...props} />
+  return <OrganizationShare {...props} org={hosted.org} source={hosted.config.source} />
+}
+function OrganizationShare({
+  canvas,
+  org,
+  source,
+  onClose,
+}: ShareProps & { org: { name: string; id: string }; source: string }) {
+  const { data: session } = authClient.useSession()
+  const owner = canvas.ownerId === session?.user.id
+  const [shared, setShared] = useState<boolean>()
+  const [error, setError] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(
+    async (op?: string) => {
+      const r = await fetch(
+        '/api/tondo/membership',
+        op
+          ? {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-tondo': '1' },
+              body: JSON.stringify({ op, target: canvas.id, workspaceId: canvas.workspaceId }),
+            }
+          : {},
+      )
+      if (!r.ok) throw Error()
+      const p = (await r.json()).projects.find((item: { id: string }) => item.id === canvas.id)
+      if (!p) throw Error()
+      return !!p.shared
+    },
+    [canvas.id, canvas.workspaceId],
+  )
+  useEffect(() => {
+    if (!owner) return
+    let mounted = true
+    void load().then(
+      (value) => {
+        if (mounted) setShared(value)
+      },
+      () => {
+        if (mounted) setError(true)
+      },
+    )
+    return () => {
+      mounted = false
+    }
+  }, [load, owner])
+  return (
+    <Modal size="sm" onClose={onClose}>
+      <ModalTitle>Share {canvas.name}</ModalTitle>
+      <p className="my-4 text-body text-ink-soft">
+        {!owner
+          ? 'Only the creator can change sharing.'
+          : shared
+            ? 'Members with access to this folder can edit the design. Make it private to keep it for yourself.'
+            : 'Only you can open this design. Sharing gives active members of ' +
+              org.name +
+              ' access according to their folder permissions.'}
+      </p>
+      {error && <p role="alert">Couldn’t load or update sharing.</p>}
+      {owner && (
+        <Button
+          disabled={busy || shared === undefined}
+          onClick={() => {
+            setBusy(true)
+            setError(false)
+            void load(shared ? 'unshare' : 'share')
+              .then(setShared, () => setError(true))
+              .finally(() => setBusy(false))
+          }}
+        >
+          {shared ? 'Make private' : 'Share with organization'}
+        </Button>
+      )}
+      <a href={source} className="mt-4 block text-caption text-ink-soft">
+        Source code
+      </a>
+    </Modal>
+  )
+}
+function SelfHostedShare({
   canvas,
   onChange,
   onClose,

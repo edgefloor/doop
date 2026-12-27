@@ -55,7 +55,9 @@ it('ships an installable manifest and all runtime files without repository crede
   expect(archive.file(manifest.icon)).not.toBeNull()
   expect(archive.file('LICENSE')).not.toBeNull()
   expect(manifest.server.mcp_config.command).toBe('node')
-  expect(manifest.user_config.server_url.default).toBe('https://doop.design/mcp')
+  expect(manifest.display_name).toBe('Tondo')
+  expect(manifest.user_config.server_url.default).toBeUndefined()
+  expect(manifest.user_config.server_url.required).toBe(true)
   expect(Object.keys(archive.files).some((name) => /(^|\/)\.env($|\.)|\.mcp-auth/.test(name))).toBe(false)
   // open uses a sibling script on Linux; bundling JS alone silently loses it.
   expect(archive.file('node_modules/open/xdg-open')).not.toBeNull()
@@ -138,7 +140,7 @@ it('completes OAuth with Doop and reuses the sign-in after restarting the extens
     expect(approval.pathname).toBe('/oauth/consent')
     const oauthQuery = approval.search.slice(1)
     const named = await owner.get(`/api/mcp-consent?oauth_query=${encodeURIComponent(oauthQuery)}`)
-    expect(await named.json()).toEqual({ name: 'Doop for Claude Desktop' })
+    expect(await named.json()).toEqual({ name: 'Tondo for Claude Desktop' })
     const accepted = await owner.post('/api/mcp-consent', { accept: true, oauth_query: oauthQuery })
     expect(accepted.status).toBe(200)
     const { redirectURI } = (await accepted.json()) as { redirectURI: string }

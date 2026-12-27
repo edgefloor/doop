@@ -15,10 +15,10 @@ import { XIcon } from './icons'
    the only dismissal wiring they need. */
 const modalVariants = cva(
   [
-    'fixed left-1/2 top-1/2 z-[60] w-full -translate-x-1/2 -translate-y-1/2 overflow-y-auto',
+    'fixed left-1/2 top-[calc(var(--viewport-top,0px)+var(--app-height)/2)] z-[60] w-full -translate-x-1/2 -translate-y-1/2 overflow-y-auto',
     'rounded-[22px] bg-surface p-5 text-ink shadow-modal',
     'outline-none motion-safe:data-[state=open]:animate-[modal-in_250ms_var(--ease-out-quint)] motion-safe:data-[state=closed]:animate-[modal-out_150ms_var(--ease-out-quint)_forwards]',
-    'max-h-[calc(100dvh-24px)] sm:max-h-[calc(100vh-96px)]',
+    'max-h-[calc(var(--app-height)-24px)] sm:max-h-[calc(var(--app-height)-96px)]',
   ],
   {
     variants: {

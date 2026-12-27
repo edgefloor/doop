@@ -125,6 +125,8 @@ export function TopBarTitle({
       <Input
         variant="title"
         inputSize="sm"
+        enterKeyHint="done"
+        data-title-input=""
         className={cn(fieldCls, 'col-start-1 row-start-1 truncate')}
         value={shown}
         placeholder={shownPlaceholder}

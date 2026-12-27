@@ -1,9 +1,10 @@
+import { DEFAULT_ROLE_NAME } from '../shared/agents.ts'
 import * as actions from './actions.ts'
 import { runCanvasWrite } from './canvasWrites.ts'
 import { runOperation } from './workBudget.ts'
 
 /**
- * The "Doop" demo agent: a scripted replay that streams a pre-authored
+ * The "Orbit" demo agent: a scripted replay that streams a pre-authored
  * welcome frame through the SAME machinery real agents use (status → task,
  * presence, typewriter reveal, activity feed). No LLM involved — it's the
  * product demoing itself on a new user's first canvas.
@@ -118,7 +119,7 @@ const WELCOME_HTML = `<!doctype html>
   </div>
   <div class="foot">
     <span>Reply to any task with ↩ — agents pick your feedback up mid-flight.</span>
-    <span class="sig">— Doop</span>
+    <span class="sig">— Orbit</span>
   </div>
 </body>
 </html>`
@@ -127,7 +128,7 @@ const CHUNK_SIZE = 350
 const CHUNK_MS = 450
 
 async function play(canvasId: string) {
-  const actor = actions.resolveActor({ name: 'Doop', kind: 'agent' })
+  const actor = actions.resolveActor({ name: DEFAULT_ROLE_NAME, kind: 'agent' })
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
   await sleep(1500) // let the room render before the show starts
@@ -139,7 +140,7 @@ async function play(canvasId: string) {
   const frame = await runOperation('demo frame', canvasId, () =>
     runCanvasWrite(canvasId, {
       type: 'create-frame',
-      input: { name: 'Welcome to Doop', x: 120, y: 120, width: 760, height: 560, html: '', demo: true },
+      input: { name: 'Welcome to Tondo', x: 120, y: 120, width: 760, height: 560, html: '', demo: true },
       actor,
     }),
   )

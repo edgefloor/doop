@@ -1,7 +1,7 @@
 /* The ChatGPT app surface of the MCP server. ChatGPT (and any MCP Apps host)
    can render an HTML component next to a tool result; here that is a preview
    card showing the frames a tool just touched, rendered from the public
-   /i/<frame>.png route, with a button that opens it in Doop: the frame itself
+   /i/<frame>.png route, with a button that opens it in Tondo: the frame itself
    when the card shows one, else the canvas, each frame then carrying its own
    Open link. The model keeps getting the same text results it always did —
    the component only reads `structuredContent`, so other MCP clients are
@@ -100,6 +100,7 @@ const EMBEDDING_CLIENTS: ReadonlySet<string> = new Set([
   'anthropic/claudeai',
   'claude',
   'claude-ai',
+  'tondo for claude desktop',
   'doop for claude desktop',
 ])
 const BRIDGE_SUFFIX = / \(via mcp-remote [^)]*\)$/
@@ -115,7 +116,7 @@ export function embedsPreview(clientName: string | undefined): boolean {
 }
 
 const WIDGET_DESCRIPTION =
-  'Shows a rendered preview of the Doop frames this tool touched, with links that open each frame in Doop.'
+  'Shows a rendered preview of the Tondo frames this tool touched, with links that open each frame in Tondo.'
 
 /** Registers the component resource. One per server instance; the host
  *  fetches it once per URI and caches it, so the URI doubles as a version. */
@@ -127,7 +128,7 @@ function registerPreviewResource(server: McpServer, uri: string): void {
   server.registerResource(
     `doop-frame-preview-${uri.replace(/\W+/g, '-')}`,
     uri,
-    { title: 'Doop frame preview', description: WIDGET_DESCRIPTION, mimeType: PREVIEW_MIME },
+    { title: 'Tondo frame preview', description: WIDGET_DESCRIPTION, mimeType: PREVIEW_MIME },
     async () => ({
       contents: [
         {
@@ -276,8 +277,8 @@ export function framePreviewHtml(): string {
     var single = frames.length === 1 && frames[0].url ? frames[0] : null;
     var target = single ? single.url : data.canvas.url;
     var html = '<div class="head"><div><div class="title">' + esc(data.canvas.name || 'Canvas') + '</div>' +
-      '<div class="sub">' + (frames.length === 1 ? '1 frame' : frames.length + ' frames') + ' · Doop</div></div>' +
-      '<button class="open" type="button" data-href="' + esc(target) + '" title="' + esc(single ? 'Open ' + single.name + ' in Doop' : 'Open the canvas in Doop') + '">Open in Doop</button></div>';
+      '<div class="sub">' + (frames.length === 1 ? '1 frame' : frames.length + ' frames') + ' · Tondo</div></div>' +
+      '<button class="open" type="button" data-href="' + esc(target) + '" title="' + esc(single ? 'Open ' + single.name + ' in Tondo' : 'Open the canvas in Tondo') + '">Open in Tondo</button></div>';
     if (single && !single.image_url) html += '<p class="empty">Captured during playback</p>';
     else if (!frames.length) html += '<p class="empty">This canvas has no frames yet.</p>';
     else {
@@ -289,13 +290,13 @@ export function framePreviewHtml(): string {
         var shot = f.empty
           ? '<div class="shot missing" style="aspect-ratio:' + esc(ratio) + '; max-height: 240px;"><span>Design in progress</span></div>'
           : '<img class="shot" src="' + esc(f.image_url) + '" alt="' + esc(f.name) + '" loading="lazy" style="aspect-ratio:' + esc(ratio) + '; max-height: 480px;" />';
-        var openLink = single ? '' : '<a class="frame-open" href="' + esc(f.url) + '" data-href="' + esc(f.url) + '" title="Open ' + esc(f.name) + ' in Doop">Open</a>';
-        html += '<div class="card"><a href="' + esc(f.url) + '" data-href="' + esc(f.url) + '" title="Open ' + esc(f.name) + ' in Doop">' + shot + '</a>' +
+        var openLink = single ? '' : '<a class="frame-open" href="' + esc(f.url) + '" data-href="' + esc(f.url) + '" title="Open ' + esc(f.name) + ' in Tondo">Open</a>';
+        html += '<div class="card"><a href="' + esc(f.url) + '" data-href="' + esc(f.url) + '" title="Open ' + esc(f.name) + ' in Tondo">' + shot + '</a>' +
           '<div class="meta"><b>' + esc(f.name) + '</b><div class="side"><span>' + esc(f.width) + '×' + esc(f.height) + '</span>' + openLink + '</div></div></div>';
       }
       if (frames.length > shown.length) {
         var rest = frames.length - shown.length;
-        html += '<a class="card more" href="' + esc(data.canvas.url) + '" data-href="' + esc(data.canvas.url) + '">+' + rest + ' more frame' + (rest === 1 ? '' : 's') + '<span>Open in Doop</span></a>';
+        html += '<a class="card more" href="' + esc(data.canvas.url) + '" data-href="' + esc(data.canvas.url) + '">+' + rest + ' more frame' + (rest === 1 ? '' : 's') + '<span>Open in Tondo</span></a>';
       }
       html += '</div>';
     }
@@ -319,7 +320,7 @@ export function framePreviewHtml(): string {
     box.style.aspectRatio = img.style.aspectRatio;
     /* A timed capture is kept only briefly. The enclosing link can still open the live frame. */
     if (new URL(img.src).searchParams.has('capture')) {
-      box.textContent = 'Timed preview unavailable · Open in Doop';
+      box.textContent = 'Timed preview unavailable · Open in Tondo';
       img.parentNode.replaceChild(box, img);
       reportSize();
       return;
@@ -352,7 +353,7 @@ export function framePreviewHtml(): string {
     if (m.method === 'ui/notifications/tool-result' && m.params && m.params.structuredContent) apply(m.params.structuredContent, 'tool-result');
     if (m.method === 'ui/notifications/host-context-changed' && m.params && m.params.theme) setTheme(m.params.theme);
   });
-  request('ui/initialize', { appInfo: { name: 'Doop frame preview', version: '1' }, appCapabilities: {}, protocolVersion: '2026-01-26' })
+  request('ui/initialize', { appInfo: { name: 'Tondo frame preview', version: '1' }, appCapabilities: {}, protocolVersion: '2026-01-26' })
     .then(function (result) {
       bridge.connected = true;
       notify('ui/notifications/initialized');

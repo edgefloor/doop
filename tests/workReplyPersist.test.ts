@@ -29,7 +29,7 @@ it('keeps a card’s answer and its model across a reload', async () => {
     claimedAt: 2,
   }
   persist.saveTask(CANVAS, card)
-  persist.saveTask(CANVAS, { ...card, reply: 'Softened the hero.', ranOn: 'Doop (claude-sonnet-5)', endedAt: 3 })
+  persist.saveTask(CANVAS, { ...card, reply: 'Softened the hero.', ranOn: 'Orbit (claude-sonnet-5)', endedAt: 3 })
   await vi.waitFor(async () => {
     const [row] = await db.select().from(t.tasks).where(eq(t.tasks.id, card.id))
     expect(row?.endedAt).toBe(3)
@@ -37,7 +37,7 @@ it('keeps a card’s answer and its model across a reload', async () => {
   const { tasks } = await persist.readTasks(CANVAS)
   expect(tasks.find((x) => x.id === card.id)).toMatchObject({
     reply: 'Softened the hero.',
-    ranOn: 'Doop (claude-sonnet-5)',
+    ranOn: 'Orbit (claude-sonnet-5)',
   })
 })
 

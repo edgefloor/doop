@@ -1,3 +1,4 @@
+import { bindCredential } from './tondo/membership.ts'
 import { createHash } from 'node:crypto'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
@@ -79,6 +80,7 @@ export async function createAgentKey(
     )
     .returning({ id: agentKeys.id })
   if (!inserted.length) return null
+  await bindCredential(userId, 'key:' + info.id)
   const event = agentConnectionEvent()
   if (event) capture(userId, event, { kind: 'key' })
   return { ...info, secret }

@@ -130,7 +130,7 @@ describe('the doop CLI', () => {
   const cliKeys = async () =>
     ((await (await owner.get('/api/agent-keys')).json()) as { name: string }[])
       .map((entry) => entry.name)
-      .filter((name) => name.startsWith('doop CLI on '))
+      .filter((name) => name.startsWith('Tondo CLI on '))
 
   it('signs in through the browser: the person approves, the CLI is handed a key', async () => {
     const config = mkdtempSync(join(tmpdir(), 'doop-cli-browser-'))

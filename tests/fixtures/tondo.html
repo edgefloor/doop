@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      const scenario = new URLSearchParams(location.search).get('scenario')
+      if (scenario === 'team') history.replaceState(null, '', '/organization')
+      const realFetch = window.fetch
+      window.fetch = async (input, init) => {
+        const path = new URL(input.url ?? input, location.origin).pathname
+        const org = { id: 'w1', name: 'Raphael’s Studio', role: 'owner', capacity: 3 }
+        if (path === '/api/tondo')
+          return Response.json({
+            hosted: true,
+            mcp: 'https://demo.example/mcp',
+            join: 'https://whop.com/join',
+            manage: 'https://whop.com/billing',
+            source: 'https://example.org/source',
+            support: 'https://example.org/contact',
+          })
+        if (path === '/api/auth/get-session')
+          return Response.json(
+            scenario === 'login'
+              ? null
+              : { session: { id: 's' }, user: { id: 'u', name: 'Raphael', email: 'r@test.dev' } },
+          )
+        if (path === '/api/tondo/membership')
+          return Response.json({
+            subject: 'user_abc',
+            orgs: [org],
+            selected: ['team', 'course'].includes(scenario) ? org : null,
+            unavailable: scenario === 'outage',
+            invitations: scenario === 'invite' ? [{ id: 'i', workspaceId: 'w1', name: org.name }] : [],
+            seats: [{ id: 'u', name: 'Raphael', role: 'owner', active: true }],
+            pending: [],
+            projects: [{ id: 'a', name: 'Design study', shared: null }],
+          })
+        return realFetch(input, init)
+      }
+    </script>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { TondoBoundary } from '/src/components/TondoMembership.tsx'
+      import '/src/styles.css'
+      createRoot(document.getElementById('root')).render(React.createElement(TondoBoundary, null, 'Private dashboard'))
+    </script>
+  </body>
+</html>

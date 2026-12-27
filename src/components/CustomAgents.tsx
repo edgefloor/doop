@@ -14,6 +14,7 @@ import {
   type CustomAgent,
 } from '../../shared/customAgents'
 import { RoleMark } from './RoleMark'
+import { roleDisplayName, roleHandle } from '../lib/roleDisplayName'
 import { useSkillMenu } from './SkillMenu'
 import { ConfirmDialog } from './ui/alert-dialog'
 import { Badge } from './ui/badge'
@@ -35,8 +36,8 @@ import { cn } from '../lib/utils'
 type Editing = { kind: 'new' } | { kind: 'custom'; agent: CustomAgent } | { kind: 'builtin'; agent: BuiltInAgent }
 
 /**
- * A team's Doop Agent roster as a settings card: the built-in agents, each
- * switchable off (Doop excepted) and editable, then the custom agents this
+ * A team's Orbit roster as a settings card: the built-in agents, each
+ * switchable off (Orbit excepted) and editable, then the custom agents this
  * team added. `workspaceId` picks a workspace's team (on its canvases);
  * without it the card manages the person's own, on their personal canvases.
  */
@@ -142,10 +143,10 @@ export function CustomAgents({ workspaceId }: { workspaceId?: string }) {
               <Switch
                 size="sm"
                 checked={agent.enabled}
-                /* everything addressed to no one, and to an agent that is off, goes to Doop */
+                /* everything addressed to no one, and to an agent that is off, goes to Orbit */
                 disabled={agent.id === DEFAULT_ROLE_ID}
                 title={agent.id === DEFAULT_ROLE_ID ? t('agents.defaultStaysOn') : undefined}
-                aria-label={t('agents.toggle', { name: agent.name })}
+                aria-label={t('agents.toggle', { name: roleDisplayName(agent) })}
                 onCheckedChange={(on) => void toggle(agent, on)}
               />
             </>
@@ -230,7 +231,7 @@ function AgentRow({
       label={
         <span className={cn('inline-flex min-w-0 items-center gap-2', off && 'opacity-50')}>
           <RoleMark role={agent} size={16} />
-          <span className="truncate">{agent.name}</span>
+          <span className="truncate">{roleDisplayName(agent)}</span>
         </span>
       }
       action={<div className="flex items-center gap-2">{actions}</div>}
@@ -238,7 +239,7 @@ function AgentRow({
       <div className={cn('flex min-w-0 basis-full flex-col gap-0.5', off && 'opacity-50')}>
         <p className="flex min-w-0 items-center gap-2 text-body text-ink">
           <span className="truncate">
-            <span className="font-mono text-ink-soft">@{agent.id}</span> · {agent.blurb}
+            <span className="font-mono text-ink-soft">@{roleHandle(agent)}</span> · {agent.blurb}
           </span>
           {badge}
         </p>
@@ -264,9 +265,9 @@ function AgentForm({
   const t = useT()
   const ids = useId()
   const agent = editing.kind === 'new' ? undefined : editing.agent
-  const [name, setName] = useState(agent?.name ?? '')
+  const [name, setName] = useState(agent ? roleDisplayName(agent) : '')
   /* the handle follows the name until someone types one of their own */
-  const [handle, setHandle] = useState(agent?.id ?? '')
+  const [handle, setHandle] = useState(agent ? roleHandle(agent) : '')
   const [handleTouched, setHandleTouched] = useState(!!agent)
   const [color, setColor] = useState<string>(agent?.color ?? CUSTOM_AGENT_COLORS[2])
   const [blurb, setBlurb] = useState(agent?.blurb ?? '')
@@ -315,7 +316,7 @@ function AgentForm({
         if (skillMenu.menu && e.target === briefRef.current) e.preventDefault()
       }}
     >
-      <ModalTitle>{agent ? t('agents.editTitle', { name: agent.name }) : t('agents.addTitle')}</ModalTitle>
+      <ModalTitle>{agent ? t('agents.editTitle', { name: roleDisplayName(agent) }) : t('agents.addTitle')}</ModalTitle>
       <ModalLede>{editing.kind === 'builtin' ? t('agents.builtInLede') : t('agents.formLede')}</ModalLede>
       <form
         className="mt-4 flex flex-col gap-3.5"

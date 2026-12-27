@@ -1,3 +1,4 @@
+import { bindCredential, scope } from '../tondo/membership.ts'
 import { env } from '../env.ts'
 import { handleLocalAgentMcp } from '../localAgent.ts'
 import { handleGeminiCloudMcp } from '../geminiCloudMcp.ts'
@@ -43,6 +44,14 @@ export function mountMcpConsentRoutes(app: express.Express): void {
       const query = typeof req.body.oauth_query === 'string' ? req.body.oauth_query.replace(/^\?/, '') : ''
       if (!(await consentClient(query, (await auth.$context).secret)))
         return res.status(404).json({ error: CONSENT_EXPIRED })
+      if (env.TONDO_HOSTED && req.body.accept) {
+        if (req.body.workspaceId !== scope.getStore()?.workspaceId)
+          return res.status(409).json({ error: 'Organization changed. Reopen this connection request.' })
+        const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
+        if (!session) return res.sendStatus(401)
+        const clientId = new URLSearchParams(query).get('client_id')
+        await bindCredential(req.user!.id, 'oauth:' + session.session.id + ':' + clientId)
+      }
       const result = await auth.api.oauth2Consent({
         headers: fromNodeHeaders(req.headers),
         body: { accept: req.body.accept, oauth_query: query },

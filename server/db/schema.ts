@@ -1422,3 +1422,42 @@ export const instanceSettings = pgTable('instance_settings', {
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   updatedBy: text('updated_by'),
 })
+
+/** One verified Whop subject per local account. Keep the org binding across lapses. */
+export const whopAccess = pgTable('whop_access', {
+  userId: text('user_id').primaryKey(),
+  subject: text('subject').notNull().unique(),
+  workspaceId: text('workspace_id').unique(),
+  product: text('product'),
+  capacity: integer('capacity').notNull().default(0),
+  expiresAt: bigint('expires_at', { mode: 'number' }).notNull().default(0),
+  revision: integer('revision').notNull().default(0),
+  selected: text('selected'),
+})
+export const whopEvents = pgTable('whop_events', {
+  id: text('id').primaryKey(),
+  receivedAt: bigint('received_at', { mode: 'number' }).notNull(),
+})
+export const whopInvitations = pgTable(
+  'whop_invitations',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    subject: text('subject').notNull(),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [uniqueIndex('whop_reservation').on(t.workspaceId, t.subject)],
+)
+export const whopConnections = pgTable(
+  'whop_connections',
+  {
+    userId: text('user_id').notNull(),
+    credential: text('credential').notNull(),
+    workspaceId: text('workspace_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.credential] })],
+)
+export const whopShared = pgTable('whop_shared', {
+  canvasId: text('canvas_id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+})

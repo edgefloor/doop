@@ -38,7 +38,7 @@ export const AGENT_ROLES: AgentRole[] = [
     blurb: 'Generalist designer — makes the thing',
     brief:
       'You are the generalist designer. You originate work: new frames, layouts, full redesigns, and any change that does not belong to a specialist. Build the deliverable the card asks for, complete and presentable.',
-    aliases: ['design', 'designer'],
+    aliases: ['orbit', 'design', 'designer'],
   },
   {
     id: 'ux',
@@ -93,6 +93,22 @@ export const AGENT_ROLES: AgentRole[] = [
 export const DEFAULT_ROLE_ID = 'doop'
 export const DEFAULT_ROLE_NAME = 'Doop'
 
+/** Queue records use the original actor name and role id. Present the public name to people and models. */
+export function agentDisplayName(name: string): string {
+  return name === DEFAULT_ROLE_NAME ? 'Orbit' : name
+}
+
+export function roleDisplayName(role: Pick<AgentRole, 'id' | 'name'>): string {
+  return role.id === DEFAULT_ROLE_ID ? 'Orbit' : role.name
+}
+
+export function roleHandle(role: Pick<AgentRole, 'id'>, roster: Roster = AGENT_ROLES): string {
+  if (role.id !== DEFAULT_ROLE_ID) return role.id
+  // Older workspaces could already have a custom @orbit. Keep that handle
+  // with its owner and use the built-in designer's other public alias there.
+  return roster.some((r) => r.custom && r.id === 'orbit') ? 'designer' : 'orbit'
+}
+
 /** The built-in team plus a canvas's custom agents. */
 export function rosterWith(custom: readonly AgentRole[] | undefined): Roster {
   return custom?.length ? [...AGENT_ROLES, ...custom] : AGENT_ROLES
@@ -143,6 +159,7 @@ export function mentionedRoles(text: string, roster: Roster): AgentRole[] {
   for (const role of roster) {
     let first = -1
     for (const mention of mentionsFor(role)) {
+      if (role.id === DEFAULT_ROLE_ID && mention === 'orbit' && roleHandle(role, roster) !== 'orbit') continue
       const at = text.search(mentionPattern(mention, 'i'))
       if (at >= 0 && (first < 0 || at < first)) first = at
     }

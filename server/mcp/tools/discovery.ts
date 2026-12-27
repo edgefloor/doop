@@ -27,15 +27,15 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
   server.registerTool(
     'get_guide',
     {
-      title: 'Read the Doop agent guide',
-      description: `Read the Doop agent guide. Call with topic "doop-instructions" ONCE before using other Doop tools (the main guide: review checkpoints, the brief, streaming, frames, tokens, components, design quality, etiquette), and again if a long conversation may have compressed it. Other topics, to load when a task needs one: ${GUIDE_TOPICS.filter(
-        (topic) => topic !== 'doop-instructions',
+      title: 'Read the Tondo agent guide',
+      description: `Read the Tondo agent guide. Call with topic "tondo-instructions" ONCE before using other Tondo tools (the main guide: review checkpoints, the brief, streaming, frames, tokens, components, design quality, etiquette), and again if a long conversation may have compressed it. Other topics, to load when a task needs one: ${GUIDE_TOPICS.filter(
+        (topic) => topic !== 'tondo-instructions',
       )
         .map((topic) => `"${topic}" (${GUIDE_TOPIC_SUMMARIES[topic]})`)
         .join('; ')}.`,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
-        topic: z.enum(GUIDE_TOPICS).describe('Guide topic to load'),
+        topic: z.enum([...GUIDE_TOPICS, 'doop-instructions']).describe('Guide topic to load'),
       },
     },
     async ({ topic }) => {

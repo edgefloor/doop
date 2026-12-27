@@ -63,3 +63,18 @@ describe('a frame rendered again by the server', () => {
     expect(held().rendered).toBeUndefined()
   })
 })
+
+it('adapts only the untouched original welcome demo for display', () => {
+  const old = frame({ name: 'Welcome to Doop', updatedBy: 'Doop', demo: true, html: '<span class="sig">— Doop</span>' })
+  useStore.getState().upsertFrame(old)
+  expect(held()).toMatchObject({ name: 'Welcome to Tondo', html: '<span class="sig">— Orbit</span>' })
+  expect(old.name).toBe('Welcome to Doop')
+  for (const other of [
+    { ...old, demo: false },
+    { ...old, updatedBy: 'Alice' },
+    { ...old, name: 'My design' },
+  ]) {
+    useStore.getState().upsertFrame(other)
+    expect(held()).toMatchObject(other)
+  }
+})

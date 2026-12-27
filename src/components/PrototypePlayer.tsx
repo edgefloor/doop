@@ -1,3 +1,4 @@
+import { useAssetTickets } from '../lib/tondoAssets'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useComposedFrame } from '../lib/frameCompose'
 import type { Frame } from '../../shared/types'
@@ -1302,7 +1303,8 @@ function ProtoScreen({
   const ready = useStore((s) => !frameId || frameHtmlReady(s, frameId))
   useEffect(() => (frameId ? showFrames([frameId]) : undefined), [frameId])
   /* the store holds the frame's source: the canvas's styles are composed in here */
-  const { html } = useComposedFrame(frame?.html ?? '')
+  const { html: unsigned } = useComposedFrame(frame?.html ?? '')
+  const html = useAssetTickets(unsigned)
   useEffect(() => {
     /* every answer counts (see `rendered`), so this one is heard as a message, not awaited */
     if (booted && ready) postToFrame(iframeRef.current?.contentWindow, { type: 'doop:html', html, reqId: 'proto' })

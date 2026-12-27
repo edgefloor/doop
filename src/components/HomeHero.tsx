@@ -10,7 +10,6 @@ import {
 import { setPromptBoxHidden, usePromptBoxHidden } from '../lib/homePreferences'
 import type { AgentScope } from '../../shared/customAgents'
 import { useSkillMenu } from './SkillMenu'
-import { DoopMark } from './Logo'
 import { ModelPicker } from './ModelPicker'
 import { BrandMark } from './ui/brand-mark'
 import { IconButton } from './ui/icon-button'
@@ -49,9 +48,7 @@ import {
 import { useT, type PlainMessageKey } from '../lib/i18n'
 
 /**
- * The home page's front door: the hopping Disc-D, a greeting, a strip of
- * suggestion chips, the composer that starts a canvas from a prompt, and the
- * "connect your designs" bar under it — all over the brand's gradient wave.
+ * Optional home composer, opened from Ask Orbit or the keyboard shortcut.
  *
  * The composer does not design on this page. A send makes a new canvas, queues
  * the brief as its first board card and opens it, where the agent's work
@@ -113,11 +110,6 @@ function autosize(ta: HTMLTextAreaElement) {
   ta.style.height = `${Math.min(ta.scrollHeight, Math.round(line * MAX_COMPOSER_LINES))}px`
 }
 
-/** the 28 bar heights of one wave copy, laid out twice for the seamless loop */
-const WAVE = [
-  24, 31, 27, 38, 34, 46, 41, 55, 50, 63, 70, 78, 86, 95, 100, 97, 89, 81, 72, 64, 56, 49, 42, 36, 44, 30, 35, 26,
-]
-
 export function HomeHero({
   firstName,
   busy,
@@ -129,7 +121,7 @@ export function HomeHero({
   /** a send in flight: the composer locks until the canvas opens */
   busy: boolean
   actions: HeroActions
-  /** a timestamp — the rail's "Ask Doop" and ⌘/ ask for the keyboard */
+  /** Desktop and shortcut activations ask for the keyboard. Touch only reveals the form. */
   focusAt: number
   /** the scope the canvas will be made in, whose skills the / menu lists */
   skillScope: AgentScope
@@ -150,11 +142,14 @@ export function HomeHero({
 
   useLayoutEffect(() => {
     if (inputRef.current) autosize(inputRef.current)
-  }, [text])
+  }, [text, hidden])
 
   useEffect(() => {
-    if (focusAt) inputRef.current?.focus()
-  }, [focusAt])
+    if (hidden) return
+    const input = inputRef.current
+    if (focusAt) input?.focus({ preventScroll: true })
+    input?.scrollIntoView({ block: 'nearest' })
+  }, [focusAt, hidden])
 
   useEffect(() => {
     if (hidden || hovered !== null) return
@@ -198,7 +193,7 @@ export function HomeHero({
   if (hidden) return null
 
   return (
-    <section className="relative overflow-hidden" data-slot="home-hero">
+    <section className="relative overflow-hidden pt-4 phone:overflow-visible" data-slot="home-hero">
       <IconButton
         aria-label={t('home.hidePromptBox')}
         className="absolute right-4 top-0 z-10 text-ink-faint md:right-8"
@@ -234,26 +229,12 @@ export function HomeHero({
           </ModalActions>
         </Modal>
       )}
-      {/* the wave: 2 copies of 28 bars, blurred, fading in from the top. It is
-          sized to the section, not to pixels, so it ends faded inside the hero
-          on a phone as it does on desktop instead of being cut at the edge */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden dark:opacity-60" aria-hidden>
-        <div className="hero-wave absolute left-0 top-[20%] flex h-[56%] w-[200%] md:top-[38%] items-end opacity-90 blur-[22px] saturate-[1.15] [mask-image:linear-gradient(to_bottom,transparent_0%,#000_42%,#000_82%,transparent)]">
-          {[...WAVE, ...WAVE].map((h, i) => (
-            <i key={i} style={{ height: `${h}%` }} />
-          ))}
-        </div>
-      </div>
-
-      <div className="relative px-4 pt-10 text-center md:pt-14">
-        <span className="mx-auto mb-4 block h-[52px] w-[40px] text-ink md:mb-5 md:h-[62px] md:w-[48px]">
-          <DoopMark animated size="fill" className="block" />
-        </span>
-        <h1 className="font-hero text-title font-light leading-none md:text-display">
+      <div className="relative px-4 pt-4 text-center">
+        <h2 className="text-heading font-medium tracking-tight">
           {t('home.greeting')}
           {firstName ? ', ' : ''}
           {firstName && <span className="text-ink-faint">{firstName}</span>}
-        </h1>
+        </h2>
       </div>
 
       {/* the chip strip: wider than its box, clipped and faded at both ends */}
@@ -300,8 +281,8 @@ export function HomeHero({
       </div>
 
       {/* the composer */}
-      <div className="relative mx-auto mt-6 w-full max-w-[740px] px-4 md:mt-[34px] md:px-0">
-        <div className="relative rounded-panel bg-surface px-[18px] pb-3 pt-5 shadow-float">
+      <div className="relative mx-auto mt-6 w-full max-w-[740px] px-4 phone:w-[calc(100%-32px)] phone:rounded-panel phone:px-0 phone:shadow-float md:mt-[34px] md:px-0">
+        <div className="relative rounded-panel bg-surface px-[18px] pb-3 pt-5 shadow-float phone:rounded-b-none phone:shadow-none">
           {skillMenu.menu}
           <Textarea
             ref={inputRef}
@@ -313,7 +294,7 @@ export function HomeHero({
             aria-label={t('home.composerAria')}
             {...skillMenu.inputProps}
             onKeyDown={onKeyDown}
-            className="min-h-[52px] text-lead placeholder:text-ink-ghost desktop:text-lead"
+            className="min-h-[52px] placeholder:text-ink-ghost desktop:text-lead"
           />
           <div className="mt-1 flex items-center gap-3 text-body text-ink-soft md:gap-5">
             <Pressable
@@ -345,13 +326,14 @@ export function HomeHero({
         <Pressable
           focus="ring"
           onClick={actions.onIntegrations}
-          className="group mx-[14px] flex w-[calc(100%-28px)] items-center rounded-b-card bg-sub px-5 pb-2.5 pt-3 text-body text-ink-soft transition-colors hover:text-ink"
+          className="group mx-[14px] flex w-[calc(100%-28px)] items-center rounded-b-card bg-sub px-5 pb-2.5 pt-3 text-body text-ink-soft transition-colors hover:text-ink phone:mx-0 phone:w-full phone:rounded-b-panel phone:border-t phone:border-line-soft phone:bg-surface phone:px-[18px] phone:py-3"
         >
-          {t('home.connectDesigns')}
+          <span className="phone:hidden">{t('home.connectDesigns')}</span>
+          <span className="desktop:hidden">{t('rail.integrations')}</span>
           <ChevronRightIcon
             width={12}
             height={12}
-            className="ml-1.5 -translate-x-0.5 text-ink-faint opacity-0 blur-[2px] transition-[opacity,transform,filter] duration-fast ease-out-quad group-hover:translate-x-0 group-hover:opacity-100 group-hover:blur-none motion-reduce:transition-none"
+            className="ml-1.5 phone:hidden -translate-x-0.5 text-ink-faint opacity-0 blur-[2px] transition-[opacity,transform,filter] duration-fast ease-out-quad group-hover:translate-x-0 group-hover:opacity-100 group-hover:blur-none motion-reduce:transition-none"
             aria-hidden
           />
           {/* the marks rest a little faded and desaturated; the bar's hover wakes the
@@ -364,7 +346,6 @@ export function HomeHero({
               <BrandMark brand="figma" size={12} />
             </span>
             <BrandMark brand="github" size={16} className="text-ink" />
-            <BrandMark brand="canva" size={16} />
             <BrandMark brand="photoshop" size={16} />
           </span>
         </Pressable>

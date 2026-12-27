@@ -106,15 +106,15 @@ describe('resolvePersonMentions', () => {
     expect(mentionedRole(`hi @${DEFAULT_ROLE_ID} Fan`, AGENT_ROLES)).toBeDefined()
   })
 
-  it('leaves a picked agent to the agent matcher, over a person named like it', () => {
-    const named = { id: 'p', name: DEFAULT_ROLE_ID }
-    const text = `@${DEFAULT_ROLE_ID} tidy this`
+  it.each([DEFAULT_ROLE_ID, 'orbit'])('keeps a picked @%s over a person with that name', (handle) => {
+    const named = { id: 'p', name: handle }
+    const text = `@${handle} tidy this`
     expect(resolvePersonMentions(text, [named]).ids).toEqual(['p'])
-    const agent = resolvePersonMentions(text, [named], [`${AGENT_PICK}${DEFAULT_ROLE_ID}`])
+    const agent = resolvePersonMentions(text, [named], [`${AGENT_PICK}${handle}`])
     expect(agent.ids).toEqual([])
     expect(mentionedRole(agent.roleText, AGENT_ROLES)?.id).toBe(DEFAULT_ROLE_ID)
     /* a person picked as well keeps their mention */
-    expect(resolvePersonMentions(text, [named], [`${AGENT_PICK}${DEFAULT_ROLE_ID}`, 'p']).ids).toEqual(['p'])
+    expect(resolvePersonMentions(text, [named], [`${AGENT_PICK}${handle}`, 'p']).ids).toEqual(['p'])
   })
 
   it('leaves a picked agent whose handle a shorter name begins', () => {

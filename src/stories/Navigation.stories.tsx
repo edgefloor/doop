@@ -174,7 +174,7 @@ function SidebarDemo() {
             active={pane === 'ws'}
             onClick={() => setPane('ws')}
           >
-            Doop UI
+            Tondo UI
           </DashNavItem>
         </DashSection>
         <DashSection id="story-agents" label="Agents">

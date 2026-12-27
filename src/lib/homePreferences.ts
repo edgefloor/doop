@@ -9,9 +9,9 @@ const listeners = new Set<() => void>()
 function getHidden(): boolean {
   if (hidden === undefined) {
     try {
-      hidden = localStorage.getItem(PROMPT_BOX_STORAGE_KEY) === 'true'
+      hidden = localStorage.getItem(PROMPT_BOX_STORAGE_KEY) !== 'false'
     } catch {
-      hidden = false
+      hidden = true
     }
   }
   return hidden

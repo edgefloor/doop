@@ -21,6 +21,8 @@ vi.mock('../server/db/persist.ts', () => ({
 const {
   AGENT_ROLES,
   DEFAULT_ROLE_NAME,
+  roleDisplayName,
+  roleHandle,
   mentionedRoles,
   normalizePipeline,
   roleByAgentName,
@@ -63,7 +65,7 @@ describe('parseCustomAgentInput', () => {
   })
 
   it('refuses handles and names the built-in team answers to', () => {
-    for (const handle of ['doop', 'copy', 'uxlead', 'usability', 'a11y'])
+    for (const handle of ['doop', 'orbit', 'copy', 'uxlead', 'usability', 'a11y'])
       expect(parseCustomAgentInput({ ...valid, handle })).toMatchObject({ ok: false })
     expect(parseCustomAgentInput({ ...valid, name: 'copywriter' })).toMatchObject({ ok: false })
     for (const name of ['Storybook import', ...optionalJobWorkers])
@@ -208,4 +210,20 @@ describe('work addressed to an agent the canvas no longer has', () => {
     })
     expect((await actions.takeResidentFeedbackFor(CANVAS, 'Claude'))[0]).toMatchObject({ claimedByResident: true })
   })
+})
+
+it('shows Orbit and routes both mention spellings to the same built-in agent', () => {
+  const role = AGENT_ROLES[0]!
+  expect(roleDisplayName(role)).toBe('Orbit')
+  expect(roleHandle(role)).toBe('orbit')
+  expect(mentionedRoles('@Orbit @doop', AGENT_ROLES)).toEqual([role])
+  expect(parseCustomAgentInput({ ...valid, name: 'Orbit' })).toMatchObject({ ok: false })
+})
+
+it('keeps an existing custom @orbit distinct from the built-in designer', () => {
+  const custom = { ...seo, id: 'orbit' }
+  const team = rosterWith([custom])
+  const builtin = AGENT_ROLES[0]!
+  expect(mentionedRoles('@orbit', team)).toEqual([custom])
+  expect(mentionedRoles('@' + roleHandle(builtin, team), team)).toEqual([builtin])
 })

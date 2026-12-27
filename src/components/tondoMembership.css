@@ -1,0 +1,128 @@
+.td-shell {
+  height: 100dvh;
+  overflow: auto;
+  background: var(--sub);
+  color: var(--ink);
+  display: flex;
+  align-items: safe center;
+  justify-content: center;
+  padding: clamp(12px, 4vw, 48px);
+  font-size: 14px;
+}
+.td-members {
+  width: min(100%, 510px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: clamp(20px, 5vw, 36px);
+  box-shadow: 0 12px 40px #0000000c;
+  overflow-wrap: anywhere;
+}
+.td-members header,
+.td-members footer,
+.td-row,
+.td-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.td-members header {
+  margin-bottom: 38px;
+}
+.td-members footer {
+  margin-top: 32px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.td-members h1 {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.05em;
+  line-height: 1.14;
+  margin-bottom: 12px;
+}
+.td-members h2 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.td-members p {
+  line-height: 1.6;
+  color: var(--ink-soft);
+  margin: 10px 0 16px;
+}
+.td-members section {
+  margin-top: 24px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.td-members button,
+.td-members a,
+.td-members summary {
+  font-weight: 500;
+  cursor: pointer;
+}
+.td-members a,
+.td-members button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+.td-members button {
+  padding: 0 12px;
+  background: var(--sub);
+  border: 1px solid var(--line);
+  flex: none;
+}
+.td-members button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.td-members a:hover {
+  text-decoration: underline;
+}
+.td-members button:hover {
+  opacity: 0.82;
+}
+.td-members .primary {
+  background: var(--ink);
+  color: var(--surface);
+  width: 100%;
+  margin: 12px 0;
+  min-height: 48px;
+  font-size: 15px;
+}
+.td-copy {
+  margin: 8px 0;
+  padding: 6px 6px 6px 12px;
+  background: var(--sub);
+  border-radius: 12px;
+  font-size: 13px;
+  user-select: text;
+}
+.td-members input {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+  flex: 1;
+  padding: 9px;
+  font-size: 16px;
+}
+.td-members [role='alert'] {
+  color: var(--ink);
+  background: var(--sub);
+  padding: 12px;
+  border-radius: 12px;
+}
+.td-row {
+  margin: 12px 0;
+  flex-wrap: wrap;
+}
+.td-members a + button {
+  margin-left: 10px;
+}

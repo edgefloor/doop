@@ -1,3 +1,4 @@
+import { DOWNLOAD_URL } from '../lib/siteLinks'
 import { useState } from 'react'
 import { addToVibe, canAddToVibe, vibeDesktopLink } from '../lib/vibeConnection'
 import { isDesktopShell } from '../lib/shell'
@@ -28,7 +29,7 @@ export function VibeInstall({ mcpUrl, canvasId }: { mcpUrl: string; canvasId?: s
   const manual = (
     <>
       <p>{t('workspace.vibeManual')}</p>
-      <CodeBlock text={`vibe mcp add doop --url ${mcpUrl}`} className="mt-2" />
+      <CodeBlock text={`vibe mcp add tondo --url ${mcpUrl}`} className="mt-2" />
     </>
   )
 
@@ -53,6 +54,7 @@ export function VibeInstall({ mcpUrl, canvasId }: { mcpUrl: string; canvasId?: s
   if (isDesktopShell()) {
     return <InstallBlock action={<p>{t('workspace.vibeUpdateDesktop')}</p>} manual={manual} />
   }
+  if (!DOWNLOAD_URL) return manual
   return (
     <InstallBlock
       action={

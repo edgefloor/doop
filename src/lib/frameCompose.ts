@@ -1,3 +1,4 @@
+import { stripTondoTickets } from '../../shared/tondoAssets'
 import { useMemo } from 'react'
 import {
   composeFrame as compose,
@@ -42,7 +43,7 @@ export function composeFrame(html: string, options?: ComposeOptions): string {
 
 /** The source of a document of the open canvas: what the store and the server keep. */
 export function frameSource(html: string): string {
-  return sourceOf(html, useStore.getState().canvas?.components ?? NO_COMPONENTS)
+  return sourceOf(stripTondoTickets(html), useStore.getState().canvas?.components ?? NO_COMPONENTS)
 }
 
 /** The composed document for a frame's HTML and what the canvas supplied to it,

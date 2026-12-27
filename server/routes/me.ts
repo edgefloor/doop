@@ -1,3 +1,4 @@
+import { env } from '../env.ts'
 import { emailChangeAvailable } from '../emailChange.ts'
 import express from 'express'
 import { AvatarInputError, clearAvatar, setAvatar } from '../avatars.ts'
@@ -31,7 +32,7 @@ export function mountMeRoutes(app: express.Express): void {
       /* whether a note from the Feedback button has somewhere to go */
       feedback: productFeedbackEnabled(),
       /* whether the sign-in email can be changed: its links need somewhere to go */
-      emailChange: emailChangeAvailable(),
+      emailChange: !env.TONDO_HOSTED && emailChangeAvailable(),
       /* the SPA cannot infer this: impersonation swaps the session cookie
          outright, so everything else on this response describes the person
          being viewed, not the admin doing the viewing */

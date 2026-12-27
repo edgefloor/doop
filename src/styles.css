@@ -140,6 +140,7 @@
   --radius-pill: 10px;
   --radius-card: 12px;
   --radius-panel: 14px;
+  --radius-rail: 20px;
   /* Marks drawn on the canvas, not in the chrome: a comment pin's teardrop and
      a cursor's name flag point their square corner at the spot they mark, and
      a hover outline keeps its 2px corner at any zoom. `inherit` lets a halo
@@ -171,38 +172,45 @@
   --text-heading--line-height: 1.25;
   --text-title: 24px;
   --text-title--line-height: 1.15;
+  --text-workspace: 30px;
+  --text-workspace--line-height: 1.2;
+  --text-workspace--letter-spacing: -0.045em;
   --text-display: 46px;
   --text-display--line-height: 1;
 }
 
 :root {
   color-scheme: light;
-  /* Pure white system (Doop UI v2): the canvas is a hair off white, panels
+  --app-height: 100dvh;
+  --graphite: #1c1d22;
+  --graphite-hover: #36383f;
+  --silver: #e0e2ec;
+  /* Graphite & Silver: the canvas is a hair off white, panels
      are white, and neutral greys carry every other layer — no warm cream.
      --paper is the canvas, --surface a floating panel, --paper-deep the
      pressed/selected row fill, --sub the filled well behind a field. */
-  --paper: #fdfdfd;
+  --paper: #ffffff;
   /* the stage behind the frames: a step below white, so a white frame reads
      on it without a border (Figma's canvas grey) */
-  --canvas: #f5f5f5;
-  --paper-deep: #f0f0f0;
+  --canvas: #f5f6f7;
+  --paper-deep: #f1f2f4;
   --surface: #ffffff;
   --sub: #f7f7f7;
-  --ink: #111111;
-  --ink-soft: #5f5e5b;
-  --ink-faint: #9c9b99;
+  --ink: #18191c;
+  --ink-soft: #535660;
+  --ink-faint: #676a76;
   /* the quietest text: placeholders, unit letters inside fields */
-  --ink-ghost: #b8b8b8;
-  --line: #dcdcdc;
-  --line-soft: #ececec;
+  --ink-ghost: #818490;
+  --line: #dedfe5;
+  --line-soft: #e5e6eb;
   /* the code well (CodeBlock, the HTML editors): dark in both themes */
   --code: #17171b;
   --code-ink: #e9e9ee;
-  /* Selection blue is the one accent: selection, focus, the live-agent
+  /* Selection violet is the one accent: selection, focus, the live-agent
      signal. Red only means "something failed", which --accent-ink carries. */
-  --brand: #0177d3;
+  --brand: #7149e8;
   --accent-ink: #d0341f;
-  --dot: #ebebeb;
+  --dot: #d7d9de;
   /* Status: the fill (--success, --warning) tints and dots, the ink variant
      is text that sits on paper. Both flip with the theme. */
   --success: #1fc16b;
@@ -407,12 +415,15 @@
   /* The app fills the viewport and scrolls inside its own panes — the page
      itself never scrolls, so the canvas can own the whole screen. */
   html,
-  body,
-  #root {
+  body {
     height: 100%;
     /* trackpad swipes must never turn into browser back/forward navigation
        (spec reads this off html, Chrome historically off body — set both) */
     overscroll-behavior: none;
+  }
+  #root {
+    height: 100%;
+    height: var(--app-height);
   }
   body {
     @apply bg-background font-sans text-foreground;
@@ -461,6 +472,18 @@
   }
 }
 
+/* Smaller labels and property fields can override the shared input variants.
+   Keep the editable text large enough for Safari before it gets focus. */
+@media (pointer: coarse), (width < 40rem) {
+  :where(
+    input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+    textarea,
+    select
+  ) {
+    font-size: max(1em, 16px);
+  }
+}
+
 .dark {
   color-scheme: dark;
   /* Neutral graphite, not OLED black and not warm: the same layers as the
@@ -469,8 +492,8 @@
      the shadows are redefined. */
   --paper: #141414;
   --canvas: #2e2e2e;
-  --paper-deep: #2a2a2a;
-  --surface: #1c1c1c;
+  --paper-deep: var(--graphite-hover);
+  --surface: #1c1d22;
   --sub: #242424;
   --ink: #f2f2f2;
   --ink-soft: #a9a8a5;
@@ -479,9 +502,9 @@
   --line: rgba(255, 255, 255, 0.13);
   --line-soft: rgba(255, 255, 255, 0.08);
   --dot: rgba(255, 255, 255, 0.07);
-  /* Selection blue lifted for luminance on a dark ground; the failure red is
+  /* Selection violet lifted for luminance on a dark ground; the failure red is
      softened the same way. */
-  --brand: #3a9bef;
+  --brand: #ad97ff;
   --accent-ink: #ff6b57;
   --success: #2fd47c;
   --success-ink: #6fd8a0;
@@ -886,34 +909,7 @@ body[data-panel-resizing] * {
   }
 }
 
-/* ---- the signed-in home ----
-   The hero's three motions. The Disc-D's dot hops (the loading mark, with a
-   rest between hops); the gradient wave behind the composer is a strip of
-   blurred bars laid out twice and slid by one copy, so the loop is seamless,
-   while each bar swells on its own clock; the suggestion chip that is "on"
-   wears a beam — blurred color blobs pinned just outside its edge, hue
-   cycling and drifting, over a plain white pill. Registered properties let
-   the blob offsets and the hue tween like any other value. */
-@keyframes disc-hop {
-  0%,
-  37.5%,
-  100% {
-    transform: translateY(0) scale(1, 1);
-  }
-  11.25% {
-    transform: translateY(-34px) scale(0.92, 1.08);
-  }
-  18.75% {
-    transform: translateY(0) scale(1.15, 0.85);
-  }
-  24.4% {
-    transform: translateY(-10px) scale(0.98, 1.02);
-  }
-  30% {
-    transform: translateY(0) scale(1.05, 0.95);
-  }
-}
-
+/* Motion for the native app artwork and the optional prompt shortcuts. */
 @keyframes wave-flow {
   from {
     transform: translate3d(0, 0, 0);
@@ -1311,4 +1307,84 @@ body[data-panel-resizing] * {
 .react-colorful.fill-picker .react-colorful__pointer {
   width: 16px;
   height: 16px;
+}
+
+/* The default paper sits behind the stage so a page's own fill covers it. */
+.canvas-paper {
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--ink) 12%, transparent) 0.8px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* Renaming only needs the title and keyboard. Keep the toolbars from
+   floating across the drawing as a mobile browser opens its keyboard. */
+.canvas-paper:has([data-title-input]:focus) [data-canvas-tools] {
+  @variant phone {
+    display: none;
+  }
+}
+
+/* The floating workspace panel keeps the same contrast in both app themes.
+   Menus and dialogs render in portals and retain the page's theme. */
+.studio-rail {
+  --surface: var(--graphite);
+  --paper: var(--graphite);
+  --sub: #292a30;
+  --paper-deep: var(--graphite-hover);
+  --ink: #fff;
+  --ink-soft: #e8e9eb;
+  --ink-faint: #adafbb;
+  --ink-ghost: #999ba8;
+  --line: #404149;
+  --line-soft: #36383f;
+  --brand: var(--silver);
+  --ring: var(--silver);
+  color: var(--ink);
+  background: var(--graphite);
+  box-shadow:
+    0 10px 24px -8px rgb(27 24 34 / 21%),
+    0 3px 7px -2px rgb(27 24 34 / 14%),
+    inset 0 1px 0 rgb(255 255 255 / 9%);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.studio-rail [data-slot='dash-nav-item'] {
+  min-height: 36px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 460;
+  letter-spacing: -0.02em;
+}
+
+.studio-rail [data-slot='dash-nav-item'][data-active] {
+  font-weight: 600;
+}
+
+.studio-rail [data-slot='dash-nav-item'][data-active] > svg {
+  color: var(--silver);
+}
+
+.studio-rail [data-slot='dash-nav-item'] > svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.65;
+}
+
+.studio-switcher {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 14px 0 16px;
+  padding: 10px;
+  cursor: pointer;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 4%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%);
+  font-size: 13px;
+  font-weight: 540;
+}
+
+.studio-switcher:hover,
+.studio-switcher[data-state='open'] {
+  background: var(--paper-deep);
 }

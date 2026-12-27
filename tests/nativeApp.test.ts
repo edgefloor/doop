@@ -52,11 +52,11 @@ describe('nativeAppPlatform', () => {
     expect(nativeAppPlatform({ userAgent: UA.mac })).toBeNull()
   })
 
-  it('links each platform to its download', () => {
-    expect(nativeAppUrl('ios')).toBe(APP_STORE_URL)
-    expect(nativeAppUrl('macos')).toBe('https://doop.design/download/mac')
-    expect(nativeAppUrl('windows')).toBe('https://doop.design/download/windows')
-    expect(nativeAppUrl('linux')).toBe('https://doop.design/download/linux')
+  it('offers no upstream downloads when this installation has no native apps', () => {
+    expect(APP_STORE_URL).toBeUndefined()
+    for (const platform of ['macos', 'windows', 'linux', 'ios'] as const) {
+      expect(nativeAppUrl(platform)).toBeUndefined()
+    }
   })
 })
 

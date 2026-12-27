@@ -1,3 +1,5 @@
+import { env } from './env.ts'
+import { activeSeat } from './tondo/membership.ts'
 import { isWidePreview, preferredPreview } from '../shared/canvasPreview.ts'
 import { nanoid } from 'nanoid'
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
@@ -48,6 +50,7 @@ export interface PersonAccess {
 }
 
 export interface CanvasAccess {
+  organizationShared?: boolean
   id: string
   /** unset for an ownerless legacy canvas */
   ownerId?: string
@@ -116,6 +119,8 @@ export function forgetPeopleAccess(): void {
 const fresh = (at: number) => Date.now() - at < TTL_MS
 
 async function cachedPerson(userId: string): Promise<Cached> {
+  if (env.TONDO_HOSTED)
+    return { access: (await readPeopleAccess([userId])).get(userId)!, at: Date.now(), canvases: new Map() }
   const cached = people.get(userId)
   if (cached && fresh(cached.at)) return cached
   const began = generation
@@ -166,7 +171,7 @@ export async function readPeopleAccess(userIds: readonly string[]): Promise<Map<
     })
     .from(t.workspaceMembers)
     .innerJoin(t.workspaces, eq(t.workspaces.id, t.workspaceMembers.workspaceId))
-    .where(inArray(t.workspaceMembers.userId, ids))
+    .where(and(inArray(t.workspaceMembers.userId, ids), env.TONDO_HOSTED ? activeSeat() : undefined))
   const workspaceIds = [...new Set(memberships.map((m) => m.workspaceId))]
   if (!workspaceIds.length) return found
   const groupsOf = db
@@ -245,6 +250,9 @@ export async function readPeopleAccess(userIds: readonly string[]): Promise<Map<
 /** A canvas row's access columns and its workspace's policies (null when it has none or it is
  *  gone): what `accessOfRow` reads, with the invites. */
 const accessColumns = {
+  organizationShared: env.TONDO_HOSTED
+    ? sql<boolean>`exists(select 1 from whop_shared s where s.canvas_id=${t.canvases.id} and s.workspace_id=${t.canvases.workspaceId})`
+    : sql<boolean>`false`,
   id: t.canvases.id,
   ownerId: t.canvases.ownerId,
   linkAccess: t.canvases.linkAccess,
@@ -255,6 +263,7 @@ const accessColumns = {
 }
 
 type AccessRow = {
+  organizationShared?: boolean
   id: string
   ownerId: string | null
   linkAccess: string | null
@@ -268,6 +277,7 @@ type AccessRow = {
 function accessOfRow(r: AccessRow): CanvasAccess {
   return {
     id: r.id,
+    organizationShared: r.organizationShared,
     ...(r.ownerId ? { ownerId: r.ownerId } : {}),
     linkAccess: toLinkAccess(r.linkAccess),
     ...(r.workspaceId ? { workspaceId: r.workspaceId } : {}),

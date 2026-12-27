@@ -1,8 +1,8 @@
 /* When to ask for a GitHub star (StarCard): only once someone has come back
-   to Doop on a few different days, never on a first visit, and never again
+   to Tondo on a few different days, never on a first visit, and never again
    once they starred or said no. Kept per browser, like the native-app promo. */
 
-export const GITHUB_REPO_URL = 'https://github.com/kgoedecke/doop'
+export const GITHUB_REPO_URL = import.meta.env.VITE_REPOSITORY_URL?.trim()
 
 const STORAGE_KEY = 'doop:github-star'
 /** Distinct days of use before the card is offered. */
@@ -36,7 +36,7 @@ function dayOf(at: number): string {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
 }
 
-/** Counts today as a day Doop was used. */
+/** Counts today as a day Tondo was used. */
 export function noteActiveDay(now = Date.now()) {
   const state = read()
   if (state.done) return

@@ -99,6 +99,8 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   Paperclip,
+  Pin,
+  PinOff,
   Pencil,
   PencilRuler,
   PenTool,
@@ -343,6 +345,8 @@ export const ShieldIcon = icon(Shield)
 export const HelpIcon = icon(CircleHelp)
 export const KeyIcon = icon(Key)
 export const LogOutIcon = icon(LogOut)
+export const PinIcon = icon(Pin)
+export const PinOffIcon = icon(PinOff)
 export const AttachmentIcon = icon(Paperclip)
 export const BrainIcon = icon(Brain)
 /** a shared workspace — the org's building */

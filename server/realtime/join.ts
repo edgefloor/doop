@@ -1,3 +1,5 @@
+import { env } from '../env.ts'
+import { membership } from '../tondo/membership.ts'
 import { viewMode } from '../../shared/frameViews.ts'
 import { frameStatusesOf } from '../workspaces.ts'
 import { landingPageOf } from '../componentLibrary.ts'
@@ -179,6 +181,10 @@ export async function joinRoom(
   let release: (() => void) | undefined
   try {
     const session = await sessionPromise
+    if (env.TONDO_HOSTED && (!session || !(await membership(session.user.id)).selected)) {
+      ws.close(4403, 'Organization access required')
+      return
+    }
     let canvas = await store.open(msg.canvasId)
     if (canvas) release = store.hold(msg.canvasId, NO_PAGES)
     // Guests use the existing room transport. The bounded REST endpoint

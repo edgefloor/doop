@@ -52,7 +52,7 @@ const exportScale = (description: string) =>
 
 const messageToTheTeam = (description: string) => z.string().min(1).max(MAX_AGENT_FEEDBACK_CHARS).describe(description)
 
-const toolInvolved = z.string().max(80).optional().describe('The Doop tool involved, if any (e.g. "edit_frame_html").')
+const toolInvolved = z.string().max(80).optional().describe('The Tondo tool involved, if any (e.g. "edit_frame_html").')
 
 export const TOOL_SHAPES = {
   search_inspiration: {
@@ -196,7 +196,7 @@ export const TOOL_SHAPES = {
     category: z
       .enum(AGENT_ISSUE_CATEGORIES)
       .describe(
-        'bug: a tool misbehaved · tool_error: a tool returned an error you could not get past · confusing: the guide or a description was unclear · missing_capability: you needed something Doop cannot do · other',
+        'bug: a tool misbehaved · tool_error: a tool returned an error you could not get past · confusing: the guide or a description was unclear · missing_capability: you needed something Tondo cannot do · other',
       ),
     message: messageToTheTeam('What you tried, what happened, and what you expected or needed instead.'),
     tool: toolInvolved,
@@ -205,7 +205,7 @@ export const TOOL_SHAPES = {
     category: z
       .enum(AGENT_IDEA_CATEGORIES)
       .describe(
-        'idea: something new Doop could offer · improvement: a change to something that exists · praise: something that worked well · other',
+        'idea: something new Tondo could offer · improvement: a change to something that exists · praise: something that worked well · other',
       ),
     message: messageToTheTeam('What you were doing and what would have helped (or what worked well).'),
     tool: toolInvolved,

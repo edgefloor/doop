@@ -28,7 +28,7 @@ export const People: Story = {
         className="py-1.5"
         avatar={<Avatar name="Kevin Goedecke" color={colorFor('kevin')} size={28} />}
         name="Kevin Goedecke (you)"
-        detail="kevin@doop.design"
+        detail="alex@tondo.example.com"
         trailing={<span className="text-label text-ink-faint">Owner</span>}
       />
       <PersonRow
@@ -52,7 +52,7 @@ export const People: Story = {
             <BuildingIcon width={14} height={14} aria-hidden />
           </span>
         }
-        name="Everyone in Doop"
+        name="Everyone in Tondo"
         detail="12 people"
         trailing={<span className="text-label text-ink-faint">Can edit</span>}
       />
@@ -102,7 +102,7 @@ export const HowTo: Story = {
   render: () => (
     <Steps className="max-w-[420px]">
       <Step>Copy your frames below.</Step>
-      <Step>In Figma, run Plugins → “Doop — Editable import”.</Step>
+      <Step>In Figma, run Plugins → “Tondo — Editable import”.</Step>
       <Step>Paste, then add to your current page.</Step>
     </Steps>
   ),
@@ -142,7 +142,7 @@ export const ChoicesWithAction: Story = {
   name: 'ChoiceList with row actions',
   render: () => (
     <ChoiceList className="max-w-[560px]">
-      {['doop-design/doop', 'acme/website'].map((repo) => (
+      {['studio/tondo', 'acme/website'].map((repo) => (
         <ChoiceRow
           key={repo}
           icon={<AppIcon brand="github" />}

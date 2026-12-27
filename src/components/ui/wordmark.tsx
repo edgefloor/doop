@@ -1,13 +1,12 @@
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
-import { Logo } from '../Logo'
+import { Dough } from '../Logo'
 
-/** Logo + "Doop", the lockup used in headers, the auth card and the footer. */
 function Wordmark({
   size = 'md',
   className,
-  children = 'Doop',
+  children,
   ...props
 }: React.ComponentProps<'span'> & { size?: 'sm' | 'md' }) {
   return (
@@ -20,7 +19,8 @@ function Wordmark({
       )}
       {...props}
     >
-      <Logo className={size === 'sm' ? 'size-[26px]' : 'size-[30px]'} />
+      <Dough className={size === 'sm' ? 'w-[92px]' : 'w-[110px]'} />
+      <span className="sr-only">Tondo</span>
       {children}
     </span>
   )

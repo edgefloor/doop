@@ -45,6 +45,13 @@ export function mountAuthRoutes(app: express.Express): void {
         return res.status(400).json({ error: 'invalid_request', error_description: e.message })
       return next(e)
     }
+    if (
+      env.TONDO_HOSTED &&
+      !/^\/api\/auth\/(get-session|sign-out|update-user|sign-in\/social|callback\/whop|jwks|oauth2\/(authorize|token|register|userinfo|introspect|revoke))$/.test(
+        req.path,
+      )
+    )
+      return res.status(404).end()
     if (UNUSED_AUTH_PATHS.test(req.path)) return res.status(404).json({ error: 'not found' })
     /* Admin → Sign-in turned email/password sign-up off: the form is hidden,
        and the call it would make is refused too. Sign-in, password resets and

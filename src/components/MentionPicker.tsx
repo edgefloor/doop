@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 import { Avatar } from './ui/avatar'
 import { Pressable } from './ui/pressable'
 import { RoleMark } from './RoleMark'
+import { roleDisplayName, roleHandle } from '../lib/roleDisplayName'
 
 /* @mentions in a comment field: typing `@` lists the people the canvas is
    shared with and its agents, ↑/↓ move, ↩ or Tab picks, Esc closes the list
@@ -31,14 +32,18 @@ const MAX_OPTIONS = 6
 
 type MentionOption = { kind: 'person'; person: CanvasPerson } | { kind: 'agent'; role: AgentRole }
 
-const handleOf = (o: MentionOption) => (o.kind === 'person' ? o.person.name : o.role.id)
 const keyOf = (o: MentionOption) => (o.kind === 'person' ? `p:${o.person.id}` : `a:${o.role.id}`)
 
 function optionsFor(query: string, people: CanvasPerson[], roster: Roster): MentionOption[] {
   const found: MentionOption[] = [
     ...people.filter((p) => nameMatches(p.name, query)).map((person) => ({ kind: 'person' as const, person })),
     ...roster
-      .filter((role) => nameMatches(role.id, query) || nameMatches(role.name, query))
+      .filter(
+        (role) =>
+          nameMatches(roleHandle(role, roster), query) ||
+          nameMatches(role.id, query) ||
+          nameMatches(roleDisplayName(role), query),
+      )
       .map((role) => ({ kind: 'agent' as const, role })),
   ]
   return found.slice(0, MAX_OPTIONS)
@@ -118,7 +123,7 @@ export function useMentionPicker({
 
   function pick(option: MentionOption) {
     if (!active || caret === null) return
-    const handle = handleOf(option)
+    const handle = option.kind === 'person' ? option.person.name : roleHandle(option.role, roster)
     const insert = `@${handle} `
     const next = value.slice(0, active.start) + insert + value.slice(caret)
     const at = active.start + insert.length
@@ -126,7 +131,7 @@ export function useMentionPicker({
     setCaret(at)
     setHighlight(0)
     setClosed({ start: active.start, query: `${handle} ` })
-    const choice = { name: handle, id: option.kind === 'person' ? option.person.id : `${AGENT_PICK}${option.role.id}` }
+    const choice = { name: handle, id: option.kind === 'person' ? option.person.id : `${AGENT_PICK}${handle}` }
     const picks = [...chosen.filter((o) => o.name.toLowerCase() !== handle.toLowerCase()), choice]
     if (persistedPicks) persistedPicks.onPick(picks)
     else setLocalPicks(picks)
@@ -212,10 +217,12 @@ export function useMentionPicker({
                 <RoleMark role={option.role} size={16} />
               )}
               <span className="min-w-0 truncate">
-                {option.kind === 'person' ? option.person.name : `@${option.role.id}`}
+                {option.kind === 'person' ? option.person.name : `@${roleHandle(option.role, roster)}`}
               </span>
               {option.kind === 'agent' && (
-                <span className="ml-auto min-w-0 truncate text-caption text-ink-faint">{option.role.name}</span>
+                <span className="ml-auto min-w-0 truncate text-caption text-ink-faint">
+                  {roleDisplayName(option.role)}
+                </span>
               )}
             </Pressable>
           </div>
@@ -244,7 +251,7 @@ export function useMentionPicker({
 export function MentionText({ text }: { text: string }) {
   const people = useMentionPeople({ ask: false })
   const roster = useRoster()
-  const names = [...people, ...roster.map((role) => ({ id: `agent:${role.id}`, name: role.id }))]
+  const names = [...people, ...roster.map((role) => ({ id: `agent:${role.id}`, name: roleHandle(role, roster) }))]
   return (
     <>
       {mentionSegments(text, names).map((part, i) =>

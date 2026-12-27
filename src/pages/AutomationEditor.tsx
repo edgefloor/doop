@@ -3,7 +3,7 @@ import type { CanvasMeta } from '../../shared/types'
 import { clientIntegrations } from '../integrations'
 import { clearsStatus, type FrameStatus } from '../../shared/frameStatuses'
 import { StatusDot } from '../components/FrameApproval'
-import { AGENT_ROLES, roleById, roleName } from '../../shared/agents'
+import { AGENT_ROLES, roleById, roleName, roleDisplayName, agentDisplayName } from '../../shared/agents'
 import { useCanvasRoster } from '../hooks/use-roster'
 import {
   AUTOMATION_EXAMPLES,
@@ -1366,13 +1366,13 @@ function AgentNode({
               onClick={() => onChange({ roles: [role.id] })}
             >
               <RoleMark role={role} size={13} />
-              {role.name}
+              {roleDisplayName(role)}
             </Button>
           )
         })}
       </div>
       <p className="mt-2 text-caption text-ink-faint">
-        {t('automations.picksUp', { role: roleName(roles[0], roster) })}
+        {t('automations.picksUp', { role: agentDisplayName(roleName(roles[0], roster)) })}
       </p>
       <CanvasPicker
         word={t('automations.canvasOn')}

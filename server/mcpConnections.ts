@@ -1,4 +1,6 @@
-import { and, eq, gt, isNull } from 'drizzle-orm'
+import { env } from './env.ts'
+import { whopConnections } from './db/schema.ts'
+import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import { oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken } from './db/auth-schema.ts'
 
@@ -116,6 +118,15 @@ export async function disconnectMcpClient(userId: string, clientId: string, now 
   await db.transaction(async (tx) => {
     await tx.delete(oauthAccessToken).where(ownedAccess)
     await tx.delete(oauthRefreshToken).where(ownedRefresh)
+    if (env.TONDO_HOSTED)
+      await tx
+        .delete(whopConnections)
+        .where(
+          and(
+            eq(whopConnections.userId, userId),
+            sql`split_part(${whopConnections.credential},':',1)='oauth' and split_part(${whopConnections.credential},':',3)=${clientId}`,
+          ),
+        )
     await tx.delete(oauthConsent).where(and(eq(oauthConsent.userId, userId), eq(oauthConsent.clientId, clientId)))
   })
   return true

@@ -20,7 +20,8 @@ ARG VITE_POSTHOG_HOST
 # comma-separated email domains whose sessions skip replay (operator accounts)
 ARG VITE_POSTHOG_INTERNAL_DOMAINS
 
-RUN bun run build
+ARG TONDO_HOSTED=false
+RUN if [ "$TONDO_HOSTED" = "true" ]; then bun run build:tondo; else bun run build; fi
 
 # ---- runtime dependencies ----
 # Installed by bun, but into a plain node_modules the Node runtime below reads

@@ -1,3 +1,4 @@
+import { scope, scopedTo } from './tondo/membership.ts'
 import { reportError } from './errorReports.ts'
 import { env } from './env.ts'
 import express from 'express'
@@ -157,11 +158,11 @@ export function getWorkspace(id: string): WorkspaceRecord | undefined {
 }
 
 export function isWorkspaceMember(workspaceId: string, userId: string | undefined): boolean {
-  return !!userId && !!members.get(workspaceId)?.has(userId)
+  return !!userId && scopedTo(userId, workspaceId) && !!members.get(workspaceId)?.has(userId)
 }
 
 function roleOf(workspaceId: string, userId: string | undefined): WorkspaceRole | undefined {
-  return userId ? members.get(workspaceId)?.get(userId)?.role : undefined
+  return userId && scopedTo(userId, workspaceId) ? members.get(workspaceId)?.get(userId)?.role : undefined
 }
 
 const RANK: Record<WorkspaceRole, number> = { member: 0, admin: 1, owner: 2 }
@@ -178,7 +179,7 @@ export function workspaceMemberIds(workspaceId: string): string[] {
 
 export function workspaceIdsFor(userId: string): string[] {
   const ids: string[] = []
-  for (const [id, map] of members) if (map.has(userId)) ids.push(id)
+  for (const [id, map] of members) if (map.has(userId) && scopedTo(userId, id)) ids.push(id)
   return ids
 }
 
@@ -186,9 +187,10 @@ export function workspaceIdsFor(userId: string): string[] {
  *  personal space (null), unless a workspace they are in keeps every canvas
  *  ('off'). Two such workspaces leave it to them to say which. */
 export function personalCanvasHome(userId: string): { workspaceId: string } | null | 'ambiguous' {
+  if (env.TONDO_HOSTED && scope.getStore()?.userId === userId) return { workspaceId: scope.getStore()!.workspaceId }
   const homes = workspaceIdsFor(userId).filter((id) => records.get(id)?.personalCanvases === 'off')
   if (homes.length > 1) return 'ambiguous'
-  return homes[0] ? { workspaceId: homes[0] } : null
+  return homes[0] ? { workspaceId: homes[0] } : env.TONDO_HOSTED ? 'ambiguous' : null
 }
 
 /** May members grow this workspace right now? */
@@ -1034,13 +1036,13 @@ workspacesRouter.post('/:id/members', async (req, res) => {
     return res.json({ member })
   }
   if (!unknownEmailInvitesAllowed())
-    return res.status(404).json({ error: 'no doop account with that email — ask them to sign up first' })
+    return res.status(404).json({ error: 'no Tondo account with that email — ask them to sign up first' })
   const invite = await createInvite(ws.id, email, role, req.user!.id)
   if (mailerConfigured) {
     sendMail({
       to: email,
-      subject: `${req.user!.name} invited you to "${ws.name}" on doop`,
-      text: `${req.user!.name} invited you to the "${ws.name}" workspace on doop.\n\nCreate an account with this email address and you'll be in:\n\n${ORIGIN}/\n`,
+      subject: `${req.user!.name} invited you to "${ws.name}" on Tondo`,
+      text: `${req.user!.name} invited you to the "${ws.name}" workspace on Tondo.\n\nCreate an account with this email address and you'll be in:\n\n${ORIGIN}/\n`,
     }).catch((err) => console.error('[workspaces] invite email failed', err))
   }
   const pending: WorkspaceInvite = {

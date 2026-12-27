@@ -1,3 +1,4 @@
+import { peerDisplayName } from '../lib/roleDisplayName'
 import type { CSSProperties } from 'react'
 import type { Presence } from '../../shared/types'
 import { useStore } from '../lib/store'
@@ -56,7 +57,7 @@ const clickable =
 
 function presenceLabel(p: Presence, t: Translate) {
   const agent = p.owner ? t('canvas.agentOf', { owner: p.owner }) : t('canvas.agent')
-  return `${p.name}${p.kind === 'agent' ? ` (${agent})` : ''}${p.status ? ` — ${p.status}` : ''}`
+  return `${peerDisplayName(p)}${p.kind === 'agent' ? ` (${agent})` : ''}${p.status ? ` — ${p.status}` : ''}`
 }
 
 function FollowAvatar({ presence: p, glazeDelay }: { presence: Presence; glazeDelay: number }) {
@@ -65,10 +66,10 @@ function FollowAvatar({ presence: p, glazeDelay }: { presence: Presence; glazeDe
   const setFollowing = useStore((s) => s.setFollowing)
   const active = isActiveAgent(p)
   const title = followed
-    ? t('canvas.stopFollowing', { name: p.name })
+    ? t('canvas.stopFollowing', { name: peerDisplayName(p) })
     : p.kind === 'agent'
       ? t('canvas.followAgent', { label: presenceLabel(p, t) })
-      : t('canvas.followAround', { name: p.name })
+      : t('canvas.followAround', { name: peerDisplayName(p) })
   return (
     <Pressable
       layout="inline"
@@ -80,7 +81,7 @@ function FollowAvatar({ presence: p, glazeDelay }: { presence: Presence; glazeDe
       onClick={() => setFollowing(followed ? null : p.clientId)}
     >
       <PresenceFace
-        name={p.name}
+        name={peerDisplayName(p)}
         image={p.image}
         color={p.color}
         kind={p.kind}

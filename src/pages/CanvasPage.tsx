@@ -14,7 +14,9 @@ import { canHideUi, hideUiHinted } from '../lib/hideUi'
 import { connect, disconnect, sendWs } from '../lib/ws'
 import { api, createCanvasBeside, errorMessage } from '../lib/api'
 import { navigate } from '../lib/navigate'
-import { DoopMark } from '../components/Logo'
+import { OrbitMark } from '../components/OrbitMark'
+import { AppIcon } from '../components/ui/brand-mark'
+import { TondoMark } from '../components/Logo'
 import { BarPill, TopBar, TopBarTitle, barPillIconBtn, barPrimaryBtn, barPrimaryCompactBtn } from '../components/TopBar'
 import {
   CanvasActionPills,
@@ -36,8 +38,6 @@ import { WorkingNow } from '../components/WorkingNow'
 import { MobilePanelTabs, SideRail } from '../components/SideRail'
 import { LayersPanel, LayersRailToggle } from '../components/LayersPanel'
 import { MobileGuestSheet } from '../components/MobileGuestSheet'
-import { useCanvasAppBanner } from '../lib/nativeApp'
-import { noteActiveDay } from '../lib/githubStar'
 import { Onboarding } from '../components/Onboarding'
 import { ErrorBoundary } from '../components/ui/error-boundary'
 import { useOnboardingAsk } from '../hooks/use-onboarding'
@@ -60,7 +60,7 @@ import { libraryResumeWaits } from '../lib/libraryResume'
 import { authClient } from '../lib/auth'
 import { avatarUrl } from '../../shared/avatar'
 import { openSupportChat, posthog } from '../lib/posthog'
-import { readCanvasLayout, subscribeCanvasLayout, useCanvasLayout } from '../hooks/use-mobile'
+import { focusComposerOnClick, readCanvasLayout, subscribeCanvasLayout, useCanvasLayout } from '../hooks/use-mobile'
 import { cn } from '@/lib/utils'
 import { Button } from '../components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet'
@@ -226,13 +226,8 @@ export function CanvasPage({
   const isWide = canvasLayout === 'wide'
   const mobileGuest = guest && isPhone
   const [guestSheetExpanded, setGuestSheetExpanded] = useState(true)
-  useCanvasAppBanner(canvasId)
   const [panelWidths, setPanelWidths] = useState(readPanelWidths)
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
-  /* a day spent editing a canvas counts toward Home's GitHub star ask (StarCard) */
-  useEffect(() => {
-    if (editorReady) noteActiveDay()
-  }, [editorReady])
   useEffect(() => {
     const updateWidth = () => setViewportWidth(window.innerWidth)
     window.addEventListener('resize', updateWidth)
@@ -448,14 +443,14 @@ export function CanvasPage({
   /* the agent's composer: ⌘/ (and / outside a field) opens the side panel on
      the Agents tab and puts the keyboard there. Asking for the composer ends
      ⌘. hide-UI — a field under `hidden` cannot take focus. */
-  function openAgent() {
+  function openAgent(focus = true) {
     const state = useStore.getState()
     /* the composer is an editor's: readers (and guests) have none */
     if (guest || !state.canvas || !canEditOpenCanvas(state)) return
     state.setAgentsOpen(true)
     if (state.uiHidden) state.toggleUiHidden()
     state.setPanelTab('tasks')
-    state.requestComposerFocus()
+    if (focus) state.requestComposerFocus()
   }
 
   /* ⌘F: Find lives in the Layers tab, so it opens that panel (a phone's sheet) and ends ⌘. hide-UI, since a field
@@ -685,10 +680,13 @@ export function CanvasPage({
   } as CSSProperties
   /* what the bar and the floating chrome cover of the stage, which spans the
      whole window; phones open their panels as sheets over everything */
+  // Phones stack the panel tabs under the title and zoom above the tool strip.
   const stageInsets: StageInsets =
-    isPhone || uiHidden || docked
+    uiHidden || docked || mobileGuest
       ? NO_INSETS
-      : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
+      : isPhone
+        ? { top: 100, bottom: 90, left: 0, right: 0 }
+        : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
   /* docked, the stage is the gap between the bar and the columns; ⌘. gives
      it the whole window back */
   const stageBounds: StageInsets | undefined =
@@ -724,7 +722,13 @@ export function CanvasPage({
     /* --app-inset is 0 normally; the impersonation shell raises it so this
        fixed layer starts below the banner instead of under it */
     <div
-      className={cn('fixed inset-x-0 bottom-0 top-[var(--app-inset,0px)] bg-canvas', mobileGuest && 'flex flex-col')}
+      className={cn(
+        'fixed inset-x-0 bottom-0 top-[var(--app-inset,0px)] bg-canvas canvas-paper',
+        // Keep the stage on the full page while the keyboard resizes the
+        // visible panels. WebKit can leave bottom-anchored layers short.
+        'phone:absolute phone:bottom-auto phone:h-[calc(100dvh-var(--app-inset,0px))]',
+        mobileGuest && 'flex flex-col',
+      )}
     >
       {/* Floating pills over the canvas, which shows through the transparent
           bar: the title pill on the left, live presence centred, sharing on
@@ -751,7 +755,7 @@ export function CanvasPage({
                   aria-label={t('actions.mainMenu')}
                   title={t('actions.mainMenu')}
                 >
-                  <DoopMark size={14} />
+                  <TondoMark size={21} />
                 </Button>
               }
             />
@@ -772,13 +776,13 @@ export function CanvasPage({
             )}
           </BarPill>
         </div>
-        {/* the presence pill takes the bar's true centre from 1180px; below
+        {/* the presence pill takes the bar's true centre from 1500px; below
             that the actions need it, so the pill sits in the room between the
             title and them, its status line truncating. A phone has no room. */}
         <div
           className={cn(
-            'flex min-w-0 flex-1 justify-center max-sm:hidden min-[1180px]:absolute min-[1180px]:left-1/2 min-[1180px]:flex-none min-[1180px]:-translate-x-1/2',
-            docked ? 'min-[1180px]:top-1' : 'min-[1180px]:top-3.5',
+            'flex min-w-0 flex-1 justify-center max-sm:hidden min-[1500px]:absolute min-[1500px]:left-1/2 min-[1500px]:flex-none min-[1500px]:-translate-x-1/2',
+            docked ? 'min-[1500px]:top-1' : 'min-[1500px]:top-3.5',
           )}
         >
           <LivePresence me={meFace} others={others} onRenameSelf={() => setRenaming(true)} />
@@ -786,18 +790,28 @@ export function CanvasPage({
         {isWide ? (
           <div className="ml-auto flex flex-none items-center gap-2">
             <CanvasActionPills actions={actions} />
-            {/* the bar's one black action — it opens the MCP connection modal;
-                an agent connected through a view or comment link could not
-                change anything, so readers are not offered it */}
-            {!readOnly && (
-              <Button
-                variant="primary"
-                className={cn(docked ? barPrimaryCompactBtn : barPrimaryBtn, 'shadow-ring')}
-                onClick={openConnect}
-              >
-                <PlusIcon className="size-3.5" strokeWidth={1.4} />
-                {t('canvas.connectAi')}
-              </Button>
+            {editorReady && (
+              <>
+                <Button
+                  variant="default"
+                  className={cn(docked ? barPrimaryCompactBtn : barPrimaryBtn, 'rounded-full gap-1.5')}
+                  onClick={openConnect}
+                >
+                  <AppIcon brand="codex" size={20} flat />
+                  {t('canvas.connectAi')}
+                </Button>
+                <Button
+                  variant="primary"
+                  className={cn(
+                    docked ? barPrimaryCompactBtn : barPrimaryBtn,
+                    'gap-1 rounded-full bg-(--graphite) pl-1 pr-3.5 text-white shadow-ring hover:bg-(--graphite-hover)',
+                  )}
+                  onClick={(e) => openAgent(focusComposerOnClick(e))}
+                >
+                  <OrbitMark active={!uiHidden && agentsOpen && panelTab === 'tasks'} />
+                  {t('panels.promptAria')}
+                </Button>
+              </>
             )}
           </div>
         ) : (
@@ -866,7 +880,7 @@ export function CanvasPage({
                       setAgentsOpen(true)
                     }}
                   >
-                    <DoopMark size={12} /> {t('canvas.memorySuggestionReview')}
+                    <TondoMark size={12} /> {t('canvas.memorySuggestionReview')}
                   </Button>
                   <Button
                     variant="bare"
@@ -1024,7 +1038,7 @@ export function CanvasPage({
                  tooltip would pop on the sheet's auto-focus; the finger is
                  the focus on a phone anyway */
               onOpenAutoFocus={(e) => e.preventDefault()}
-              className="max-h-[calc(100svh-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
+              className="max-h-[calc(var(--app-height)-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78dvh,680px)]"
             >
               <SheetTitle className="sr-only">{t('canvas.layers')}</SheetTitle>
               <LayersPanel onAddFrame={addFrame} surface="inline" onClose={() => showLayersSheet(false)} />
@@ -1047,7 +1061,7 @@ export function CanvasPage({
               /* no focus ring on the first tab or field as the sheet rises,
                  as in the Layers sheet: the finger is the focus on a phone */
               onOpenAutoFocus={(e) => e.preventDefault()}
-              className="max-h-[calc(100svh-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
+              className="max-h-[calc(var(--app-height)-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78dvh,680px)]"
             >
               <SheetTitle className="sr-only">{t('canvas.frameInspector')}</SheetTitle>
               <SelectedFrame>{(frame) => <Inspector frame={frame} surface="inline" />}</SelectedFrame>
@@ -1060,7 +1074,7 @@ export function CanvasPage({
               /* no focus ring on the first tab or field as the sheet rises,
                  as in the Layers sheet: the finger is the focus on a phone */
               onOpenAutoFocus={(e) => e.preventDefault()}
-              className="max-h-[calc(100svh-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
+              className="max-h-[calc(var(--app-height)-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78dvh,680px)]"
             >
               <SheetTitle className="sr-only">{t('canvas.canvasActivity')}</SheetTitle>
               <ActivityPanel canvasId={canvasId} onClose={() => setAgentsOpen(false)} surface="inline" />

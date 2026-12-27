@@ -1,7 +1,7 @@
 /**
- * doop design sync — one tag in your app, your live screens on a doop canvas.
+ * Tondo design sync — one tag in your app, your live screens on a Tondo canvas.
  *
- *   <script async src="https://yourdoop.example/doop-sync.js?key=dk_…"></script>
+ *   <script async src="https://tondo.example.com/tondo-sync.js?key=dk_…"></script>
  *
  * Runs in the USER'S browser, so it captures apps no crawler can reach
  * (SSO, VPN, localhost) exactly as the signed-in user sees them. Each
@@ -9,18 +9,18 @@
  * lets the first capture settle, then the screen freezes on the canvas.
  *
  * Options (attributes on the script tag):
- *   data-key   required — a canvas sync key from doop's share dialog
- *   data-host  override the doop origin (defaults to where this file loaded from)
+ *   data-key   required — a canvas sync key from Tondo's share dialog
+ *   data-host  override the Tondo origin (defaults to where this file loaded from)
  *   data-mask  extra CSS selector whose text is redacted before upload
  *
  * The key can also ride in the URL itself — the form that survives every
  * tag manager, since src is the one attribute injectors never strip:
- *   <script async src="https://yourdoop.example/doop-sync.js?key=dk_…"></script>
+ *   <script async src="https://tondo.example.com/tondo-sync.js?key=dk_…"></script>
  * Last resort (injector rewrites the src too): set globals in the same tag:
- *   <script>window.doopSyncKey = 'dk_…'; window.doopSyncHost = 'https://yourdoop.example'</script>
+ *   <script>window.tondoSyncKey = 'dk_…'; window.tondoSyncHost = 'https://tondo.example.com'</script>
  *
  * Privacy: input values are always dropped, [data-doop-mask] subtrees are
- * redacted, scripts never leave the page. `window.doopSync.capture()` forces
+ * redacted, scripts never leave the page. `window.tondoSync.capture()` forces
  * a capture; add data-doop-sync-ignore to elements that should never upload.
  *
  * Frames show each screen as it GREETS the user: after the first hover over
@@ -29,18 +29,19 @@
  */
 ;(function () {
   'use strict'
-  if (window.doopSync) return
+  if (window.tondoSync || window.doopSync) return
   /* Tag managers re-create script tags when injecting, which can leave
      document.currentScript null/useless and strip data attributes — so the
      canonical install carries the key in the src query string, and the tag
      is findable by that src. Priority: data attrs, then src params, then
      the window.* globals. */
+  var syncScript = /(?:doop|tondo)-sync/
   var script = document.currentScript
-  if (!script || !(script.getAttribute('data-key') || (script.src || '').indexOf('doop-sync') !== -1)) {
+  if (!script || !(script.getAttribute('data-key') || syncScript.test(script.src))) {
     script = null
     var candidates = document.querySelectorAll('script[src]')
     for (var t = 0; t < candidates.length; t++) {
-      if (candidates[t].src.indexOf('doop-sync') !== -1) {
+      if (syncScript.test(candidates[t].src)) {
         script = candidates[t]
         break
       }
@@ -53,16 +54,20 @@
     /* unparsable src */
   }
   var KEY =
-    (script && script.getAttribute('data-key')) || (srcUrl && srcUrl.searchParams.get('key')) || window.doopSyncKey
+    (script && script.getAttribute('data-key')) ||
+    (srcUrl && srcUrl.searchParams.get('key')) ||
+    window.tondoSyncKey ||
+    window.doopSyncKey
   var HOST =
     (script && script.getAttribute('data-host')) ||
     (srcUrl && srcUrl.searchParams.get('host')) ||
+    window.tondoSyncHost ||
     window.doopSyncHost ||
     (srcUrl && srcUrl.origin) ||
     ''
   var MASK = (script && script.getAttribute('data-mask')) || ''
   if (!KEY || !HOST) {
-    console.warn('[doop-sync] missing data-key or data-host — not capturing')
+    console.warn('[tondo-sync] missing data-key or data-host — not capturing')
     return
   }
 
@@ -321,7 +326,7 @@
   /* ---- flow map: which link sits where, and where people actually went */
 
   /* Same-app link hotspots visible on this screen, in document coordinates —
-     doop draws them as connectors between the synced frames. */
+     Tondo draws them as connectors between the synced frames. */
   function collectLinks(page) {
     var out = []
     var anchors = document.querySelectorAll('a[href]')
@@ -528,7 +533,7 @@
         return finalizeSnapshot(snap).then(function (html) {
           capturing = false
           if (html.length > MAX_BYTES) {
-            console.warn('[doop-sync] snapshot too large (' + html.length + ' bytes) — not uploading')
+            console.warn('[tondo-sync] snapshot too large (' + html.length + ' bytes) — not uploading')
             return
           }
           writeMemo(page, { h: h, t: Date.now() })
@@ -561,7 +566,7 @@
            SNAPSHOT upload failed drop its memo so the next capture retries
            instead of skipping. An edges-only failure keeps the memo — losing
            it would let a poked-at DOM slip past the gate above. */
-        console.warn('[doop-sync] capture failed', err)
+        console.warn('[tondo-sync] capture failed', err)
         capturing = false
         if (edges.length) pendingEdges = edges.concat(pendingEdges).slice(0, 20)
         if (sentSnapshot) {
@@ -621,7 +626,7 @@
     { passive: true },
   )
 
-  window.doopSync = {
+  window.tondoSync = window.doopSync = {
     capture: function () {
       capture(true)
     },

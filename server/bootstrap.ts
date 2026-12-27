@@ -25,7 +25,7 @@ export async function bootstrap(): Promise<persist.Hydrated> {
   await initDb()
   await backgrounds.initBackgrounds()
   initAuth()
-  await syncAdmins() // ADMIN_EMAILS -> user.role, for accounts that already exist
+  if (!env.TONDO_HOSTED) await syncAdmins() // ADMIN_EMAILS -> user.role, for accounts that already exist
   await hydrateCustomAgents() // before the logs: an interrupted claim is told apart by its agent's name
   if (env.DURABLE_ACTORS_CONTROL_PLANE_URL) await featureFlags.start() // canvas-actors: who gets an actor for the canvases they make
   await hydrateSkills()
@@ -36,7 +36,7 @@ export async function bootstrap(): Promise<persist.Hydrated> {
   if (env.DURABLE_ACTORS_CONTROL_PLANE_URL)
     resumeActorCleanups().catch((error: unknown) => console.error('[canvas actors] cleanup resume failed', error))
   /* a first run: no canvas anywhere, so the pre-DB store.json is imported, or the welcome canvas made */
-  const firstRun = !(await persist.anyCanvas())
+  const firstRun = !env.TONDO_HOSTED && !(await persist.anyCanvas())
   const imported = firstRun && (await persist.importLegacyJson()) !== null
   if (imported) data = await persist.hydrate()
   await workspaces.hydrateWorkspaces() // before the first request: canvasRole reads membership
@@ -85,8 +85,8 @@ export function reportAgentConfig(): void {
   }
   console.log(
     tier.ready
-      ? `⟡ doop agent        on — free tier on this server’s ${tierNames[tier.provider] ?? tier.provider}, then each user’s own model account`
-      : `⟡ doop agent        no server key — runs only for users who connect their own model account (${tierHints[tier.provider] ?? 'set the provider key'} for a free tier; agents connected over MCP work regardless)`,
+      ? `⟡ Orbit               on — free tier on this server’s ${tierNames[tier.provider] ?? tier.provider}, then each user’s own model account`
+      : `⟡ Orbit               no server key — runs only for users who connect their own model account (${tierHints[tier.provider] ?? 'set the provider key'} for a free tier; agents connected over MCP work regardless)`,
   )
   console.log(
     serverImageGenEnabled()

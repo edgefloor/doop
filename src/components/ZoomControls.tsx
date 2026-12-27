@@ -68,6 +68,7 @@ export function ZoomControls({
 
   return (
     <Toolbar
+      data-canvas-tools=""
       className={cn(
         'absolute bottom-[calc(54px+env(safe-area-inset-bottom))] z-[35] h-9 px-1 py-0 transition-[right] duration-150 ease-[ease] desktop:bottom-3.5',
         /* on phones the tool strip runs along the bottom, with its drawing hint above it */

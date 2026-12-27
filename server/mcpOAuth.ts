@@ -67,6 +67,7 @@ export function storedToken(token: string): string {
 }
 
 export interface McpGrant {
+  sessionId?: string
   /** the access token's row */
   id: string
   userId: string
@@ -100,7 +101,12 @@ export async function mcpGrant(bearer: string, now = new Date()): Promise<McpGra
     )
   if (!row?.userId || row.disabled) return null
   if (row.sessionId && (!row.sessionExpiresAt || row.sessionExpiresAt < now)) return null
-  return { id: row.id, userId: row.userId, clientId: row.clientId }
+  return {
+    id: row.id,
+    userId: row.userId,
+    clientId: row.clientId,
+    ...(env.TONDO_HOSTED && row.sessionId && { sessionId: row.sessionId }),
+  }
 }
 
 /** The client a consent page was opened for, read from the signed authorize request in the

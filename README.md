@@ -1,3 +1,13 @@
+# Tondo
+
+Tondo is a design canvas for people and AI agents, built on Doop. Use Codex for the course exercises, connect another MCP client, or ask Orbit inside the canvas.
+
+See [Tondo setup, Whop enrollment and release checks](TONDO.md). A self-hosted copy runs without Whop. The hosted edition uses Whop for organization access and owner-paid seats.
+
+## Upstream Doop reference
+
+The original project documentation follows for compatibility and attribution. Its hosted services, desktop downloads and billing links belong to the upstream project.
+
 <p align="center">
   <img src=".github/assets/banner.png" alt="Doop, the open-source alternative to Paper.design: a live canvas where Claude Code streams a pricing section while ChatGPT and Claude Code cursors move across the frames" width="100%">
 </p>

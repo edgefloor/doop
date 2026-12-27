@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "bun run build:downloads && concurrently -n server,web -c yellow,cyan \"node --watch --env-file-if-exists=.env server/index.ts\" \"vite\"",
     "build": "bun run build:downloads && vite build",
+    "build:tondo": "bun scripts/register-addons.mjs && bun scripts/addons-hook.mjs build && vite build && node scripts/tondo-web.mjs",
     "build:downloads": "bun scripts/register-addons.mjs && concurrently -g -n optional,claude,storybook,cli \"bun scripts/addons-hook.mjs build\" \"bun run build:claude-extension\" \"bun run build:storybook-cli\" \"bun run build:cli\"",
     "build:vscode-extension": "node scripts/build-vscode-extension.mjs",
     "build:claude-extension": "node scripts/build-claude-extension.mjs",
@@ -113,6 +114,7 @@
     "react-colorful": "^5.9.0",
     "react-dom": "^19.3.1",
     "sharp": "0.35.6",
+    "standardwebhooks": "1.0.0",
     "stripe": "23.4.0",
     "tailwind-merge": "^3.7.1",
     "undici": "^8.14.1",

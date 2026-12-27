@@ -9,7 +9,7 @@ it('uses Claude’s documented install link and preserves the exact server URL',
   const link = new URL(claudeConnectorInstallUrl(server)!)
   expect(link.origin + link.pathname).toBe('https://claude.ai/customize/connectors')
   expect(link.searchParams.get('connectorUrl')).toBe(server)
-  expect(link.searchParams.get('connectorName')).toBe('Doop')
+  expect(link.searchParams.get('connectorName')).toBe('Tondo')
   expect(link.searchParams.get('modal')).toBe('add-custom-connector')
 })
 
@@ -58,7 +58,7 @@ it('prefills the local server and hands the complete bundle to the shell without
   vi.stubGlobal('__DOOP_CLAUDE_EXTENSION__', true)
   vi.stubGlobal('__TAURI__', { core: { invoke } })
   await addToClaudeDesktop('http://localhost:4301/mcp')
-  expect(fetcher).toHaveBeenCalledExactlyOnceWith('/claude-extension/doop.mcpb')
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith('/claude-extension/tondo.mcpb')
   expect(invoke).toHaveBeenCalledOnce()
   const [command, payload] = invoke.mock.calls[0] as [string, { bundle: number[] }]
   expect(command).toBe('claude_add_extension')
@@ -81,6 +81,6 @@ it('keeps older shells from invoking an unavailable native command', async () =>
   vi.stubGlobal('__DOOP_CLAUDE_EXTENSION__', undefined)
   const fetcher = vi.fn()
   vi.stubGlobal('fetch', fetcher)
-  await expect(addToClaudeDesktop('https://doop.design/mcp')).rejects.toThrow('Update the Doop desktop app')
+  await expect(addToClaudeDesktop('https://doop.design/mcp')).rejects.toThrow('Update the Tondo desktop app')
   expect(fetcher).not.toHaveBeenCalled()
 })

@@ -26,7 +26,7 @@ import type { LocalProvider } from '../shared/localAgent.ts'
  * allowance via RESIDENT_TASK_LIMIT.
  */
 
-export const RESIDENT_TASK_LIMIT = env.RESIDENT_TASK_LIMIT
+export const RESIDENT_TASK_LIMIT = env.TONDO_HOSTED ? 0 : env.RESIDENT_TASK_LIMIT
 
 export interface Allowance {
   used: number

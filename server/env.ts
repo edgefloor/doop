@@ -125,7 +125,7 @@ const schema = {
   }),
   BETTER_AUTH_URL: origin({
     devDefault: 'http://localhost:4300',
-    desc: 'The public origin, e.g. https://doop.app; must be set in production',
+    desc: 'The public origin, e.g. https://tondo.example.com; must be set in production',
   }),
   /* unset in production = user credentials stored unencrypted (boot warns) */
   SECRETS_ENCRYPTION_KEYS: secretKeys({ default: [], devDefault: DEV_SECRET_KEYS }),
@@ -136,6 +136,16 @@ const schema = {
   ADMIN_EMAILS: list({ default: [] }),
   REQUIRE_EMAIL_VERIFICATION: bool({ default: true }),
   OIDC_ISSUER: str({ default: undefined }),
+  TONDO_HOSTED: bool({ default: false }),
+  WHOP_CLIENT_ID: str({ default: undefined }),
+  WHOP_API_KEY: str({ default: undefined }),
+  WHOP_ACCOUNT_ID: str({ default: undefined }),
+  WHOP_WEBHOOK_SECRET: str({ default: undefined }),
+  WHOP_PRODUCTS: str({ default: undefined }),
+  WHOP_JOIN_URL: str({ default: undefined }),
+  WHOP_MANAGE_URL: str({ default: undefined }),
+  TONDO_SOURCE_URL: str({ default: undefined }),
+  TONDO_SUPPORT_URL: str({ default: undefined }),
   OIDC_CLIENT_ID: str({ default: undefined }),
   OIDC_CLIENT_SECRET: str({ default: undefined }),
   OIDC_SCOPES: str({ default: undefined }),
@@ -158,7 +168,7 @@ const schema = {
   SMTP_USER: str({ default: undefined }),
   SMTP_PASS: str({ default: undefined }),
   SMTP_SECURE: bool({ default: false }),
-  EMAIL_FROM: str({ default: 'doop <no-reply@localhost>' }),
+  EMAIL_FROM: str({ default: 'Tondo <no-reply@localhost>' }),
   /** where the app's Feedback button sends a person's note; unset = no button */
   FEEDBACK_EMAIL: str({ default: undefined }),
 
@@ -231,16 +241,16 @@ const schema = {
   CHATGPT_OAUTH_CLIENT_ID: str({ default: 'app_EMoamEEZ73f0CkXaXp7hrann' }),
   CHATGPT_OAUTH_REDIRECT_URI: str({ default: 'http://localhost:1455/auth/callback' }),
   CHATGPT_OAUTH_CALLBACK_PORT: port({ default: 1455 }),
-  CHATGPT_AUTH_USER_AGENT: str({ default: 'doop/0.1 (+https://doop.design)' }),
+  CHATGPT_AUTH_USER_AGENT: str({ default: 'Tondo/0.1' }),
   CHATGPT_DEVICE_URL: str({ default: undefined }),
   /* Le Chat subscriptions (kind 'mistral-sub'): OIDC against Mistral's Hydra
      issuer, with the Mistral Vibe CLI's public client by default until
-     Mistral issues Doop its own — the same arrangement the ChatGPT flow has
+     Mistral issues Tondo its own — the same arrangement the ChatGPT flow has
      with the Codex CLI's client. The browser sign-in redirects to a loopback
      port; 8766 is the one the Vibe client has registered. */
   MISTRAL_OAUTH_ISSUER: origin({ default: 'https://auth.mistral.ai' }),
   /* the Mistral Vibe CLI's public OIDC client; overridable if Mistral ever
-     issues Doop its own */
+     issues Tondo its own */
   MISTRAL_OAUTH_CLIENT_ID: str({ default: '829da7e7-628f-4795-829a-8cca609c76d4' }),
   /* pin a workspace other than the first the account belongs to */
   MISTRAL_OAUTH_WORKSPACE_ID: str({ default: undefined }),

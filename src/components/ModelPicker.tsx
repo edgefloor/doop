@@ -1,10 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import { posthog } from '../lib/posthog'
 import { navigate } from '../lib/navigate'
-import { cn } from '@/lib/utils'
 import { BrandMark, type Brand } from './ui/brand-mark'
 import { EffortSlider } from './ConnectionTable'
-import { DoopMark } from './Logo'
 import { useAgentModels } from './ModelAccount'
 import { useAgentRunners, useRunnerPick } from '../lib/runnerPick'
 import {
@@ -111,7 +109,9 @@ export function ModelPicker({ disabled = false }: { disabled?: boolean }) {
   const modelsOf = (runner: AgentRunner): RunnerOption[] =>
     runner.provider === liveKind && catalog?.live ? catalog.models : runner.models
 
-  const label = resolved ? modelName(modelsOf(resolved.runner), resolved.pick.model ?? '') : 'Doop Agent'
+  const label = resolved
+    ? modelName(modelsOf(resolved.runner), resolved.pick.model ?? '')
+    : t('panels.activityDoopAgent')
   const mark = resolved ? PROVIDER_MARK[resolved.runner.provider] : undefined
   /* the effort reads after the model, lighter, as in Settings */
   const efforts = resolved ? runnerEfforts(resolved.runner, resolved.pick.model ?? resolved.runner.model) : undefined
@@ -140,17 +140,8 @@ export function ModelPicker({ disabled = false }: { disabled?: boolean }) {
           variant="quiet"
           disabled={disabled || !runners}
           aria-label={t('panels.modelAria', { label })}
-          className={cn('min-w-0 shrink gap-[5px]')}
-          icon={
-            <span className="grid size-3 flex-none place-items-center">
-              {mark ? (
-                <BrandMark brand={mark} size={12} />
-              ) : (
-                /* no connection behind it: the agent's own mark */
-                <DoopMark size={11} className="block" />
-              )}
-            </span>
-          }
+          className="min-w-0 shrink gap-[5px]"
+          icon={mark && <BrandMark brand={mark} size={12} className="shrink-0" />}
         >
           <span className="truncate">{label}</span>
           {/* on a phone the composer row has no room for it; the menu still shows and sets it */}

@@ -42,15 +42,12 @@ function native() {
   vi.stubGlobal('__TAURI__', { core: { invoke: mocks.invoke } })
 }
 
-it('opens the desktop setup from the browser and keeps the manual command available', async () => {
+it('shows the setup command directly on the web without a desktop distribution', async () => {
   await mount()
-  const link = Array.from(document.body.querySelectorAll('a')).find(
-    (a) => a.textContent?.trim() === 'Open Doop Desktop',
-  )!
-  expect(link.getAttribute('href')).toBe('doop://connect/vibe?origin=https%3A%2F%2Fdoop.design&canvas=canvas-1')
-  expect(document.querySelector('[data-slot="collapsible-trigger"]')?.getAttribute('aria-expanded')).toBe('false')
-  expect(text()).toContain('vibe mcp add doop --url https://doop.design/mcp')
-  expect(text()).toContain('/mcp login doop')
+  expect(document.querySelector('a[href^="doop:"]')).toBeNull()
+  expect(text()).not.toContain('Open Tondo Desktop')
+  expect(text()).toContain('vibe mcp add tondo --url https://doop.design/mcp')
+  expect(text()).toContain('/mcp login tondo')
   expect(mocks.invoke).not.toHaveBeenCalled()
 })
 
@@ -64,11 +61,11 @@ it('waits for successful native setup before displaying configured, without clai
   )
   await mount()
   await act(async () => button('Add to Vibe')!.click())
-  expect(button('Adding Doop…')?.disabled).toBe(true)
-  expect(text()).not.toContain('Doop is configured')
+  expect(button('Adding Tondo…')?.disabled).toBe(true)
+  expect(text()).not.toContain('Tondo is configured')
   await act(async () => finish())
   expect(button('Added to Vibe')?.disabled).toBe(true)
-  expect(text()).toContain('Doop is configured')
+  expect(text()).toContain('Tondo is configured')
   expect(text()).toContain('listening for Mistral Vibe')
   expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('vibe_add_mcp')
 })
@@ -79,17 +76,17 @@ it('shows a native config conflict and permits retry', async () => {
   await mount()
   await act(async () => button('Add to Vibe')!.click())
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('different doop connection')
-  expect(text()).not.toContain('Doop is configured')
+  expect(text()).not.toContain('Tondo is configured')
   mocks.invoke.mockResolvedValueOnce(undefined)
   await act(async () => button('Add to Vibe')!.click())
   expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(text()).toContain('Doop is configured')
+  expect(text()).toContain('Tondo is configured')
 })
 
 it('offers an update hint in older desktop shells instead of a broken command', async () => {
   vi.stubGlobal('__DOOP_DESKTOP__', '0.3.0')
   await mount()
-  expect(text()).toContain('Update Doop Desktop')
+  expect(text()).toContain('Update Tondo Desktop')
   expect(button('Add to Vibe')).toBeUndefined()
   expect(document.querySelector('a[href^="doop:"]')).toBeNull()
   expect(mocks.invoke).not.toHaveBeenCalled()
@@ -103,7 +100,7 @@ it('opens a matching handoff as a review screen and requires a click to write co
   )
   await act(async () => root.render(<DesktopVibeSetup />))
   expect(button('Add to Vibe')).toBeDefined()
-  expect(text()).toContain('Work on Doop canvas from-browser.')
+  expect(text()).toContain('Work on Tondo canvas from-browser.')
   expect(text()).not.toContain('listening for')
   expect(mocks.invoke).not.toHaveBeenCalled()
   await act(async () => button('Done')!.click())
@@ -114,7 +111,7 @@ it('rejects a different server handoff without offering an installation button',
   native()
   vi.stubGlobal('location', new URL('https://doop.design/desktop/connect/vibe?origin=http%3A%2F%2Flocalhost%3A4301'))
   await act(async () => root.render(<DesktopVibeSetup />))
-  expect(text()).toContain('Open the matching Doop server')
+  expect(text()).toContain('Open the matching Tondo server')
   expect(button('Add to Vibe')).toBeUndefined()
   expect(mocks.invoke).not.toHaveBeenCalled()
 })

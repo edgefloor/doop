@@ -6,7 +6,7 @@ import { navigate } from '@/lib/navigate'
 import { useRailDrawer } from '@/lib/railDrawer'
 import { useRailSections } from '@/lib/railSections'
 import { useT } from '@/lib/i18n'
-import { Logo } from '../Logo'
+import { Dough, Logo } from '../Logo'
 import { IconButton } from './icon-button'
 import { Pressable } from './pressable'
 import { ChevronDownIcon, PanelLeftIcon } from './icons'
@@ -33,8 +33,8 @@ const dashSidebarVariants = cva('hidden flex-col overflow-y-auto md:flex', {
     variant: {
       /* a bordered white panel */
       default: 'border-r border-line bg-surface px-3.5 pb-[18px] pt-5',
-      /* the app rail: borderless on the sub fill, 236px wide */
-      rail: 'overflow-x-hidden bg-sub px-3 pb-3 pt-3.5 md:w-[236px]',
+      /* Floating workspace navigation */
+      rail: 'studio-rail z-10 my-2.5 ml-2.5 overflow-x-hidden rounded-rail px-3 pb-3 pt-5 md:w-[244px]',
     },
   },
   defaultVariants: { variant: 'default' },
@@ -55,14 +55,15 @@ function DashSidebar({
   )
 }
 
-/** The rail's top row: the Disc-D as the way home, and room after it for the
+/** The rail's top row: the wordmark as the way home, and room after it for the
  *  rail's own controls (search, hide). */
 function DashSidebarBrand({
+  expanded = false,
   onHome = () => navigate('/'),
   className,
   children,
   ...props
-}: React.ComponentProps<'div'> & { onHome?: () => void }) {
+}: React.ComponentProps<'div'> & { onHome?: () => void; expanded?: boolean }) {
   const t = useT()
   return (
     <div
@@ -72,10 +73,10 @@ function DashSidebarBrand({
     >
       <IconButton
         aria-label={t('ui.doopHome')}
-        className="size-[26px] rounded-row hover:bg-transparent"
+        className={cn('size-[26px] rounded-row hover:bg-transparent', expanded && 'w-[110px]')}
         onClick={onHome}
       >
-        <Logo className="size-[26px] rounded-row" />
+        {expanded ? <Dough className="h-[29px] w-[110px]" /> : <Logo className="size-[26px]" />}
       </IconButton>
       {children}
     </div>

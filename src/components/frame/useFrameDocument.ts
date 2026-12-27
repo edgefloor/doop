@@ -1,3 +1,4 @@
+import { useAssetTickets } from '../../lib/tondoAssets'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { withFontFaces } from '../../../shared/fonts'
 import type { Frame } from '../../../shared/types'
@@ -49,7 +50,8 @@ export function useFrameDocument({
   const html = useThrottledValue(frame.html, 150)
   /* the store holds the frame's source: the canvas's component stylesheets and token
      values are composed in here, so they follow the store with no frame update */
-  const { html: composed, shared } = useComposedFrame(html, { partial: streaming })
+  const { html: unsigned, shared } = useComposedFrame(html, { partial: streaming })
+  const composed = useAssetTickets(unsigned)
   const localHtml = useRef<string | null>(null)
   /* what the canvas supplied to the document the runtime shows (`shared` of its last post) */
   const shownShared = useRef<string | null>(null)

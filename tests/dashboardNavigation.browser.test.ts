@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
+import { PROMPT_BOX_STORAGE_KEY } from '../src/lib/homePreferences'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest, serveBuilt, type BuiltServer } from './browser'
 import { Client, startServer, type Server } from './harness'
@@ -45,12 +46,240 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
   const active = (name: string) => page.waitForSelector(`button[aria-current="page"] ::-p-text(${name})`)
   const param = (name: string) => new URL(page.url()).searchParams.get(name)
 
+  it('opens the floating workspace drawer on phones and closes it after navigation', async () => {
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+    await page.goto(web.origin)
+    await page.waitForSelector('[data-slot="tile"]')
+    expect(await page.$eval('h1', (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await click('Show sidebar')
+    await page.waitForSelector('[role="dialog"] [aria-label="Workspaces"]')
+    const drawer = await page.$eval('[role="dialog"]', (el) => el.getBoundingClientRect().bottom)
+    expect(drawer).toBeLessThan(844)
+    await click('Owned by me')
+    await page.waitForSelector('[role="dialog"]', { hidden: true })
+    expect(param('scope')).toBe('mine')
+  })
+
+  it('fits the account menu inside the phone drawer without upstream links or an inactive plan', async () => {
+    await page.setViewport({ width: 400, height: 710, isMobile: true, hasTouch: true })
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+    await page.goto(web.origin)
+    await click('Show sidebar')
+    await page.locator('[role="dialog"] button ::-p-text(Tester)').click()
+    await page.waitForSelector('[role="menu"]')
+    const bounds = await page.evaluate(async () => {
+      const menu = document.querySelector('[role="menu"]')!
+      await Promise.all(menu.getAnimations().map((anim) => anim.finished))
+      const drawer = document.querySelector('[role="dialog"]')!.getBoundingClientRect()
+      const box = menu.getBoundingClientRect()
+      return { inside: box.left >= drawer.left && box.right <= drawer.right, text: menu.textContent }
+    })
+    expect(bounds.inside).toBe(true)
+    expect(bounds.text).toContain('Settings')
+    expect(bounds.text).not.toMatch(/Doop|Get desktop app|Free plan/i)
+  })
+
+  it('restores full height on Done even when Safari reports a stale keyboard size', async () => {
+    await page.setViewport({ width: 400, height: 710, isMobile: true, hasTouch: true })
+    await page.goto(web.origin + '/c/' + canvasId)
+    await page.waitForSelector('input[data-title-input]')
+    await page.tap('input[data-title-input]')
+    const bounds = await page.evaluate(() => {
+      const title = document.querySelector<HTMLInputElement>('input[data-title-input]')!
+      const viewport = window.visualViewport!
+      const snapshot = () => ({
+        app: document.querySelector('#root')!.getBoundingClientRect().height,
+        stage: document.querySelector('.canvas-paper')!.getBoundingClientRect().height,
+        tools: Array.from(document.querySelectorAll('[data-canvas-tools]')).filter((el) => el.getClientRects().length)
+          .length,
+      })
+      const font = getComputedStyle(title).fontSize
+      Object.defineProperty(viewport, 'height', { value: 375, configurable: true })
+      viewport.dispatchEvent(new Event('resize'))
+      const editing = snapshot()
+      title.blur()
+      const done = snapshot()
+      viewport.dispatchEvent(new Event('scroll'))
+      return { font, editing, done, afterScroll: snapshot() }
+    })
+    expect(bounds.font).toBe('16px')
+    expect(bounds.editing).toEqual({ app: 375, stage: 710, tools: 0 })
+    expect(bounds.done).toEqual({ app: 710, stage: 710, tools: 2 })
+    expect(bounds.afterScroll).toEqual(bounds.done)
+  })
+
+  it('keeps the floating rail compact and opens personal settings from its footer', async () => {
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+    await page.goto(web.origin)
+    await page.waitForSelector('[data-slot="tile"]')
+    const bounds = await page.$eval('[data-slot="dash-sidebar"]', (el) => {
+      const rail = el.getBoundingClientRect()
+      const style = getComputedStyle(el)
+      return {
+        x: rail.left,
+        y: rail.top,
+        bottom: innerHeight - rail.bottom,
+        width: rail.width,
+        radius: style.borderTopLeftRadius,
+        padding: style.paddingLeft,
+        gap: document.querySelector('h1')!.getBoundingClientRect().left - rail.right,
+      }
+    })
+    expect(bounds).toEqual({ x: 10, y: 10, bottom: 10, width: 244, radius: '20px', padding: '12px', gap: 24 })
+    await click('Settings')
+    await active('General')
+    expect(new URL(page.url()).pathname).toBe('/settings')
+  })
+
+  it('keeps Trash reversible across reloads and confirms permanent deletion separately', async () => {
+    await page.goto(web.origin)
+    const action = async (label: string) => {
+      await click('Actions for Launch')
+      await page.locator('[role="menuitem"] ::-p-text(' + label + ')').click()
+    }
+    await action('Pin to sidebar')
+    await page.waitForSelector('[data-slot="dash-sidebar"] button ::-p-text(Launch)')
+    await action('Move to Trash')
+    await page.waitForSelector('button ::-p-text(Launch)', { hidden: true })
+    await click('Trash')
+    await active('Trash')
+    expect(param('scope')).toBe('trash')
+    await page.reload()
+    await action('Delete permanently')
+    await page.waitForSelector('[role="alertdialog"]')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[role="alertdialog"]', { hidden: true })
+    await page.locator('[aria-label="List view"]').click()
+    await action('Restore')
+    await page.waitForSelector('::-p-text(Trash is empty)')
+    await page.locator('[data-slot="dash-sidebar"] button ::-p-text(All canvases)').click()
+    await page.waitForSelector('[data-slot="dash-sidebar"] button ::-p-text(Launch)')
+    await action('Unpin from sidebar')
+  })
+
+  async function openWithOrbitClosed() {
+    await page.evaluateOnNewDocument((key) => localStorage.removeItem(key), PROMPT_BOX_STORAGE_KEY)
+    await page.goto(web.origin)
+    await page.waitForSelector('::-p-aria(Ask Orbit[role="button"])')
+  }
+
+  it('focuses the home composer when Ask Orbit is pressed on desktop', async () => {
+    await openWithOrbitClosed()
+    await click('Ask Orbit')
+    await page.waitForSelector('textarea[aria-label="Ask Orbit what to design"]:focus')
+  })
+
+  it('reveals Orbit on a phone without stealing focus or resizing the page for a pinch', async () => {
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await openWithOrbitClosed()
+    await page.tap('::-p-aria(Ask Orbit[role="button"])')
+    const field = 'textarea[aria-label="Ask Orbit what to design"]'
+    await page.waitForSelector(field)
+    expect(await page.$eval(field, (el) => document.activeElement === el)).toBe(false)
+    expect(await page.$eval(field, (el) => getComputedStyle(el).fontSize)).toBe('16px')
+    const footer = await page.$eval('[data-slot="home-hero"]', (hero) => {
+      const row = Array.from(hero.querySelectorAll('button')).find((el) => el.innerText === 'Integrations')!
+      const box = row.getBoundingClientRect()
+      const composer = hero.querySelector('textarea')!.parentElement!.getBoundingClientRect()
+      return {
+        joined: box.left === composer.left && box.right === composer.right,
+        fits: row.scrollWidth <= row.clientWidth,
+      }
+    })
+    expect(footer).toEqual({ joined: true, fits: true })
+    await page.tap(field)
+    await page.waitForSelector(field + ':focus')
+    // Model Safari's visual-only keyboard resize without changing the layout viewport.
+    const sizes = await page.evaluate(() => {
+      const viewport = window.visualViewport!
+      const height = (pixels: number, scale: number) => {
+        Object.defineProperties(viewport, {
+          height: { value: pixels, configurable: true },
+          scale: { value: scale, configurable: true },
+        })
+        viewport.dispatchEvent(new Event('resize'))
+        return document.querySelector('[data-slot="dash-layout"]')!.getBoundingClientRect().height
+      }
+      return [height(410, 1), height(205, 2), height(innerHeight, 1)]
+    })
+    expect(sizes).toEqual([410, 410, 844])
+  })
+
+  it('sizes canvas search for the keyboard and keeps its field at a readable size', async () => {
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.goto(web.origin)
+    await click('Show sidebar')
+    await page.locator('[role="dialog"] button[aria-label^="Search canvases"]').click()
+    await page.waitForSelector('input[aria-label="Search canvases"]:focus')
+    const bounds = await page.evaluate(async () => {
+      const field = document.activeElement!
+      const modal = field.closest('[data-slot="modal"]')!
+      await Promise.all(modal.getAnimations().map((anim) => anim.finished))
+      const viewport = window.visualViewport!
+      Object.defineProperties(viewport, {
+        height: { value: 310, configurable: true },
+        offsetTop: { value: 40, configurable: true },
+      })
+      viewport.dispatchEvent(new Event('resize'))
+      const { top, bottom } = modal.getBoundingClientRect()
+      return { font: getComputedStyle(field).fontSize, top, bottom, center: Math.round((top + bottom) / 2) }
+    })
+    expect(bounds.font).toBe('16px')
+    expect(bounds.center).toBe(195)
+    expect(bounds.top).toBeGreaterThanOrEqual(40)
+    expect(bounds.bottom).toBeLessThanOrEqual(350)
+  })
+
+  it('keeps the editor composer inside the visible part of a phone screen', async () => {
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.goto(web.origin + '/c/' + canvasId)
+    await page.waitForSelector('button[aria-label^="Agents"]')
+    await page.tap('button[aria-label^="Agents"]')
+    const field = 'textarea[aria-label="Ask Orbit"]'
+    await page.waitForSelector(field)
+    await page.locator(field).click()
+    expect(await page.$eval(field, (el) => getComputedStyle(el).fontSize)).toBe('16px')
+    const bounds = await page.evaluate(async () => {
+      const viewport = window.visualViewport!
+      const sheet = document.querySelector('[data-slot="sheet-content"]')!
+      await Promise.all(sheet.getAnimations().map((anim) => anim.finished))
+      const resize = (height: number, offsetTop: number) => {
+        Object.defineProperties(viewport, {
+          height: { value: height, configurable: true },
+          offsetTop: { value: offsetTop, configurable: true },
+        })
+        viewport.dispatchEvent(new Event('resize'))
+        return Math.round(sheet.getBoundingClientRect().bottom)
+      }
+      return [resize(400, 0), resize(400, 60), resize(innerHeight, 0)]
+    })
+    expect(bounds).toEqual([400, 460, 844])
+  })
+
+  it('pins real canvas previews in the floating rail and remembers them across reloads', async () => {
+    await page.goto(web.origin)
+    await click('Actions for Launch')
+    await page.locator('[role="menuitem"] ::-p-text(Pin to sidebar)').click()
+    const pinned = '[data-slot="dash-sidebar"] button ::-p-text(Launch)'
+    await page.waitForSelector(pinned)
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+    await page.reload()
+    await page.waitForSelector(pinned)
+    await click('Actions for Launch')
+    await page.locator('[role="menuitem"] ::-p-text(Unpin from sidebar)').click()
+    await page.waitForSelector(pinned, { hidden: true })
+  })
+
   it('returns from a canvas to its folder, including after reload and Forward', async () => {
     await page.goto(web.origin)
-    await click('Studio')
+    await click('Workspaces')
+    await page.locator('[role="menuitem"] ::-p-text(Studio)').click()
     await click('Marketing')
     await page.locator('button ::-p-text(Launch)').click()
     await page.waitForSelector('[data-page-id]')
+    await click('Ask Orbit')
+    await page.waitForSelector('textarea[aria-label="Ask Orbit"]')
     expect(new URL(page.url()).pathname).toBe(`/c/${canvasId}`)
     await page.goBack()
     await page.waitForSelector('nav h2')
@@ -78,7 +307,7 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     await page.goto(web.origin + '/?workspace=new')
     await page.locator('input[aria-label="Workspace name"]').fill('New studio')
     await page.keyboard.press('Enter')
-    await page.waitForSelector('h2 ::-p-text(New studio)')
+    await page.waitForSelector('h1 ::-p-text(New studio)')
     expect(param('scope')).toMatch(/^ws:/)
     await page.goBack()
     expect(new URL(page.url()).search).toBe('')

@@ -60,7 +60,7 @@ describe('cli connect', () => {
 
     /* the key is an ordinary agent key, named after the machine */
     const listed = (await (await owner.get('/api/agent-keys')).json()) as { name: string }[]
-    expect(listed.map((entry) => entry.name)).toContain('doop CLI on test machine')
+    expect(listed.map((entry) => entry.name)).toContain('Tondo CLI on test machine')
     const mcp = await post(
       '/mcp',
       { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_profile', arguments: {} } },
@@ -130,7 +130,7 @@ describe('cli device sign-in', () => {
     expect(body.key).toMatch(/^dpk_/)
     expect(body.user).toEqual({ name: 'CLI Person', email: 'cli-connect@test.dev' })
     const listed = (await (await owner.get('/api/agent-keys')).json()) as { name: string }[]
-    expect(listed.map((entry) => entry.name)).toContain('doop CLI on build box')
+    expect(listed.map((entry) => entry.name)).toContain('Tondo CLI on build box')
 
     expect(await poll(grant)).toMatchObject({ status: 400, body: { error: 'expired_token' } })
   })

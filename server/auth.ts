@@ -1,3 +1,4 @@
+import { whopProvider } from './tondo/whop.ts'
 import { env } from './env.ts'
 import { betterAuth } from 'better-auth'
 import { APIError, getIP } from 'better-auth/api'
@@ -242,7 +243,7 @@ async function githubJson(url: string, accessToken: string): Promise<unknown> {
       Authorization: `Bearer ${accessToken}`,
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'doop',
+      'User-Agent': 'Tondo',
     },
     signal: AbortSignal.timeout(GITHUB_SIGN_IN_TIMEOUT_MS),
   })
@@ -489,7 +490,7 @@ export function loadIpAddressConfig() {
 }
 
 function buildAuth() {
-  const oidc = loadOidcConfig()
+  const oidc = env.TONDO_HOSTED ? null : loadOidcConfig()
   const google = loadGoogleConfig()
   const microsoft = loadMicrosoftConfig()
   const github = loadGithubConfig()
@@ -499,13 +500,14 @@ function buildAuth() {
      missing one fails at boot in server/env.ts */
   const prod = env.isProduction
   return betterAuth({
+    appName: 'Tondo',
     /* the public origin — OAuth discovery/authorize/token URLs are built on
        it, so in dev it must be the web port that proxies /api and /mcp */
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     /* the provider tokens a social or SSO sign-in leaves on its account row,
        sealed with the auth secret; doop never reads them back */
-    account: { encryptOAuthTokens: true },
+    account: { encryptOAuthTokens: true, ...(env.TONDO_HOSTED && { accountLinking: { enabled: false } }) },
     ...(ipAddressConfig && { advanced: { ipAddress: ipAddressConfig } }),
     /* prod: the public origin, plus any extras from env, plus Apple when its
        web flow is on: Apple returns the authorization code by POSTing a form
@@ -525,78 +527,80 @@ function buildAuth() {
        claims include it, otherwise a Microsoft sign-in can only link to an
        already-verified local account. Either way linking goes through
        linkVerifiedProviderEmail exactly as it does for OIDC SSO. */
-    socialProviders: {
-      ...(google && {
-        google: {
-          clientId: google.clientId,
-          clientSecret: google.clientSecret,
-          mapProfileToUser: linkVerifiedProviderEmail,
-        },
-      }),
-      ...(microsoft && {
-        microsoft: {
-          clientId: microsoft.clientId,
-          clientSecret: microsoft.clientSecret,
-          tenantId: microsoft.tenantId,
-          mapProfileToUser: linkVerifiedProviderEmail,
-        },
-      }),
-      /* GitHub: better-auth's own profile read hands mapProfileToUser the
+    socialProviders: env.TONDO_HOSTED
+      ? {}
+      : {
+          ...(google && {
+            google: {
+              clientId: google.clientId,
+              clientSecret: google.clientSecret,
+              mapProfileToUser: linkVerifiedProviderEmail,
+            },
+          }),
+          ...(microsoft && {
+            microsoft: {
+              clientId: microsoft.clientId,
+              clientSecret: microsoft.clientSecret,
+              tenantId: microsoft.tenantId,
+              mapProfileToUser: linkVerifiedProviderEmail,
+            },
+          }),
+          /* GitHub: better-auth's own profile read hands mapProfileToUser the
          `/user` body, which says nothing of verification, so the read is ours
          (fetchGithubIdentity) and the primary address's verified flag goes to
          linkVerifiedProviderEmail under the name the other providers use. */
-      ...(github && {
-        github: {
-          clientId: github.clientId,
-          clientSecret: github.clientSecret,
-          getUserInfo: async (token) => {
-            if (!token.accessToken) return null
-            const identity = await fetchGithubIdentity(token.accessToken)
-            if (!identity) return null
-            const { profile, id, ...user } = identity
-            await linkVerifiedProviderEmail({ email: user.email, email_verified: user.emailVerified })
-            /* better-auth 1.7 keys the account by the raw profile's `id` (as a string, the
+          ...(github && {
+            github: {
+              clientId: github.clientId,
+              clientSecret: github.clientSecret,
+              getUserInfo: async (token) => {
+                if (!token.accessToken) return null
+                const identity = await fetchGithubIdentity(token.accessToken)
+                if (!identity) return null
+                const { profile, id, ...user } = identity
+                await linkVerifiedProviderEmail({ email: user.email, email_verified: user.emailVerified })
+                /* better-auth 1.7 keys the account by the raw profile's `id` (as a string, the
                account id every earlier sign-in stored), no longer by an id on `user`; the rest
                is GitHub's `/user` answer as it came */
-            return { user, data: { ...profile, id } as unknown as GithubProfile }
-          },
-        },
-      }),
-      /* Apple: the Services ID pair drives the browser flow; the bundle id is
+                return { user, data: { ...profile, id } as unknown as GithubProfile }
+              },
+            },
+          }),
+          /* Apple: the Services ID pair drives the browser flow; the bundle id is
          the audience better-auth verifies native identity tokens against
          (POST /api/auth/sign-in/social { provider: 'apple', idToken }). A
          native-only setup has no Services ID, so the bundle id stands in as
          the client id (better-auth insists on one) and the secret stays
          empty — nothing but createAuthorizationURL reads it, and that path
          is unreachable without the web button. */
-      ...(apple && {
-        apple: {
-          clientId: apple.web?.clientId ?? apple.appBundleIdentifier!,
-          clientSecret: apple.web?.clientSecret ?? '',
-          /* native tokens only make sense for a configured bundle id: without
+          ...(apple && {
+            apple: {
+              clientId: apple.web?.clientId ?? apple.appBundleIdentifier!,
+              clientSecret: apple.web?.clientSecret ?? '',
+              /* native tokens only make sense for a configured bundle id: without
              one, the id-token sign-in is off outright rather than verified
              against the Services ID (which Apple never puts in an app token) */
-          disableIdTokenSignIn: !apple.appBundleIdentifier,
-          ...(apple.appBundleIdentifier && {
-            appBundleIdentifier: apple.appBundleIdentifier,
-            verifyIdToken: appleIdentityTokenVerifier(apple.appBundleIdentifier),
+              disableIdTokenSignIn: !apple.appBundleIdentifier,
+              ...(apple.appBundleIdentifier && {
+                appBundleIdentifier: apple.appBundleIdentifier,
+                verifyIdToken: appleIdentityTokenVerifier(apple.appBundleIdentifier),
+              }),
+              mapProfileToUser: linkVerifiedProviderEmail,
+            },
           }),
-          mapProfileToUser: linkVerifiedProviderEmail,
         },
-      }),
-    },
     /* Verification is enforced only when an SMTP mailer is configured —
        without one (dev, tiny self-hosts) signup stays open and every email
        is printed to the server log instead, links included — and only when
        REQUIRE_EMAIL_VERIFICATION hasn't been turned off (see above). */
     emailAndPassword: {
-      enabled: true,
+      enabled: !env.TONDO_HOSTED,
       requireEmailVerification: REQUIRE_VERIFICATION,
       sendResetPassword: async ({ user, url }) => {
         await sendMail({
           to: user.email,
-          subject: 'Reset your doop password',
-          text: `Hi ${user.name || 'there'},\n\nSomeone asked to reset the password for this doop account. If that was you, open this link (valid for 1 hour):\n\n${url}\n\nIf it wasn't you, ignore this email — nothing changes.`,
+          subject: 'Reset your Tondo password',
+          text: `Hi ${user.name || 'there'},\n\nSomeone asked to reset the password for this Tondo account. If that was you, open this link (valid for 1 hour):\n\n${url}\n\nIf it wasn't you, ignore this email — nothing changes.`,
         })
       },
     },
@@ -625,8 +629,8 @@ function buildAuth() {
         if (change) return sendMail(verificationMail(user, change, withLanding(url, 'done')))
         await sendMail({
           to: user.email,
-          subject: 'Verify your doop email',
-          text: `Hi ${user.name || 'there'},\n\nConfirm this email address to activate your doop account:\n\n${url}\n\nIf you didn't sign up for doop, ignore this email.`,
+          subject: 'Verify your Tondo email',
+          text: `Hi ${user.name || 'there'},\n\nConfirm this email address to activate your Tondo account:\n\n${url}\n\nIf you didn't sign up for Tondo, ignore this email.`,
         })
       },
     },
@@ -679,9 +683,10 @@ function buildAuth() {
         },
         create: {
           before: async (user) => {
-            assertSignupDomainAllowed(user.email)
+            if (!env.TONDO_HOSTED) assertSignupDomainAllowed(user.email)
           },
           after: async (user) => {
+            if (env.TONDO_HOSTED) return
             const canvasActors = await joinCanvasActors(user.id)
             const first = (user.name || 'Your').split(/\s+/)[0]
             /* the rest of sign-up goes on when its row could not be stored: they start with none */
@@ -754,6 +759,7 @@ function buildAuth() {
          session's cookie. Single use, hashed at rest, two minutes to live —
          it travels through a doop:// URL that lands in browser history. */
       oneTimeToken({ storeToken: 'hashed', expiresIn: 2 }),
+      ...(env.TONDO_HOSTED ? [genericOAuth({ config: [whopProvider()] })] : []),
       ...(oidc
         ? [
             genericOAuth({
