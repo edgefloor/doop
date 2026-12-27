@@ -10,17 +10,7 @@ import { Client, startServer, type Server } from './harness.ts'
  * IdP is faked, which is unavoidable without a real Zitadel/Okta/etc to
  * point at. The fake IdP signs its ID tokens (RS256) and publishes a
  * jwks_uri, matching what a spec-compliant OIDC discovery document always
- * includes - so this exercises the same shape of token a real IdP produces,
- * rather than the unsigned `alg: none` case that better-auth's own
- * decodeJwt-based getUserInfo (see node_modules/better-auth/dist/plugins/
- * generic-oauth/routes.mjs) currently accepts either way.
- *
- * This exists to prove server/auth.ts's linkVerifiedProviderEmail: better-auth's
- * own account-linking gate requires the LOCAL user to already be
- * emailVerified before it will link an incoming OAuth sign-in to them, which
- * an SMTP-less instance (the default in this test harness, and a supported
- * self-host mode) can never satisfy on its own. Without the fix, the second
- * test below fails with an "account_not_linked" redirect.
+ * includes. Exercise implicit linking and the signed-in, explicit link flow.
  */
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -49,9 +39,15 @@ function startFakeIdp(codeToClaims: Map<string, Record<string, unknown>>): Promi
             issuer: `http://localhost:${port}`,
             authorization_endpoint: `http://localhost:${port}/authorize`,
             token_endpoint: `http://localhost:${port}/token`,
+            userinfo_endpoint: `http://localhost:${port}/userinfo`,
             jwks_uri: `http://localhost:${port}/jwks`,
           }),
         )
+        return
+      }
+      if (url.pathname === '/userinfo') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ sub: 'no-token', email: 'no-token@test.dev', email_verified: true, name: 'Unsigned' }))
         return
       }
       if (url.pathname === '/jwks') {
@@ -79,7 +75,7 @@ function startFakeIdp(codeToClaims: Map<string, Record<string, unknown>>): Promi
               access_token: 'fake-access-token',
               token_type: 'Bearer',
               expires_in: 3600,
-              id_token: fakeIdToken(claims, privateKey),
+              id_token: code === 'no-token' ? undefined : fakeIdToken(claims, privateKey),
             }),
           )
         })
@@ -132,7 +128,7 @@ const CALLBACK_PATH = '/api/auth/oauth2/callback/oidc'
 
 async function driveSsoCallback(client: Client, code: string, start = '/api/auth/sign-in/social'): Promise<Response> {
   const body =
-    start === '/api/auth/sign-in/social'
+    start !== '/api/auth/sign-in/oauth2'
       ? { provider: 'oidc', callbackURL: '/', errorCallbackURL: '/auth' }
       : { providerId: 'oidc', callbackURL: '/', errorCallbackURL: '/auth' }
   const initiate = await (await client.post(start, body)).json()
@@ -144,20 +140,22 @@ async function driveSsoCallback(client: Client, code: string, start = '/api/auth
 }
 
 describe('OIDC account linking against a real (faked-IdP) callback', () => {
-  it('links to an existing password account, even though it was never SMTP-verified, when the IdP marks the email verified', async () => {
+  it('links an existing password account only when both emails are verified', async () => {
     const client = new Client(server)
     await client.signUp('carol@test.dev', 'Carol')
     const before = await (await client.get('/api/me')).json()
 
+    await server.sql(`UPDATE "user" SET email_verified=true WHERE email='carol@test.dev'`)
+    const returning = new Client(server)
     const code = 'code-carol'
     codeToClaims.set(code, { sub: 'oidc-sub-carol', email: 'carol@test.dev', email_verified: true, name: 'Carol' })
-    const callback = await driveSsoCallback(client, code)
+    const callback = await driveSsoCallback(returning, code)
 
     expect(callback.status).toBe(302)
     const location = new URL(callback.headers.get('location') ?? '', 'http://x')
     expect(location.searchParams.get('error')).toBeNull() // not an account_not_linked (or any other) error redirect
 
-    const after = await (await client.get('/api/me')).json()
+    const after = await (await returning.get('/api/me')).json()
     expect(after.id).toBe(before.id) // same account, not a second one
     expect(after.email).toBe('carol@test.dev')
   })
@@ -177,14 +175,24 @@ describe('OIDC account linking against a real (faked-IdP) callback', () => {
     const client = new Client(server)
     await client.signUp('erin@test.dev', 'Erin')
     codeToClaims.set('code-erin', { sub: 'oidc-sub-erin', email: 'erin@test.dev', email_verified: true, name: 'Erin' })
-    expect((await driveSsoCallback(client, 'code-erin')).status).toBe(302)
+    const denied = await driveSsoCallback(new Client(server), 'code-erin')
+    expect(denied.headers.get('location')).toContain('account_not_linked')
+    const linked = await driveSsoCallback(client, 'code-erin', '/api/auth/link-social')
+    expect(linked.headers.get('location')).not.toContain('error')
+    const accounts = await (await client.get('/api/auth/list-accounts')).json()
+    expect(accounts).toContainEqual(expect.objectContaining({ providerId: 'oidc', accountId: 'oidc-sub-erin' }))
+    expect((await client.post('/api/auth/unlink-account', { providerId: 'oidc' })).status).toBe(404)
+    expect(
+      (await client.post('/api/auth/disconnect-provider', { provider: 'oidc', accountId: 'oidc-sub-erin' })).status,
+    ).toBe(200)
+    expect(await (await client.get('/api/auth/list-accounts')).json()).toHaveLength(1)
 
     const password = new Client(server)
     const signIn = await password.post('/api/auth/sign-in/email', { email: 'erin@test.dev', password: 'password12345' })
     expect(signIn.status).toBe(200)
   })
 
-  it('drops a password nobody could use yet when the IdP, not that password, verifies the address', async () => {
+  it('keeps an unverified password registration locked when the IdP verifies its address', async () => {
     /* pre-account takeover: a stranger signs up with the victim's email and
        a password of their choosing, which verification keeps unusable — then
        the real owner's SSO sign-in links to that row and must not turn the
@@ -206,9 +214,8 @@ describe('OIDC account linking against a real (faked-IdP) callback', () => {
     })
     const callback = await driveSsoCallback(owner, 'code-victim')
     expect(callback.status).toBe(302)
-    expect(new URL(callback.headers.get('location') ?? '', 'http://x').searchParams.get('error')).toBeNull()
-    const me = await (await owner.get('/api/me')).json()
-    expect(me.email).toBe('victim@test.dev')
+    expect(callback.headers.get('location')).toContain('account_not_linked')
+    expect((await owner.get('/api/me')).status).toBe(401)
 
     const retry = await squatter.post('/api/auth/sign-in/email', {
       email: 'victim@test.dev',
@@ -217,6 +224,122 @@ describe('OIDC account linking against a real (faked-IdP) callback', () => {
     expect(retry.status).not.toBe(200)
     expect((await squatter.get('/api/me')).status).not.toBe(200)
   })
+
+  it('requires a Whop connection for OIDC sessions and reuses the same verified identity on Whop sign-in', async () => {
+    const mixed = await startServer({
+      OIDC_ISSUER: `http://localhost:${(idp.address() as AddressInfo).port}`,
+      OIDC_CLIENT_ID: 'test-client',
+      OIDC_CLIENT_SECRET: 'test-secret',
+      ACCESS_PROVIDER: 'whop',
+      WHOP_CLIENT_ID: 'app_test',
+      WHOP_ACCOUNT_ID: 'biz_test',
+      WHOP_API_KEY: 'test-api-key',
+      WHOP_WEBHOOK_SECRET: 'ws_' + 'a'.repeat(64),
+      WHOP_PRODUCTS: 'prod_solo:1',
+      WHOP_JOIN_URL: 'https://whop.com/join',
+      WHOP_MANAGE_URL: 'https://whop.com/manage',
+      TONDO_SUPPORT_URL: 'https://example.org/help',
+      TONDO_SOURCE_URL: 'https://example.org/source',
+      STRIPE_SECRET_KEY: '',
+      TEST_WHOP_DATA: new URL('./fixtures/tondo-members.json', import.meta.url).pathname,
+      NODE_OPTIONS: '--import=' + new URL('./fixtures/tondo-whop.mjs', import.meta.url).href,
+    })
+    try {
+      const browser = new Client(mixed)
+      expect(await (await browser.get('/api/oidc-config')).json()).toMatchObject({
+        enabled: true,
+        whop: true,
+        emailPassword: false,
+      })
+      codeToClaims.set('studio', {
+        sub: 'provider-studio',
+        email: 'studio@test.dev',
+        email_verified: true,
+        name: 'Studio',
+      })
+      const callback = await driveSsoCallback(browser, 'studio')
+      expect(callback.headers.get('location')).not.toContain('error')
+      expect(await (await browser.get('/api/tondo/membership')).json()).toMatchObject({ needsWhop: true })
+      expect((await browser.get('/api/canvases')).status).toBe(403)
+
+      const returning = new Client(mixed)
+      const start = await returning.post('/api/auth/sign-in/social', {
+        provider: 'whop',
+        callbackURL: '/',
+        disableRedirect: true,
+      })
+      const state = new URL((await start.json()).url).searchParams.get('state')
+      const whop = await returning.get('/api/auth/callback/whop?code=studio&state=' + state)
+      expect(whop.headers.get('location')).not.toContain('error')
+      expect(await (await browser.get('/api/auth/list-accounts')).json()).toHaveLength(2)
+      expect((await browser.get('/api/canvases')).status).toBe(200)
+      expect((await returning.get('/api/canvases')).status).toBe(200)
+    } finally {
+      await mixed.stop()
+    }
+  }, 30000)
+
+  it('pins the configured issuer and rejects a token with a different issuer', async () => {
+    const expected = `http://localhost:${(idp.address() as AddressInfo).port}`
+    expect(await server.sql(`SELECT issuer FROM auth_issuer WHERE provider_id='oidc'`)).toEqual([{ issuer: expected }])
+    const browser = new Client(server)
+    codeToClaims.set('wrong-issuer', {
+      iss: 'https://other.example',
+      sub: 'other',
+      email: 'other@test.dev',
+      email_verified: true,
+      name: 'Other',
+    })
+    expect((await driveSsoCallback(browser, 'wrong-issuer')).headers.get('location')).toContain('error=')
+    expect((await browser.get('/api/me')).status).toBe(401)
+  })
+
+  it('requires an ID token even when UserInfo reports a verified email', async () => {
+    const browser = new Client(server)
+    const result = await driveSsoCallback(browser, 'no-token')
+    expect(result.headers.get('location')).toContain('error=')
+    expect((await browser.get('/api/me')).status).toBe(401)
+  })
+
+  it('does not trust an unverified IdP email', async () => {
+    const client = new Client(server)
+    await client.signUp('paul@test.dev', 'Paul')
+    await server.sql(`UPDATE "user" SET email_verified=true WHERE email='paul@test.dev'`)
+    codeToClaims.set('paul', { sub: 'provider-paul', email: 'paul@test.dev', email_verified: false, name: 'Paul' })
+    const denied = await driveSsoCallback(new Client(server), 'paul')
+    expect(denied.headers.get('location')).toContain('account_not_linked')
+    expect(await (await client.get('/api/auth/list-accounts')).json()).toHaveLength(1)
+  })
+
+  it('respects disabled auto-linking and permits an explicit link with a different address only once', async () => {
+    const manual = await startServer({
+      OIDC_ISSUER: `http://localhost:${(idp.address() as AddressInfo).port}`,
+      OIDC_CLIENT_ID: 'test-client',
+      OIDC_CLIENT_SECRET: 'test-secret',
+      AUTH_AUTO_LINK_VERIFIED_EMAIL: 'false',
+    })
+    try {
+      const first = new Client(manual),
+        other = new Client(manual)
+      await first.signUp('lee@test.dev', 'Lee')
+      await other.signUp('other@test.dev', 'Other')
+      await manual.sql(`UPDATE "user" SET email_verified=true WHERE email='lee@test.dev'`)
+      codeToClaims.set('lee', { sub: 'provider-lee', email: 'lee@test.dev', email_verified: true, name: 'Lee' })
+      expect((await driveSsoCallback(new Client(manual), 'lee')).headers.get('location')).toContain(
+        'account_not_linked',
+      )
+      codeToClaims.set('lee', { sub: 'provider-lee', email: 'another@test.dev', email_verified: true, name: 'Lee' })
+      expect((await driveSsoCallback(first, 'lee', '/api/auth/link-social')).headers.get('location')).not.toContain(
+        'error',
+      )
+      expect((await driveSsoCallback(other, 'lee', '/api/auth/link-social')).headers.get('location')).toContain('error')
+      const login = new Client(manual)
+      await driveSsoCallback(login, 'lee')
+      expect((await (await login.get('/api/me')).json()).email).toBe('lee@test.dev')
+    } finally {
+      await manual.stop()
+    }
+  }, 30000)
 
   it('creates a new account via SSO when no local account exists for the email', async () => {
     const client = new Client(server)
@@ -231,6 +354,12 @@ describe('OIDC account linking against a real (faked-IdP) callback', () => {
 
     const me = await (await client.get('/api/me')).json()
     expect(me.email).toBe('dave@test.dev')
+    const disconnected = await client.post('/api/auth/disconnect-provider', {
+      provider: 'oidc',
+      accountId: 'oidc-sub-dave',
+    })
+    expect(disconnected.ok).toBe(false)
+    expect(await (await client.get('/api/auth/list-accounts')).json()).toHaveLength(1)
   })
 
   it("keeps an SSO-only account's email the provider's: it has no password to change it with", async () => {

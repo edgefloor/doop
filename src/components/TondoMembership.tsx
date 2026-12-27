@@ -3,13 +3,14 @@ import { Input } from './ui/input'
 import { Hosted, type Config, type Organization } from '../lib/tondo'
 import { useMemo, useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, Check, Copy, ExternalLink } from 'lucide-react'
-import { authorizeResumePath } from '../../shared/signInPath'
+import { AuthPage } from '../pages/AuthPage'
 import { authClient } from '../lib/auth'
-import { safeRelativeTarget } from '../lib/safeTarget'
+import { connectIdentity } from '../lib/loginMethods'
 import { Dough } from './Logo'
 import './tondoMembership.css'
 
 type Membership = {
+  needsWhop?: boolean
   selected?: Organization
   orgs: Organization[]
   unavailable: boolean
@@ -72,15 +73,6 @@ function Setup({ mcp }: { mcp: string }) {
       </p>
     </section>
   )
-}
-
-function returnPath() {
-  const q = new URLSearchParams(location.search)
-  if (location.pathname === '/auth') {
-    if (q.has('client_id') && q.has('response_type')) return authorizeResumePath(location.search)
-    return safeRelativeTarget(q.get('redirect_to') || q.get('redirect_uri')) || '/'
-  }
-  return location.pathname + location.search
 }
 
 function MemberApp({ config, children }: { config: Config; children: ReactNode }) {
@@ -166,17 +158,12 @@ function MemberView({ config, user, children }: { config: Config; user?: string;
       setBusy(false)
     }
   }
-  async function signIn() {
+  async function connectWhop() {
     setBusy(true)
     try {
-      const res = await authClient.signIn.social({
-        provider: 'whop',
-        callbackURL: returnPath(),
-        errorCallbackURL: '/auth?error=whop',
-      })
-      if (res.error) throw Error()
+      await connectIdentity('whop', location.pathname + location.search)
     } catch {
-      setError('Whop sign-in could not start. Please try again.')
+      setError('Couldn’t connect Whop. Sign in again and retry.')
       setBusy(false)
     }
   }
@@ -210,16 +197,26 @@ function MemberView({ config, user, children }: { config: Config; user?: string;
         </header>
         {!user ? (
           <>
-            <h1>Welcome to Tondo</h1>
-            <p>Sign in with the Whop account you used to join the community or accept a team invitation.</p>
-            <Button className="primary" disabled={busy} onClick={signIn}>
-              Continue with Whop <ArrowRight size={17} />
-            </Button>
+            <AuthPage inSheet hosted />
             <a href={config.join}>
               Join the community <ExternalLink size={14} />
             </a>
-            {location.search.includes('error=') && (
-              <p role="alert">Sign-in didn’t finish. Check that your Whop email is verified and try again.</p>
+          </>
+        ) : state?.needsWhop ? (
+          <>
+            <h1>Connect Whop</h1>
+            <p>
+              Connect the Whop account you used to join the community or accept a team seat. You can keep using your
+              current sign-in method.
+            </p>
+            <Button className="primary" disabled={busy} onClick={connectWhop}>
+              Connect Whop <ArrowRight size={17} />
+            </Button>
+            {new URLSearchParams(location.search).has('error') && (
+              <p role="alert">
+                Couldn’t connect this Whop account. Make sure its email is verified and it isn’t already connected to
+                another Tondo account.
+              </p>
             )}
           </>
         ) : !state ? (

@@ -19,7 +19,7 @@ import { answerLabelKeys } from '../lib/onboardingOptions'
 import type { OnboardingAnswers, OnboardingProfile } from '../../shared/onboarding'
 import { DeleteAccountCard } from './DeleteAccount'
 import { ChangeEmailDialog } from './ChangeEmail'
-import { accountHasPassword } from '../lib/accountPassword'
+import { connectIdentity, useOidcConfig } from '../lib/loginMethods'
 import { useMe } from '../lib/me'
 import {
   landingMessage,
@@ -185,15 +185,63 @@ export function AccountSettings() {
      (server/emailChange.ts), and a server whose links reach a mailbox (`me`);
      null until listAccounts answers */
   const me = useMe(user?.id)
-  const [hasPassword, setHasPassword] = useState<boolean | null>(null)
+  const methods = useOidcConfig()
+  const [accounts, setAccounts] = useState<{ accountId: string; providerId: string }[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [updating, setUpdating] = useState(false)
+  const [connectionFailed, setConnectionFailed] = useState(() => new URLSearchParams(location.search).has('error'))
   useEffect(() => {
     let live = true
-    if (hosted) return
-    accountHasPassword().then((has) => live && setHasPassword(has), console.error)
+    authClient
+      .listAccounts()
+      .then(({ data, error }) => {
+        if (!live) return
+        if (error) setLoadFailed(true)
+        else setAccounts(data)
+      })
+      .catch(() => {
+        if (live) setLoadFailed(true)
+      })
     return () => {
       live = false
     }
-  }, [hosted])
+  }, [user?.id])
+  const hasPassword = accounts?.some((a) => a.providerId === 'credential') ?? null
+  const providers = methods
+    ? Object.entries({
+        whop: methods.whop && 'Whop',
+        oidc: methods.enabled && (methods.displayName || 'SSO'),
+        google: methods.google && 'Google',
+        microsoft: methods.microsoft && 'Microsoft',
+        github: methods.github && 'GitHub',
+        apple: methods.apple && 'Apple',
+      }).filter(([, label]) => !!label)
+    : []
+  const activeCount =
+    accounts?.filter((a) =>
+      a.providerId === 'credential' ? methods?.emailPassword !== false : providers.some(([id]) => id === a.providerId),
+    ).length ?? 0
+
+  async function updateConnection(provider: string, accountId?: string) {
+    setUpdating(true)
+    setConnectionFailed(false)
+    try {
+      if (accountId === undefined) {
+        await connectIdentity(provider, location.pathname + location.search)
+      } else {
+        const { error } = await authClient.$fetch('/disconnect-provider', {
+          method: 'POST',
+          body: { provider, accountId },
+        })
+        if (error) throw new Error(error.message)
+        setAccounts((current) => current?.filter((a) => a.providerId !== provider || a.accountId !== accountId) ?? null)
+      }
+    } catch {
+      setConnectionFailed(true)
+    } finally {
+      setUpdating(false)
+    }
+  }
   const [changingEmail, setChangingEmail] = useState(false)
   const [emailNote, setEmailNote] = useState<EmailNote | null>(() => {
     const landing = readEmailChangeLanding(location.search)
@@ -390,13 +438,13 @@ export function AccountSettings() {
           label={t('account.emailRow')}
           action={
             <>
-              {!user?.emailVerified && (
+              {methods && methods.emailPassword !== false && !user?.emailVerified && (
                 <Button size="sm" onClick={resendVerification}>
                   {t('account.resendVerification')}
                 </Button>
               )}
               <EmailChangeOffer
-                hasPassword={hosted ? false : hasPassword}
+                hasPassword={hosted || methods?.emailPassword === false ? null : hasPassword}
                 available={me ? me.emailChange === true : null}
                 verified={!!user?.emailVerified}
                 onOpen={() => setChangingEmail(true)}
@@ -450,61 +498,99 @@ export function AccountSettings() {
         </CardRow>
       </SettingsCard>
 
-      {!hosted && (
-        <>
-          <SettingsCard>
-            <CardHeader>
-              <CardTitle>{t('account.passwordTitle')}</CardTitle>
-              <CardDescription>{t('account.passwordDescription')}</CardDescription>
-            </CardHeader>
-            <CardRow
-              label={t('account.currentPassword')}
-              control={
-                <Input
-                  type="password"
-                  value={current}
-                  onChange={(e) => {
-                    setCurrent(e.target.value)
-                    setPwError(null)
-                  }}
-                  autoComplete="current-password"
-                  aria-label={t('account.currentPassword')}
+      {providers.length > 0 && (
+        <SettingsCard>
+          <CardHeader>
+            <CardTitle>{t('account.connectionsTitle')}</CardTitle>
+            {loadFailed || connectionFailed ? (
+              <Note tone="error">{t(loadFailed ? 'account.connectionsUnavailable' : 'account.connectionFailed')}</Note>
+            ) : null}
+          </CardHeader>
+          {accounts &&
+            providers.map(([provider, label]) => {
+              const linked = accounts.filter((a) => a.providerId === provider)
+              if (!linked.length)
+                return (
+                  <CardRow
+                    key={provider}
+                    label={label}
+                    action={
+                      <Button size="sm" disabled={updating} onClick={() => updateConnection(provider)}>
+                        {t('account.connectProvider')}
+                      </Button>
+                    }
+                  />
+                )
+              return linked.map(({ accountId }) => (
+                <CardRow
+                  key={provider + accountId}
+                  label={linked.length > 1 ? `${label} (${accountId})` : label}
+                  action={
+                    activeCount > 1 && !(hosted && provider === 'whop') ? (
+                      <Button size="sm" disabled={updating} onClick={() => updateConnection(provider, accountId)}>
+                        {t('account.disconnectProvider')}
+                      </Button>
+                    ) : (
+                      <Note>{t('account.providerConnected')}</Note>
+                    )
+                  }
                 />
-              }
-            />
-            <CardRow
-              label={t('account.newPassword')}
-              action={
-                <Button size="sm" disabled={savingPw || !current || next.length < 8} onClick={savePassword}>
-                  {savingPw ? t('account.updatingPassword') : t('account.updatePassword')}
-                </Button>
-              }
-              control={
-                <Input
-                  type="password"
-                  value={next}
-                  onChange={(e) => {
-                    setNext(e.target.value)
-                    setPwError(null)
-                  }}
-                  autoComplete="new-password"
-                  aria-label={t('account.newPassword')}
-                />
-              }
-            >
-              {pwError ? (
-                <Note tone="error">{noticeText(t, pwError)}</Note>
-              ) : pwNote ? (
-                <Note tone="success">{noticeText(t, pwNote)}</Note>
-              ) : (
-                <Note>{t('account.passwordMinLength')}</Note>
-              )}
-            </CardRow>
-          </SettingsCard>
-
-          <DeleteAccountCard />
-        </>
+              ))
+            })}
+        </SettingsCard>
       )}
+      {hasPassword && methods && methods.emailPassword !== false && (
+        <SettingsCard>
+          <CardHeader>
+            <CardTitle>{t('account.passwordTitle')}</CardTitle>
+            <CardDescription>{t('account.passwordDescription')}</CardDescription>
+          </CardHeader>
+          <CardRow
+            label={t('account.currentPassword')}
+            control={
+              <Input
+                type="password"
+                value={current}
+                onChange={(e) => {
+                  setCurrent(e.target.value)
+                  setPwError(null)
+                }}
+                autoComplete="current-password"
+                aria-label={t('account.currentPassword')}
+              />
+            }
+          />
+          <CardRow
+            label={t('account.newPassword')}
+            action={
+              <Button size="sm" disabled={savingPw || !current || next.length < 8} onClick={savePassword}>
+                {savingPw ? t('account.updatingPassword') : t('account.updatePassword')}
+              </Button>
+            }
+            control={
+              <Input
+                type="password"
+                value={next}
+                onChange={(e) => {
+                  setNext(e.target.value)
+                  setPwError(null)
+                }}
+                autoComplete="new-password"
+                aria-label={t('account.newPassword')}
+              />
+            }
+          >
+            {pwError ? (
+              <Note tone="error">{noticeText(t, pwError)}</Note>
+            ) : pwNote ? (
+              <Note tone="success">{noticeText(t, pwNote)}</Note>
+            ) : (
+              <Note>{t('account.passwordMinLength')}</Note>
+            )}
+          </CardRow>
+        </SettingsCard>
+      )}
+      {!hosted && <DeleteAccountCard />}
     </>
   )
 }

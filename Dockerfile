@@ -21,7 +21,8 @@ ARG VITE_POSTHOG_HOST
 ARG VITE_POSTHOG_INTERNAL_DOMAINS
 
 ARG TONDO_HOSTED=false
-RUN if [ "$TONDO_HOSTED" = "true" ]; then bun run build:tondo; else bun run build; fi
+ARG ACCESS_PROVIDER
+RUN if [ "$ACCESS_PROVIDER" = "whop" ] || [ "$TONDO_HOSTED" = "true" ]; then bun run build:tondo; else bun run build; fi
 
 # ---- runtime dependencies ----
 # Installed by bun, but into a plain node_modules the Node runtime below reads

@@ -5,7 +5,7 @@ import { store } from './store.ts'
 import * as actions from './actions.ts'
 import * as webhooks from './webhooks.ts'
 import { hydrateFonts } from './fonts.ts'
-import { initAuth, syncAdmins } from './auth.ts'
+import { pinOidcIssuer, initAuth, syncAdmins } from './auth.ts'
 import { hydrateInstanceSettings } from './instanceSettings.ts'
 import * as workspaces from './workspaces.ts'
 import * as folders from './folders.ts'
@@ -24,6 +24,7 @@ export async function bootstrap(): Promise<persist.Hydrated> {
   /* boot: connect the DB, hydrate memory, import pre-DB store.json once */
   await initDb()
   await backgrounds.initBackgrounds()
+  await pinOidcIssuer()
   initAuth()
   if (!env.TONDO_HOSTED) await syncAdmins() // ADMIN_EMAILS -> user.role, for accounts that already exist
   await hydrateCustomAgents() // before the logs: an interrupted claim is told apart by its agent's name

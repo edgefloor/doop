@@ -8,6 +8,10 @@
     <script>
       const scenario = new URLSearchParams(location.search).get('scenario')
       if (scenario === 'team') history.replaceState(null, '', '/organization')
+      if (scenario === 'settings') {
+        localStorage.setItem('tondo.welcome.settings-user.w1', 'done')
+        history.replaceState(null, '', '/settings?pane=account')
+      }
       const realFetch = window.fetch
       window.fetch = async (input, init) => {
         const path = new URL(input.url ?? input, location.origin).pathname
@@ -21,17 +25,40 @@
             source: 'https://example.org/source',
             support: 'https://example.org/contact',
           })
+        if (path === '/api/oidc-config')
+          return Response.json({
+            whop: true,
+            emailPassword: scenario === 'mixed',
+            enabled: ['mixed', 'settings'].includes(scenario),
+            displayName: 'Pocket ID',
+          })
+        if (path === '/api/auth/list-accounts')
+          return Response.json([
+            { providerId: 'whop', accountId: 'user_abc' },
+            { providerId: 'oidc', accountId: 'member' },
+          ])
+        if (path === '/api/auth/disconnect-provider' || path === '/api/auth/link-social') {
+          const body = JSON.parse(init.body)
+          if (body.provider !== 'oidc') return Response.json({}, { status: 403 })
+          if (path.endsWith('disconnect-provider')) return Response.json({ success: true })
+          return Response.json({ redirect: true, url: '/tests/fixtures/tondo.html?scenario=login' })
+        }
+        if (path === '/api/me' || path.includes('notification')) return Response.json({})
         if (path === '/api/auth/get-session')
           return Response.json(
-            scenario === 'login'
+            scenario === 'login' || scenario === 'mixed'
               ? null
-              : { session: { id: 's' }, user: { id: 'u', name: 'Raphael', email: 'r@test.dev' } },
+              : {
+                  session: { id: 's' },
+                  user: { id: scenario === 'settings' ? 'settings-user' : 'u', name: 'Raphael', email: 'r@test.dev' },
+                },
           )
         if (path === '/api/tondo/membership')
           return Response.json({
+            needsWhop: scenario === 'connect',
             subject: 'user_abc',
             orgs: [org],
-            selected: ['team', 'course'].includes(scenario) ? org : null,
+            selected: ['team', 'course', 'settings'].includes(scenario) ? org : null,
             unavailable: scenario === 'outage',
             invitations: scenario === 'invite' ? [{ id: 'i', workspaceId: 'w1', name: org.name }] : [],
             seats: [{ id: 'u', name: 'Raphael', role: 'owner', active: true }],
@@ -46,7 +73,11 @@
       import { createRoot } from 'react-dom/client'
       import { TondoBoundary } from '/src/components/TondoMembership.tsx'
       import '/src/styles.css'
-      createRoot(document.getElementById('root')).render(React.createElement(TondoBoundary, null, 'Private dashboard'))
+      const content =
+        scenario === 'settings'
+          ? React.createElement((await import('/src/components/AccountSettings.tsx')).AccountSettings)
+          : 'Private dashboard'
+      createRoot(document.getElementById('root')).render(React.createElement(TondoBoundary, null, content))
     </script>
   </body>
 </html>

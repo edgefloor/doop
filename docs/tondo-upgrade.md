@@ -2,6 +2,17 @@
 
 This release changes saved documents and client protocols. **Plan downtime and rehearse on a restored copy first.** Do not run old and new writers together. The first new server applies [migration 0091](../server/db/migrations/0091_tondo_markup.sql) automatically, including on PGlite. There is no downgrade migration.
 
+## Identity migration
+
+Migration `0092_identity_providers` runs at boot. Start with the **existing OIDC issuer** so the first boot records the correct issuer for existing accounts. Subsequent issuer changes require a separate migration. Keep existing sign-in methods enabled until users have connected alternatives. Unverified local addresses now require an explicit connection through account settings.
+
+Check for conflicts before upgrading. Both queries should return no rows. The migration stops on duplicates so the operator can verify ownership before retrying.
+
+```sql
+SELECT provider_id, account_id, count(*) FROM account GROUP BY provider_id, account_id HAVING count(*) > 1;
+SELECT user_id, count(*) FROM account WHERE provider_id = 'whop' GROUP BY user_id HAVING count(*) > 1;
+```
+
 ## Before the maintenance window
 
 1. Record the running image or commit, application origin, Compose project, actual database and asset locations, secret configuration and counts of canvases, frames and versions. Update checkout remotes to `https://github.com/edgefloor/tondo.git`. The repository move does not require changing your app hostname, OAuth callbacks or `/mcp` URL.

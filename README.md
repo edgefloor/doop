@@ -43,7 +43,7 @@ Course exercises use Codex with OpenAI models so learners can follow the same st
 
 **Upgrading an existing installation?** Follow the [breaking upgrade guide](docs/tondo-upgrade.md) before starting this version. Back up your designs and explicitly reconnect the existing database volume.
 
-For a **new** Docker installation, clone the repository and create a local `.env` using [`.env.example`](.env.example) as a reference. Set `BETTER_AUTH_SECRET` once to a long random value, set `BETTER_AUTH_URL` to your public origin and leave `TONDO_HOSTED=false`. Keep `.env` private.
+For a **new** Docker installation, clone the repository and create a local `.env` using [`.env.example`](.env.example) as a reference. Set `BETTER_AUTH_SECRET` once to a long random value, set `BETTER_AUTH_URL` to your public origin and leave `TONDO_HOSTED=false`. Keep `.env` private. See [sign-in methods and account linking](docs/self-hosting.md#sign-in-methods-and-account-linking) for optional OIDC, social and Whop sign-in.
 
 ```sh
 docker compose up -d --build
@@ -51,10 +51,10 @@ docker compose up -d --build
 
 The web app and API share port 4400. Visit [localhost:4400](http://localhost:4400) for a local installation. For a public installation, forward HTTPS and WebSocket traffic to that port.
 
-| Installation   | Sign-in and access                                                                                       | Setup                                    |
-| -------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| Self-hosted    | Local accounts or configured sign-in providers. Whop is off by default.                                  | [Operations guide](docs/self-hosting.md) |
-| Whop community | Whop sign-in, membership checks and organizations with owner-paid seats. Start with a separate database. | [Hosted deployment](TONDO.md)            |
+| Installation   | Sign-in and access                                                                                               | Setup                                    |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Self-hosted    | Local accounts or configured sign-in providers. Whop is off by default.                                          | [Operations guide](docs/self-hosting.md) |
+| Whop community | Whop membership checks and owner-paid seats with your choice of sign-in methods. Start with a separate database. | [Hosted deployment](TONDO.md)            |
 
 ## Guides
 

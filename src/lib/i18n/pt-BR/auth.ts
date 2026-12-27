@@ -41,8 +41,8 @@ export const auth: Catalog['auth'] = {
   signInInstead: 'Entrar com esta conta',
   resendVerification: 'Reenviar e-mail de verificação',
 
-  ssoAccountNotLinked:
-    'Esse e-mail já tem uma conta no Tondo que não pôde ser vinculada automaticamente — entre com e-mail e senha.',
+  continueWhop: 'Continuar com Whop',
+  ssoAccountNotLinked: 'Entre como de costume e conecte este provedor nas configurações da conta.',
   ssoEmailMismatch: 'O e-mail com que você entrou não corresponde à conta de onde você começou — tente de novo.',
   ssoEmailMissing:
     'Seu provedor de identidade não compartilhou um endereço de e-mail — o Tondo precisa de um para você entrar.',

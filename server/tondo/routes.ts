@@ -13,6 +13,7 @@ import {
   invalidate,
   membership,
   MembershipError,
+  WhopLinkRequired,
   refresh,
   roster,
   scope,
@@ -141,6 +142,8 @@ export function mountTondoSession(app: express.Express) {
         ...(owner && id ? await roster(db, id) : {}),
       })
     } catch (e) {
+      if (!post && e instanceof WhopLinkRequired)
+        return res.json({ needsWhop: true, orgs: [], invitations: [], projects: [], unavailable: false })
       if (e instanceof MembershipError) return res.status(403).json({ error: e.message })
       throw e
     }

@@ -12,6 +12,21 @@ import { stubEnv, unstubAllEnvs } from './envStub.ts'
 afterEach(unstubAllEnvs)
 
 describe('server/env.ts', () => {
+  it('preserves Whop enforcement on legacy deployments and separates password policy', () => {
+    stubEnv('ACCESS_PROVIDER', undefined)
+    stubEnv('AUTH_EMAIL_PASSWORD', undefined)
+    stubEnv('TONDO_HOSTED', 'true')
+    expect(env.ACCESS_PROVIDER).toBe('whop')
+    expect(env.AUTH_EMAIL_PASSWORD).toBe(false)
+    expect(() => stubEnv('ACCESS_PROVIDER', 'none')).toThrow(/Conflicting access/)
+    stubEnv('ACCESS_PROVIDER', 'whop')
+    stubEnv('TONDO_HOSTED', 'false')
+    stubEnv('AUTH_EMAIL_PASSWORD', 'true')
+    expect(env.TONDO_HOSTED).toBe(true)
+    expect(env.AUTH_EMAIL_PASSWORD).toBe(true)
+    expect(() => stubEnv('ACCESS_PROVIDER', 'unknown')).toThrow(/ACCESS_PROVIDER/)
+    stubEnv('ACCESS_PROVIDER', 'none')
+  })
   it('leaves the listen host unspecified by default', () => {
     stubEnv('HOST', undefined)
     expect(env.HOST).toBeUndefined()

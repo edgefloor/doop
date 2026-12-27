@@ -28,7 +28,7 @@ const instance = spawn(process.execPath, [join(root, 'server/index.ts')], {
     BETTER_AUTH_URL: 'https://tondo.example.org',
     BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
     SECRETS_ENCRYPTION_KEYS: 'test:' + randomBytes(32).toString('base64'),
-    TONDO_HOSTED: 'true',
+    ACCESS_PROVIDER: 'whop',
     WHOP_PRODUCTS: 'prod_test:1',
     WHOP_CLIENT_ID: 'app_smoke',
     WHOP_API_KEY: 'placeholder',
@@ -59,6 +59,9 @@ try {
   assert.ok((await client.arrayBuffer()).byteLength > 0)
   const settings = await (await fetch(base + '/api/tondo')).json()
   assert.equal(settings.hosted, true)
+  const methods = await (await fetch(base + '/api/oidc-config')).json()
+  assert.equal(methods.whop, true)
+  assert.equal(methods.emailPassword, false)
   assert.equal(JSON.stringify(settings).includes('placeholder'), false)
   for (const [path, status] of [
     ['/api/canvases', 401],

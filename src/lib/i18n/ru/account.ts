@@ -63,6 +63,12 @@ export const account: Catalog['account'] = {
   commentEmailsLabel:
     'Раз в пару минут приходит одно письмо на холст с новыми комментариями и ответами. Учитываются ваши холсты и те, куда вас пригласили или где вы писали.',
   emailNotConfigured: 'На сервере Tondo не настроена почта (SMTP_HOST). Письма не отправляются независимо от выбора.',
+  connectionsTitle: 'Подключённые аккаунты',
+  connectProvider: 'Подключить',
+  disconnectProvider: 'Отключить',
+  providerConnected: 'Подключено',
+  connectionFailed: 'Не удалось обновить подключения. Войдите снова и повторите попытку.',
+  connectionsUnavailable: 'Не удалось загрузить подключения.',
   passwordTitle: 'Пароль',
   passwordDescription:
     'После смены пароля все сеансы на других устройствах и в других браузерах завершатся. Этот сеанс останется активным.',

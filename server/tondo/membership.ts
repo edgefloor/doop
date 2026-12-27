@@ -21,6 +21,7 @@ export const scopedTo = (userId: string | undefined, workspaceId: string) => {
   return !s || s.userId !== userId || s.workspaceId === workspaceId
 }
 export class MembershipError extends Error {}
+export class WhopLinkRequired extends MembershipError {}
 const ttl = 300_000
 const checks = new Map<string, Promise<void>>()
 
@@ -39,7 +40,8 @@ async function refreshOnce(userId: string, force: boolean) {
     .from(account)
     .innerJoin(user, eq(user.id, account.userId))
     .where(and(eq(account.providerId, 'whop'), eq(account.userId, userId)))
-  if (!identity || !subjectPattern.test(identity.subject)) throw new MembershipError('Sign in with Whop')
+  if (!identity) throw new WhopLinkRequired('Connect your Whop account')
+  if (!subjectPattern.test(identity.subject)) throw new MembershipError('Invalid Whop account')
   await db.insert(access).values({ userId, subject: identity.subject }).onConflictDoNothing()
   const [before] = await db.select().from(access).where(eq(access.userId, userId))
   if (!before || before.subject !== identity.subject) throw new MembershipError('Whop identity mismatch')

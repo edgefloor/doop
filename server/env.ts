@@ -136,7 +136,11 @@ const schema = {
   ADMIN_EMAILS: list({ default: [] }),
   REQUIRE_EMAIL_VERIFICATION: bool({ default: true }),
   OIDC_ISSUER: str({ default: undefined }),
+  // TONDO_HOSTED remains the internal, fail-closed switch for every access check.
   TONDO_HOSTED: bool({ default: false }),
+  ACCESS_PROVIDER: str({ choices: ['none', 'whop'] as const, default: undefined }),
+  AUTH_EMAIL_PASSWORD: bool({ default: true }),
+  AUTH_AUTO_LINK_VERIFIED_EMAIL: bool({ default: true }),
   WHOP_CLIENT_ID: str({ default: undefined }),
   WHOP_API_KEY: str({ default: undefined }),
   WHOP_ACCOUNT_ID: str({ default: undefined }),
@@ -433,7 +437,28 @@ function parse() {
      something other than production; tondo treats an unset NODE_ENV as
      development (bun run dev, the test harness), so say so */
   source.NODE_ENV ??= 'development'
-  const parsed = cleanEnv(source, schema, { reporter })
+  const flags = cleanEnv(
+    source,
+    {
+      TONDO_HOSTED: schema.TONDO_HOSTED,
+      ACCESS_PROVIDER: schema.ACCESS_PROVIDER,
+    },
+    { reporter },
+  )
+  if (flags.TONDO_HOSTED && flags.ACCESS_PROVIDER === 'none')
+    throw new Error('Conflicting access settings: remove TONDO_HOSTED before disabling Whop access checks')
+  const access = flags.ACCESS_PROVIDER ?? (flags.TONDO_HOSTED ? 'whop' : 'none')
+  const hosted = access === 'whop'
+  const parsed = cleanEnv(
+    {
+      ...source,
+      ACCESS_PROVIDER: access,
+      TONDO_HOSTED: String(hosted),
+      AUTH_EMAIL_PASSWORD: source.AUTH_EMAIL_PASSWORD ?? String(!hosted),
+    },
+    schema,
+    { reporter },
+  )
   /* the stall line names what is in flight before the process is ended: a log threshold
      above the exit threshold would be a line nobody gets to read first */
   if (parsed.STALL_LOG_MS > 0 && parsed.STALL_EXIT_MS > 0 && parsed.STALL_LOG_MS > parsed.STALL_EXIT_MS)

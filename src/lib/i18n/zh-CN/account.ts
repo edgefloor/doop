@@ -62,6 +62,12 @@ export const account: Catalog['account'] = {
   commentEmailsLabel: '你拥有、受邀参与或发表过评论的画布上的新评论与回复——每隔几分钟按画布合并为一封邮件发送。',
   emailNotConfigured: '此 Tondo 实例未配置邮件服务（SMTP_HOST），无论如何都不会发送邮件。',
 
+  connectionsTitle: '关联账号',
+  connectProvider: '关联',
+  disconnectProvider: '取消关联',
+  providerConnected: '已关联',
+  connectionFailed: '无法更新关联。请重新登录后重试。',
+  connectionsUnavailable: '无法加载关联账号。',
   passwordTitle: '密码',
   passwordDescription: '修改密码会使其他所有浏览器和设备退出登录，当前设备保持登录状态。',
   currentPassword: '当前密码',

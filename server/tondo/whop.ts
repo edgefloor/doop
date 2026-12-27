@@ -8,8 +8,7 @@ async function whop(path: string, options: RequestInit) {
   return (await response.json()) as Record<string, unknown>
 }
 
-export function whopProvider() {
-  const { clientId } = hostedConfig()!
+export function whopProvider(clientId: string) {
   return {
     providerId: 'whop',
     clientId,

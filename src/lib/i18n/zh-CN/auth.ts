@@ -41,7 +41,8 @@ export const auth: Catalog['auth'] = {
   signInInstead: '改为登录',
   resendVerification: '重新发送验证邮件',
 
-  ssoAccountNotLinked: '该邮箱已注册 Tondo 账号且无法自动关联——请改用邮箱和密码登录。',
+  continueWhop: '使用 Whop 继续',
+  ssoAccountNotLinked: '请使用现有方式登录，然后在账号设置中关联此身份提供商。',
   ssoEmailMismatch: '当前登录的邮箱与发起流程的账号不一致，请重试。',
   ssoEmailMissing: '你的身份提供商未返回邮箱地址，Tondo 需要邮箱才能为你登录。',
   ssoDesktopHandoff: '该登录链接已过期——请重新发起并在几分钟内于浏览器中完成登录。',

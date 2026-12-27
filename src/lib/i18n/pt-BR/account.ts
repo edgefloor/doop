@@ -68,6 +68,12 @@ export const account: Catalog['account'] = {
     'Novos comentários e respostas em canvases que são seus, para os quais você foi convidado ou em que você escreveu — reunidos em um e-mail por canvas a cada poucos minutos.',
   emailNotConfigured: 'Este Tondo não tem e-mail configurado (SMTP_HOST), então nada é enviado de qualquer forma.',
 
+  connectionsTitle: 'Contas conectadas',
+  connectProvider: 'Conectar',
+  disconnectProvider: 'Desconectar',
+  providerConnected: 'Conectada',
+  connectionFailed: 'Não foi possível atualizar as conexões. Entre novamente e tente de novo.',
+  connectionsUnavailable: 'Não foi possível carregar as conexões.',
   passwordTitle: 'Senha',
   passwordDescription:
     'Alterá-la encerra a sessão em todos os outros navegadores e dispositivos — este continua conectado.',

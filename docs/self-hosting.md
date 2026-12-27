@@ -2,7 +2,7 @@
 
 [← Tondo](../README.md)
 
-This guide covers the default web installation (`TONDO_HOSTED=false`). For Whop sign-in and sponsored seats, use the [hosted deployment guide](../TONDO.md) with a separate database.
+This guide covers the default web installation (`TONDO_HOSTED=false`). For Whop membership enforcement and sponsored seats, use the [hosted deployment guide](../TONDO.md) with a separate database.
 
 ## Upgrade an existing installation
 
@@ -65,25 +65,21 @@ so a privileged read there would give every agent holding an admin's token the r
 instance. View-as sessions cannot write, cannot connect agents, and record who is behind
 them in `session.impersonated_by`.
 
+### Sign-in methods and account linking
+
+Use `ACCESS_PROVIDER=none` for an independent install. Passwords are enabled by default. Add any of the providers below. For optional Whop sign-in, set `WHOP_CLIENT_ID` and register `<BETTER_AUTH_URL>/api/auth/callback/whop`. This requires no subscription. The [Whop deployment guide](../TONDO.md) covers membership checks.
+
+Under **Settings → Your account → Connected accounts**, people can add a provider while signed in, even with a different verified provider email address. Each external identity belongs to one Tondo account. Disconnecting requires a recent session and another usable sign-in method. In membership mode the Whop connection stays attached to protect seats and grants.
+
+With `AUTH_AUTO_LINK_VERIFIED_EMAIL=true` (default), a first provider sign-in can link to an existing account when both sides have verified the same email. Set it to `false` to require explicit linking. If SMTP is unavailable or the local address is unverified, sign in with the existing method and connect the provider from Settings. Connect accounts **before** disabling an old sign-in method. Tondo never merges separate user records.
+
+Set `AUTH_EMAIL_PASSWORD=false` to disable password sign-in, registration and resets. Test a provider login first and make sure administrators have an alternative. Admin → Sign-in can separately disable new password registrations while retaining existing logins.
+
 ### SSO (OIDC)
 
-Optional login against an external OIDC provider (Zitadel, Okta, Authentik, Keycloak,
-etc.), alongside email/password — not a replacement for it. Set `OIDC_ISSUER`,
-`OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` together to enable it; a partial set refuses
-to boot rather than run with SSO half-configured. `OIDC_SCOPES` (default
-`openid email profile`) and `OIDC_PROVIDER_NAME` (default `SSO`, shown on the login
-button — e.g. `Zitadel`) are optional. Register
-`<BETTER_AUTH_URL>/api/auth/oauth2/callback/oidc` as the redirect URI at the provider.
-Signing in via SSO links to an existing
-email/password account when the emails match and the provider marks the email
-verified, and this works even on an instance with no SMTP configured, where a
-local account could otherwise never verify on its own. SSO alone never grants
-the admin role, even for an address listed in `ADMIN_EMAILS` — an IdP is not
-trusted as an admin-promotion source, only as an email-ownership check;
-promotion still requires the normal `ADMIN_EMAILS` path (verified signup, or
-`syncAdmins` at boot for an account SSO has since verified).
+Set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` together. Use an HTTPS issuer with discovery, PKCE and signed ID tokens. HTTP is allowed on loopback for local testing. The provider must supply a stable subject and an email. `OIDC_SCOPES` defaults to `openid email profile`. `OIDC_PROVIDER_NAME` defaults to `SSO` and sets the button label. Register `<BETTER_AUTH_URL>/api/auth/oauth2/callback/oidc` as the redirect URI.
 
-Env: see the OIDC block in [.env.example](../.env.example).
+Tondo pins one issuer per database to keep subjects tied to their original provider. On upgrade, start with the existing issuer. Changing it later requires a deliberate identity migration. Administrator access follows the existing `ADMIN_EMAILS` policy. See [.env.example](../.env.example) for the full configuration.
 
 ### Sign in with Google
 
@@ -102,10 +98,9 @@ Same shape as Google. Register an app in [Microsoft Entra](https://entra.microso
 redirect URI, create a client secret, and set `MICROSOFT_CLIENT_ID` and
 `MICROSOFT_CLIENT_SECRET` together. `MICROSOFT_TENANT_ID` (default `common`, any Microsoft
 account) can be `organizations`, `consumers`, or your tenant id to make the button an
-org-only door. Microsoft does not assert email ownership unless the app registration's
-ID token includes the `email` and `verified_primary_email` optional claims; without them a
-Microsoft sign-in still works but only links to an existing account that is already
-verified. Everything else (allowlist, admin promotion) follows the SSO rules above.
+org-only door. For account linking, configure Microsoft to include the verified
+email claim for the sign-in address. The local email must also be verified for automatic
+linking. See the [linking policy](#sign-in-methods-and-account-linking).
 
 ### Sign in with GitHub
 
@@ -115,7 +110,7 @@ Same shape as Google. Register an OAuth app under
 client secret, and set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` together. It is a
 separate app from the `GITHUB_APP_*` GitHub App that imports repositories. Tondo takes the
 account's primary GitHub address (the `user:email` scope), not the one shown on the public
-profile, and links to an existing account when GitHub has verified that address. Everything
+profile, and requires both GitHub and Tondo to verify that address for automatic linking. Everything
 else (allowlist, admin promotion) follows the SSO rules above.
 
 ### Sign in with Apple

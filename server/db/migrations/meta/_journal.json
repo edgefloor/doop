@@ -645,6 +645,13 @@
       "when": 1798352445041,
       "tag": "0091_tondo_markup",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1798352445042,
+      "tag": "0092_identity_providers",
+      "breakpoints": true
     }
   ]
 }

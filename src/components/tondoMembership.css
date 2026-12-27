@@ -57,14 +57,14 @@
   padding-top: 22px;
   border-top: 1px solid var(--line);
 }
-.td-members button,
+.td-members button:not([data-slot='auth-card'] *),
 .td-members a,
 .td-members summary {
   font-weight: 500;
   cursor: pointer;
 }
 .td-members a,
-.td-members button {
+.td-members button:not([data-slot='auth-card'] *) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -73,20 +73,20 @@
   font-size: 13px;
   border-radius: 10px;
 }
-.td-members button {
+.td-members button:not([data-slot='auth-card'] *) {
   padding: 0 12px;
   background: var(--sub);
   border: 1px solid var(--line);
   flex: none;
 }
-.td-members button:disabled {
+.td-members button:not([data-slot='auth-card'] *):disabled {
   opacity: 0.55;
   cursor: wait;
 }
 .td-members a:hover {
   text-decoration: underline;
 }
-.td-members button:hover {
+.td-members button:not([data-slot='auth-card'] *):hover {
   opacity: 0.82;
 }
 .td-members .primary {
@@ -105,7 +105,7 @@
   font-size: 13px;
   user-select: text;
 }
-.td-members input {
+.td-members input:not([data-slot='auth-card'] *) {
   border: 1px solid var(--line);
   border-radius: 10px;
   min-width: 0;

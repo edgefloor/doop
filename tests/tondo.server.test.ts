@@ -11,31 +11,35 @@ const products = join(dir, 'products.json')
 const secret = 'ws_' + 'a'.repeat(64)
 let server: Server
 const endpoint = '/api/tondo/membership'
+const whopEnv = {
+  TONDO_HOSTED: 'true',
+  WHOP_PRODUCTS: 'prod_solo:1,prod_team:2',
+  WHOP_ACCOUNT_ID: 'biz_test',
+  WHOP_CLIENT_ID: 'app_test',
+  WHOP_API_KEY: 'test-api-key',
+  WHOP_WEBHOOK_SECRET: secret,
+  WHOP_JOIN_URL: 'https://whop.com/test',
+  WHOP_MANAGE_URL: 'https://whop.com/manage',
+  TONDO_SOURCE_URL: 'https://example.org/source',
+  TONDO_SUPPORT_URL: 'https://example.org/help',
+  STRIPE_SECRET_KEY: '',
+  TEST_WHOP_DATA: products,
+  NODE_OPTIONS: '--import=' + new URL('./fixtures/tondo-whop.mjs', import.meta.url).href,
+}
 beforeAll(async () => {
   writeFileSync(products, JSON.stringify({ Ada: ['prod_solo', 'prod_team'], Bob: ['prod_solo'] }))
-  server = await startServer({
-    TONDO_HOSTED: 'true',
-    WHOP_PRODUCTS: 'prod_solo:1,prod_team:2',
-    WHOP_ACCOUNT_ID: 'biz_test',
-    WHOP_CLIENT_ID: 'app_test',
-    WHOP_API_KEY: 'test-api-key',
-    WHOP_WEBHOOK_SECRET: secret,
-    WHOP_JOIN_URL: 'https://whop.com/test',
-    WHOP_MANAGE_URL: 'https://whop.com/manage',
-    TONDO_SOURCE_URL: 'https://example.org/source',
-    TONDO_SUPPORT_URL: 'https://example.org/help',
-    STRIPE_SECRET_KEY: '',
-    TEST_WHOP_DATA: products,
-    NODE_OPTIONS: '--import=' + new URL('./fixtures/tondo-whop.mjs', import.meta.url).href,
-  })
+  server = await startServer(whopEnv)
 })
 afterAll(async () => {
   await server?.stop()
   rmSync(dir, { recursive: true, force: true })
 })
-async function signIn(code: string) {
-  const client = new Client(server)
-  const r = await client.post('/api/auth/sign-in/social', { provider: 'whop', callbackURL: '/', disableRedirect: true })
+async function signIn(code: string, client = new Client(server), link = false) {
+  const r = await client.post(link ? '/api/auth/link-social' : '/api/auth/sign-in/social', {
+    provider: 'whop',
+    callbackURL: '/',
+    disableRedirect: true,
+  })
   const result = await r.json()
   expect(r.status, JSON.stringify(result)).toBe(200)
   const url = new URL(result.url)
@@ -290,3 +294,51 @@ it('pins an existing agent to the original organization when a member switches s
   expect((await eve.get('/api/canvases/' + personalCanvas.id)).ok).toBe(true)
   expect((await eve.get('/api/canvases/' + teamCanvas.id)).ok).toBe(false)
 })
+
+it('requires membership on a password session and keeps the linked Whop identity attached', async () => {
+  writeFileSync(products, JSON.stringify({ Mixed: ['prod_solo'] }))
+  const mixed = await startServer({
+    ...whopEnv,
+    TONDO_HOSTED: 'false',
+    ACCESS_PROVIDER: 'whop',
+    AUTH_EMAIL_PASSWORD: 'true',
+  })
+  try {
+    const c = new Client(mixed)
+    await c.signUp('local@test.dev', 'Local')
+    expect(await (await c.get(endpoint)).json()).toMatchObject({ needsWhop: true, orgs: [] })
+    expect((await c.get('/api/canvases')).status).toBe(403)
+    await signIn('Mixed', c, true)
+    const { selected } = await (await c.get(endpoint)).json()
+    expect(selected).toMatchObject({ role: 'owner' })
+    expect((await c.get('/api/canvases')).status).toBe(200)
+    expect((await c.post('/api/auth/disconnect-provider', { provider: 'whop', accountId: 'user_Mixed' })).status).toBe(
+      403,
+    )
+    const login = new Client(mixed)
+    expect(
+      (await login.post('/api/auth/sign-in/email', { email: 'local@test.dev', password: 'password12345' })).status,
+    ).toBe(200)
+    expect((await (await login.get(endpoint)).json()).selected.id).toBe(selected.id)
+    writeFileSync(products, '{}')
+    await mixed.sql('UPDATE whop_access SET expires_at=0')
+    expect((await login.get('/api/canvases')).status).toBe(403)
+  } finally {
+    await mixed.stop()
+  }
+}, 30000)
+
+it('offers Whop independently of the membership service', async () => {
+  const authOnly = await startServer({
+    ACCESS_PROVIDER: 'none',
+    WHOP_CLIENT_ID: 'app_test',
+    NODE_OPTIONS: whopEnv.NODE_OPTIONS,
+  })
+  try {
+    const c = await signIn('Free', new Client(authOnly))
+    expect((await c.get('/api/canvases')).status).toBe(200)
+    expect(await (await c.get('/api/oidc-config')).json()).toMatchObject({ whop: true })
+  } finally {
+    await authOnly.stop()
+  }
+}, 30000)

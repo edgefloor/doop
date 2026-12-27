@@ -22,7 +22,7 @@ import { Field } from '../components/ui/field'
 import { Callout } from '../components/ui/callout'
 import { useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { emailChangeAwaitsSignIn, landingMessage, readEmailChangeLanding } from '../lib/emailChange'
-import type { LoginPolicy } from '../../shared/instanceSettings'
+import { useOidcConfig, type OidcClientConfig } from '../lib/loginMethods'
 import { authorizeResumePath, SIGN_IN_PATH, withoutSignInError } from '../../shared/signInPath'
 
 /* If login interrupted an MCP OAuth authorize redirect, send the browser
@@ -70,8 +70,8 @@ function interruptedTarget(): string | null {
    first (SMTP on): the interrupted flow if there was one, else the shared
    link the person opened, else the first canvas — the same landing an
    instantly signed-in signup gets below. */
-function verifiedLanding(): string {
-  return interruptedTarget() ?? signupLanding(location.pathname, location.search)
+function verifiedLanding(hosted: boolean): string {
+  return interruptedTarget() ?? (hosted ? '/' : signupLanding(location.pathname, location.search))
 }
 
 function resumeOAuthFlow(): boolean {
@@ -112,16 +112,8 @@ function GoogleMark() {
   return <BrandMark brand="google" size={18} className="shrink-0" />
 }
 
-/* Human copy for the OAuth error codes better-auth's callback can redirect
-   back with (see redirectOnError in its oauth2 package) — everything else
-   falls back to a generic message. account_not_linked is the one an
-   operator is most likely to actually hit: an existing local account whose
-   email the IdP claims, but that better-auth's own gate refused to link
-   (see linkVerifiedProviderEmail in server/auth.ts for why that should now be
-   rare, not why it can still happen — a provider that never sends
-   email_verified, for instance). */
+/* A matching email can still require explicit linking from a signed-in account. */
 const SSO_ERROR_MESSAGES: Record<string, PlainMessageKey> = {
-  account_not_linked: 'auth.ssoAccountNotLinked',
   "email_doesn't_match": 'auth.ssoEmailMismatch',
   email_is_missing: 'auth.ssoEmailMissing',
   email_not_found: 'auth.ssoEmailMissing',
@@ -148,6 +140,7 @@ function ssoErrorFromUrl(): SsoError | null {
   /* an email-change link's error is its own, and stays for Settings to show
      after sign-in (emailChangeLine) */
   if (!code || readEmailChangeLanding(location.search)) return null
+  if (code === 'account_not_linked') return { key: 'auth.ssoAccountNotLinked' }
   const description = params.get('error_description')
   if (description) return { text: description }
   return { key: (Object.hasOwn(SSO_ERROR_MESSAGES, code) && SSO_ERROR_MESSAGES[code]) || 'auth.ssoFailed' }
@@ -170,42 +163,6 @@ function ssoRedirects(provider: DesktopSignInProvider): ProviderRedirects {
     callbackURL: location.pathname + location.search,
     newUserCallbackURL: signupLanding(location.pathname, location.search, provider),
   }
-}
-
-/** Matches GET /api/oidc-config: server/auth.ts loginProvidersConfig plus
- *  the instance's sign-in policy (shared/instanceSettings.ts loginPolicy). */
-interface OidcClientConfig extends LoginPolicy {
-  enabled: boolean
-  displayName?: string
-  google: boolean
-  microsoft: boolean
-  github: boolean
-  /** the browser "Sign in with Apple" (the iOS app's native one is appleNative, not shown here) */
-  apple: boolean
-}
-
-const UNCONFIGURED: OidcClientConfig = {
-  enabled: false,
-  google: false,
-  microsoft: false,
-  github: false,
-  apple: false,
-  emailPasswordSignup: true,
-  ssoAutoRedirect: false,
-}
-
-/* The client bundle is static and shared across self-hosted deploys — it
-   can't know at build time whether the operator configured SSO, so it asks
-   the server. See server/auth.ts loginProvidersConfig. */
-function useOidcConfig(): OidcClientConfig {
-  const [config, setConfig] = useState<OidcClientConfig>(UNCONFIGURED)
-  useEffect(() => {
-    fetch('/api/oidc-config')
-      .then((res) => (res.ok ? res.json() : UNCONFIGURED))
-      .then((body: Partial<OidcClientConfig>) => setConfig({ ...UNCONFIGURED, ...body }))
-      .catch(() => {}) // SSO button just doesn't appear — email/password still works
-  }, [])
-  return config
 }
 
 /* Admin → Sign-in can send every signed-out visitor straight to the OIDC
@@ -253,7 +210,8 @@ function emailChangeLine(t: Translate): { text: string; failed: boolean } | null
 export function AuthPage({
   initialMode,
   inSheet = false,
-}: { initialMode?: 'signin' | 'signup'; inSheet?: boolean } = {}) {
+  hosted = false,
+}: { hosted?: boolean; initialMode?: 'signin' | 'signup'; inSheet?: boolean } = {}) {
   const Screen = inSheet ? Fragment : AuthScreen
   const t = useT()
   const oidc = useOidcConfig()
@@ -297,7 +255,7 @@ export function AuthPage({
   /* the provider round trip starts the moment the policy says so: once,
      and only while the card is still in its sign-in state */
   const [cardWanted] = useState(cardWantedByUrl)
-  const autoRedirect = shouldAutoRedirect(oidc, cardWanted) && mode === 'signin'
+  const autoRedirect = oidc && shouldAutoRedirect(oidc, cardWanted) && mode === 'signin'
   const [redirecting, setRedirecting] = useState(false)
   useEffect(() => {
     if (!autoRedirect || redirecting) return
@@ -312,7 +270,7 @@ export function AuthPage({
      immediately, so only the failure to *start* leaves us here to show
      something. */
   async function providerSignIn(
-    provider: DesktopSignInProvider,
+    provider: DesktopSignInProvider | 'whop',
     start: (opts: ProviderStart) => Promise<{ error?: { message?: string } | null }>,
   ) {
     setError(null)
@@ -320,7 +278,7 @@ export function AuthPage({
     setBusy(true)
     const startFailed = t('auth.startFailed')
     try {
-      if (isDesktopShell() && supportsBrowserSignIn()) {
+      if (provider !== 'whop' && isDesktopShell() && supportsBrowserSignIn()) {
         /* Identity providers refuse embedded webviews, so the desktop shell
            signs in through the system browser and gets the session handed
            back over a tondo:// link (src/lib/desktopAuth.ts). The browser
@@ -333,8 +291,12 @@ export function AuthPage({
         setNotice(browserSignInNotice)
         return
       }
+      const landing =
+        interruptedTarget() ?? (location.pathname.startsWith('/auth') ? '/' : location.pathname + location.search)
       const res = await start({
-        ...ssoRedirects(provider),
+        ...(hosted || provider === 'whop'
+          ? { callbackURL: landing, newUserCallbackURL: landing }
+          : ssoRedirects(provider)),
         errorCallbackURL: SIGN_IN_PATH + withoutSignInError(location.search),
       })
       if (res.error) setError(authErrorMessage(res.error, startFailed, t('auth.unreachable')))
@@ -349,14 +311,14 @@ export function AuthPage({
     return socialSignIn('oidc')
   }
 
-  function socialSignIn(provider: DesktopSignInProvider) {
+  function socialSignIn(provider: DesktopSignInProvider | 'whop') {
     return providerSignIn(provider, (opts) => authClient.signIn.social({ provider, ...opts }))
   }
 
   async function resendVerification() {
     setBusy(true)
     try {
-      await authClient.sendVerificationEmail({ email, callbackURL: verifiedLanding() })
+      await authClient.sendVerificationEmail({ email, callbackURL: verifiedLanding(hosted) })
       setError(null)
       setUnverified(false)
       setNotice(t('auth.verificationSent'))
@@ -369,6 +331,7 @@ export function AuthPage({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    if (!oidc || oidc.emailPassword === false) return
     setError(null)
     setNotice(null)
     setSuggestMode(null)
@@ -399,7 +362,7 @@ export function AuthPage({
               name: name.trim() || email.split('@')[0] || email,
               email,
               password,
-              callbackURL: verifiedLanding(),
+              callbackURL: verifiedLanding(hosted),
             })
           : await authClient.signIn.email({ email, password })
       if (res.error) {
@@ -410,7 +373,7 @@ export function AuthPage({
         if (mode === 'signin' && code === 'EMAIL_NOT_VERIFIED') {
           setError(t('auth.emailNotVerified'))
           setUnverified(true)
-        } else if (mode === 'signin' && !(await accountExists(email))) {
+        } else if (mode === 'signin' && !hosted && !(await accountExists(email))) {
           setError(t('auth.noAccountFound'))
           if (oidc.emailPasswordSignup) setSuggestMode('signup')
           posthog.capture('login_no_account_found')
@@ -437,7 +400,7 @@ export function AuthPage({
         /* land new users on the shared link they opened, else on their
            auto-created first canvas, where the demo agent is waiting to
            perform */
-        if (!resumeOAuthFlow() && mode === 'signup') location.href = verifiedLanding()
+        if (!resumeOAuthFlow() && mode === 'signup') location.href = verifiedLanding(hosted)
       }
     } catch {
       setError(t(NETWORK_ERROR))
@@ -446,6 +409,8 @@ export function AuthPage({
     }
   }
 
+  if (!oidc) return null
+  const emailEnabled = oidc.emailPassword !== false
   if (autoRedirect && !error) {
     return (
       <Screen>
@@ -492,9 +457,21 @@ export function AuthPage({
             )}
           </AuthCardText>
         )}
-        {(oidc.enabled || oidc.google || oidc.microsoft || oidc.github || oidc.apple) &&
+        {(hosted || oidc.whop || oidc.enabled || oidc.google || oidc.microsoft || oidc.github || oidc.apple) &&
           (mode === 'signin' || mode === 'signup') && (
             <>
+              {(hosted || oidc.whop) && (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  block
+                  type="button"
+                  disabled={busy}
+                  onClick={() => socialSignIn('whop')}
+                >
+                  {t('auth.continueWhop')}
+                </Button>
+              )}
               {oidc.google && (
                 <Button
                   variant="default"
@@ -564,60 +541,66 @@ export function AuthPage({
                   {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: oidc.displayName ?? '' })}
                 </Button>
               )}
-              <div className="flex items-center gap-3 text-caption uppercase tracking-wide text-ink-faint">
-                <span className="h-px flex-1 bg-line" />
-                {t('auth.or')}
-                <span className="h-px flex-1 bg-line" />
-              </div>
+              {emailEnabled && (
+                <div className="flex items-center gap-3 text-caption uppercase tracking-wide text-ink-faint">
+                  <span className="h-px flex-1 bg-line" />
+                  {t('auth.or')}
+                  <span className="h-px flex-1 bg-line" />
+                </div>
+              )}
             </>
           )}
-        {mode === 'signup' && (
-          <Field label={t('auth.nameLabel')} labelVariant="form">
-            <Input
-              variant="well"
-              value={name}
-              onChange={(e) => setNameField(e.target.value)}
-              placeholder="Kevin"
-              autoComplete="name"
-            />
-          </Field>
-        )}
-        {mode !== 'reset' && (
-          <Field label={t('auth.emailLabel')} labelVariant="form">
-            <Input
-              variant="well"
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder={t('auth.emailPlaceholder')}
-              autoComplete="email"
-            />
-          </Field>
-        )}
-        {mode !== 'forgot' && (
-          <Field label={t(mode === 'reset' ? 'auth.newPasswordLabel' : 'auth.passwordLabel')} labelVariant="form">
-            <Input
-              variant="well"
-              type="password"
-              required
-              minLength={8}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'signin' ? '••••••••' : t('auth.passwordPlaceholder')}
-              autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-            />
-          </Field>
-        )}
-        {mode === 'signin' && (
-          <Button
-            variant="link"
-            size="inline"
-            className="-mt-1.5 self-end font-normal text-ink-faint hover:text-ink"
-            onClick={() => switchMode('forgot')}
-          >
-            {t('auth.forgotPassword')}
-          </Button>
+        {emailEnabled && (
+          <>
+            {mode === 'signup' && (
+              <Field label={t('auth.nameLabel')} labelVariant="form">
+                <Input
+                  variant="well"
+                  value={name}
+                  onChange={(e) => setNameField(e.target.value)}
+                  placeholder="Kevin"
+                  autoComplete="name"
+                />
+              </Field>
+            )}
+            {mode !== 'reset' && (
+              <Field label={t('auth.emailLabel')} labelVariant="form">
+                <Input
+                  variant="well"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={t('auth.emailPlaceholder')}
+                  autoComplete="email"
+                />
+              </Field>
+            )}
+            {mode !== 'forgot' && (
+              <Field label={t(mode === 'reset' ? 'auth.newPasswordLabel' : 'auth.passwordLabel')} labelVariant="form">
+                <Input
+                  variant="well"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={mode === 'signin' ? '••••••••' : t('auth.passwordPlaceholder')}
+                  autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                />
+              </Field>
+            )}
+            {mode === 'signin' && (
+              <Button
+                variant="link"
+                size="inline"
+                className="-mt-1.5 self-end font-normal text-ink-faint hover:text-ink"
+                onClick={() => switchMode('forgot')}
+              >
+                {t('auth.forgotPassword')}
+              </Button>
+            )}
+          </>
         )}
         {notice && <Callout>{notice}</Callout>}
         {error && (
@@ -648,26 +631,30 @@ export function AuthPage({
             )}
           </Callout>
         )}
-        <Button variant="primary" size="lg" block className="mt-2" type="submit" disabled={busy}>
-          {busy
-            ? '…'
-            : mode === 'signin'
-              ? t('auth.signIn')
-              : mode === 'signup'
-                ? t('auth.signUp')
-                : mode === 'forgot'
-                  ? t('auth.sendResetLink')
-                  : t('auth.setNewPassword')}
-        </Button>
-        {(oidc.emailPasswordSignup || mode !== 'signin') && (
-          <Button
-            variant="link"
-            size="sm"
-            className="p-1.5 text-body font-normal text-ink-faint hover:text-ink"
-            onClick={() => switchMode(mode === 'signin' ? 'signup' : 'signin')}
-          >
-            {t(mode === 'signin' ? 'auth.noAccountSignUp' : 'auth.haveAccountSignIn')}
-          </Button>
+        {emailEnabled && (
+          <>
+            <Button variant="primary" size="lg" block className="mt-2" type="submit" disabled={busy}>
+              {busy
+                ? '…'
+                : mode === 'signin'
+                  ? t('auth.signIn')
+                  : mode === 'signup'
+                    ? t('auth.signUp')
+                    : mode === 'forgot'
+                      ? t('auth.sendResetLink')
+                      : t('auth.setNewPassword')}
+            </Button>
+            {(oidc.emailPasswordSignup || mode !== 'signin') && (
+              <Button
+                variant="link"
+                size="sm"
+                className="p-1.5 text-body font-normal text-ink-faint hover:text-ink"
+                onClick={() => switchMode(mode === 'signin' ? 'signup' : 'signin')}
+              >
+                {t(mode === 'signin' ? 'auth.noAccountSignUp' : 'auth.haveAccountSignIn')}
+              </Button>
+            )}
+          </>
         )}
       </AuthCard>
     </Screen>

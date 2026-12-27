@@ -1,4 +1,5 @@
-import { pgTable, text, timestamp, boolean, index, integer, jsonb } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { pgTable, text, timestamp, boolean, index, uniqueIndex, integer, jsonb } from 'drizzle-orm/pg-core'
 
 /** better-auth core tables (email/password + sessions), pg dialect.
  *  Shapes follow better-auth's drizzle adapter expectations. */
@@ -36,22 +37,38 @@ export const session = pgTable('session', {
   impersonatedBy: text('impersonated_by'),
 })
 
-export const account = pgTable('account', {
-  id: text('id').primaryKey(),
-  accountId: text('account_id').notNull(),
-  providerId: text('provider_id').notNull(),
-  userId: text('user_id')
-    .notNull()
-    .references(() => user.id, { onDelete: 'cascade' }),
-  accessToken: text('access_token'),
-  refreshToken: text('refresh_token'),
-  idToken: text('id_token'),
-  accessTokenExpiresAt: timestamp('access_token_expires_at'),
-  refreshTokenExpiresAt: timestamp('refresh_token_expires_at'),
-  scope: text('scope'),
-  password: text('password'),
-  createdAt: timestamp('created_at').notNull().defaultNow(),
-  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+export const account = pgTable(
+  'account',
+  {
+    id: text('id').primaryKey(),
+    accountId: text('account_id').notNull(),
+    providerId: text('provider_id').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    accessToken: text('access_token'),
+    refreshToken: text('refresh_token'),
+    idToken: text('id_token'),
+    accessTokenExpiresAt: timestamp('access_token_expires_at'),
+    refreshTokenExpiresAt: timestamp('refresh_token_expires_at'),
+    scope: text('scope'),
+    password: text('password'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('account_provider_subject').on(t.providerId, t.accountId),
+    uniqueIndex('account_whop_owner')
+      .on(t.userId)
+      .where(sql`${t.providerId} = 'whop'`),
+  ],
+)
+
+// The original OIDC plugin persisted 'oidc' as the provider ID. Pin the issuer
+// behind that name so a replacement issuer cannot inherit previous subjects.
+export const authIssuer = pgTable('auth_issuer', {
+  providerId: text('provider_id').primaryKey(),
+  issuer: text('issuer').notNull(),
 })
 
 /* The OAuth provider's tables up to better-auth 1.6 (its MCP plugin): one row per

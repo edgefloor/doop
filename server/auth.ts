@@ -1,12 +1,13 @@
+import { z } from 'zod'
 import { whopProvider } from './tondo/whop.ts'
 import { env } from './env.ts'
 import { betterAuth } from 'better-auth'
-import { APIError, getIP } from 'better-auth/api'
+import { APIError, getIP, createAuthEndpoint, freshSessionMiddleware } from 'better-auth/api'
 import { fromNodeHeaders } from 'better-auth/node'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { GithubProfile } from 'better-auth/social-providers'
 import { eq, inArray, or, isNull, ne, and, sql } from 'drizzle-orm'
-import { admin, genericOAuth, oneTimeToken } from 'better-auth/plugins'
+import { admin, genericOAuth, oneTimeToken, type GenericOAuthConfig } from 'better-auth/plugins'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { db } from './db/index.ts'
 import * as authSchema from './db/auth-schema.ts'
@@ -19,7 +20,7 @@ import { getInstanceSettings } from './instanceSettings.ts'
 import { purgeUserData } from './accountDeletion.ts'
 import { mcpOAuthPlugins, ssoRedirectUri } from './mcpOAuth.ts'
 import { createHash } from 'node:crypto'
-import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { createRemoteJWKSet, decodeJwt, jwtVerify } from 'jose'
 import { revokeUserActorAccess } from './actorFrames.ts'
 import { CANVAS_ACTORS, featureFlags } from './featureFlags.ts'
 import {
@@ -375,85 +376,6 @@ export function loginProvidersConfig(): {
 }
 
 /**
- * Shared by every external identity provider tondo signs people in through
- * (the OIDC SSO plugin and the social providers — each hands this its raw
- * profile: `email` + `email_verified`, or for Microsoft, which only sends
- * email_verified when the app registration asks for it, the
- * `verified_primary_email` optional claim listing addresses the account has
- * proven; better-auth reads exactly the same two signals. GitHub has no such
- * claims, so its sign-in passes what `/user/emails` says of the primary
- * address: see fetchGithubIdentity).
- *
- * better-auth's account-linking gate requires the LOCAL user row to already
- * be emailVerified before it will link an incoming OAuth sign-in to it —
- * the IdP's own emailVerified claim alone is not enough (see
- * link-account.mjs's requireLocalEmailVerified, which defaults true and, per
- * its own deprecation note, is headed toward becoming unconditional). On an
- * instance with no SMTP configured, no local account can ever verify on its
- * own (see mailerConfigured in mailer.ts), so without this, an existing
- * password user could never link their account to SSO — exactly the
- * migration this feature exists to support.
- *
- * Used as each provider's mapProfileToUser, which runs before that gate:
- * if the IdP marks this email verified and a local, still-unverified account
- * already holds it, the IdP has already proven ownership — mark the local
- * account verified too, so the gate's own default (matching, verified email)
- * decides the outcome.
- *
- * Deliberately does NOT run the ADMIN_EMAILS promotion check here, unlike
- * syncAdmins and afterEmailVerification: any configured IdP would otherwise
- * become a trust root for the admin role, which is exactly what mayPromote
- * exists to prevent (a public/open-registration IdP can assert
- * email_verified for an address it never confirmed ownership of just as
- * cheaply as a stranger typing it into a password signup). It also runs
- * before better-auth's own linking gate, so a grant here would persist even
- * if the sign-in then fails to link. Promotion for an SSO-linked ADMIN_EMAILS
- * account still happens — once, safely — the next time syncAdmins runs at
- * boot, since this handler leaves emailVerified true.
- */
-async function linkVerifiedProviderEmail(profile: {
-  email?: unknown
-  email_verified?: unknown
-  verified_primary_email?: unknown
-}): Promise<Record<string, never>> {
-  const email = typeof profile.email === 'string' ? profile.email.toLowerCase() : undefined
-  const verifiedPrimary = Array.isArray(profile.verified_primary_email) ? profile.verified_primary_email : []
-  /* Apple's identity token carries email_verified as the string "true" as
-     often as the boolean (its docs allow both) */
-  const verified =
-    profile.email_verified === true ||
-    profile.email_verified === 'true' ||
-    verifiedPrimary.some((candidate) => typeof candidate === 'string' && candidate.toLowerCase() === email)
-  if (email && verified) {
-    const [existing] = await db
-      .select({ id: authSchema.user.id })
-      .from(authSchema.user)
-      .where(and(eq(sql`lower(${authSchema.user.email})`, email), eq(authSchema.user.emailVerified, false)))
-    if (existing) {
-      /* The IdP proved the person signing in owns the ADDRESS. It proved
-         nothing about who set the local account's password: with
-         verification required, anyone could have typed this email into the
-         signup form first and parked a password on it, waiting for the real
-         owner's Google sign-in to flip the flag below and make that password
-         live (a pre-account takeover). That password was never usable by
-         anyone, so dropping it costs a genuine owner nothing — they sign in
-         through the IdP now, and a password reset sets a fresh one. Without
-         required verification every password account is unverified and in
-         use, so there the password is left alone: it was already a working
-         login for whoever set it, and nothing here can tell owner from
-         squatter. */
-      if (REQUIRE_VERIFICATION) {
-        await db
-          .delete(authSchema.account)
-          .where(and(eq(authSchema.account.userId, existing.id), eq(authSchema.account.providerId, 'credential')))
-      }
-      await db.update(authSchema.user).set({ emailVerified: true }).where(eq(authSchema.user.id, existing.id))
-    }
-  }
-  return {}
-}
-
-/**
  * SIGNUP_EMAIL_DOMAINS, enforced where every sign-up path converges — the
  * user row's creation — rather than on the email/password endpoint alone,
  * so an OAuth provider (Google, SSO) can't walk around the allowlist with
@@ -489,12 +411,113 @@ export function loadIpAddressConfig() {
   }
 }
 
+function oidcProvider(oidc: OidcConfig): GenericOAuthConfig {
+  return {
+    providerId: 'oidc',
+    clientId: oidc.clientId,
+    clientSecret: oidc.clientSecret,
+    discoveryUrl: `${oidc.issuer.replace(/\/$/, '')}/.well-known/openid-configuration`,
+    scopes: oidc.scopes,
+    pkce: true,
+    requireIdTokenVerification: true,
+    redirectURI: ssoRedirectUri('oidc'),
+    // Better Auth verifies the ID token against discovery. Also require a token
+    // and match its issuer to the configured one, even for UserInfo profiles.
+    accountSubject: ({ tokens, profile }) => {
+      const claims = tokens.idToken ? decodeJwt(tokens.idToken) : null
+      if (
+        !claims ||
+        typeof claims.sub !== 'string' ||
+        claims.sub !== profile.sub ||
+        claims.iss?.replace(/\/$/, '') !== oidc.issuer.replace(/\/$/, '')
+      ) {
+        throw new APIError('UNAUTHORIZED', { message: 'Invalid OIDC identity' })
+      }
+      return claims.sub
+    },
+  }
+}
+
+export async function pinOidcIssuer() {
+  const oidc = loadOidcConfig()
+  if (!oidc) return
+  const issuer = oidc.issuer.replace(/\/$/, '')
+  const url = new URL(issuer)
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.protocol !== 'https:' &&
+      !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
+  )
+    throw new Error('OIDC_ISSUER must be an HTTPS issuer URL (HTTP allowed on loopback)')
+  const { authIssuer } = authSchema
+  await db.insert(authIssuer).values({ providerId: 'oidc', issuer }).onConflictDoNothing()
+  const [stored] = await db.select().from(authIssuer).where(eq(authIssuer.providerId, 'oidc'))
+  if (stored?.issuer !== issuer)
+    throw new Error('OIDC_ISSUER changed. Migrate existing provider identities before switching issuers.')
+}
+
+function connectedAccounts() {
+  return {
+    id: 'tondo-accounts',
+    endpoints: {
+      disconnectProvider: createAuthEndpoint(
+        '/disconnect-provider',
+        {
+          method: 'POST',
+          body: z.object({ provider: z.string(), accountId: z.string() }),
+          use: [freshSessionMiddleware],
+        },
+        async (ctx) => {
+          const { user } = ctx.context.session
+          const { account } = authSchema
+          const { provider, accountId } = ctx.body
+          // A Whop subject owns billing, reservations and already-issued MCP grants.
+          if (provider === 'credential' || (provider === 'whop' && env.TONDO_HOSTED))
+            throw new APIError('FORBIDDEN', { message: 'This connection is required for your account.' })
+          const login = loginProvidersConfig()
+          const usable = new Set([
+            ...(env.WHOP_CLIENT_ID ? ['whop'] : []),
+            ...(login.enabled ? ['oidc'] : []),
+            ...(['google', 'github', 'microsoft', 'apple'] as const).filter((key) => login[key]),
+          ])
+          await db.transaction(async (tx) => {
+            // Serialize simultaneous disconnects for a user, including requests from other tabs.
+            await tx
+              .select({ id: authSchema.user.id })
+              .from(authSchema.user)
+              .where(eq(authSchema.user.id, user.id))
+              .for('update')
+            const rows = await tx.select().from(account).where(eq(account.userId, user.id))
+            const target = rows.find((a) => a.providerId === provider && a.accountId === accountId)
+            if (!target) throw new APIError('NOT_FOUND', { message: 'Connection not found.' })
+            const hasOther = rows.some(
+              (a) =>
+                a.id !== target.id &&
+                (a.providerId === 'credential'
+                  ? env.AUTH_EMAIL_PASSWORD && a.password && (!REQUIRE_VERIFICATION || user.emailVerified)
+                  : usable.has(a.providerId)),
+            )
+            if (!hasOther) throw new APIError('BAD_REQUEST', { message: 'Keep at least one sign-in method.' })
+            await tx.delete(account).where(eq(account.id, target.id))
+          })
+          return ctx.json({ success: true })
+        },
+      ),
+    },
+  }
+}
+
 function buildAuth() {
-  const oidc = env.TONDO_HOSTED ? null : loadOidcConfig()
+  const oidc = loadOidcConfig()
   const google = loadGoogleConfig()
   const microsoft = loadMicrosoftConfig()
   const github = loadGithubConfig()
   const apple = loadAppleConfig()
+  if (!env.AUTH_EMAIL_PASSWORD && !env.WHOP_CLIENT_ID && !oidc && !google && !microsoft && !github && !apple?.web)
+    throw new Error('Configure a browser sign-in provider before disabling AUTH_EMAIL_PASSWORD')
   const ipAddressConfig = loadIpAddressConfig()
   /* BETTER_AUTH_SECRET and BETTER_AUTH_URL are required in production; a
      missing one fails at boot in server/env.ts */
@@ -507,7 +530,18 @@ function buildAuth() {
     secret: env.BETTER_AUTH_SECRET,
     /* the provider tokens a social or SSO sign-in leaves on its account row,
        sealed with the auth secret; tondo never reads them back */
-    account: { encryptOAuthTokens: true, ...(env.TONDO_HOSTED && { accountLinking: { enabled: false } }) },
+    // Better Auth requires the same email, verified on BOTH sides, for implicit links.
+    // Different addresses can only be joined through the signed-in link-social flow.
+    account: {
+      encryptOAuthTokens: true,
+      accountLinking: {
+        enabled: true,
+        requireLocalEmailVerified: true,
+        disableImplicitLinking: !env.AUTH_AUTO_LINK_VERIFIED_EMAIL,
+        allowDifferentEmails: true,
+      },
+    },
+    disabledPaths: ['/unlink-account'],
     ...(ipAddressConfig && { advanced: { ipAddress: ipAddressConfig } }),
     /* prod: the public origin, plus any extras from env, plus Apple when its
        web flow is on: Apple returns the authorization code by POSTing a form
@@ -521,80 +555,65 @@ function buildAuth() {
           return origin ? [origin] : []
         },
     database: drizzleAdapter(db, { provider: 'pg', schema: authSchema }),
-    /* Social providers, each absent unless its <PREFIX>_* pair is set.
-       Google always sends email_verified; Microsoft sends it (or
-       verified_primary_email) only if the app registration's optional
-       claims include it, otherwise a Microsoft sign-in can only link to an
-       already-verified local account. Either way linking goes through
-       linkVerifiedProviderEmail exactly as it does for OIDC SSO. */
-    socialProviders: env.TONDO_HOSTED
-      ? {}
-      : {
-          ...(google && {
-            google: {
-              clientId: google.clientId,
-              clientSecret: google.clientSecret,
-              mapProfileToUser: linkVerifiedProviderEmail,
-            },
-          }),
-          ...(microsoft && {
-            microsoft: {
-              clientId: microsoft.clientId,
-              clientSecret: microsoft.clientSecret,
-              tenantId: microsoft.tenantId,
-              mapProfileToUser: linkVerifiedProviderEmail,
-            },
-          }),
-          /* GitHub: better-auth's own profile read hands mapProfileToUser the
-         `/user` body, which says nothing of verification, so the read is ours
-         (fetchGithubIdentity) and the primary address's verified flag goes to
-         linkVerifiedProviderEmail under the name the other providers use. */
-          ...(github && {
-            github: {
-              clientId: github.clientId,
-              clientSecret: github.clientSecret,
-              getUserInfo: async (token) => {
-                if (!token.accessToken) return null
-                const identity = await fetchGithubIdentity(token.accessToken)
-                if (!identity) return null
-                const { profile, id, ...user } = identity
-                await linkVerifiedProviderEmail({ email: user.email, email_verified: user.emailVerified })
-                /* better-auth 1.7 keys the account by the raw profile's `id` (as a string, the
+    socialProviders: {
+      ...(google && {
+        google: {
+          clientId: google.clientId,
+          clientSecret: google.clientSecret,
+        },
+      }),
+      ...(microsoft && {
+        microsoft: {
+          clientId: microsoft.clientId,
+          clientSecret: microsoft.clientSecret,
+          tenantId: microsoft.tenantId,
+        },
+      }),
+      /* GitHub's /user omits verification. Use the verified primary address from /user/emails. */
+      ...(github && {
+        github: {
+          clientId: github.clientId,
+          clientSecret: github.clientSecret,
+          getUserInfo: async (token) => {
+            if (!token.accessToken) return null
+            const identity = await fetchGithubIdentity(token.accessToken)
+            if (!identity) return null
+            const { profile, id, ...user } = identity
+            /* better-auth 1.7 keys the account by the raw profile's `id` (as a string, the
                account id every earlier sign-in stored), no longer by an id on `user`; the rest
                is GitHub's `/user` answer as it came */
-                return { user, data: { ...profile, id } as unknown as GithubProfile }
-              },
-            },
-          }),
-          /* Apple: the Services ID pair drives the browser flow; the bundle id is
+            return { user, data: { ...profile, id } as unknown as GithubProfile }
+          },
+        },
+      }),
+      /* Apple: the Services ID pair drives the browser flow; the bundle id is
          the audience better-auth verifies native identity tokens against
          (POST /api/auth/sign-in/social { provider: 'apple', idToken }). A
          native-only setup has no Services ID, so the bundle id stands in as
          the client id (better-auth insists on one) and the secret stays
          empty — nothing but createAuthorizationURL reads it, and that path
          is unreachable without the web button. */
-          ...(apple && {
-            apple: {
-              clientId: apple.web?.clientId ?? apple.appBundleIdentifier!,
-              clientSecret: apple.web?.clientSecret ?? '',
-              /* native tokens only make sense for a configured bundle id: without
+      ...(apple && {
+        apple: {
+          clientId: apple.web?.clientId ?? apple.appBundleIdentifier!,
+          clientSecret: apple.web?.clientSecret ?? '',
+          /* native tokens only make sense for a configured bundle id: without
              one, the id-token sign-in is off outright rather than verified
              against the Services ID (which Apple never puts in an app token) */
-              disableIdTokenSignIn: !apple.appBundleIdentifier,
-              ...(apple.appBundleIdentifier && {
-                appBundleIdentifier: apple.appBundleIdentifier,
-                verifyIdToken: appleIdentityTokenVerifier(apple.appBundleIdentifier),
-              }),
-              mapProfileToUser: linkVerifiedProviderEmail,
-            },
+          disableIdTokenSignIn: !apple.appBundleIdentifier,
+          ...(apple.appBundleIdentifier && {
+            appBundleIdentifier: apple.appBundleIdentifier,
+            verifyIdToken: appleIdentityTokenVerifier(apple.appBundleIdentifier),
           }),
         },
+      }),
+    },
     /* Verification is enforced only when an SMTP mailer is configured —
        without one (dev, tiny self-hosts) signup stays open and every email
        is printed to the server log instead, links included — and only when
        REQUIRE_EMAIL_VERIFICATION hasn't been turned off (see above). */
     emailAndPassword: {
-      enabled: !env.TONDO_HOSTED,
+      enabled: env.AUTH_EMAIL_PASSWORD,
       requireEmailVerification: REQUIRE_VERIFICATION,
       sendResetPassword: async ({ user, url }) => {
         await sendMail({
@@ -611,6 +630,8 @@ function buildAuth() {
          it — without this, a listed admin would stay unprivileged until the
          next restart picked them up in syncAdmins */
       afterEmailVerification: async (user, request) => {
+        // Whop organizations and seats are granted exclusively by membership checks.
+        if (env.TONDO_HOSTED) return
         /* the same moment ends a change of sign-in email (server/emailChange.ts),
            which better-auth has already written: the old address hears of it
            first, whatever the role and invite work below does, and the new
@@ -683,7 +704,7 @@ function buildAuth() {
         },
         create: {
           before: async (user) => {
-            if (!env.TONDO_HOSTED) assertSignupDomainAllowed(user.email)
+            assertSignupDomainAllowed(user.email)
           },
           after: async (user) => {
             if (env.TONDO_HOSTED) return
@@ -741,15 +762,10 @@ function buildAuth() {
        whose callback is /api/auth/callback/oidc; identity providers have the
        1.6 one registered (/api/auth/oauth2/callback/oidc), so that is still
        the one sent, and server/mcpOAuth.ts routes what comes back to it.
-       Account linking (see linkVerifiedProviderEmail above): better-auth's own
-       default linking gate requires BOTH the IdP's email_verified claim AND
-       the local user row already being emailVerified — the second half is
-       unreachable on an SMTP-less instance, where no local account ever
-       verifies on its own. mapProfileToUser flips that local flag first,
-       so the gate's own default (matching, IdP-verified email) is what
-       actually decides linking, as intended. */
+    */
     plugins: [
       ...mcpOAuthPlugins(),
+      connectedAccounts(),
       /* password, domain and signed-in checks around changing the sign-in email */
       emailChangeGuard({ allowedDomains: SIGNUP_EMAIL_DOMAINS }),
       admin({ impersonationSessionDuration: 15 * 60 }),
@@ -759,26 +775,12 @@ function buildAuth() {
          session's cookie. Single use, hashed at rest, two minutes to live —
          it travels through a tondo:// URL that lands in browser history. */
       oneTimeToken({ storeToken: 'hashed', expiresIn: 2 }),
-      ...(env.TONDO_HOSTED ? [genericOAuth({ config: [whopProvider()] })] : []),
-      ...(oidc
+      ...(env.WHOP_CLIENT_ID || oidc
         ? [
             genericOAuth({
               config: [
-                {
-                  providerId: 'oidc',
-                  clientId: oidc.clientId,
-                  clientSecret: oidc.clientSecret,
-                  discoveryUrl: `${oidc.issuer.replace(/\/$/, '')}/.well-known/openid-configuration`,
-                  scopes: oidc.scopes,
-                  pkce: true,
-                  redirectURI: ssoRedirectUri('oidc'),
-                  /* the account a sign-in belongs to, as 1.6 named it: the profile's `id`
-                     (the ID token's `sub`), else its `sub`. 1.7's own choice depends on what
-                     the discovery document lists, and an account stored under one name must
-                     not be looked up under another. */
-                  accountSubject: ({ profile }) => String(profile.id ?? profile.sub ?? ''),
-                  mapProfileToUser: linkVerifiedProviderEmail,
-                },
+                ...(env.WHOP_CLIENT_ID ? [whopProvider(env.WHOP_CLIENT_ID)] : []),
+                ...(oidc ? [oidcProvider(oidc)] : []),
               ],
             }),
           ]

@@ -43,8 +43,8 @@ export const auth = {
   signInInstead: 'Sign in instead',
   resendVerification: 'Resend verification email',
 
-  ssoAccountNotLinked:
-    'That email already has a Tondo account that could not be linked automatically — sign in with email/password instead.',
+  continueWhop: 'Continue with Whop',
+  ssoAccountNotLinked: 'Sign in using your existing method, then connect this provider in your account settings.',
   ssoEmailMismatch: "The signed-in email doesn't match the account you started from — try again.",
   ssoEmailMissing: "Your identity provider didn't share an email address — Tondo needs one to sign you in.",
   ssoDesktopHandoff:

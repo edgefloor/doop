@@ -45,18 +45,25 @@ export function mountAuthRoutes(app: express.Express): void {
         return res.status(400).json({ error: 'invalid_request', error_description: e.message })
       return next(e)
     }
+    const endpoint = req.path.slice('/api/auth/'.length).replace(/\/+$/, '')
+    const passwordPath =
+      /^(sign-(in|up)\/email|change-password|request-password-reset|reset-password(?:\/[^/]+)?|send-verification-email|verify-email)$/.test(
+        endpoint,
+      )
+    if (passwordPath && !env.AUTH_EMAIL_PASSWORD) return res.sendStatus(404)
     if (
       env.TONDO_HOSTED &&
-      !/^\/api\/auth\/(get-session|sign-out|update-user|sign-in\/social|callback\/whop|jwks|oauth2\/(authorize|token|register|userinfo|introspect|revoke))$/.test(
-        req.path,
+      !passwordPath &&
+      !/^(get-session|sign-out|update-user|list-accounts|link-social|disconnect-provider|sign-in\/social|callback\/(whop|oidc|google|github|microsoft|apple)|jwks|oauth2\/(authorize|token|register|userinfo|introspect|revoke))$/.test(
+        endpoint,
       )
     )
-      return res.status(404).end()
+      return res.sendStatus(404)
     if (UNUSED_AUTH_PATHS.test(req.path)) return res.status(404).json({ error: 'not found' })
     /* Admin → Sign-in turned email/password sign-up off: the form is hidden,
        and the call it would make is refused too. Sign-in, password resets and
        provider sign-ups go on as before. */
-    if (req.path === '/api/auth/sign-up/email' && !getInstanceSettings().emailPasswordSignup) {
+    if (endpoint === 'sign-up/email' && !getInstanceSettings().emailPasswordSignup) {
       return res
         .status(403)
         .json({ code: 'SIGNUP_DISABLED', message: 'Sign-up with email and password is off on this instance.' })
@@ -122,7 +129,12 @@ export function mountPublicAccountRoutes(app: express.Express): void {
      see server/auth.ts loginProvidersConfig for what's safe to expose here. */
   app.get('/api/oidc-config', (req, res) => {
     const providers = loginProvidersConfig()
-    res.json({ ...providers, ...loginPolicy(providers.enabled) })
+    res.json({
+      ...providers,
+      ...loginPolicy(providers.enabled),
+      ...(!env.AUTH_EMAIL_PASSWORD && { emailPassword: false, emailPasswordSignup: false }),
+      ...(env.WHOP_CLIENT_ID && { whop: true }),
+    })
   })
 
   /* Public: the interface language for visitors who have not picked one. The

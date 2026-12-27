@@ -66,6 +66,12 @@ export const account = {
     'New comments and replies on canvases you own, were invited to, or wrote in — bundled into one email per canvas every couple of minutes.',
   emailNotConfigured: 'This Tondo server has no email set up (SMTP_HOST), so nothing is sent either way.',
 
+  connectionsTitle: 'Connected accounts',
+  connectProvider: 'Connect',
+  disconnectProvider: 'Disconnect',
+  providerConnected: 'Connected',
+  connectionFailed: 'Could not update your connections. Sign in again and retry.',
+  connectionsUnavailable: 'Could not load your connections.',
   passwordTitle: 'Password',
   passwordDescription: 'Changing it signs out every other browser and device — this one stays signed in.',
   currentPassword: 'Current password',
