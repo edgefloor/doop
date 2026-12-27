@@ -1,14 +1,6 @@
-# Contributing
+# Contributing to Tondo
 
-## Contributor License Agreement
-
-First-time contributors are asked to sign our [CLA](CLA.md) — a bot comments on
-your first pull request and signing is a single reply
-(`I have read the CLA Document and I hereby sign the CLA`). In short: **you keep
-the copyright to your work** and grant the maintainer the right to distribute it
-under other terms too (e.g. a commercial license). The released code stays
-AGPL-3.0; the CLA is what keeps dual-licensing possible without chasing every
-past contributor. Unsigned PRs can't be merged.
+Start with the [local setup](README.md#quickstart). Keep compatibility with existing canvases and include a focused test for behavior changes. For security reports, use the [private reporting instructions](SECURITY.md).
 
 ## Commit messages
 
@@ -24,10 +16,10 @@ Common types: `feat`, `fix`, `chore`, `refactor`, `style`, `docs`, `test`, `ci`,
 
 ## Code style
 
-- **Prettier** formats everything (`bun run format`); no semicolons, single quotes, 120 columns.
+- **Oxfmt** formats everything (`bun run format`); no semicolons, single quotes, 120 columns.
 - **oxlint** (`bun run lint`, type-aware via tsgolint) covers TS + React hooks, the `process.env` ban and the component-layer rules. Warnings fail CI like errors.
 - **`bun run typecheck`** must pass.
 
-A pre-commit hook (husky + lint-staged) runs oxlint and Prettier on staged files, and a commit-msg hook validates the message. Hooks install automatically via `bun install` (the `prepare` script).
+A pre-commit hook (husky + lint-staged) runs oxlint and Oxfmt on staged files, and a commit-msg hook validates the message. Hooks install automatically via `bun install` (the `prepare` script).
 
 CI runs typecheck, lint, format check, build and the test suite (in four shards) as parallel jobs on every push and PR.

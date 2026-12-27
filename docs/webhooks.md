@@ -1,6 +1,6 @@
 # Outbound webhooks
 
-doop can POST a signed JSON event to URLs you register when something happens
+Tondo can POST a signed JSON event to URLs you register when something happens
 on a canvas you can open. It is the push counterpart of polling `get_comments`
 over MCP: route comments to Slack, hand finished agent work to an issue
 tracker, trigger an n8n flow — anything with an HTTP endpoint.
@@ -9,7 +9,7 @@ tracker, trigger an n8n flow — anything with an HTTP endpoint.
 
 1. Open **Settings → Webhooks**, paste the URL and pick the events.
 2. Copy the signing secret. It is shown once; **Rotate secret** issues a new one.
-3. Click **Send test** — doop POSTs a `ping` and shows the HTTP status it got back.
+3. Click **Send test** — Tondo POSTs a `ping` and shows the HTTP status it got back.
 
 A webhook belongs to your account and fires for every canvas you own, were
 invited to, or that lives in one of your workspaces. Canvases you only reach
@@ -47,7 +47,7 @@ X-Doop-Signature: sha256=5d41402abc4b2a76b9719d911017c592…
   "id": "evt_8f1Kq2pZ0mVt",
   "type": "comment.created",
   "at": 1791216000000,
-  "canvas": { "id": "k3Yx9", "name": "Landing page", "url": "https://doop.example.com/c/k3Yx9" },
+  "canvas": { "id": "k3Yx9", "name": "Landing page", "url": "https://tondo.example.com/c/k3Yx9" },
   "actor": { "name": "Alice", "kind": "user" },
   "comment": {
     "id": "zEkW1Tep",
@@ -60,7 +60,7 @@ X-Doop-Signature: sha256=5d41402abc4b2a76b9719d911017c592…
     "targetAgent": null,
     "resolvedBy": null,
     "resolvedAt": null,
-    "url": "https://doop.example.com/c/k3Yx9?frame=f1&comment=zEkW1Tep"
+    "url": "https://tondo.example.com/c/k3Yx9?frame=f1&comment=zEkW1Tep"
   },
   "frame": { "id": "f1", "name": "Hero", "x": 0, "y": 0, "width": 1440, "height": 900, "url": "…?frame=f1" }
 }
@@ -106,4 +106,4 @@ its own network are refused by default: `localhost`, loopback, link-local and
 RFC 1918 / unique-local ranges, checked at registration and again at every
 delivery (DNS answers can change). A self-host whose n8n or Mattermost lives on
 the same Docker network opts in by setting `WEBHOOK_ALLOW_PRIVATE_URLS=true` on
-the doop server.
+the Tondo server.

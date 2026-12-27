@@ -2,7 +2,7 @@ import type { Connection } from './client.ts'
 import { CliError, EXIT } from './errors.ts'
 
 /**
- * Doop's agent API (`/api/v1`, server/agentApi.ts): frames as files. The HTML is the request or
+ * Tondo's agent API (`/api/v1`, server/agentApi.ts): frames as files. The HTML is the request or
  * response body, a failure is a status code, and a frame's version travels as its `ETag`, so a
  * push with `If-Match` cannot overwrite an edit it has not seen. Everything that is not a
  * document moving (searches, comments, status) stays on the MCP tools (client.ts).
@@ -104,13 +104,13 @@ async function request(
     throw new CliError(
       `${connection.server} refused the agent key`,
       EXIT.auth,
-      'run `doop login` again, or set DOOP_API_KEY to an agent key from Settings → Agent keys',
+      'run `tondo login` again, or set DOOP_API_KEY to an agent key from Settings → Agent keys',
     )
   if (code === 'not_found')
-    throw new CliError(message, EXIT.notFound, '`doop canvases` and `doop frames` list what this key can open')
+    throw new CliError(message, EXIT.notFound, '`tondo canvases` and `tondo frames` list what this key can open')
   /* the refusal is worded for an MCP agent: name the command this client has for it */
   if (code === 'refused' && message.includes('data:'))
-    throw new CliError(message, EXIT.error, 'here that is `doop asset upload <file>`: reference the URL it prints')
+    throw new CliError(message, EXIT.error, 'here that is `tondo asset upload <file>`: reference the URL it prints')
   throw new CliError(message)
 }
 

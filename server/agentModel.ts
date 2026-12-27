@@ -116,7 +116,7 @@ let anthropic: Anthropic | null = null
 function anthropicTier(model: string = ANTHROPIC_MODEL): AgentModel | null {
   if (!env.ANTHROPIC_API_KEY) {
     warnOnce(
-      '[doop-agent] ANTHROPIC_API_KEY not set — the free Orbit tier is off. Users who connect a model account of their own still get the agent; everyone else sees queued cards and @mentions go unpicked. See README → "Orbit".',
+      '[orbit] ANTHROPIC_API_KEY not set — the free Orbit tier is off. Users who connect a model account of their own still get the agent; everyone else sees queued cards and @mentions go unpicked. See README → "Orbit".',
     )
     return null
   }
@@ -179,7 +179,7 @@ function azureTier(): AgentModel | null {
   const apiKey = env.AZURE_OPENAI_API_KEY
   if (!endpoint || !deployment || !apiKey) {
     warnOnce(
-      '[doop-agent] DOOP_AGENT_PROVIDER=azure needs AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT and AZURE_OPENAI_API_KEY — the free Orbit tier is off until all three are set.',
+      '[orbit] DOOP_AGENT_PROVIDER=azure needs AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT and AZURE_OPENAI_API_KEY — the free Orbit tier is off until all three are set.',
     )
     return null
   }
@@ -220,7 +220,7 @@ function azureTier(): AgentModel | null {
 function mistralTier(model: string = env.DOOP_AGENT_MISTRAL_MODEL): AgentModel | null {
   if (!env.MISTRAL_API_KEY) {
     warnOnce(
-      '[doop-agent] DOOP_AGENT_PROVIDER=mistral needs MISTRAL_API_KEY — the free Orbit tier is off. Users who connect a model account of their own still get the agent. See README → "Orbit".',
+      '[orbit] DOOP_AGENT_PROVIDER=mistral needs MISTRAL_API_KEY — the free Orbit tier is off. Users who connect a model account of their own still get the agent. See README → "Orbit".',
     )
     return null
   }
@@ -568,7 +568,7 @@ export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<Ag
     }
   }
   const connections = await readConnections(payerId).catch((err): Connections => {
-    console.error('[doop-agent] could not read the connected model accounts', err)
+    console.error('[orbit] could not read the connected model accounts', err)
     return { plan: { enabled: false, model: 'default' }, accounts: [], default: undefined }
   })
   const picked =

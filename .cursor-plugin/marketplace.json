@@ -1,16 +1,16 @@
 {
-  "name": "doop",
+  "name": "tondo",
   "owner": {
-    "name": "Doop"
+    "name": "Tondo"
   },
   "metadata": {
-    "description": "Design together with humans and AI agents on Doop."
+    "description": "Design together with humans and AI agents on Tondo."
   },
   "plugins": [
     {
-      "name": "doop",
+      "name": "tondo",
       "source": "./cursor-plugin",
-      "description": "Create and edit HTML designs on a shared Doop canvas."
+      "description": "Create and edit HTML designs on a shared Tondo canvas."
     }
   ]
 }

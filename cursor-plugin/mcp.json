@@ -1,7 +1,7 @@
 {
   "mcpServers": {
-    "doop": {
-      "url": "https://doop.design/mcp"
+    "tondo": {
+      "url": "https://tondo.example.com/mcp"
     }
   }
 }

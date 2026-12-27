@@ -8,14 +8,14 @@ import { CliError, EXIT, usage } from './errors.ts'
 /**
  * What the CLI keeps on disk.
  *
- * - `~/.config/doop/credentials.json` (0600): an agent key per server, written by `doop login`.
+ * - `~/.config/doop/credentials.json` (0600): an agent key per server, written by `tondo login`.
  * - `.doop/config.json`: the canvas a directory is linked to. Meant to be committed.
  * - `.doop/state.json`: which local file is which frame, and the hash of the HTML both sides
  *   last agreed on. A push or pull compares against it to tell a local edit from a canvas edit.
  *   Per checkout, so `.doop/.gitignore` keeps it out of the repository.
  */
 
-const DEFAULT_SERVER = 'https://doop.design'
+const DEFAULT_SERVER = 'http://localhost:4400'
 export const PROJECT_DIR = '.doop'
 /** what is per checkout or generated: the state, screenshots and expanded frames */
 const GITIGNORE = 'state.json\ncomments-seen.json\nshots/\nexpanded/\n'
@@ -23,7 +23,7 @@ const GITIGNORE = 'state.json\ncomments-seen.json\nshots/\nexpanded/\n'
 export interface ProjectConfig {
   canvas: string
   name?: string
-  /** the server the canvas is on (doop.design when absent) */
+  /** the server the canvas is on (the local server when absent) */
   server?: string
   /** where pulled frames go, relative to the project root */
   dir: string
@@ -61,7 +61,7 @@ export interface Project {
   frames: Record<string, TrackedFrame>
   /** tracked components by their files' shared path without the extension */
   components: Record<string, TrackedComponent>
-  /** the newest comment `doop wait` has reported or started from: the next wait reports what
+  /** the newest comment `tondo wait` has reported or started from: the next wait reports what
    *  came after it, so a comment left between two waits is not lost. It is kept in its own
    *  file (`saveCommentsSeen`), never in state.json */
   commentsSeenAt?: number
@@ -69,7 +69,7 @@ export interface Project {
 
 interface Credentials {
   current?: string
-  /** `minted`: the key was made for this machine by a browser sign-in, so `doop logout`
+  /** `minted`: the key was made for this machine by a browser sign-in, so `tondo logout`
    *  deletes it on the server too. A key the person brought themselves is only forgotten. */
   servers: Record<string, { key: string; minted?: boolean }>
 }
@@ -87,7 +87,7 @@ function readJson<T>(path: string): T | undefined {
   }
 }
 
-/** Writes through a file beside it, so another doop process never reads half of it. */
+/** Writes through a file beside it, so another tondo process never reads half of it. */
 function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true })
   const partial = `${path}.${process.pid}.tmp`
@@ -145,7 +145,7 @@ export function normalizeServer(raw: string): string {
   try {
     return new URL(raw).origin
   } catch {
-    throw usage(`"${raw}" is not a server URL`, 'pass an origin such as https://doop.design')
+    throw usage(`"${raw}" is not a server URL`, 'pass an origin such as http://localhost:4400')
   }
 }
 
@@ -155,7 +155,7 @@ function detectAgentName(env: NodeJS.ProcessEnv): string {
   if (env.CURSOR_AGENT) return 'Cursor'
   if (env.GEMINI_CLI) return 'Gemini'
   if (env.CODEX_SANDBOX || env.CODEX_HOME) return 'Codex'
-  return 'Doop CLI'
+  return 'Tondo CLI'
 }
 
 /** The name people see beside the work: `--agent`, `DOOP_AGENT_NAME`, else the harness's. */
@@ -166,7 +166,7 @@ export function resolveAgentName(env: NodeJS.ProcessEnv, options: { agent?: stri
 export interface ConnectionOptions {
   server?: string
   agent?: string
-  /** a key given on the command line (`doop login --key`) */
+  /** a key given on the command line (`tondo login --key`) */
   key?: string
 }
 
@@ -175,12 +175,12 @@ function looseKey(env: NodeJS.ProcessEnv, options: ConnectionOptions): string | 
   return options.key ?? (env.DOOP_API_KEY || env.DOOP_KEY || undefined)
 }
 
-/** The server its holder pointed a loose key at: `--server`, `DOOP_SERVER`, else doop.design. */
+/** The server its holder pointed a loose key at: `--server`, `DOOP_SERVER`, else the local server. */
 export function pointedServer(env: NodeJS.ProcessEnv, options: ConnectionOptions): string {
   return normalizeServer(options.server ?? (env.DOOP_SERVER || undefined) ?? DEFAULT_SERVER)
 }
 
-/** The server a command talks to. A linked directory names its own (doop.design when its
+/** The server a command talks to. A linked directory names its own (the local server when its
  *  config says nothing), so signing in to another server later does not move it. Outside one,
  *  a key in the environment goes where it was pointed, and only without one is it the server
  *  last signed in to. */
@@ -192,21 +192,22 @@ export function resolveServer(env: NodeJS.ProcessEnv, options: ConnectionOptions
 }
 
 /**
- * The key for `server`. A key saved by `doop login` belongs to the server it was saved for. A
+ * The key for `server`. A key saved by `tondo login` belongs to the server it was saved for. A
  * key from the environment or the command line belongs to no server, so it goes only where its
- * holder pointed it: `--server`, `DOOP_SERVER`, or doop.design when neither is set. It is never
+ * holder pointed it: `--server` or `DOOP_SERVER`. It is never
  * sent to a server that only a file names (a `.doop/config.json` that came with a cloned
- * repository, a canvas URL handed to `doop link`): that would hand an account's key to
+ * repository, a canvas URL handed to `tondo link`): that would hand an account's key to
  * whoever wrote the file. Where a saved key is used in its place, the connection says so.
  */
 export function resolveConnection(env: NodeJS.ProcessEnv, options: ConnectionOptions, server: string): Connection {
   const loose = looseKey(env, options)
   const pointedAt = pointedServer(env, options)
   const saved = readCredentials(env).servers[server]?.key
-  const key = (pointedAt === server ? loose : undefined) ?? saved
+  const explicit = options.server || env.DOOP_SERVER
+  const key = (explicit && pointedAt === server ? loose : undefined) ?? saved
   if (!key && loose)
     throw new CliError(
-      `the agent key was not sent to ${server}: nothing but a file or a URL names that server`,
+      `the agent key was not sent to ${server}: specify its server explicitly`,
       EXIT.auth,
       `if you trust it, name it yourself with --server ${server} or DOOP_SERVER=${server}`,
     )
@@ -214,7 +215,7 @@ export function resolveConnection(env: NodeJS.ProcessEnv, options: ConnectionOpt
     throw new CliError(
       `no agent key for ${server}`,
       EXIT.auth,
-      'run `doop login`, or set DOOP_API_KEY to an agent key from Settings → Agent keys',
+      'run `tondo login`, or set DOOP_API_KEY to an agent key from Settings → Agent keys',
     )
   return {
     server,
@@ -254,7 +255,7 @@ export function findProject(cwd: string): Project | null {
     const config = readJson<ProjectConfig>(join(dir, PROJECT_DIR, 'config.json'))
     if (config) {
       const state = readJson<SavedState>(statePath(dir))
-      /* a mark an older doop kept in state.json still counts until a wait writes its own */
+      /* a mark an older tondo kept in state.json still counts until a wait writes its own */
       const commentsSeenAt = readCommentsSeen(dir, config.canvas) ?? state?.commentsSeenAt
       return checked({
         root: dir,
@@ -312,8 +313,8 @@ export function saveState(project: Project): void {
   writeJson(statePath(project.root), { frames: project.frames, components: project.components })
 }
 
-/** Moves the comment mark forward. It has a file of its own because `doop wait` runs for
- *  minutes, often beside a `doop push` that tracks new files: nothing the wait writes can
+/** Moves the comment mark forward. It has a file of its own because `tondo wait` runs for
+ *  minutes, often beside a `tondo push` that tracks new files: nothing the wait writes can
  *  then put back the frames and components it read when it started. */
 export function saveCommentsSeen(project: Project, at: number): void {
   const canvas = project.config.canvas
@@ -326,7 +327,7 @@ export function requireProject(project: Project | null): Project {
   if (!project)
     throw usage(
       'this directory is not linked to a canvas',
-      'run `doop link <canvas id, name or URL>` first (`doop canvases` lists them)',
+      'run `tondo link <canvas id, name or URL>` first (`tondo canvases` lists them)',
     )
   return project
 }

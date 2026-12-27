@@ -1,9 +1,9 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
-    "doop": {
+    "tondo": {
       "type": "streamable-http",
-      "url": "https://doop.design/mcp",
+      "url": "https://tondo.example.com/mcp",
       "extensions": {
         "com.openai": {
           "auth": {

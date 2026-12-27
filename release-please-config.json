@@ -19,7 +19,7 @@
   "packages": {
     ".": {
       "release-type": "node",
-      "package-name": "doop",
+      "package-name": "tondo",
       "include-component-in-tag": false,
       "exclude-paths": ["desktop", "ios"]
     },

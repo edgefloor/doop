@@ -1,13 +1,13 @@
 {
-  "name": "doop",
-  "displayName": "Doop",
+  "name": "tondo",
+  "displayName": "Tondo",
   "version": "0.1.0",
   "description": "Create and edit HTML designs on a shared canvas with your team and Cursor.",
   "author": {
-    "name": "Doop"
+    "name": "Tondo"
   },
-  "homepage": "https://doop.design",
-  "repository": "https://github.com/kgoedecke/doop",
+  "homepage": "https://github.com/edgefloor/doop",
+  "repository": "https://github.com/edgefloor/doop",
   "license": "AGPL-3.0-only",
   "keywords": ["design", "canvas", "html", "multiplayer", "mcp"],
   "logo": "assets/logo.png",

@@ -193,7 +193,7 @@ function customOf(row: typeof modelAccounts.$inferSelect): Pick<ModelAccount, 'c
   if (!customProvidersEnabled()) return null
   const config = parseCustomProviderConfig(row.custom, { stored: true })
   if (!config.ok) {
-    console.warn(`[doop-agent] ignoring custom provider ${row.kind} for user ${row.userId}: ${config.error}`)
+    console.warn(`[orbit] ignoring custom provider ${row.kind} for user ${row.userId}: ${config.error}`)
     return null
   }
   let stored: unknown = {}
@@ -204,7 +204,7 @@ function customOf(row: typeof modelAccounts.$inferSelect): Pick<ModelAccount, 'c
   }
   const headers = parseCustomHeaders(stored)
   if (!headers.ok) {
-    console.warn(`[doop-agent] ignoring custom provider ${row.kind} for user ${row.userId}: unreadable headers`)
+    console.warn(`[orbit] ignoring custom provider ${row.kind} for user ${row.userId}: unreadable headers`)
     return null
   }
   return { custom: config.value, ...(Object.keys(headers.value).length ? { headers: headers.value } : {}) }
@@ -220,7 +220,7 @@ function toAccount(row: typeof modelAccounts.$inferSelect): ModelAccount | null 
   if (!isBuiltinAccountKind(row.kind)) {
     /* a kind this build doesn't know (a rollback after an upgrade, say) —
        treating it as disconnected beats running it as the wrong provider */
-    console.warn(`[doop-agent] ignoring model account with unknown kind "${row.kind}" for user ${row.userId}`)
+    console.warn(`[orbit] ignoring model account with unknown kind "${row.kind}" for user ${row.userId}`)
     return null
   }
   return baseAccount(row, row.kind)

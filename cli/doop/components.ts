@@ -286,7 +286,7 @@ async function pushOne(
         throw new CliError(
           `the component behind ${base}.html is gone from the canvas`,
           EXIT.notFound,
-          '`doop pull` stops tracking it and keeps the files; to make it again, push its .html by path afterwards',
+          '`tondo pull` stops tracking it and keeps the files; to make it again, push its .html by path afterwards',
         )
       throw error
     }

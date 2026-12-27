@@ -200,7 +200,7 @@ async function pushOne(context: Context, project: Project, file: string): Promis
         throw new CliError(
           `the frame behind ${file} is gone from the canvas`,
           EXIT.notFound,
-          `to push it as a new frame, remove "${file}" from .doop/state.json and run \`doop push ${file}\``,
+          `to push it as a new frame, remove "${file}" from .doop/state.json and run \`tondo push ${file}\``,
         )
       throw error
     })
@@ -279,7 +279,7 @@ function unifiedDiff(canvasHtml: string, path: string, label: string): string {
     writeFileSync(remote, canvasHtml)
     const git = spawnSync('git', ['diff', '--no-index', '--no-color', remote, path], { encoding: 'utf8' })
     const ran = git.error ? spawnSync('diff', ['-u', remote, path], { encoding: 'utf8' }) : git
-    if (ran.error) throw new CliError('doop diff needs git or diff on the PATH')
+    if (ran.error) throw new CliError('tondo diff needs git or diff on the PATH')
     return ran.stdout.split(remote).join(`canvas/${label}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -294,7 +294,7 @@ export async function diff(context: Context): Promise<Outcome> {
   const parts: { file: string; diff: string }[] = []
   for (const file of files) {
     const tracked = project.frames[file]
-    if (!tracked) throw usage(`${file} is not a pulled frame`, '`doop frames` shows which files are tracked')
+    if (!tracked) throw usage(`${file} is not a pulled frame`, '`tondo frames` shows which files are tracked')
     const path = join(project.root, file)
     if (!existsSync(path)) continue
     const remote = await readFrame(context, tracked.id)

@@ -354,7 +354,7 @@ not with today's template.
 | Server side                 | `server/components.ts`, `server/propagation.ts`, `server/componentLibrary.ts`                 |
 | Agent tools (MCP, resident) | `server/componentTools.ts`; agent guidance is `COMPONENTS` in `server/guide.ts`               |
 | Editor                      | `src/lib/components.ts`, `ComponentsPanel.tsx`, `ComponentSection.tsx`, `LibrarySection.tsx`  |
-| CLI                         | `designs/components/` after `doop pull` ([docs/cli.md](../cli.md#components))                 |
+| CLI                         | `designs/components/` after `tondo pull` ([docs/cli.md](../cli.md#components))                |
 
 Workspace libraries (publish once, use on every canvas of a workspace) are in
 [.context/specs/workspace-component-library.md](../../.context/specs/workspace-component-library.md).

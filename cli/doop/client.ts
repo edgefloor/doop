@@ -1,7 +1,7 @@
 import { CliError, EXIT } from './errors.ts'
 
 /**
- * Doop's MCP endpoint as plain HTTP. `/mcp` is stateless (one JSON-RPC request per call, no
+ * Tondo's MCP endpoint as plain HTTP. `/mcp` is stateless (one JSON-RPC request per call, no
  * session, no `initialize` needed), so the CLI is a thin client of the same tools every MCP
  * client uses and needs no API of its own.
  */
@@ -77,7 +77,7 @@ async function rpc(connection: Connection, method: string, params: Record<string
     throw new CliError(
       `${connection.server} refused the agent key`,
       EXIT.auth,
-      'run `doop login` again, or set DOOP_API_KEY to an agent key from Settings → Agent keys',
+      'run `tondo login` again, or set DOOP_API_KEY to an agent key from Settings → Agent keys',
     )
   if (!response.ok)
     throw new CliError(`${connection.server} answered ${response.status}: ${(await response.text()).slice(0, 300)}`)
@@ -89,9 +89,9 @@ async function rpc(connection: Connection, method: string, params: Record<string
 function toolError(tool: string, message: string): CliError {
   const text = message.replace(/^Error:\s*/, '')
   if (/^no (canvas|frame|page|component) /i.test(text))
-    return new CliError(text, EXIT.notFound, '`doop canvases` and `doop frames` list what this key can open')
+    return new CliError(text, EXIT.notFound, '`tondo canvases` and `tondo frames` list what this key can open')
   if (/Unknown tool|not found/i.test(text) && text.includes(tool))
-    return new CliError(text, EXIT.notFound, '`doop tools` lists the tools this server has')
+    return new CliError(text, EXIT.notFound, '`tondo tools` lists the tools this server has')
   return new CliError(text)
 }
 

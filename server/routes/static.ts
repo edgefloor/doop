@@ -7,6 +7,7 @@ export function mountStaticRoutes(app: express.Express): void {
      embeds and clients keep working with the very same files. */
   const root = path.join(process.cwd(), env.isProduction ? 'dist' : 'public')
   app.get('/tondo-sync.js', (_req, res) => res.sendFile('doop-sync.js', { root }))
+  app.get('/cli/tondo.mjs', (_req, res) => res.sendFile('cli/doop.mjs', { root }))
   app.get('/cli/tondo-storybook.mjs', (_req, res) => res.sendFile('cli/doop-storybook.mjs', { root }))
   app.get('/claude-extension/tondo.mcpb', (_req, res) => res.sendFile('claude-extension/doop.mcpb', { root }))
 

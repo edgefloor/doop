@@ -1,4 +1,6 @@
-# RELEASE - doop
+# Tondo releases
+
+The [web release guide](../TONDO.md) and [self-hosted upgrade guide](../docs/self-hosting.md) apply to this fork. Native application and store instructions below describe the upstream clients. They are outside the Tondo web release.
 
 ## Versioning (release-please)
 
@@ -45,7 +47,7 @@ with `GITHUB_TOKEN` starts no other workflow.
 The channel is the `DISCORD_RELEASE_WEBHOOK_URL` repo secret, a webhook made under the channel's
 settings → Integrations → Webhooks, whose name and avatar the posts wear. Without it the jobs print
 the message and post nothing. To preview a post, or to announce a release by hand, run
-`node scripts/discord-release.ts --title 'Doop v0.15.0' --url <release page> --changelog CHANGELOG.md
+`node scripts/discord-release.ts --title 'Tondo v0.15.0' --url <release page> --changelog CHANGELOG.md
 --version 0.15.0`, with the variable set to post. Tests: `discordRelease.test.ts`.
 
 ## Self-hosted server (Docker)
@@ -182,7 +184,7 @@ in `.github/actions/setup-desktop`:
 
 ## Claude Desktop extension
 
-`bun run build:claude-extension` packages `claude-extension/manifest.json`, the Doop logo,
+`bun run build:claude-extension` packages `claude-extension/manifest.json`, the Tondo logo,
 license and pinned `mcp-remote` runtime into `public/claude-extension/doop.mcpb`. Both `dev`
 and `build` run it automatically; Vite copies the download into the production `dist/`.
 Connect AI → Claude offers a prefilled **Add to Claude** link for public HTTPS servers.
@@ -216,33 +218,11 @@ the VSIX as an artifact. The publisher (`doop` on marketplace.visualstudio.com/m
 `shared/editorConnect.ts`, which the server checks sign-in links against. The server routes it needs (`/editor/*`)
 ship with the web app, so deploy the server before tagging.
 
-## doop CLI (npm)
+## Tondo CLI
 
-The doop CLI is the npm package `@doop-design/cli` (`bin`: `doop`), published by
-`.github/workflows/publish-cli.yml`. `bun run pack:cli` (`scripts/pack-doop-cli.mjs`) writes the package to
-`cli/dist`: the bundle Doop serves at `/cli/doop.mjs` (one build, `scripts/doop-cli-bundle.mjs`), its manifest
-`cli/package.json`, `cli/README.md` and the `LICENSE` where the repository has one.
+`bun run pack:cli` produces the installable `@edgefloor/tondo-cli` package in `cli/dist`. Run `node cli/dist/tondo.mjs --version` and test a local install as described in [the CLI guide](../docs/cli.md). Use the server's `/cli/tondo.mjs` download for a self-hosted build. The legacy command still works as an alias.
 
-The CLI has its own version, in `cli/package.json`, as the desktop app and the editor extension have theirs: it
-is released when the CLI changes, not when the app's version does. `doop --version` prints it, from the npm
-package and from the file a server serves alike.
-
-To release: bump `version` in `cli/package.json`, merge, deploy the server if the CLI needs something new from
-it, then push the tag `cli-v<version>`. The workflow checks the tag matches, packs, runs the packed CLI and
-publishes. A manual run packs and uploads the package as an artifact without publishing. npm refuses a version
-that is already published.
-
-The CLI uses npm trusted publishing. Configure `publish-cli.yml` in this repository as the package's
-trusted publisher on npmjs.com. The workflow runs on a GitHub-hosted runner with `id-token: write`
-and installs the latest npm before publishing. The `repository.url` in `cli/package.json` must match
-the publishing repository. No npm token is needed.
-
-Done by hand, once: the `doop-design` organisation on npmjs.com; the first publish, since a trusted publisher is
-set on a package that exists (`bun run pack:cli`, then `npm publish ./cli/dist --access public` signed in as an
-owner of the organisation); and then, under the package's Settings → Trusted publishing, GitHub Actions with the
-organisation `doop-design`, this repository and the workflow file `publish-cli.yml`, allowing `npm publish` (a
-new configuration allows only `npm stage publish`, which waits for a maintainer's approval). A new configuration
-expires unless its first publish succeeds within two days, so set it up just before the first tagged release.
+The package name is reserved in this source tree only. Configure the corresponding npm scope and trusted publishing for this repository before triggering the CLI publishing workflow.
 
 ## Codex desktop setup
 
@@ -255,20 +235,9 @@ the separate OAuth approval. Config preservation, conflict handling and handoff 
 are covered by Rust/frontend tests; desktop CI now runs the Rust tests on macOS, Windows and Linux.
 See [`desktop/README.md`](../desktop/README.md#add-to-codex) for release smoke checks.
 
-## Cursor marketplace plugin
+## Plugin templates
 
-`cursor-plugin/` is a standalone Cursor plugin directory; `.cursor-plugin/marketplace.json` at
-repo root indexes it. It contains the hosted MCP connection, the scoped `doop-design` skill,
-metadata, logo, and license. It needs no build artifact or release download. The app's
-**Connect AI → Cursor → Add to Cursor** uses Cursor's MCP install link for the current Doop
-instance and is available independently of marketplace publication.
-
-After local Cursor smoke testing, confirm that `.cursor-plugin/marketplace.json` points to
-`cursor-plugin/` on the published branch. A maintainer submits `https://github.com/doop-design/doop`
-at `https://cursor.com/marketplace/publish`. Cursor must approve the plugin before it appears in
-the public marketplace. No workflow submits or publishes it automatically. Bump the version
-in `cursor-plugin/.cursor-plugin/plugin.json` for plugin updates; full setup and reviewer steps
-live in `cursor-plugin/README.md`.
+[Cursor](../cursor-plugin/README.md) and [ChatGPT](../chatgpt-plugin/README.md) templates require the installation's own MCP URL. Replace the example origin before packaging. Use your own contact details and policies for any public listing.
 
 ## Other workflows
 

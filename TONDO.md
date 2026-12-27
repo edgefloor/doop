@@ -1,10 +1,10 @@
 # Tondo hosted release
 
-Tondo is a web fork of Doop. Orbit is the assistant in the editor. The fork uses the existing canvas, workspace and MCP implementations and adds an optional Whop membership layer. Both modes use the Tondo identity.
+Tondo is an independent web fork of [Doop](https://github.com/doop-design/doop). Orbit is the assistant in the editor. The fork uses the existing canvas, workspace and MCP implementations and adds an optional Whop membership layer. Both modes use the Tondo identity.
 
 ## Pick the installation
 
-For your own instance, leave `TONDO_HOSTED=false` and follow the [self-hosting guide](README.md#quickstart). Whop configuration is unnecessary. The hosted mode is for a **fresh installation**, with its own database, origin, secrets and persistent asset storage. Existing password accounts and personal canvases are not mapped to Whop identities automatically. Keep the existing instance and its data separate.
+For your own instance, leave `TONDO_HOSTED=false` and follow the [self-hosting guide](README.md#self-hosting). Whop configuration is unnecessary. The hosted mode is for a **fresh installation**, with its own database, origin, secrets and persistent asset storage. Existing password accounts and personal canvases are not mapped to Whop identities automatically. Keep the existing instance and its data separate.
 
 Use Node as pinned in [.node-version](.node-version) and Bun. Run `bun install --frozen-lockfile`, `bun run build:tondo` and `node scripts/tondo-smoke.mjs` to verify the web release. The smoke test uses an ephemeral database, example configuration and a loopback listener. It makes no Whop purchases or real sign-ins.
 

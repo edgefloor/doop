@@ -29,20 +29,22 @@ interface CanvasEntry {
 
 export async function login(context: Context): Promise<Outcome> {
   /* where the key is saved is where it will be sent from now on, so it is a server its holder
-     named (or doop.design): never one that a linked directory's config alone names, and not
+     named (or the local server): never one that a linked directory's config alone names, and not
      the server that happens to have been signed in to last */
   const server = pointedServer(context.env, context.flags)
   const linked = context.project?.config.server ? normalizeServer(context.project.config.server) : undefined
   if (linked && linked !== server)
     throw usage(
-      `this directory's canvas is on ${linked}, and \`doop login\` signs in to ${server} unless told otherwise`,
-      `to sign in there: doop login --server ${linked}`,
+      `this directory's canvas is on ${linked}, and \`tondo login\` signs in to ${server} unless told otherwise`,
+      `to sign in there: tondo login --server ${linked}`,
     )
   const given = context.flags.key ?? context.args[0]
+  if (given && !context.flags.server && !context.env.DOOP_SERVER)
+    throw usage('Specify --server or DOOP_SERVER before using an agent key.')
   if (context.flags.device && (given || context.flags['no-browser']))
     throw usage(
       given ? '--device signs in without a key: pass one or the other' : '--device and --no-browser are two ways in',
-      'doop login --device prints a code to enter on any device; --no-browser prints a link and takes a code back',
+      'tondo login --device prints a code to enter on any device; --no-browser prints a link and takes a code back',
     )
   let account: { name: string; id?: string; email?: string }
   let key: string
@@ -65,7 +67,7 @@ export async function login(context: Context): Promise<Outcome> {
   const path = saveKey(context.env, server, key, !given)
   if (before?.minted && before.key !== key) await revokeKey(server, before.key)
   return {
-    text: `signed in to ${server} as ${account.name}\nkey saved in ${path}\nnext: doop link <canvas id, name or URL>`,
+    text: `signed in to ${server} as ${account.name}\nkey saved in ${path}\nnext: tondo link <canvas id, name or URL>`,
     data: { server, account },
   }
 }
@@ -84,7 +86,7 @@ export async function logout(context: Context): Promise<Outcome> {
       ? `signed out of ${server}: this machine's key is deleted`
       : saved.minted
         ? `removed the key for ${server} from this machine, but ${server} could not be reached to delete it: ` +
-          'it still works until you remove “doop CLI on …” under Settings → Agent keys'
+          'it still works until you remove “Tondo CLI on …” under Settings → Agent keys'
         : `removed the key for ${server} from this machine`,
     data: { server, removed: true, revoked },
   }
@@ -110,7 +112,7 @@ export async function canvases(context: Context): Promise<Outcome> {
   return {
     text: value.length
       ? value.map((entry) => [entry.id, entry.name, entry.workspace_name ?? ''].join('\t').trimEnd()).join('\n')
-      : 'no canvases yet: `doop link --create "Name"` makes one',
+      : 'no canvases yet: `tondo link --create "Name"` makes one',
     data: { canvases: value },
   }
 }
@@ -120,7 +122,7 @@ function parseCanvasUrl(ref: string): { server: string; id: string } | undefined
   if (!/^https?:\/\//.test(ref)) return undefined
   const url = new URL(ref)
   const id = /^\/c\/([^/]+)/.exec(url.pathname)?.[1]
-  if (!id) throw usage(`${ref} is not a canvas URL`, 'a canvas URL looks like https://doop.design/c/<id>')
+  if (!id) throw usage(`${ref} is not a canvas URL`, 'a canvas URL looks like https://tondo.example.com/c/<id>')
   return { server: url.origin, id }
 }
 
@@ -152,7 +154,7 @@ export async function link(context: Context): Promise<Outcome> {
   } else {
     canvas = await findCanvas(
       connection,
-      fromUrl?.id ?? need(ref, 'a canvas', 'usage: doop link <canvas id, name or URL> [--dir designs]'),
+      fromUrl?.id ?? need(ref, 'a canvas', 'usage: tondo link <canvas id, name or URL> [--dir designs]'),
     )
   }
   const server = normalizeServer(connection.server)
@@ -166,7 +168,7 @@ export async function link(context: Context): Promise<Outcome> {
     text: [
       `linked this directory to "${canvas.name}" (${server}/c/${canvas.id})`,
       `frames are pulled into ${project.config.dir}/`,
-      'next: doop pull, and `doop init` to tell coding agents in this repository about it',
+      'next: tondo pull, and `tondo init` to tell coding agents in this repository about it',
     ].join('\n'),
     data: { canvas: { id: canvas.id, name: canvas.name, url: `${server}/c/${canvas.id}` }, dir: project.config.dir },
   }
@@ -175,7 +177,7 @@ export async function link(context: Context): Promise<Outcome> {
 export async function status(context: Context): Promise<Outcome> {
   const text = context.args[0]
   if (text === undefined)
-    throw usage('usage: doop status "<what you are working on>"', 'an empty string clears it: doop status ""')
+    throw usage('usage: tondo status "<what you are working on>"', 'an empty string clears it: tondo status ""')
   const written = await callJson<{ status: string | null }>(context.connection, 'set_status', {
     canvas_id: context.canvasId(),
     status: text,

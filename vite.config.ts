@@ -133,6 +133,7 @@ export default defineConfig({
       '/u/': { target: api },
       '/ingest': { target: api },
       '/tondo-sync.js': { target: api },
+      '/cli/tondo.mjs': { target: api },
       '/cli/tondo-storybook.mjs': { target: api },
       '/claude-extension/tondo.mcpb': { target: api },
       /* the editor extension's server routes; /editor/connect is the app's page */

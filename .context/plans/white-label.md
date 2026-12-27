@@ -35,7 +35,7 @@ Defer that until there is a concrete need.
 
 Start with a standalone site linked from Whop. The editor gets the full browser window and a first-party session.
 Use Whop for checkout, renewals and cancellation. Leave `STRIPE_SECRET_KEY` unset and hide local upgrade flows.
-[Doop’s native billing](../../README.md#L630) limits workspace growth and leaves existing work accessible.
+[Doop’s native billing](https://github.com/edgefloor/doop/blob/pre-tondo/README.md#L630) limits workspace growth and leaves existing work accessible.
 It cannot enforce this membership policy by itself.
 
 | Visitor                                                 | Hosted service behavior                                                                                    |
@@ -127,7 +127,7 @@ be able to reach sign-in and acceptance before the membership screen. A bare Who
 ## Codex setup and course materials
 
 Make **Connect Codex** the primary action during onboarding and in the canvas connection menu. Label it
-**Recommended for the course**. Guide members through adding the service’s [remote MCP endpoint](../../README.md#L847),
+**Recommended for the course**. Guide members through adding the service’s [remote MCP endpoint](https://github.com/edgefloor/doop/blob/pre-tondo/README.md#L847),
 approving access and sending a first prompt from Codex. Show **Use another tool** alongside it and offer
 **Skip for now**. Remember the member’s choice. Whop access, organization permissions and pricing stay the
 same for every client. Never require proof of an OpenAI subscription.
@@ -162,13 +162,13 @@ or automatic grading inside the editor.
 
 ### Connect an external agent
 
-1. Preserve [Doop’s existing client options](../../README.md#L72), including Codex, Claude Code and Cursor.
+1. Preserve [Doop’s existing client options](https://github.com/edgefloor/doop/blob/pre-tondo/README.md#L72), including Codex, Claude Code and Cursor.
    Offer **Other MCP client** with a copyable public HTTPS endpoint such as `https://app.example.com/mcp`,
    the Streamable HTTP transport and the supported authentication methods. Keep client-specific instructions
    separate from the generic setup. An unlisted client can connect if it supports the transport and authentication.
 2. For OAuth, open the service’s [consent flow](../../server/routes/mcp.ts#L21). If signed out, authenticate through
    Whop and resume consent. Show the client, organization and permissions. Issue an MCP grant to the client.
-   For clients without browser sign-in, offer [revocable agent keys](../../README.md#L881) where bearer
+   For clients without browser sign-in, offer [revocable agent keys](https://github.com/edgefloor/doop/blob/pre-tondo/README.md#L881) where bearer
    authentication is supported. Keep Whop tokens server-side. External agents use their own model access.
 3. Members prompt their chosen agent and see the canvas update live. Provide a sample request, connection
    status and individual disconnect controls. Disconnecting one client leaves other grants and Whop sign-in intact.
@@ -191,8 +191,8 @@ Test that each supported handle triggers a single task. Do not rewrite member-au
 Keep the existing model connection screens and built-in agent available for supported member-supplied
 credentials. Explain which actions use a connected provider and any separate provider charges. Check each
 provider’s requirements for a commercial hosted deployment before enabling its credential flow. In particular,
-[external MCP access](../../README.md#L729) works independently of the [hosted ChatGPT subscription
-connection](../../README.md#L519). Follow [OpenAI’s hosted-app guidance](https://developers.openai.com/siwc/token-sharing-open-source)
+[external MCP access](https://github.com/edgefloor/doop/blob/pre-tondo/README.md#L729) works independently of the [hosted ChatGPT subscription
+connection](https://github.com/edgefloor/doop/blob/pre-tondo/README.md#L519). Follow [OpenAI’s hosted-app guidance](https://developers.openai.com/siwc/token-sharing-open-source)
 for the latter. Members using their own Codex client need only authorize MCP access to the canvas.
 
 Keep each member’s credentials private and revocable. Default to `RESIDENT_TASK_LIMIT=0` and omit platform-funded
@@ -211,7 +211,7 @@ offer connection choices and preserve manual editing.
 - Collect the Whop product ID, community or checkout URL and membership management link. Register a Whop OAuth
   app with the exact callback URL. Configure a narrowly scoped server credential for access checks and a
   signed webhook endpoint. Keep sandbox and live settings separate. Publish only variable names in `.env.example`.
-- Follow the [project's trademark guidance](../../README.md#license). Replace the Doop name and mark as service
+- Follow the [project's trademark guidance](../../README.md#license-and-attribution). Replace the Doop name and mark as service
   branding. Retain the license, applicable notices and dated modification history. Under
   [AGPLv3 §13](https://opensource.org/license/agpl-3-0), prominently offer every remote user free access to the
   Corresponding Source of the running modified version. Include a visible **Source code** link on sign-in,
@@ -365,4 +365,4 @@ migration, production and retesting of course materials, and custom model hostin
 
 Scope native desktop and mobile apps, CLI distribution, browser and editor extensions, and plugin listings separately.
 Each needs its own review of package IDs, signing, update feeds, deep links, store assets and existing installations.
-The open-source checkout also excludes [Cloud-only integrations](../../README.md#L240). Keep those out of launch promises.
+The open-source checkout also excludes [Cloud-only integrations](https://github.com/edgefloor/doop/blob/pre-tondo/README.md#L240). Keep those out of launch promises.

@@ -2,8 +2,8 @@ import { build } from 'esbuild'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
-/* The doop CLI (cli/doop.ts) as one dependency-free file, for the two places it ships from:
-   Doop's own /cli/doop.mjs (scripts/build-doop-cli.mjs) and the npm package
+/* The Tondo CLI (cli/doop.ts) as one dependency-free file, for the two places it ships from:
+   Tondo's own /cli/tondo.mjs (scripts/build-doop-cli.mjs) and the npm package
    (scripts/pack-doop-cli.mjs). One build, so both are the same CLI. */
 const root = new URL('../', import.meta.url)
 
