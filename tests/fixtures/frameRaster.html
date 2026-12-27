@@ -2,7 +2,7 @@
 <html>
   <body>
     <script type="module">
-      import { frameSvg, rasterizeFrame } from '/src/lib/frameRaster.ts'
+      import { frameSvg, rasterizeFrame, zoomPreview } from '/src/lib/frameRaster.ts'
       import { FRAME_BOOTSTRAP } from '/src/lib/frameRuntime.ts'
       import { registerFrameWindow, requestFrame } from '/src/lib/frameBridge.ts'
 
@@ -122,6 +122,7 @@
         await mountLive()
         await showLive()
       }
+      window.livePreview = async () => zoomPreview('live', 300, 300, AbortSignal.timeout(2000))
       window.startLiveRender = async () => {
         window.liveRender = draw(frameOf('live', ''))
         await requestFrame('live', 'doop:select', { selector: 'body' })

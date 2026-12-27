@@ -42,6 +42,14 @@ export interface RasterOptions {
 
 const RESOURCE_FETCH_MS = 15_000
 
+function isWebKit() {
+  return navigator.vendor === 'Apple Computer, Inc.' || /iPhone|iPad|iPod/.test(navigator.userAgent)
+}
+
+function hasEmbeddedImage(markup: string) {
+  return /<(?:img|image|picture|video)\b|data:image\//i.test(markup)
+}
+
 export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise<Blob> {
   const signal = opts.signal ?? AbortSignal.timeout(RESOURCE_FETCH_MS)
   const snapshot = await snapshotFrame(frame.id)
@@ -53,12 +61,11 @@ export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise
   // foreignObject paints nested images. The resulting PNG/JPEG is valid
   // but empty where the artwork belongs. Use the existing Chromium fallback
   // for those exports, including images supplied by canvas components.
-  const webkit = navigator.vendor === 'Apple Computer, Inc.' || /iPhone|iPad|iPod/.test(navigator.userAgent)
-  if (webkit && /<(?:img|image|picture|video)\b/i.test(html))
-    throw new Error('WebKit needs the server to render images')
+  const webkit = isWebKit()
+  if (webkit && hasEmbeddedImage(html)) throw new Error('WebKit needs the server to render images')
   const svg = await inlineDocument(html, { width: frame.width, height: frame.height, signal })
   // Backgrounds and masks can arrive in an external stylesheet.
-  if (webkit && /data:image\//i.test(svg)) throw new Error('WebKit needs the server to render images')
+  if (webkit && hasEmbeddedImage(svg)) throw new Error('WebKit needs the server to render images')
   return drawSvg(svg, { width: frame.width, height: frame.height, ...opts })
 }
 
@@ -67,7 +74,10 @@ export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise
 export async function zoomPreview(frameId: string, width: number, height: number, signal: AbortSignal) {
   const snapshot = await snapshotFrame(frameId)
   if (!snapshot?.html || signal.aborted) return null
+  // The same decode race would flash a partial backing layer behind the live iframe.
+  if (isWebKit() && hasEmbeddedImage(snapshot.html)) return null
   const svg = await inlineDocument(snapshot.html, { width, height, signal, preview: true })
+  if (isWebKit() && hasEmbeddedImage(svg)) return null
   signal.throwIfAborted()
   // The preview only needs to cover the overview. Bound its longest edge
   // even on a very tall document.
@@ -369,6 +379,13 @@ async function inlineInto(
     }
   }
 
+  // Inside a foreignObject, body backgrounds stop at the content instead
+  // of propagating to the viewport. Keep explicit author sizing in control.
+  if (isWebKit()) {
+    const sheet = doc.createElement('style')
+    sheet.textContent = `:where(html, body) { min-height: ${opts.height}px }`
+    doc.head.prepend(sheet)
+  }
   /* the XML serializer gives an HTML document's root its xhtml namespace */
   const body = new XMLSerializer().serializeToString(doc.documentElement)
   const { width, height, clip } = opts

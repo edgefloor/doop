@@ -53,11 +53,20 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
     expect(simple.block).toEqual([255, 0, 0, 255])
   })
 
+  it('paints short body backgrounds through the bottom of the WebKit frame', async () => {
+    await page.evaluate(() => Object.defineProperty(navigator, 'vendor', { value: 'Apple Computer, Inc.' }))
+    const out = await render({ html: '<style>body{margin:0;background:red}</style>Hello' })
+    expect(out.chained).toEqual([255, 0, 0, 255])
+  })
+
   it('also defers images in live snapshots on iOS when the saved source has none', async () => {
     await page.evaluate(() => Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (iPhone)' }))
     await expect(render({ live: true, html: '<body></body>' })).rejects.toThrow(
       'WebKit needs the server to render images',
     )
+    expect(
+      await page.evaluate(() => (window as unknown as { livePreview: () => Promise<unknown> }).livePreview()),
+    ).toBeNull()
   })
 
   it('renders at 2x for a retina export', async () => {
