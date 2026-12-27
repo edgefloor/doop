@@ -2,9 +2,11 @@
 
 The [web release guide](../TONDO.md) and [self-hosted upgrade guide](../docs/self-hosting.md) apply to this fork. Native application and store instructions below require separate Tondo signing and publishing configuration. They are outside the Tondo web release.
 
-## Versioning (release-please)
+## Archived release automation
 
-`.github/workflows/release-please.yml` runs on every push to `main` and keeps a release PR open
+Tondo keeps [the inherited Release Please workflow](../.github/disabled-workflows/release-please.yml) outside the active workflows directory. Pushes to `main` run CI without creating release pull requests, tags or announcements. The following notes describe the archived process.
+
+When enabled, Release Please runs on every push to `main` and keeps a release PR open
 per package, driven by conventional commits (`release-please-config.json`,
 `.release-please-manifest.json`):
 

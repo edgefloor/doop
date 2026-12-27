@@ -31,18 +31,4 @@ export const shell: Catalog['shell'] = {
   updateRestart: 'Reiniciar e atualizar',
   updateRestarting: 'Reiniciando…',
   updateLater: 'Agora não',
-  appPromoDismiss: 'Ocultar',
-  appPromoDesktopTitle: 'App do Tondo para desktop',
-  appPromoDesktopBody: 'Rode o Claude Code no seu próprio plano, ao lado do canvas.',
-  appPromoDownloadFor: 'Baixar para {platform}',
-  appPromoIosTitle: 'Tondo para iPhone e iPad',
-  appPromoIosBody: 'Acompanhe seus agentes enquanto desenham, revise frames e responda comentários em um app nativo.',
-  appPromoIosGet: 'Baixar na App Store',
-  appPromoIosLater: 'Continuar no navegador',
-  starTitle: 'Curtindo o Tondo?',
-  starBody:
-    'O Tondo é open source. Se ele ajudou você a criar hoje, uma estrela no GitHub ajuda outros designers e desenvolvedores a encontrá-lo.',
-  starAction: 'Dar estrela no GitHub',
-  starLater: 'Depois',
-  starDismiss: 'Não perguntar de novo',
 }

@@ -303,8 +303,8 @@ offer connection choices and preserve manual editing.
 ### 6. Route every customer contact to your team
 
 - Replace or hide [website and download links](../../src/lib/siteLinks.ts#L4), [support and sales links](../../shared/billing.ts#L58)
-  and [native app promotions](../../src/lib/nativeApp.ts#L12). The existing sales link goes to an upstream calendar.
-  Disable the [iOS banner added to canvas HTML](../../server/routes/static.ts#L36) until you have a branded app.
+  and native app promotions.
+  Keep the iOS banner off [shared canvases](../../tests/mobileGuestSheet.browser.test.ts) until Tondo has its own App Store listing.
 - The [build scripts](../../package.json#L11) generate CLI and Claude extension downloads under `public/`.
   For a web-only release, gate their build and installation prompts, preserve add-on registration, and exclude
   stale packages from the final image. Check direct URLs as well as menus. Retain manual MCP setup.

@@ -181,12 +181,17 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
 
     await holdReplies('tondo:zoom-ready-result')
     await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 2 }))
-    await page.waitForFunction(() => window.heldReplies?.events.length)
-    expect(await density()).toBe(1)
-    await page.evaluate(() => {
+    // Reverse the zoom in the same browser turn that observes the held reply.
+    // Extra driver round trips can exhaust the renderer’s 150 ms fallback timer.
+    const beforeRelease = await page.waitForFunction(() => {
+      if (!window.heldReplies?.events.length) return false
+      const frame = document.querySelector<HTMLIFrameElement>('iframe[title="Frame"]')!
+      const zoom = Number(frame.style.zoom || 1)
       window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 })
       window.releaseReplies()
+      return { zoom }
     })
+    expect(await beforeRelease.jsonValue()).toEqual({ zoom: 1 })
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
     expect(await density()).toBe(1)
     await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 2 }))

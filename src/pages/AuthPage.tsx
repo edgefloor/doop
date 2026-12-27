@@ -409,7 +409,14 @@ export function AuthPage({
     }
   }
 
-  if (!oidc) return null
+  if (!oidc)
+    return (
+      <Screen>
+        <p role="status" className="py-6 text-center text-body text-ink-soft">
+          {t('common.loading')}
+        </p>
+      </Screen>
+    )
   const emailEnabled = oidc.emailPassword !== false
   if (autoRedirect && !error) {
     return (

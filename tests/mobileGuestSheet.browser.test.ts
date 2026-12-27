@@ -62,13 +62,14 @@ describe.skipIf(!findBrowserPath())('shared canvas guest authentication', () => 
   }, 60_000)
   afterAll(() => server?.stop())
 
-  it('serves the native handoff in the initial HTML even for a desktop-mode iPad', async () => {
+  it('serves the Tondo web app without an App Store banner on a desktop-mode iPad', async () => {
     const response = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1.15' },
     })
-    expect(await response.text()).toContain(
-      `app-argument=tondo://canvas/${url.split('/').pop()}?server=${encodeURIComponent(server.base)}`,
-    )
+    expect(response.status).toBe(200)
+    const html = await response.text()
+    expect(html).toContain('<title>Tondo')
+    expect(html).not.toMatch(/apple-itunes-app|app-argument=/i)
   })
 
   it("plays the prototype link signed out, and asks a private canvas's visitor to sign in", async () => {
@@ -87,7 +88,8 @@ describe.skipIf(!findBrowserPath())('shared canvas guest authentication', () => 
     await page.setViewport({ width: 820, height: 1080, isMobile: true, hasTouch: true })
     await page.goto(url)
     await page.locator('#guest-account-actions button::-p-text(Sign up)').click()
-    await page.type('[autocomplete="name"]', 'Reader')
+    // The form is mounted only after the server returns the available sign-in methods.
+    await page.locator('[role="dialog"] input[autocomplete="name"]').fill('Reader')
     await page.type('[autocomplete="email"]', 'reader@example.test')
     await page.type('[autocomplete="new-password"]', 'reading-is-great')
     await page.keyboard.down('Meta')

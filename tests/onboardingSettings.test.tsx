@@ -13,10 +13,13 @@ const mocks = vi.hoisted(() => ({
   useMe: vi.fn(),
 }))
 vi.mock('../src/lib/auth', () => ({
-  authClient: { useSession: () => ({ data: { user: { id: 'alice', name: 'Alice', email: 'alice@example.test' } } }) },
+  authClient: {
+    listAccounts: async () => ({ data: [], error: null }),
+    useSession: () => ({ data: { user: { id: 'alice', name: 'Alice', email: 'alice@example.test' } } }),
+  },
 }))
 vi.mock('../src/lib/me', () => ({ useMe: mocks.useMe }))
-vi.mock('../src/lib/accountPassword', () => ({ accountHasPassword: async () => false }))
+vi.mock('../src/lib/loginMethods', () => ({ useOidcConfig: () => ({ emailPassword: true }) }))
 vi.mock('../src/lib/api', () => ({
   api: { onboarding: mocks.onboarding, saveOnboarding: mocks.saveOnboarding, notificationSettings: async () => null },
 }))

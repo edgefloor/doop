@@ -605,7 +605,7 @@ export interface TaskFeedback {
 }
 
 /** A comment pinned to a specific element inside a frame, to a frame as a
- *  whole, or to a point on the canvas itself. Comments that mention @Tondo are
+ *  whole, or to a point on the canvas itself. Comments that mention @Orbit are
  *  routed to the resident agent; others are notes for the humans in the room.
  *
  *  Three anchors (`shared/comments.ts` tells them apart): an element comment

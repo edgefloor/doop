@@ -343,15 +343,10 @@ Intel) DMG for macOS, an NSIS installer for Windows and an AppImage, .deb and
   with an installer missing.
 - manual dispatch on a branch → the installers as workflow artifacts
 
-Versions are bumped by release-please: commits touching `desktop/` open a
-"chore(main): release desktop x.y.z" PR that updates `package.json`,
-`src-tauri/tauri.conf.json` and `Cargo.toml` together, plus `desktop/CHANGELOG.md`
-(`Cargo.lock` lags one version until the next local build; CI copies the shell's version line
-from `Cargo.toml` into the lock before `cargo test --locked`). Merging it
-releases: `release-please.yml` tags the merged commit `desktop-vX.Y.Z` and
-starts `desktop-release.yml` on the tag, and the release is announced in
-Discord once its installers are attached. Pushing a tag by hand still works,
-for a release that PR did not prepare:
+[Release Please is archived](../.context/RELEASE.md) for this fork. To prepare a desktop
+release, update the version in the desktop package, Tauri configurations, Cargo manifests
+and lockfiles together, then update the desktop changelog. Once the release commit is on
+the remote, push its version tag to start the installer workflow.
 
 ```sh
 git tag desktop-vX.Y.Z && git push origin desktop-vX.Y.Z

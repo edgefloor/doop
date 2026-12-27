@@ -31,18 +31,4 @@ export const shell: Catalog['shell'] = {
   updateRestart: 'Перезапустить и обновить',
   updateRestarting: 'Перезапуск…',
   updateLater: 'Не сейчас',
-  appPromoDismiss: 'Скрыть',
-  appPromoDesktopTitle: 'Tondo для компьютера',
-  appPromoDesktopBody: 'Работайте с Claude Code рядом с холстом по своей подписке.',
-  appPromoDownloadFor: 'Скачать для {platform}',
-  appPromoIosTitle: 'Tondo для iPhone и iPad',
-  appPromoIosBody: 'Следите за работой агентов, проверяйте фреймы и отвечайте на комментарии в приложении.',
-  appPromoIosGet: 'Загрузить в App Store',
-  appPromoIosLater: 'Продолжить в браузере',
-  starTitle: 'Нравится Tondo?',
-  starBody:
-    'У Tondo открытый код. Если Tondo вам помог, поставьте звезду на GitHub, чтобы о нём узнали другие дизайнеры и разработчики.',
-  starAction: 'Поставить звезду на GitHub',
-  starLater: 'Позже',
-  starDismiss: 'Больше не спрашивать',
 }

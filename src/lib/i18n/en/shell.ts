@@ -30,18 +30,4 @@ export const shell = {
   updateRestart: 'Restart to update',
   updateRestarting: 'Restarting…',
   updateLater: 'Not now',
-  appPromoDismiss: 'Hide',
-  appPromoDesktopTitle: 'Tondo desktop app',
-  appPromoDesktopBody: 'Run Claude Code on your own plan, right beside the canvas.',
-  appPromoDownloadFor: 'Download for {platform}',
-  appPromoIosTitle: 'Tondo for iPhone and iPad',
-  appPromoIosBody: 'Follow your agents as they design, review frames and reply to comments, all in a native app.',
-  appPromoIosGet: 'Get it on the App Store',
-  appPromoIosLater: 'Continue in browser',
-  starTitle: 'Enjoying Tondo?',
-  starBody:
-    'Tondo is open source. If it helped you design today, a GitHub star helps other designers and developers find it.',
-  starAction: 'Star on GitHub',
-  starLater: 'Later',
-  starDismiss: 'Don’t ask again',
 } as const

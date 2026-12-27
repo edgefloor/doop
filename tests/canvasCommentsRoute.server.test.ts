@@ -456,15 +456,15 @@ it('retains the element placement and edits across a server restart', async () =
 
 describe('@mentioning a person', () => {
   it("reads a member's name as theirs, not as an agent's that it starts with", async () => {
-    const fan = await new Client(server).signUp('fan@test.dev', 'Tondo Fan')
+    const fan = await new Client(server).signUp('fan@test.dev', 'Orbit Fan')
     expect((await owner.post(`/api/canvases/${canvasId}/members`, { email: 'fan@test.dev' })).status).toBe(200)
     /* with no resident tasks left, an agent mention would be refused */
-    const res = await owner.post(`/api/canvases/${canvasId}/comments`, { pageId, x: 1, y: 1, text: '@Tondo Fan hi' })
+    const res = await owner.post(`/api/canvases/${canvasId}/comments`, { pageId, x: 1, y: 1, text: '@Orbit Fan hi' })
     const comment = await res.json()
     expect(res.status, JSON.stringify(comment)).toBe(200)
     expect(comment.forAgent).toBeUndefined()
     const people = await (await fan.get(`/api/canvases/${canvasId}/people`)).json()
-    expect(people.map((p: { name: string }) => p.name)).toEqual(['Owner', 'Tondo Fan'])
+    expect(people.map((p: { name: string }) => p.name)).toEqual(['Owner', 'Orbit Fan'])
   })
 })
 

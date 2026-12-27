@@ -1,4 +1,4 @@
-# Release Please dispatches on the version tag with submit=true. Plain tags
+# Dispatch on a version tag with submit=true for App Review. Plain tags
 # and default manual runs upload to TestFlight only. PR builds never sign.
 # Signing uses Xcode cloud-managed ("automatic") signing driven by an App Store
 # Connect API key, so no certificates or profiles are stored in the repo. The

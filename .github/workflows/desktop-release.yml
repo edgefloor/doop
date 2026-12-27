@@ -6,10 +6,7 @@
 # update into them; Windows stays on the system-webview build (desktop/src-tauri).
 # - Tag `desktop-v*` → builds all three, then one release job attaches them to
 #   a GitHub Release. The release is only created once every build succeeded,
-#   so a tag never ends up published with an installer missing. Merging the
-#   desktop release PR is all it takes: release-please.yml then pushes the tag
-#   and dispatches this workflow on it, which runs as a tag build (every job
-#   here goes by the ref, not the event).
+#   so a tag never ends up published with an installer missing. Push a desktop version tag manually when ready.
 # - Manual dispatch on a branch → builds and uploads the installers as
 #   workflow artifacts.
 # - PRs touching this file → same as dispatch, so the pipeline stays validated.
@@ -24,8 +21,7 @@
 #
 # Discord: once a tag's release is published, the announce job posts its
 # desktop/CHANGELOG.md section to the channel behind the
-# DISCORD_RELEASE_WEBHOOK_URL secret (scripts/discord-release.ts), as
-# release-please.yml does for web releases.
+# DISCORD_RELEASE_WEBHOOK_URL secret (scripts/discord-release.ts).
 #
 # Self-update: with the TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD) secrets set,
 # every build also produces updater packages signed with the key whose public

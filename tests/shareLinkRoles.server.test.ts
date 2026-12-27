@@ -264,7 +264,7 @@ describe('share link roles', () => {
         pageId,
         x: 1,
         y: 1,
-        text: '@Tondo make it red',
+        text: '@Orbit make it red',
       })
       expect(res.status).toBe(403)
     })
