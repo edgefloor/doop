@@ -1,5 +1,5 @@
 /* `node scripts/bench-canvas/capture.ts --canvas=<id> --base=<origin>`, with an agent key
-   (Settings → Agent keys) in TONDO_AGENT_KEY: copies a real canvas into the bench's fixtures, read only, over MCP.
+   (AI connections → Developer keys) in TONDO_AGENT_KEY: copies a real canvas into the bench's fixtures, read only, over MCP.
 
    Every frame is read with its components written out (get_frame expand_components), so the copy renders as
    the original without its components or tokens. The blocks Tondo manages (tokens, fonts, web fonts) become plain
@@ -20,7 +20,7 @@ const { values: args } = parseArgs({
 })
 if (!args.canvas?.trim() || !args.base?.trim()) throw new Error('Specify --canvas=<id> and --base=<origin>')
 const key = process.env.TONDO_AGENT_KEY
-if (!key) throw new Error('TONDO_AGENT_KEY is not set: an agent key from Settings → Agent keys')
+if (!key) throw new Error('TONDO_AGENT_KEY is not set: an agent key from AI connections → Developer keys')
 
 /** Google Fonts answers with woff2 only to a browser it recognises. */
 const BROWSER_UA =

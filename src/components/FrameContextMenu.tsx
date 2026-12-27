@@ -1,3 +1,5 @@
+import { scopeFromTargets } from '../../shared/cardScope'
+import { OrbitMenuItems } from './OrbitMenuItems'
 import { useState, type MutableRefObject } from 'react'
 import type { Frame } from '../../shared/types'
 import { api, errorMessage } from '../lib/api'
@@ -224,6 +226,11 @@ function FrameMenuItems({
         {t('stage.copyLink')}
         {groupSize === 1 && <ActionHint id="copy-link" />}
       </ContextMenuItem>
+      <OrbitMenuItems
+        canvasId={frame.canvasId}
+        readOnly={readOnly}
+        scope={scopeFromTargets(groupIds.map((frameId) => ({ frameId })))!}
+      />
       {element && (
         <ContextMenuItem onSelect={() => void copyElementLink(frame, element)}>
           {t('stage.copyLinkToElement')}

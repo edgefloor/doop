@@ -1,3 +1,4 @@
+import type { OrbitContext } from './orbitContext.ts'
 import type { ViewMode, ViewRequest } from './frameViews.ts'
 import type { PrintColor } from './printColors.ts'
 import type { AgentBrand } from './agentBrand.ts'
@@ -509,6 +510,8 @@ export interface AgentTask {
   stage?: number
   /** The frames or elements selected when this card was queued. */
   scope?: CardScope
+  /** References for this task only. The contents are resolved at execution. */
+  context?: OrbitContext
   /** structured board cards the resident runner dispatches on, instead of
    *  handing the title to the chat agent. Absent on prompt cards. */
   kind?: RepoCardKind
@@ -520,6 +523,10 @@ export interface AgentTask {
 
 export interface CardTarget {
   frameId: string
+  /** The stable element id takes precedence over its positional selector. */
+  elementId?: string
+  /** Reject a positional selection if the frame has changed before stamping. */
+  frameUpdatedAt?: number
   /** element selector inside the frame (cssPath in src/frame-runtime/geometry.ts); absent = whole frame */
   selector?: string
 }

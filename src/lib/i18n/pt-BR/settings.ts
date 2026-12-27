@@ -17,8 +17,6 @@ export const settings: Catalog['settings'] = {
   agentBlurb: 'Suas conexões, e a que o agente usa quando ninguém escolhe: comentários, @menções e automações.',
   fontsTitle: 'Fontes',
   fontsBlurb: 'Suas próprias fontes, para criar nos seus canvases pessoais.',
-  keysTitle: 'Chaves de agente',
-  keysBlurb: 'Credenciais bearer que deixam agentes sem interface desenharem em seu nome.',
   webhooksTitle: 'Webhooks',
   webhooksBlurb: 'Chamadas HTTP para os seus sistemas quando algo acontece em um canvas que você pode abrir.',
   accountTitle: 'Sua conta',

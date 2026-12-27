@@ -1,3 +1,4 @@
+import type { ConnectionOrganization } from '../../shared/agentConnections.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { and, eq, gt, inArray, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
@@ -11,7 +12,9 @@ import {
   workspaceMembers as members,
   workspaces as orgs,
 } from '../db/schema.ts'
+import { seatPriorities } from '../db/teams.ts'
 import { env } from '../env.ts'
+import { recordActivity } from './activity.ts'
 import { checkProducts } from './whop.ts'
 import { subjectPattern } from './config.ts'
 
@@ -22,8 +25,12 @@ export const scopedTo = (userId: string | undefined, workspaceId: string) => {
 }
 export class MembershipError extends Error {}
 export class WhopLinkRequired extends MembershipError {}
-const ttl = 300_000
+export const verificationTtl = 300_000
 const checks = new Map<string, Promise<void>>()
+
+export function defaultStudioName(name: string) {
+  return (name.trim().split(/\s+/)[0] || 'My').slice(0, 60) + '’s Studio'
+}
 
 /** Serialize projection updates, never hold a transaction over Whop I/O.
  * A webhook changes the revision, invalidating a lookup already in flight. */
@@ -58,7 +65,7 @@ async function refreshOnce(userId: string, force: boolean) {
       await tx.insert(orgs).values({
         id: workspaceId,
         ownerId: userId,
-        name: (identity.name.trim().split(/\s+/)[0] || 'My').slice(0, 60) + '’s Studio',
+        name: defaultStudioName(identity.name),
         personalCanvases: 'off',
         linkSharing: 'off',
         createdAt: now,
@@ -72,12 +79,22 @@ async function refreshOnce(userId: string, force: boolean) {
         .update(orgs)
         .set({ seats: verified.capacity, seatsBought: verified.capacity, updatedAt: now })
         .where(eq(orgs.id, workspaceId))
-      // A reduced bundle keeps the oldest seats. Reservations are always released first.
-      if (verified.capacity < record.capacity) await tx.delete(invites).where(eq(invites.workspaceId, workspaceId))
+      if (verified.capacity < record.capacity) {
+        const assigned = await tx.$count(members, eq(members.workspaceId, workspaceId))
+        // All reservations have the same lifetime. Keep the oldest live ones that still fit.
+        const excess = tx
+          .select({ id: invites.id })
+          .from(invites)
+          .where(and(eq(invites.workspaceId, workspaceId), gt(invites.expiresAt, Date.now())))
+          .orderBy(invites.expiresAt, invites.id)
+          .offset(Math.max(0, verified.capacity - assigned))
+        const released = await tx.delete(invites).where(inArray(invites.id, excess)).returning({ id: invites.id })
+        if (released.length) await recordActivity(tx, workspaceId, userId, 'released', String(released.length))
+      }
     }
     await tx
       .update(access)
-      .set({ ...verified, workspaceId, expiresAt: now + ttl, revision: record.revision + 1 })
+      .set({ ...verified, workspaceId, expiresAt: now + verificationTtl, revision: record.revision + 1 })
       .where(eq(access.userId, userId))
   })
   if (created || verified.capacity !== before.capacity) await syncMembership()
@@ -109,22 +126,33 @@ export async function invalidate(eventId: string, subject: string) {
 }
 
 /** Only assigned seats under the current cap. Preserve suspended assignments for renewal. */
-export function activeSeat() {
-  return sql`exists (select 1 from whop_access a
- where a.workspace_id = ${members.workspaceId} and a.expires_at > ${Date.now()} and a.capacity > 0
- and (a.user_id = ${members.userId} or (
-    select count(*) from workspace_members m where m.workspace_id=a.workspace_id and m.user_id<>a.user_id
-    and (m.added_at,m.user_id) <= (${members.addedAt},${members.userId})
- ) < a.capacity))`
+export function activeSeat(workspaceId?: string) {
+  // For a whole roster, use the known workspace to rank the team once.
+  return sql<boolean>`${members.userId} in (
+    select retained.user_id from whop_access a cross join lateral (
+      select m.user_id from workspace_members m
+      left join ${seatPriorities} p on p.workspace_id=m.workspace_id and p.user_id=m.user_id
+      where m.workspace_id=a.workspace_id
+      order by (m.user_id=a.user_id) desc, (p.user_id is not null) desc, m.added_at, m.user_id
+      limit a.capacity
+    ) retained
+    where a.workspace_id = ${workspaceId ?? members.workspaceId} and a.expires_at > ${Date.now()} and a.capacity > 0
+  )`
 }
-export async function organizations(userId: string) {
-  return db
+export async function organizations(userId: string, tx: Db | Tx = db) {
+  return tx
     .select({ id: orgs.id, name: orgs.name, role: members.role, capacity: access.capacity })
     .from(members)
     .innerJoin(orgs, eq(orgs.id, members.workspaceId))
     .innerJoin(access, eq(access.workspaceId, orgs.id))
     .where(and(eq(members.userId, userId), activeSeat()))
     .orderBy(members.addedAt, orgs.id)
+}
+
+export async function selectedOrganization(userId: string, tx: Db | Tx, preferred: string | null) {
+  const orgs = await organizations(userId, tx)
+  const selected = orgs.find((o) => o.id === preferred) ?? orgs[0]
+  return { orgs, selected }
 }
 
 export async function membership(userId: string, force = false) {
@@ -154,17 +182,25 @@ export async function membership(userId: string, force = false) {
         }
       }),
   )
-  const orgs = await organizations(userId)
-  const selected = orgs.find((o) => o.id === own?.selected) ?? orgs[0]
-  return { orgs, selected, unavailable }
+  return { ...(await selectedOrganization(userId, db, own?.selected ?? null)), unavailable }
 }
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 export async function roster(tx: Tx | Db, workspaceId: string) {
   const seats = await tx
-    .select({ id: members.userId, name: user.name, role: members.role, active: activeSeat() })
+    .select({
+      id: members.userId,
+      name: user.name,
+      role: members.role,
+      active: activeSeat(workspaceId),
+      priority: sql<boolean>`${seatPriorities.userId} is not null`,
+    })
     .from(members)
     .innerJoin(user, eq(user.id, members.userId))
+    .leftJoin(
+      seatPriorities,
+      and(eq(seatPriorities.workspaceId, members.workspaceId), eq(seatPriorities.userId, members.userId)),
+    )
     .where(eq(members.workspaceId, workspaceId))
     .orderBy(members.addedAt, members.userId)
   const pending = await tx
@@ -174,87 +210,42 @@ export async function roster(tx: Tx | Db, workspaceId: string) {
   return { seats, pending }
 }
 
-export async function changeSeat(
-  userId: string,
-  workspaceId: string,
-  op: 'invite' | 'cancel' | 'remove' | 'accept',
-  target: string,
-) {
-  if (op === 'accept') {
-    const [payer] = await db
-      .select({ id: access.userId, expiresAt: access.expiresAt })
-      .from(invites)
-      .innerJoin(access, eq(access.workspaceId, invites.workspaceId))
-      .where(and(eq(invites.workspaceId, workspaceId), eq(invites.id, target), gt(invites.expiresAt, Date.now())))
-    if (payer && payer.expiresAt <= Date.now()) await refresh(payer.id)
-  }
-  await db.transaction(async (tx) => {
-    const [owner] = await tx.select().from(access).where(eq(access.workspaceId, workspaceId)).for('update')
-    if (!owner || owner.expiresAt <= Date.now() || !owner.capacity)
-      throw new MembershipError('Organization unavailable')
-    if (op !== 'accept' && owner.userId !== userId) throw new MembershipError('Only the owner can manage seats')
-    const { seats, pending } = await roster(tx, workspaceId)
-    const now = Date.now()
-    if (op === 'remove') {
-      if (target === owner.userId || !seats.some((s) => s.id === target))
-        throw new MembershipError('Cannot remove this member')
-      await tx.delete(members).where(and(eq(members.workspaceId, workspaceId), eq(members.userId, target)))
-      await tx.delete(bindings).where(and(eq(bindings.workspaceId, workspaceId), eq(bindings.userId, target)))
-    } else if (op === 'invite') {
-      if (!subjectPattern.test(target) || target.length > 100)
-        throw new MembershipError('Enter the recipient’s Whop user ID')
-      if (seats.length + pending.length >= owner.capacity) throw new MembershipError('No seats available')
-      const [already] = await tx
-        .select()
-        .from(access)
-        .where(
-          and(
-            eq(access.subject, target),
-            inArray(
-              access.userId,
-              seats.map((s) => s.id),
-            ),
-          ),
-        )
-      if (already || pending.some((p) => p.subject === target)) throw new MembershipError('Already a member or invited')
-      await tx.delete(invites).where(and(eq(invites.workspaceId, workspaceId), eq(invites.subject, target)))
-      await tx.insert(invites).values({ id: nanoid(32), workspaceId, subject: target, expiresAt: now + 7 * 86400000 })
-    } else {
-      const invite = pending.find((p) => p.id === target)
-      if (!invite) throw new MembershipError('Invitation unavailable')
-      if (op === 'accept') {
-        const [person] = await tx.select().from(access).where(eq(access.userId, userId))
-        if (
-          !person ||
-          person.subject !== invite.subject ||
-          invite.expiresAt <= now ||
-          seats.length >= owner.capacity ||
-          seats.some((s) => s.id === userId)
-        )
-          throw new MembershipError('No matching invitation or available seat')
-        await tx.insert(members).values({ workspaceId, userId, addedBy: owner.userId, role: 'member', addedAt: now })
-        await tx.update(access).set({ selected: workspaceId }).where(eq(access.userId, userId))
-      }
-      await tx.delete(invites).where(eq(invites.id, target))
-    }
-  })
-  await syncMembership()
+/** Resolve an explicit choice without changing the organization selected in other tabs. */
+export async function connectionOrganization(userId: string, workspaceId: unknown) {
+  if (!env.TONDO_HOSTED) return null
+  const current = scope.getStore()
+  if (current?.userId !== userId) throw new MembershipError('Select an organization')
+  const id = workspaceId === undefined ? current.workspaceId : workspaceId
+  const org = (await organizations(userId)).find((o) => o.id === id)
+  if (!org) throw new MembershipError('Choose an active organization.')
+  return { id: org.id, name: org.name }
 }
 
-export async function bindCredential(userId: string, credential: string) {
-  if (!env.TONDO_HOSTED) return
-  const s = scope.getStore()
-  if (!s || s.userId !== userId) throw new MembershipError('Select an organization')
-  await db
-    .insert(bindings)
-    .values({ ...s, credential })
-    .onConflictDoNothing()
-  const [row] = await db
-    .select()
+/** Resolve credentials against their own bindings, independent of the current selection. */
+export async function credentialOrganizations(userId: string) {
+  const result = new Map<string, ConnectionOrganization>()
+  if (!env.TONDO_HOSTED) return result
+  const rows = await db
+    .select({ credential: bindings.credential, id: orgs.id, name: orgs.name })
     .from(bindings)
-    .where(and(eq(bindings.userId, userId), eq(bindings.credential, credential)))
-  if (row?.workspaceId !== s.workspaceId) throw new MembershipError('This connection belongs to another organization')
+    .innerJoin(orgs, eq(orgs.id, bindings.workspaceId))
+    .innerJoin(members, and(eq(members.workspaceId, bindings.workspaceId), eq(members.userId, bindings.userId)))
+    .where(and(eq(bindings.userId, userId), activeSeat()))
+  for (const { credential, id, name } of rows) result.set(credential, { id, name })
+  return result
 }
+
+export async function bindCredential(tx: Tx, userId: string, credential: string, workspaceId: string) {
+  // Serialize with offboarding, then recheck the selected seat in this transaction.
+  await tx.select({ id: access.userId }).from(access).where(eq(access.workspaceId, workspaceId)).for('share')
+  const [seat] = await tx
+    .select({ id: members.userId })
+    .from(members)
+    .where(and(eq(members.workspaceId, workspaceId), eq(members.userId, userId), activeSeat(workspaceId)))
+  if (!seat) throw new MembershipError('Organization unavailable')
+  await tx.insert(bindings).values({ userId, workspaceId, credential })
+}
+
 export async function credentialScope(userId: string, credential: string) {
   const [row] = await db
     .select()

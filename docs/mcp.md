@@ -2,7 +2,7 @@
 
 [← Tondo](../README.md)
 
-[Connect Codex](../README.md#connect-codex) · [Agent keys](#headless-agents-agent-keys) · [Tool list](#mcp-tools) · [HTTP routes](#rest-api)
+[AI connections](connections.md) · [Agent keys](#headless-agents-agent-keys) · [Tool list](#mcp-tools) · [HTTP routes](#rest-api)
 
 ## Agent auth (MCP OAuth)
 
@@ -23,9 +23,9 @@ The MCP server accepts JSON over HTTP at `/mcp`. Set `BETTER_AUTH_URL` to your p
 
 The OAuth flow above assumes a human at a browser to approve the connection. A headless client — a
 Mastra workflow, n8n, CI, any server-side agent framework — authenticates with an **agent key**
-instead: mint one under **Settings → Agent keys** and send it as a bearer header. The key acts as
+instead: mint one under **AI connections → Developer keys** and send it as a bearer header. The key acts as
 your account (same canvas access, same attribution) and is checked on every request, so revoking it
-in Settings cuts the agent off immediately.
+in AI connections cuts the agent off immediately.
 
 ```json
 {
@@ -114,6 +114,7 @@ See [MCP registration](../server/mcp.ts) and the [Linear extension](../server/li
 | `update_frame`           | Rename / move / resize a frame                                                                                      |
 | `delete_frame`           | Remove a frame                                                                                                      |
 | `list_frame_versions`    | Earlier states of a frame, newest first, with author and time                                                       |
+| `get_frame_version`      | Read a prior frame version without restoring it. Follow `next_offset` for long documents.                           |
 | `restore_frame_version`  | Put a frame back to an earlier state; the replaced design is kept as a version                                      |
 | `get_frame_screenshot`   | Render the frame as a JPEG so the agent can inspect it and refine the design                                        |
 | `export_frame`           | PNG/JPG URLs that re-render when the design changes, or a vector PDF                                                |
@@ -129,6 +130,7 @@ See [MCP registration](../server/mcp.ts) and the [Linear extension](../server/li
 | `share_feedback`         | Share suggestions and feedback with the instance admins                                                             |
 | **Design memory**        |                                                                                                                     |
 | `list_guidelines`        | List a canvas's style guides (brand rules, style recipes) with one-line summaries                                   |
+| `get_orbit_instructions` | Read project or organization guidance for a canvas with [shared context](orbit-context.md)                          |
 | `get_guidelines`         | Read one style guide in full — the rules every frame on the canvas must follow                                      |
 | `set_guidelines`         | Write or revise a style guide (versioned, with history)                                                             |
 | `save_decision`          | Record a design decision so later agents don't re-litigate it; feeds the distiller                                  |

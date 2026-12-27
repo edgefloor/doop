@@ -20,6 +20,7 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     server = await startServer({ ADMIN_EMAILS: email })
     web = await serveBuilt({
       '/api': { target: server.base },
+      '/i/': { target: server.base },
       '/ws': { target: `ws://localhost:${server.port}`, ws: true },
     })
     owner = await new Client(server).signUp(email, 'Tester')
@@ -130,6 +131,55 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     await click('Settings')
     await active('General')
     expect(new URL(page.url()).pathname).toBe('/settings')
+  })
+
+  it('opens AI connections from Settings and preserves legacy desktop canvas returns', async () => {
+    await page.goto(web.origin + '/settings')
+    await click('AI connections')
+    await active('AI connections')
+    expect(new URL(page.url()).pathname).toBe('/connections')
+    await click('Connect Codex')
+    await page.waitForSelector('[role="dialog"] ::-p-text(Use Tondo to list my canvases)')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[role="dialog"]', { hidden: true })
+    await page.goBack()
+    await active('General')
+
+    await page.goto(web.origin + '/settings?pane=keys&from=' + encodeURIComponent('/c/' + canvasId))
+    await page.waitForSelector('input[aria-label="Agent key name"]')
+    expect(new URL(page.url()).pathname).toBe('/connections')
+    expect(param('section')).toBe('keys')
+    await page.locator('input[aria-label="Agent key name"]').fill('Build service')
+    await click('Create key')
+    await page.waitForSelector('.ph-no-capture [data-slot="code-block"]')
+    await page.locator('::-p-aria(Orbit[role="tab"])').click()
+    expect(param('section')).toBe('orbit')
+    await page.goBack()
+    await page.waitForSelector('button[aria-label="Revoke Build service"]')
+    expect(await page.$('[data-slot="code-block"]')).toBeNull()
+    await click('Revoke Build service')
+    await page.locator('[role="alertdialog"] button ::-p-text(Revoke key)').click()
+    await page.waitForSelector('button[aria-label="Revoke Build service"]', { hidden: true })
+    await click('Back to canvas')
+    await page.waitForFunction((id) => location.pathname === '/c/' + id, {}, canvasId)
+  })
+
+  it('opens AI connections from the phone drawer and fits setup inside the viewport', async () => {
+    await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true })
+    await page.goto(web.origin)
+    await click('Show sidebar')
+    await click('AI connections')
+    await page.waitForSelector('[role="dialog"]', { hidden: true })
+    await page.waitForSelector('h1 ::-p-text(AI connections)')
+    expect(await page.$eval('[data-slot="dash-content"]', (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await click('Connect Codex')
+    await page.waitForSelector('[role="dialog"] [data-slot="code-block"]')
+    expect(
+      await page.$eval('[role="dialog"]', (el) => {
+        const box = el.getBoundingClientRect()
+        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && el.scrollWidth <= el.clientWidth
+      }),
+    ).toBe(true)
   })
 
   it('keeps Trash reversible across reloads and confirms permanent deletion separately', async () => {
@@ -347,4 +397,32 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     await page.goBack()
     await active(first)
   })
+
+  it('publishes from the dashboard and opens a private template copy at phone width', async () => {
+    const source = await (await owner.post('/api/canvases', { name: 'Course starter' })).json()
+    await owner.post('/api/canvases/' + source.id + '/frames', { name: 'Welcome', html: '<main>Exercise</main>' })
+    await page.goto(web.origin)
+    await click('Actions for Course starter')
+    await page.locator('[role="menuitem"] ::-p-text(Save as template)').click()
+    await click('Use Welcome as cover')
+    await page.waitForSelector('[role="dialog"] img[src^="data:image/jpeg;base64,"]')
+    await click('Publish template')
+    await click('View templates')
+    await active('Templates')
+    expect(new URL(page.url()).pathname).toBe('/templates')
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.waitForSelector('[aria-label="Search templates"]')
+    await page.waitForSelector('[data-slot="tile"] img[src^="data:image/jpeg;base64,"]')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    await click('Course starter')
+    await page.waitForSelector('[role="dialog"] form')
+    expect(await page.$eval('[role="dialog"]', (node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+    await click('Use template')
+    await page.waitForSelector('input[data-title-input]')
+    const copy = new URL(page.url()).pathname.split('/')[2]
+    expect(copy).toBeTruthy()
+    expect(copy).not.toBe(source.id)
+    const canvas = await (await owner.get('/api/canvases/' + copy)).json()
+    expect(canvas.frames).toMatchObject([{ name: 'Welcome' }])
+  }, 30000)
 })

@@ -12,6 +12,7 @@ page, never by a feature. To find an entry, search this folder.
 - [drawing.md](drawing.md) - Drawing, moving, resizing and rotating: tools, pen and paths, grips, frame fill.
 - [comments.md](comments.md) - Comments: anchors, pins, people and agents in threads.
 - [components-and-tokens.md](components-and-tokens.md) - Components, libraries, tokens and frame CSS.
+- [brands.md](brands.md) - Brand kits, publishing, linking, applying and reviewing updates.
 - [frame-storage.md](frame-storage.md) - Frame HTML: storage, memory and page loading.
 - [canvas-writes.md](canvas-writes.md) - The write boundary and canvas writes.
 - [canvas-actors.md](canvas-actors.md) - Canvas actors: storage, rendering and dry runs.
@@ -22,5 +23,7 @@ page, never by a feature. To find an entry, search this folder.
 - [model-providers.md](model-providers.md) - Model providers and runners: connections, sign-ins, keys, desktop agents.
 - [accounts-and-billing.md](accounts-and-billing.md) - Accounts, access, sign-in, SSO, MCP OAuth, secrets and plans.
 - [integrations-and-analytics.md](integrations-and-analytics.md) - Integrations, automations, emails and analytics.
+- [learn.md](learn.md) - Learn, instructor publishing, private exercises and progress.
+- [templates.md](templates.md) - Versioned templates, publishing permissions, private copies and catalog integration.
 - [app-shell.md](app-shell.md) - App shell and frontend: frame runtime, Chromium shell, language, home and the rail.
 - [operations.md](operations.md) - Operations: renderer, watchdog, shutdown, database, local apps.

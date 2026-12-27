@@ -1,9 +1,13 @@
+import { lesson } from './lesson'
+import { teams } from './teams'
 import { common } from './common'
 import { settings } from './settings'
 import { shell } from './shell'
+import { brands } from './brands'
 import { home } from './home'
 import { rail } from './rail'
 import { connect } from './connect'
+import { connections } from './connections'
 import { auth } from './auth'
 import { account } from './account'
 import { agentKeys } from './agentKeys'
@@ -19,6 +23,7 @@ import { panels } from './panels'
 import { automations } from './automations'
 import { workspace } from './workspace'
 import { community } from './community'
+import { templates } from './templates'
 import { admin } from './admin'
 import { ui } from './ui'
 import { components } from './components'
@@ -44,12 +49,15 @@ const defaults = {
 
 /** The source catalog, one namespace per area of the app. */
 export const en = {
+  lesson,
   common,
   settings,
   shell,
+  brands,
   home,
   rail,
   connect,
+  connections,
   auth,
   account,
   agentKeys,
@@ -64,7 +72,9 @@ export const en = {
   panels,
   automations,
   workspace,
+  teams,
   community,
+  templates,
   admin,
   ui,
   components,

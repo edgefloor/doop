@@ -96,6 +96,7 @@ function OrganizationShare({
   onClose,
 }: ShareProps & { org: { name: string; id: string }; source: string }) {
   const { data: session } = authClient.useSession()
+  const t = useT()
   const owner = canvas.ownerId === session?.user.id
   const [shared, setShared] = useState<boolean>()
   const [error, setError] = useState(false)
@@ -136,17 +137,17 @@ function OrganizationShare({
   }, [load, owner])
   return (
     <Modal size="sm" onClose={onClose}>
-      <ModalTitle>Share {canvas.name}</ModalTitle>
+      <ModalTitle>{t('panels.shareTitle', { name: canvas.name })}</ModalTitle>
       <p className="my-4 text-body text-ink-soft">
-        {!owner
-          ? 'Only the creator can change sharing.'
-          : shared
-            ? 'Members with access to this folder can edit the design. Make it private to keep it for yourself.'
-            : 'Only you can open this design. Sharing gives active members of ' +
-              org.name +
-              ' access according to their folder permissions.'}
+        {org.name} ·{' '}
+        {shared === false
+          ? t('teams.private')
+          : owner && shared === undefined
+            ? t('common.loading')
+            : t('teams.shared')}
       </p>
-      {error && <p role="alert">Couldn’t load or update sharing.</p>}
+      <p className="my-4 text-body text-ink-soft">{t('teams.libraryHelp')}</p>
+      {error && <p role="alert">{t('panels.shareAccessFailed')}</p>}
       {owner && (
         <Button
           disabled={busy || shared === undefined}
@@ -158,11 +159,14 @@ function OrganizationShare({
               .finally(() => setBusy(false))
           }}
         >
-          {shared ? 'Make private' : 'Share with organization'}
+          {shared ? t('teams.unshare') : t('teams.share')}
         </Button>
       )}
+      <a href="/organization" className="mt-4 block text-caption text-ink-soft">
+        {t('teams.organization')}
+      </a>
       <a href={source} className="mt-4 block text-caption text-ink-soft">
-        Source code
+        {t('teams.source')}
       </a>
     </Modal>
   )

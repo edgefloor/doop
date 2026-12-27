@@ -25,6 +25,8 @@ const ROUTES = [
   '/api/print/profiles',
   '/api/frames/:id/component-property',
   '/api/community/:id/components/:id/preview',
+  '/api/canvases/:id/orbit-context',
+  '/api/canvases/:id/orbit-instructions',
   '/api/canvases/:id/decisions/:id',
   '/api/canvases/:id/decision-capture',
   '/api/canvases/:id/print-colors',

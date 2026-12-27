@@ -1,3 +1,4 @@
+import type { OrbitContext } from '../../shared/orbitContext'
 import { create } from 'zustand'
 import { noteLocalHtml } from './localEdits'
 import type { FrameStatus } from '../../shared/frameStatuses'
@@ -223,6 +224,8 @@ export interface State {
   /** the composer's unsent text per canvas — collapsing the panel or
    *  switching tabs unmounts the field and must not eat the draft */
   composerDrafts: Record<string, string>
+  /** Temporary for this visit. A positional selection is frozen until the person picks again. */
+  orbitDraft?: { selection: string; context: OrbitContext }
   composerSend: ComposerSend | null
   /** clientId of the peer whose camera this one is tracking (Figma-style
    *  follow); any camera move of our own lets go. An agent is followed to the
@@ -598,6 +601,9 @@ export const useStore = create<State>((set, get) => ({
                     .map((f) => [f.id, true as const]),
                 )
               : {},
+        ...((canvas?.id !== s.canvas?.id || canvas?.workspaceId !== s.canvas?.workspaceId) && {
+          orbitDraft: undefined,
+        }),
         ...(canvas?.id !== s.canvas?.id && {
           commentReplyDrafts: {},
           openCommentThreadId: null,

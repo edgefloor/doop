@@ -175,7 +175,7 @@ async function exchange(server: string, code: string, verifier: string): Promise
     throw new CliError(
       `${server} has no browser sign-in for the CLI`,
       EXIT.auth,
-      'make a key in Settings → Agent keys and run `tondo login --key <key>`',
+      'make a key in AI connections → Developer keys and run `tondo login --key <key>`',
     )
   throw new CliError(body.error, EXIT.auth)
 }
@@ -210,7 +210,7 @@ function refuseInCi(env: NodeJS.ProcessEnv): void {
     throw new CliError(
       'there is nobody to approve a browser sign-in in CI',
       EXIT.auth,
-      'make an agent key in Settings → Agent keys and set TONDO_API_KEY, or run `tondo login --key <key>`',
+      'make an agent key in AI connections → Developer keys and set TONDO_API_KEY, or run `tondo login --key <key>`',
     )
 }
 

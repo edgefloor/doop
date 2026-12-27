@@ -65,6 +65,10 @@ export const auth: Catalog['auth'] = {
   consentTitle: 'Conectar {name}?',
   consentTitleGeneric: 'Conecte seu agente',
   consentSignedInAs: 'Sessão iniciada como {email}',
+  consentOrganization:
+    'Este cliente poderá agir em seu nome em {name}, inclusive para ler, criar, editar e excluir designs conforme suas permissões. Desconecte-o em Conexões de IA antes de conectá-lo a outra organização.',
+  consentConflict:
+    'Confira a organização selecionada e remova qualquer autorização anterior deste cliente em Conexões de IA. Depois, reinicie a conexão no cliente.',
   consentScope:
     'Este agente poderá ler seu perfil e ler, criar, editar e excluir designs nos canvases que você pode acessar. As alterações dele serão atribuídas à sua conta.',
   consentExpired: 'Esta solicitação de conexão expirou. Comece de novo pelo seu agente.',

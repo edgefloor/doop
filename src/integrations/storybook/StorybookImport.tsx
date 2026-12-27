@@ -439,8 +439,8 @@ export function StorybookImportSection({ canvasId, setReview, onClose, onBack }:
         label="Storybook on localhost or behind a VPN"
       >
         <Note size="sm" className="mt-2 block">
-          Run the CLI where the Storybook runs, with an agent key from Settings → Agent keys. It renders the stories on
-          your machine (with Playwright or Puppeteer from your project) and sends them here.
+          Run the CLI where the Storybook runs, with an agent key from AI connections → Developer keys. It renders the
+          stories on your machine (with Playwright or Puppeteer from your project) and sends them here.
         </Note>
         <CodeBlock className="mt-2" text={cliCommand(canvasId)} />
       </Disclosure>

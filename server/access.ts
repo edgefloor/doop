@@ -170,6 +170,20 @@ async function both(
   return accessOn(userId, canvas.id)
 }
 
+/** Shared instructions require durable membership. Read the canvas and the person's
+ * current seats directly, so a move or a revoked seat cannot expose the previous team's data. */
+export async function instructionAccess(userId: string, canvasId: string) {
+  const [people, canvases] = await Promise.all([readPeopleAccess([userId]), readCanvasesAccess([canvasId])])
+  const person = people.get(userId)
+  const canvas = canvases.get(canvasId)
+  const role = durableFrom(person, canvas)
+  if (!role || !canvas) return
+  const workspaceId = canvas.workspaceId
+  const member = workspaceId && person?.workspaces.get(workspaceId)
+  if (workspaceId && (!member || !scopedTo(userId, workspaceId))) return
+  return { workspaceId, editProject: role === 'edit', editOrganization: member === 'admin' || member === 'owner' }
+}
+
 /** What this user may do on this canvas, or null for no access at all. Only its id is read: a
  *  canvas this server does not hold is decided from its row like any other. */
 export async function canvasRole(userId: string | undefined, canvas: Pick<Canvas, 'id'>): Promise<CanvasRole | null> {

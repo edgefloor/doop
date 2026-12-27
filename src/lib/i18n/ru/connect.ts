@@ -1,6 +1,32 @@
 import type { Catalog } from '..'
 
 export const connect: Catalog['connect'] = {
+  copyPrompt: 'Скопировать запрос для Codex',
+  promptCopied: 'Запрос скопирован. Вставьте его в Codex.',
+  contextUnavailable: 'Цель или источник недоступны. Проверьте выбор и повторите попытку.',
+  privateTask: 'Перед копированием удалите из задачи разметку, учётные данные и подписанные ссылки.',
+  copyPromptManually: 'Выделите и скопируйте запрос для Codex',
+  canvasScope: 'Использовать этот холст',
+  includesDraft: 'С черновиком Orbit',
+  referenceCount: 'Источники · {count}',
+  frameScope: 'Выбрано фреймов · {count}',
+  workflow: 'Как вы хотите работать?',
+  manual: 'Осмотреться',
+  manualHint: 'Начните с чистого холста. Подключить агента можно в любой момент на боковой панели.',
+  codexRemote:
+    'Войдите в свою учётную запись Codex. Добавьте удалённый MCP-сервер «tondo» с этим адресом и разрешите доступ к организации.',
+  codexTerminal: 'Настроить через Codex CLI',
+  firstPrompt: 'Первое сообщение',
+  listCanvases: 'Покажи список моих холстов в Tondo, ничего не меняя.',
+  usage:
+    'Подписка Whop даёт доступ к Tondo. Использование моделей оплачивается у поставщика ИИ. Orbit настраивается отдельно в настройках.',
+  invitation: 'Вас приглашают в {name}',
+  viewInvites: 'К приглашениям',
+  retryAccess: 'Не удалось обновить доступ. Скоро повторим попытку.',
+  privateWork: 'Участникам принадлежат их личные холсты. Перед удалением участника договоритесь о передаче работ.',
+  removeMember: 'Удалить участника {name}? Доступ к организации будет закрыт. Личные холсты не перейдут к вам.',
+  openTondo: 'Открыть Tondo',
+
   blurbClaudeCode: 'Подключить из терминала',
   blurbClaude: 'Добавить Tondo в Claude',
   blurbChatgpt: 'Подключить в браузере',
@@ -109,7 +135,7 @@ export const connect: Catalog['connect'] = {
   agentKeyCreateTitle: 'Создайте ключ агента',
   agentKeyCreateBody:
     'Назовите ключ по имени агента. Сразу скопируйте его, он появится только один раз. Отозвать ключ можно там же в любой момент.',
-  agentKeyOpen: 'Настройки → Ключи агентов',
+  agentKeyOpen: 'Открыть ключи разработчика',
   agentKeySendTitle: 'Отправляйте ключ с каждым запросом',
   agentKeySendBody:
     'Добавьте сервер с заголовком Bearer, заменив dpk_… своим ключом. Такие заголовки принимают узел MCP Client в n8n, MCPClient в Mastra и большинство MCP SDK.',

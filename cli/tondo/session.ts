@@ -86,7 +86,7 @@ export async function logout(context: Context): Promise<Outcome> {
       ? `signed out of ${server}: this machine's key is deleted`
       : saved.minted
         ? `removed the key for ${server} from this machine, but ${server} could not be reached to delete it: ` +
-          'it still works until you remove “Tondo CLI on …” under Settings → Agent keys'
+          'it still works until you remove “Tondo CLI on …” under AI connections → Developer keys'
         : `removed the key for ${server} from this machine`,
     data: { server, removed: true, revoked },
   }

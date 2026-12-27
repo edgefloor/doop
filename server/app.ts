@@ -1,3 +1,7 @@
+import type { ResourceCatalog } from './tondo/catalog.ts'
+import { mountBrandRoutes } from './tondo/brands/routes.ts'
+import { mountTemplateRoutes } from './tondo/templates/routes.ts'
+import { mountLearnRoutes } from './tondo/learn/routes.ts'
 import { mountTondoPublic, mountTondoSession } from './tondo/routes.ts'
 import { localAgentRouter } from './localAgent.ts'
 import express from 'express'
@@ -42,6 +46,7 @@ import { mountFrameEditRoutes, mountFrameHistoryRoutes } from './routes/frames.t
 import { mountComponentRoutes } from './routes/components.ts'
 import { mountCommentRoutes } from './routes/comments.ts'
 import { mountImportRoutes } from './routes/imports.ts'
+import { mountOrbitRoutes } from './orbit/routes.ts'
 import { mountCardRoutes } from './routes/cards.ts'
 import { mountExportRoutes } from './routes/exports.ts'
 import { mountStaticRoutes } from './routes/static.ts'
@@ -93,6 +98,10 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
 
   app.use('/api', composeFrames)
   mountCanvasLoading(app)
+  const catalog: ResourceCatalog = {}
+  mountBrandRoutes(app, catalog)
+  mountTemplateRoutes(app, catalog)
+  mountLearnRoutes(app, catalog)
 
   mountMeRoutes(app)
   mountMcpConsentRoutes(app)
@@ -130,6 +139,7 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   mountCommentRoutes(app)
 
   mountImportRoutes(app)
+  mountOrbitRoutes(app)
   mountCardRoutes(app)
   mountExportRoutes(app)
 

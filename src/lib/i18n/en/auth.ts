@@ -67,6 +67,10 @@ export const auth = {
   consentTitle: 'Connect {name}?',
   consentTitleGeneric: 'Connect your agent',
   consentSignedInAs: 'Signed in as {email}',
+  consentOrganization:
+    'This client can act as you in {name}, including reading, creating, editing and deleting designs where your permissions allow. Disconnect it in AI connections before connecting it to a different organization.',
+  consentConflict:
+    'Check the selected organization and disconnect any previous authorization for this client in AI connections. Then start again from the client.',
   consentScope:
     'This agent will be able to read your profile and read, create, edit and delete designs on the canvases you can access. Its changes will be attributed to your account.',
   consentExpired: 'This connection request has expired. Start again from your agent.',

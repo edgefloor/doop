@@ -1,5 +1,7 @@
 /** Home: the hero and composer, the canvas list, the workspace dialogs and the agent allowance. */
 export const home = {
+  extractBrand: 'Extract brand kit',
+  applyBrand: 'Apply brand kit',
   /* header */
   import: 'Import',
   newCanvas: 'New canvas',

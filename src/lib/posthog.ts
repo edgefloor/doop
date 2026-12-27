@@ -44,9 +44,13 @@ const INTERNAL_DOMAINS: string[] = (import.meta.env.VITE_POSTHOG_INTERNAL_DOMAIN
 const isInternalEmail = (email: string) => INTERNAL_DOMAINS.some((d) => email.toLowerCase().endsWith(`@${d}`))
 const NO_REPLAY_KEY = 'tondo:internal-no-replay'
 
+// Invitation URLs and the management screen can contain single-use bearer links.
+const privatePage =
+  typeof location !== 'undefined' &&
+  (location.pathname === '/organization' || new URLSearchParams(location.search).has('invite'))
 if (!key) {
   console.warn('VITE_POSTHOG_KEY is unset — PostHog is disabled and no events will be sent.')
-} else {
+} else if (!privatePage) {
   installFrameReplay()
   posthog.init(key, {
     api_host: host,

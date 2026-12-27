@@ -21,15 +21,14 @@ tondo login
 
 This opens your browser. Sign in to Tondo if you aren't, press **Connect the CLI**, and the terminal finishes by
 itself. The CLI is handed an agent key named after your machine (`Tondo CLI on design-laptop`), saved in
-`~/.config/tondo/credentials.json`. It shows up, and can be revoked, under **Settings → Agent keys**.
+`~/.config/tondo/credentials.json`. It shows up, and can be revoked, under **AI connections → Developer keys**.
 
 `tondo logout` deletes that key again.
 
 On a machine with no browser (over SSH, in a container), `tondo login --no-browser` prints a link to open on
 any device and takes the code the page shows.
 
-For CI, or anywhere nobody is there to approve, use an agent key directly. Make one under **Settings → Agent
-keys**, then either save it or pass it in the environment:
+For CI, or anywhere nobody is there to approve, use an agent key directly. Make one under **AI connections → Developer keys**, then either save it or pass it in the environment:
 
 ```bash
 tondo login --key dpk_…              # saved for the specified origin

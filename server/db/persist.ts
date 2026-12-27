@@ -26,6 +26,7 @@ export { componentWritePending, pendingComponentWrites } from './writes/componen
 export { forgetRevisionsFiled, readComponentRevisions } from './writes/componentRows.ts'
 export { viewAssetsThrough } from './writes/frameRow.ts'
 export { restFramesThrough } from './writes/restingHtml.ts'
+import { parseOrbitContext } from '../../shared/orbitContext.ts'
 import { parseCardScope } from '../../shared/cardScope.ts'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -871,6 +872,7 @@ export function saveTask(canvasId: string, task: AgentTask) {
     kind: task.kind ?? null,
     payload: task.payload ? JSON.stringify(task.payload) : null,
     scope: task.scope ? JSON.stringify(task.scope) : null,
+    orbitContext: task.context ?? null,
     frameIds: task.frameIds?.join(',') ?? null,
     runner: task.runner ? JSON.stringify(task.runner) : null,
     reply: task.reply ?? null,
@@ -896,6 +898,7 @@ export function saveTask(canvasId: string, task: AgentTask) {
           stage: row.stage,
           /* a repo card handed from the person's own agent to the Orbit changes it */
           payload: row.payload,
+          orbitContext: row.orbitContext,
           frameIds: row.frameIds,
           reply: row.reply,
           ranOn: row.ranOn,
@@ -969,6 +972,8 @@ function taskFromRow(row: typeof t.tasks.$inferSelect): AgentTask {
     ...(row.attachments ? { attachments: row.attachments.split(',').filter(Boolean) } : {}),
     ...repoCardFields(row.kind, row.payload),
     ...scopeField(row.scope),
+    // jsonb reorders object keys. Rebuild the same canonical representation used by card deduplication.
+    ...(row.orbitContext ? { context: parseOrbitContext(row.orbitContext) } : {}),
     ...(row.frameIds ? { frameIds: row.frameIds.split(',').filter(Boolean) } : {}),
     ...runnerField(row.runner),
     ...(row.reply != null ? { reply: row.reply } : {}),

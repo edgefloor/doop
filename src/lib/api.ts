@@ -1,3 +1,6 @@
+import type { AgentKeyInfo, McpConnectionInfo } from '../../shared/agentConnections'
+export type { AgentKeyInfo, McpConnectionInfo }
+import type { OrbitContext, OrbitInstructions } from '../../shared/orbitContext'
 import { nanoid } from 'nanoid'
 import type { PropertyCommand, ReferenceChange } from '../../shared/componentPropertyCommand'
 import type { InstanceChange as InstanceChangeInput } from '../../shared/componentCommands'
@@ -214,25 +217,6 @@ export interface SyncKeyInfo {
   lastUsedAt: number | null
   /** synced frames currently on the canvas */
   frames: number
-}
-
-/** An account-scoped bearer credential for /mcp (headless agents). The
- *  secret exists only on the create response — the list shows `start`. */
-export interface AgentKeyInfo {
-  id: string
-  name: string
-  start: string
-  createdAt: number
-  lastUsedAt: number | null
-}
-
-/** An MCP client this person authorized over OAuth (Claude Code, Cursor…)
- *  that still holds a live token. */
-export interface McpConnectionInfo {
-  clientId: string
-  name: string
-  connectedAt: number
-  lastUsedAt: number
 }
 
 /** The flow map of a canvas's synced app(s): link hotspots between frames
@@ -802,8 +786,11 @@ export const api = {
   syncFlow: (canvasId: string) => req<SyncFlow>(`/api/canvases/${canvasId}/sync-flow`),
   /* agent keys: bearer credentials for headless MCP clients */
   listAgentKeys: () => req<AgentKeyInfo[]>('/api/agent-keys'),
-  createAgentKey: (name: string) =>
-    req<AgentKeyInfo & { secret: string }>('/api/agent-keys', { method: 'POST', body: JSON.stringify({ name }) }),
+  createAgentKey: (name: string, workspaceId?: string) =>
+    req<AgentKeyInfo & { secret: string }>('/api/agent-keys', {
+      method: 'POST',
+      body: JSON.stringify({ name, workspaceId }),
+    }),
   deleteAgentKey: (keyId: string) => req(`/api/agent-keys/${keyId}`, { method: 'DELETE' }),
   listMcpConnections: () => req<McpConnectionInfo[]>('/api/mcp-connections'),
   disconnectMcpClient: (clientId: string) =>
@@ -1267,6 +1254,22 @@ export const api = {
   imageModels: () => req<ImageModels>('/api/image-model'),
   setImageModel: (model: string) =>
     req<ImageModels>('/api/image-model', { method: 'PUT', body: JSON.stringify({ model }) }),
+  resolveOrbitContext: (canvasId: string, context: OrbitContext) =>
+    req<{ context: OrbitContext }>(`/api/canvases/${canvasId}/orbit-context`, {
+      method: 'POST',
+      body: JSON.stringify({ context }),
+    }),
+  orbitInstructions: (canvasId: string) => req<OrbitInstructions>(`/api/canvases/${canvasId}/orbit-instructions`),
+  saveOrbitInstructions: (
+    canvasId: string,
+    scope: 'project' | 'organization',
+    text: string,
+    expectedWorkspaceId: string | null,
+  ) =>
+    req<OrbitInstructions>(`/api/canvases/${canvasId}/orbit-instructions`, {
+      method: 'PUT',
+      body: JSON.stringify({ scope, text, confirmShared: true, expectedWorkspaceId }),
+    }),
   addCard: (
     canvasId: string,
     title: string,
@@ -1274,10 +1277,11 @@ export const api = {
     attachments?: string[],
     scope?: CardScope,
     runner?: RunnerPick,
+    context?: OrbitContext,
   ) =>
     req<AgentTask & { submission?: 'queue' | 'retry' | 'existing' }>(`/api/canvases/${canvasId}/cards`, {
       method: 'POST',
-      body: JSON.stringify({ title, agents, attachments, scope, runner, requestId: nanoid() }),
+      body: JSON.stringify({ title, agents, attachments, scope, runner, context, requestId: nanoid() }),
     }),
   completeCard: (canvasId: string, cardId: string) =>
     req(`/api/canvases/${canvasId}/cards/${cardId}/done`, { method: 'POST' }),

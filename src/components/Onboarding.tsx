@@ -1,3 +1,4 @@
+import { copyCanvasPrompt } from '../lib/canvasPrompt'
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../lib/store'
 import { isJobWorker, roleByAgentName } from '../../shared/agents'
@@ -102,17 +103,12 @@ export function Onboarding({ canvasId }: { canvasId: string }) {
     setProgress({ ...progress, dismissed: true })
   }
 
-  function copy(text: string) {
-    navigator.clipboard.writeText(text).then(() => {
+  function copyPrompt() {
+    void copyCanvasPrompt(canvasId, [], () => {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
-    }, console.error)
+    })
   }
-
-  /* the same one-line prompt the Connect AI modal hands out: the MCP server
-     ships its own instructions on connect, so the prompt only needs to name
-     the canvas */
-  const prompt = `Work on Tondo canvas ${canvasId}. Start with get_guide({ topic: "tondo-instructions" }) and follow it.`
 
   const checklist = (
     <>
@@ -130,7 +126,7 @@ export function Onboarding({ canvasId }: { canvasId: string }) {
       <Step done={!!progress.tasked} label={t('canvas.stepTask')}>
         {progress.connected && !progress.tasked && (
           <>
-            <Button size="sm" className={obCopy} onClick={() => copy(prompt)}>
+            <Button size="sm" className={obCopy} onClick={copyPrompt}>
               {copied ? (
                 <>
                   <CheckIcon size={12} />

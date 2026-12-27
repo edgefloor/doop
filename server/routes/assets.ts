@@ -1,3 +1,4 @@
+import { brandUploadPrefix } from '../tondo/brands/uploads.ts'
 import { ticketOwner } from '../tondo/assets.ts'
 import { db } from '../db/index.ts'
 import { assets } from '../db/schema.ts'
@@ -186,6 +187,8 @@ export function mountPublicAssetRoutes(app: express.Express): void {
 
   app.get('/a/:id.:ext', async (req, res) => {
     const { id, ext } = req.params as { id: string; ext: string }
+    // Kit uploads are private. Only a destination canvas copy gets an /a/ URL.
+    if (id.startsWith(brandUploadPrefix)) return res.sendStatus(404)
     try {
       if (env.TONDO_HOSTED) {
         const [asset] = await db

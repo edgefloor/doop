@@ -23,6 +23,7 @@ const BEFORE_ANSWER = new Set([
   'get_frame_html',
   'screenshot_frame',
   'list_frame_versions',
+  'get_frame_version',
   'get_prototype',
   'export_layer',
   'view_website',

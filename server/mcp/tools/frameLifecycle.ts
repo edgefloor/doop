@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { store } from '../../store.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
-import { listedFrameVersions } from '../../sharedToolHandlers.ts'
+import { listedFrameVersions, readFrameVersion } from '../../sharedToolHandlers.ts'
 import { runCanvasWrite } from '../../canvasWrites.ts'
 import { canApproveCanvas } from '../../access.ts'
 import { captureFeature } from '../../featureEvents.ts'
@@ -66,6 +66,25 @@ export function registerFrameLifecycleTools(server: McpServer, ctx: ToolContext)
       if (!f) return noFrame(frame_id)
       arrive(f.canvasId, agent_name)
       return text({ frame: frameSummary(f), versions: await listedFrameVersions(frame_id) })
+    },
+  )
+
+  server.registerTool(
+    'get_frame_version',
+    {
+      title: 'Read an earlier frame version',
+      description:
+        'Read a prior design without restoring it. Follow next_offset to read the next part of a large version.',
+      inputSchema: { ...TOOL_SHAPES.get_frame_version, agent_name: agentName.optional() },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ frame_id, version_id, offset = 0, agent_name }) => {
+      const frame = await frameFor(frame_id, 'view')
+      if (!frame) return noFrame(frame_id)
+      const version = await readFrameVersion(frame, version_id, offset)
+      if (!version) return err('Version unavailable on this frame.')
+      arrive(frame.canvasId, agent_name)
+      return text(version)
     },
   )
 

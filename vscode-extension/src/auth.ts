@@ -11,7 +11,7 @@ import { TondoError, postJson, serverUrl } from './server.ts'
 
 /* Who the extension acts as: one Tondo agent key per server, kept in the
    editor's secret storage. Signing in runs the browser hand-off of
-   shared/editorConnect.ts; a key pasted from Settings → Connect AI works the
+   shared/editorConnect.ts; a key pasted from AI connections works the
    same. The key signs the MCP calls (the canvas list, a new canvas), the MCP
    server the editor's own agents get, and the tickets that sign the canvas
    view in. */
@@ -123,7 +123,7 @@ export class Auth implements vscode.UriHandler {
   async useAgentKey(): Promise<boolean> {
     const key = await vscode.window.showInputBox({
       title: 'Sign in to Tondo with an agent key',
-      prompt: `Create one on ${new URL(serverUrl()).host} in Settings → Connect AI → Agent keys.`,
+      prompt: `Create one on ${new URL(serverUrl()).host} in AI connections → Developer keys.`,
       placeHolder: 'dpk_…',
       password: true,
       ignoreFocusOut: true,

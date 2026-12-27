@@ -1,0 +1,213 @@
+import { useState, type ReactNode } from 'react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardTitle } from '@/components/ui/card'
+import { CodeBlock } from '@/components/ui/code-block'
+import { DashSubtitle, DashTitle } from '@/components/ui/dash'
+import { ExportIcon, LinkIcon, PlayIcon } from '@/components/ui/icons'
+import { useT } from '@/lib/i18n'
+import { navigate } from '@/lib/navigate'
+import type { LearnDraft, LearnLesson } from '../../../shared/learn'
+import { useLearn } from './locale'
+
+function lessonPath(slug: string) {
+  return '/learn/' + encodeURIComponent(slug)
+}
+
+export function LessonLink({ slug, children, className }: { slug: string; children: ReactNode; className?: string }) {
+  const href = lessonPath(slug)
+  return (
+    <a
+      href={href}
+      className={className}
+      onClick={(event) => {
+        if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+        event.preventDefault()
+        navigate(href)
+      }}
+    >
+      {children}
+    </a>
+  )
+}
+
+export function ShareLesson({ slug }: { slug: string }) {
+  const labels = useLearn()
+  const t = useT()
+  const [copied, setCopied] = useState<boolean | null>(null)
+  const url = new URL(lessonPath(slug), location.origin).href
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Button
+        className="max-md:min-h-11"
+        onClick={() => void copy()}
+        onBlur={() => {
+          if (copied) setCopied(null)
+        }}
+      >
+        <LinkIcon />
+        {copied ? t('common.copied') : labels.copyLink}
+      </Button>
+      {copied === false && <span className="select-all text-label [overflow-wrap:anywhere]">{url}</span>}
+    </div>
+  )
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Card className="space-y-3 p-4 sm:p-5">
+      <CardTitle>{title}</CardTitle>
+      {children}
+    </Card>
+  )
+}
+
+// Previews can include URLs the server hasn't validated yet.
+function safeURL(value: string) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password ? url : null
+  } catch {
+    return null
+  }
+}
+
+export function LessonBrief({ lesson, actions }: { lesson: LearnLesson | LearnDraft; actions?: ReactNode }) {
+  const labels = useLearn()
+  const t = useT()
+  const whop = safeURL(lesson.whopUrl)
+  const details = [
+    [labels.model, lesson.model],
+    [labels.effort, lesson.effort],
+    [labels.date, lesson.date],
+    [labels.settings, lesson.settings],
+    [labels.template, lesson.template && `${lesson.template.id} · v${lesson.template.version}`],
+    [
+      labels.brand,
+      lesson.brand && `${lesson.brand.kit.id} · v${lesson.brand.kit.version} · ${labels[lesson.brand.mode]}`,
+    ],
+  ] as const
+  return (
+    <article className="space-y-6">
+      <div>
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-label text-ink-soft">
+          {lesson.course} / {lesson.module}
+          <Badge tone="outline">{'version' in lesson ? 'v' + lesson.version : labels.draft}</Badge>
+        </div>
+        <DashTitle>{lesson.title || labels.untitled}</DashTitle>
+        <DashSubtitle className="max-w-[72ch] whitespace-pre-wrap text-copy">{lesson.summary}</DashSubtitle>
+        <div className="mt-5 flex flex-wrap items-start gap-3">
+          {actions}
+          {whop && /(^|\.)whop\.com$/i.test(whop.hostname) && (
+            <Button asChild size="lg" className="max-w-full whitespace-normal text-center">
+              <a target="_blank" rel="noopener noreferrer" href={whop.href}>
+                <PlayIcon />
+                {labels.whop}
+                <ExportIcon />
+              </a>
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+        <div className="grid min-w-0 gap-5">
+          {lesson.references.length > 0 && (
+            <Section title={labels.references}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {lesson.references.map(
+                  (src, i) =>
+                    safeURL(src) && (
+                      <a
+                        key={i}
+                        href={src}
+                        rel="noopener noreferrer"
+                        target="_blank"
+                        className="rounded-row bg-sub shadow-ring only:col-span-full"
+                      >
+                        <img
+                          src={src}
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          alt={t('lesson.reference', { number: i + 1 })}
+                          className="max-h-96 w-full rounded-row object-contain"
+                        />
+                      </a>
+                    ),
+                )}
+              </div>
+            </Section>
+          )}
+          {lesson.prompts.length > 0 && (
+            <Section title={labels.prompts}>
+              {lesson.prompts.map((prompt, i) => (
+                <div key={i}>
+                  <p className="mb-2 text-label text-ink-soft">
+                    {labels.prompt} {i + 1}
+                  </p>
+                  <CodeBlock className="break-normal text-label" text={prompt} />
+                </div>
+              ))}
+            </Section>
+          )}
+        </div>
+        <div className="grid min-w-0 gap-5">
+          <Section title={labels.setup}>
+            <dl className="space-y-3">
+              {details.map(
+                ([title, value]) =>
+                  value && (
+                    <div key={title}>
+                      <dt className="mb-1 text-label text-ink-soft">{title}</dt>
+                      <dd className="select-text whitespace-pre-wrap">{value}</dd>
+                    </div>
+                  ),
+              )}
+            </dl>
+            <p className="border-t border-line-soft pt-3 text-body text-ink-soft">{labels.clients}</p>
+          </Section>
+          {lesson.assets.length > 0 && (
+            <Section title={labels.assets}>
+              {lesson.assets.map(
+                (src, i) =>
+                  safeURL(src) && (
+                    <a
+                      key={i}
+                      className="flex items-start gap-2 text-body underline underline-offset-2"
+                      href={src}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <ExportIcon className="shrink-0" />
+                      {src}
+                    </a>
+                  ),
+              )}
+            </Section>
+          )}
+          {(['expectedElements', 'criteria'] as const).map(
+            (key) =>
+              lesson[key].length > 0 && (
+                <Section key={key} title={labels[key]}>
+                  <ul className="list-disc space-y-2 pl-4">
+                    {lesson[key].map((item, i) => (
+                      <li key={i} className="whitespace-pre-wrap">
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                </Section>
+              ),
+          )}
+        </div>
+      </div>
+    </article>
+  )
+}

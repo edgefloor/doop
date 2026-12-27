@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { oauthCredential } from './mcpConnections.ts'
 import { createHash } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { jwt } from 'better-auth/plugins'
@@ -23,6 +25,11 @@ import { SIGN_IN_PATH } from '../shared/signInPath.ts'
    code is issued only after that, and a sign-in made partway through an authorize is answered
    with where to go next. */
 
+/** Only a hosted approval can supply a binding. The provider copies this reference
+ * from the consent to the code, then to every access and refresh token, including
+ * offline refreshes made after the browser session has ended. */
+export const consentReference = new AsyncLocalStorage<string>()
+
 const CONSENT_PATH = '/oauth/consent'
 
 /** The scopes a client may ask for, which the protected-resource document advertises (ChatGPT
@@ -40,6 +47,14 @@ export function mcpOAuthPlugins() {
     oauthProvider({
       loginPage: SIGN_IN_PATH,
       consentPage: CONSENT_PATH,
+      postLogin: env.TONDO_HOSTED
+        ? {
+            page: CONSENT_PATH,
+            shouldRedirect: () => false,
+            // A new browser authorization always asks which organization to grant.
+            consentReferenceId: () => consentReference.getStore() ?? 'awaiting-approval',
+          }
+        : undefined,
       scopes: MCP_SCOPES,
       grantTypes: ['authorization_code', 'refresh_token'],
       refreshTokenExpiresIn: MCP_REFRESH_TOKEN_TTL_S,
@@ -67,7 +82,7 @@ export function storedToken(token: string): string {
 }
 
 export interface McpGrant {
-  sessionId?: string
+  credential: string
   /** the access token's row */
   id: string
   userId: string
@@ -87,6 +102,7 @@ export async function mcpGrant(bearer: string, now = new Date()): Promise<McpGra
       clientId: oauthAccessToken.clientId,
       disabled: oauthClient.disabled,
       sessionId: oauthAccessToken.sessionId,
+      referenceId: oauthAccessToken.referenceId,
       sessionExpiresAt: session.expiresAt,
     })
     .from(oauthAccessToken)
@@ -105,7 +121,7 @@ export async function mcpGrant(bearer: string, now = new Date()): Promise<McpGra
     id: row.id,
     userId: row.userId,
     clientId: row.clientId,
-    ...(env.TONDO_HOSTED && row.sessionId && { sessionId: row.sessionId }),
+    credential: env.TONDO_HOSTED ? oauthCredential(row) : '',
   }
 }
 

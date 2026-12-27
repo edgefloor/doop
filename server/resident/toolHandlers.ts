@@ -47,7 +47,7 @@ import {
 } from '../inspiration.ts'
 import { canvasPages, framePageId } from '../../shared/pages.ts'
 import { frameMetaError } from '../pageTools.ts'
-import { listedFrameVersions, sharedToolHandler } from '../sharedToolHandlers.ts'
+import { listedFrameVersions, readFrameVersion, sharedToolHandler } from '../sharedToolHandlers.ts'
 import { runCanvasWrite } from '../canvasWrites.ts'
 import { websiteAccessErrorMessage } from '../websiteAccess.ts'
 import { recordAgentFeedback } from '../agentFeedback.ts'
@@ -761,6 +761,12 @@ export async function runResidentTool(
             versions: await listedFrameVersions(f.id),
           }),
         )
+      }
+      case 'get_frame_version': {
+        const f = store.getFrame(input.frame_id)
+        if (!f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
+        const version = await readFrameVersion(f, input.version_id ?? '', Number(input.offset ?? 0))
+        return version ? ok(JSON.stringify(version)) : fail('version not found on this frame')
       }
       case 'restore_frame_version': {
         const f = store.getFrame(input.frame_id)

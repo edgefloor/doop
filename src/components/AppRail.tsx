@@ -1,3 +1,6 @@
+import { useLearnVisible } from './learn/useLearnVisible'
+import { templatesPath } from '../lib/tondoTemplates'
+import { brandsPath } from '../lib/brands'
 import { useTondo } from '../lib/tondo'
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
@@ -46,7 +49,10 @@ import {
   GearIcon,
   GridIcon,
   GroupIcon,
+  LinkIcon,
+  LayoutTemplateIcon,
   LockIcon,
+  PaletteIcon,
   PanelCollapseIcon,
   PanelExpandIcon,
   SearchIcon,
@@ -64,7 +70,7 @@ import {
 
 /**
  * The signed-in shell's rail, as the home design draws it: canvases,
- * workspaces, explore, resources and agents in 12.5px rows, a search palette
+ * workspaces, resources, tools and agents in 12.5px rows, a search palette
  * and a collapse control up top, and the account face at the bottom. Every
  * dashboard page mounts the same one, so the chrome cannot drift between
  * Home, Automations, Integrations, Community and Workspace. Its rows are the
@@ -73,7 +79,7 @@ import {
  *
  * It owns the search palette, the connect-an-agent modal and its collapsed
  * state (remembered per browser). A page that needs its own group passes it
- * as children, and it lands after Resources.
+ * as children, and it lands after Tools.
  *
  * The workspace in view opens under its row: its canvases, people and fonts,
  * plus plan & billing and settings for its owner and admins. On the
@@ -85,7 +91,16 @@ import {
  */
 
 /** which row is lit: a home scope, a workspace or folder, or one of the other pages */
-export type RailActive = HomeScope | 'automations' | 'integrations' | 'community' | null
+export type RailActive =
+  | HomeScope
+  | 'automations'
+  | 'integrations'
+  | 'connections'
+  | 'community'
+  | 'learn'
+  | 'templates'
+  | 'brands'
+  | null
 
 /** The workspace a scope is in, and the folder, when it names one. */
 export function scopeParts(scope: RailActive): { workspaceId?: string; folderId?: string } {
@@ -108,7 +123,8 @@ const WORKSPACE_PANES: readonly WorkspacePane[] = [
 ]
 
 /** the panes a workspace role may open: groups, billing and settings are for its owner and admins */
-export function workspacePanesFor(role: WorkspaceSummary['role'] | undefined): WorkspacePane[] {
+export function workspacePanesFor(role: WorkspaceSummary['role'] | undefined, hosted = false): WorkspacePane[] {
+  if (hosted) return ['members', 'fonts', 'agents', 'libraries']
   return WORKSPACE_PANES.filter((p) => role !== 'member' || (p !== 'billing' && p !== 'general' && p !== 'groups'))
 }
 
@@ -168,6 +184,7 @@ export function AppRail({
   const { feedback, upgrade } = useRailOffers()
   const hosted = useTondo()
   const { data: session } = authClient.useSession()
+  const learnVisible = useLearnVisible(session?.user.id)
   const { pins, trash } = useCanvasPreferences(session?.user.id)
   const [own, setOwn] = useState<RailLists | null>(() => lastLists)
   const needsOwn = canvases === undefined || workspaces === undefined
@@ -273,6 +290,11 @@ export function AppRail({
 
   /* the workspace in view, which opens its rows under its own */
   const { workspaceId: openWorkspace = null, folderId: activeFolder } = scopeParts(active)
+  function openTemplates() {
+    if (active === 'templates') setDrawer(false)
+    else go(templatesPath(openWorkspace))
+  }
+  const openBrands = () => go(brandsPath(hosted?.org.id ?? openWorkspace ?? undefined))
   const currentSpace = spaces.find((space) => space.id === openWorkspace)
   const pinned = list.filter(
     (canvas) => pins.has(canvas.id) && (!openWorkspace || canvas.workspaceId === openWorkspace),
@@ -400,7 +422,7 @@ export function AppRail({
             <BuildingIcon size="rail" />
           </IconButton>
           {openWorkspace === w.id &&
-            workspacePanesFor(w.role).map((p) => (
+            workspacePanesFor(w.role, !!hosted).map((p) => (
               <IconButton
                 key={p}
                 aria-label={`${w.name}: ${paneRows[p].label}`}
@@ -412,15 +434,30 @@ export function AppRail({
             ))}
         </div>
       ))}
-      <IconButton aria-label={hosted ? 'Organization' : t('rail.newWorkspace')} onClick={createWorkspace}>
-        <FolderPlusIcon size="rail" />
+      <IconButton aria-label={hosted ? t('teams.organization') : t('rail.newWorkspace')} onClick={createWorkspace}>
+        {hosted ? <UsersIcon size="rail" /> : <FolderPlusIcon size="rail" />}
       </IconButton>
       <Rule />
+      <IconButton aria-label={t('templates.heading')} on={active === 'templates'} onClick={openTemplates}>
+        <LayoutTemplateIcon size="rail" />
+      </IconButton>
+      <IconButton aria-label={t('rail.brands')} on={active === 'brands'} onClick={openBrands}>
+        <PaletteIcon size="rail" />
+      </IconButton>
+      {learnVisible && (
+        <IconButton aria-label={t('lesson.learn')} on={active === 'learn'} onClick={() => go('/learn')}>
+          <BookOpenIcon size="rail" />
+        </IconButton>
+      )}
       {!hosted && (
         <IconButton aria-label={t('rail.community')} on={active === 'community'} onClick={() => go('/community')}>
           <WebIcon size="rail" />
         </IconButton>
       )}
+      <Rule />
+      <IconButton aria-label={t('connections.title')} on={active === 'connections'} onClick={() => go('/connections')}>
+        <LinkIcon size="rail" />
+      </IconButton>
       <IconButton aria-label={t('rail.automations')} on={active === 'automations'} onClick={() => go('/automations')}>
         <WorkflowIcon size="rail" />
       </IconButton>
@@ -535,8 +572,8 @@ export function AppRail({
           ))}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={createWorkspace}>
-            <FolderPlusIcon />
-            {hosted ? 'Organization' : t('rail.newWorkspace')}
+            {hosted ? <UsersIcon /> : <FolderPlusIcon />}
+            {hosted ? t('teams.organization') : t('rail.newWorkspace')}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -616,7 +653,7 @@ export function AppRail({
                   {f.name}
                 </DashNavItem>
               ))}
-            {workspacePanesFor(currentSpace.role).map((p) => (
+            {workspacePanesFor(currentSpace.role, !!hosted).map((p) => (
               <DashNavItem
                 key={p}
                 density="rail"
@@ -631,9 +668,35 @@ export function AppRail({
         </DashSection>
       )}
 
-      {!hosted && (
-        <DashSection id="explore" label={t('rail.explore')}>
-          <nav className="flex flex-col gap-0.5">
+      <DashSection id="resources" label={t('rail.resources')}>
+        <nav className="flex flex-col gap-0.5">
+          <DashNavItem
+            density="rail"
+            icon={<LayoutTemplateIcon size="rail" />}
+            active={active === 'templates'}
+            onClick={openTemplates}
+          >
+            {t('templates.heading')}
+          </DashNavItem>
+          <DashNavItem
+            density="rail"
+            icon={<PaletteIcon size="rail" />}
+            active={active === 'brands'}
+            onClick={openBrands}
+          >
+            {t('rail.brands')}
+          </DashNavItem>
+          {learnVisible && (
+            <DashNavItem
+              density="rail"
+              icon={<BookOpenIcon size="rail" />}
+              active={active === 'learn'}
+              onClick={() => go('/learn')}
+            >
+              {t('lesson.learn')}
+            </DashNavItem>
+          )}
+          {!hosted && (
             <DashNavItem
               density="rail"
               icon={<WebIcon size="rail" />}
@@ -642,12 +705,20 @@ export function AppRail({
             >
               {t('rail.community')}
             </DashNavItem>
-          </nav>
-        </DashSection>
-      )}
+          )}
+        </nav>
+      </DashSection>
 
-      <DashSection id="resources" label={t('rail.resources')}>
+      <DashSection id="tools" label={t('rail.tools')}>
         <nav className="flex flex-col gap-0.5">
+          <DashNavItem
+            density="rail"
+            icon={<LinkIcon size="rail" />}
+            active={active === 'connections'}
+            onClick={() => go('/connections')}
+          >
+            {t('connections.title')}
+          </DashNavItem>
           <DashNavItem
             density="rail"
             icon={<WorkflowIcon size="rail" />}
@@ -809,8 +880,8 @@ export function RailFooter({ children }: { children?: ReactNode }) {
       <div className="mt-2 border-t border-line-soft pt-3">
         {hosted && (
           <div className="mb-2 flex items-center justify-between px-2 text-caption text-ink-soft">
-            <a href="/organization">Organization</a>
-            <a href={hosted.config.source}>Source code</a>
+            <a href="/organization">{t('teams.organization')}</a>
+            <a href={hosted.config.source}>{t('teams.source')}</a>
           </div>
         )}
         <AccountMenu named side="top" align="start" />

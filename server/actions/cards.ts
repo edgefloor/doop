@@ -1,4 +1,5 @@
-import { parseCardScope } from '../../shared/cardScope.ts'
+import type { OrbitContext } from '../../shared/orbitContext.ts'
+import { MAX_CARD_CHARS, parseCardScope, scopeTargets } from '../../shared/cardScope.ts'
 import { nanoid } from 'nanoid'
 import { store } from '../store.ts'
 import {
@@ -24,7 +25,7 @@ import { pipelineOf, canvasRoster, stageAgent } from './routing.ts'
 /** A card's text is the whole prompt the agent gets — never shorten it for
  *  display here; the board clamps long headings visually. The cap only stops
  *  a pasted document from being stored, broadcast and prompted verbatim. */
-export const MAX_CARD_CHARS = 4_000
+export { MAX_CARD_CHARS }
 
 function planQueuedCardNow(
   canvasId: string,
@@ -35,11 +36,14 @@ function planQueuedCardNow(
   fromUserId?: string,
   scope?: unknown,
   runner?: unknown,
+  context?: OrbitContext,
 ): CardPlan | undefined {
   const clean = title.trim().slice(0, MAX_CARD_CHARS)
   if (!clean || !store.getCanvas(canvasId)) return undefined
   const pipeline = normalizePipeline(agents, canvasRoster(canvasId))
-  const target = parseCardScope(scope, (id) => store.getFrame(id)?.canvasId === canvasId)
+  const target = parseCardScope(context?.scope ?? scope, (id) => store.getFrame(id)?.canvasId === canvasId)
+  if (context?.scope && (!target || scopeTargets(target).length !== scopeTargets(context.scope).length))
+    return undefined
   if (!target && scope && typeof scope === 'object' && 'additionalTargets' in scope) return undefined
   const pick = parseRunnerPick(runner)
   /* reference-image frame ids: only frames that actually live on this canvas */
@@ -58,6 +62,7 @@ function planQueuedCardNow(
       pipelineOf(t).join(',') === pipeline.join(',') &&
       (t.attachments ?? []).join(',') === refs.join(',') &&
       JSON.stringify(t.scope ?? null) === JSON.stringify(target ?? null) &&
+      JSON.stringify(t.context?.references ?? []) === JSON.stringify(context?.references ?? []) &&
       runnerKey(t.runner) === runnerKey(pick),
   )
   if (duplicate) return planRetry(duplicate)
@@ -73,6 +78,7 @@ function planQueuedCardNow(
     stage: 0,
     ...(refs.length > 0 ? { attachments: refs } : {}),
     ...(target ? { scope: target } : {}),
+    ...(context ? { context } : {}),
     ...(pick ? { runner: pick } : {}),
   }
   return { action: 'queue', card }
@@ -80,7 +86,15 @@ function planQueuedCardNow(
 
 export type CardSubmission =
   | { retry: string }
-  | { title: string; agents?: unknown; attachments?: unknown; userId: string; scope?: unknown; runner?: unknown }
+  | {
+      title: string
+      agents?: unknown
+      attachments?: unknown
+      userId: string
+      scope?: unknown
+      runner?: unknown
+      context?: OrbitContext
+    }
 
 type CardPlan =
   | { action: 'queue'; card: AgentTask }
@@ -353,6 +367,8 @@ function completeCardNow(canvasId: string, cardId: string): AgentTask | undefine
   const card = tasksNow(canvasId).find((t) => t.id === cardId && t.queuedBy)
   if (!card || card.endedAt) return card
   edit(card).endedAt = Date.now()
+  // Keep the historical scope, but references are temporary and no longer needed for retries.
+  delete card.context
   stored.saveTask(canvasId, card)
   broadcast(canvasId, { type: 'task', task: card })
   emitEvent(canvasId, { type: 'task.completed', task: card })
@@ -406,8 +422,8 @@ function planSubmissionNow(canvasId: string, from: string, input: CardSubmission
     const card = tasksNow(canvasId).find((t) => t.id === input.retry && t.queuedBy)
     return card && planRetry(card)
   }
-  const { title, agents, attachments, userId, scope, runner } = input
-  return planQueuedCardNow(canvasId, title, from, agents, attachments, userId, scope, runner)
+  const { title, agents, attachments, userId, scope, runner, context } = input
+  return planQueuedCardNow(canvasId, title, from, agents, attachments, userId, scope, runner, context)
 }
 
 export const planSubmission = onTasks(planSubmissionNow)

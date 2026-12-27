@@ -1,6 +1,8 @@
 import type { Catalog } from '..'
 
 export const home: Catalog['home'] = {
+  extractBrand: '提取品牌套件',
+  applyBrand: '应用品牌套件',
   /* header */
   import: '导入',
   newCanvas: '新建画布',

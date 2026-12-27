@@ -81,6 +81,9 @@ describe('the agent API', () => {
       body: '<main><h1>Hello</h1></main>',
     })
     expect(created.status).toBe(201)
+    await expect
+      .poll(async () => (await (await owner.get('/api/agent-keys')).json())[0].lastUsedAt)
+      .toBeTypeOf('number')
     const body = (await created.json()) as Written
     expect(body.frame).toMatchObject({ name: 'Hero', width: 800, updatedBy: 'Tester' })
     expect(body.html_changed).toBe(false)

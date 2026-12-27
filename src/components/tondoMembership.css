@@ -20,8 +20,7 @@
 }
 .td-members header,
 .td-members footer,
-.td-row,
-.td-copy {
+.td-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -57,61 +56,50 @@
   padding-top: 22px;
   border-top: 1px solid var(--line);
 }
-.td-members button:not([data-slot='auth-card'] *),
-.td-members a,
-.td-members summary {
-  font-weight: 500;
-  cursor: pointer;
-}
-.td-members a,
-.td-members button:not([data-slot='auth-card'] *) {
+.td-members a:not([data-slot='button']) {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 8px;
-  min-height: 38px;
+  min-height: 36px;
   font-size: 13px;
-  border-radius: 10px;
+  font-weight: 500;
 }
-.td-members button:not([data-slot='auth-card'] *) {
-  padding: 0 12px;
-  background: var(--sub);
-  border: 1px solid var(--line);
-  flex: none;
-}
-.td-members button:not([data-slot='auth-card'] *):disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
-.td-members a:hover {
+.td-members a:not([data-slot='button']):hover {
   text-decoration: underline;
 }
-.td-members button:not([data-slot='auth-card'] *):hover {
-  opacity: 0.82;
-}
 .td-members .primary {
-  background: var(--ink);
-  color: var(--surface);
-  width: 100%;
   margin: 12px 0;
   min-height: 48px;
-  font-size: 15px;
 }
-.td-copy {
-  margin: 8px 0;
-  padding: 6px 6px 6px 12px;
+.td-members[data-center='true'] {
+  width: min(100%, 990px);
+}
+.td-members[data-center='true'] .td-workspace {
+  display: grid;
+  gap: 0 clamp(24px, 5vw, 64px);
+}
+@media (min-width: 840px) {
+  .td-members[data-center='true'] .td-workspace {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.td-seats {
+  display: flex;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 6px;
   background: var(--sub);
-  border-radius: 12px;
-  font-size: 13px;
-  user-select: text;
+  margin-bottom: 20px;
 }
-.td-members input:not([data-slot='auth-card'] *) {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  min-width: 0;
+.td-seats span {
+  background: var(--ink);
+}
+.td-seats span + span {
+  opacity: 0.4;
+}
+.td-row input {
   flex: 1;
-  padding: 9px;
-  font-size: 16px;
+  min-width: 100px;
 }
 .td-members [role='alert'] {
   color: var(--ink);
@@ -125,4 +113,109 @@
 }
 .td-members a + button {
   margin-left: 10px;
+}
+
+.td-shell {
+  padding-top: max(env(safe-area-inset-top), clamp(12px, 4vw, 48px));
+  padding-bottom: max(env(safe-area-inset-bottom), clamp(12px, 4vw, 48px));
+}
+.td-members[data-center='true'] {
+  border-radius: 28px;
+  box-shadow: var(--shadow-pop);
+}
+.td-members[data-center='true'] header {
+  margin-bottom: 24px;
+}
+.td-members[data-center='true'] h1 {
+  margin: 0;
+}
+.td-members h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.td-members h2 > svg {
+  color: var(--ink-soft);
+  width: 18px;
+  height: 18px;
+}
+.td-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 2px;
+  margin-top: 12px;
+}
+.td-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 10px;
+}
+.td-initial {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  background: var(--paper-deep);
+  color: var(--ink);
+  font-weight: 600;
+}
+.td-members strong {
+  font-weight: 550;
+}
+.td-event,
+.td-project {
+  padding-block: 10px;
+}
+.td-event + .td-event,
+.td-person + .td-person,
+.td-project + .td-project {
+  border-top: 1px solid var(--line-soft);
+}
+.td-project .td-row:empty {
+  display: none;
+}
+.td-project .td-row {
+  justify-content: flex-start;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.td-invite {
+  background: var(--sub);
+  border-radius: 16px;
+  padding: 16px;
+  margin-top: 18px;
+}
+.td-invite .td-row {
+  margin-bottom: 0;
+}
+.td-invite p {
+  font-size: 13px;
+}
+.td-members [role='alert'] {
+  position: sticky;
+  bottom: 8px;
+  box-shadow: var(--shadow-ring);
+}
+@media (max-width: 600px) {
+  .td-members {
+    min-width: 0;
+    padding: 18px;
+  }
+  .td-members [data-slot='button'] {
+    min-height: 42px;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .td-members input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .td-invite .td-row > * {
+    flex-basis: 100%;
+  }
+  .td-members header {
+    flex-wrap: wrap;
+  }
 }

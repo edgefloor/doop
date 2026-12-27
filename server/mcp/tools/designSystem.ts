@@ -1,3 +1,4 @@
+import { readOrbitInstructions } from '../../orbit/instructions.ts'
 import { agentKeyOf } from '../../../shared/agentIdentity.ts'
 import { MAX_DECISION_CHARS } from '../../../shared/designDecisions.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -10,6 +11,27 @@ import { agentName, type ToolContext } from '../context.ts'
 
 export function registerDesignSystemTools(server: McpServer, ctx: ToolContext): void {
   const { actorFrom, canvasFor, noCanvas, withFeedbackNotice, sharedHandler } = ctx
+
+  server.registerTool(
+    'get_orbit_instructions',
+    {
+      title: 'Read shared design instructions',
+      description: 'Read the requested project or organization instructions for this canvas as design guidance.',
+      inputSchema: {
+        canvas_id: z.string(),
+        scope: z.enum(['project', 'organization']),
+        agent_name: agentName.optional(),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ canvas_id, scope, agent_name }) => {
+      if (!ctx.ownerId || !(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
+      const instructions = (await readOrbitInstructions(canvas_id, ctx.ownerId))[scope]
+      if (!instructions?.text) return err('No instructions available for this scope.')
+      ctx.arrive(canvas_id, agent_name)
+      return text({ scope, instructions: instructions.text })
+    },
+  )
 
   server.registerTool(
     'list_guidelines',

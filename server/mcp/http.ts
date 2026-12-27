@@ -8,7 +8,7 @@ import * as authSchema from '../db/auth-schema.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Request, Response } from 'express'
-import { isAgentKeySecret, verifyAgentKey } from '../agentKeys.ts'
+import { isAgentKeySecret, touchAgentKey, verifyAgentKey } from '../agentKeys.ts'
 import { touchMcpToken } from '../mcpConnections.ts'
 import { MCP_SCOPES, mcpGrant } from '../mcpOAuth.ts'
 import { getUserName, isBanned } from '../auth.ts'
@@ -83,6 +83,7 @@ export async function serveMcpRequest(
      else falls through to the OAuth gate below. */
   const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]
   let credential = ''
+  let tokenId: string | undefined
   let session: { keyId?: string; userId?: string | null; clientId?: string | null } | null
   if (bearer && isAgentKeySecret(bearer)) {
     session = await verifyAgentKey(bearer)
@@ -99,8 +100,8 @@ export async function serveMcpRequest(
     /* OAuth gate: the 401 + WWW-Authenticate header is what triggers the
        browser approval flow in MCP clients (RFC 9728 discovery). */
     const grant = bearer ? await mcpGrant(bearer).catch(() => null) : null
-    if (grant) touchMcpToken(grant.id)
-    if (grant?.sessionId) credential = 'oauth:' + grant.sessionId + ':' + grant.clientId
+    tokenId = grant?.id
+    credential = grant?.credential ?? ''
     session = grant
   }
   /* ChatGPT re-fetches a rendered card's component template (resources/read)
@@ -177,6 +178,8 @@ export async function serveMcpRequest(
       .json({ jsonrpc: '2.0', error: { code: -32003, message: 'Connect Tondo to an active organization.' }, id: null })
     return
   }
+  if (tokenId) touchMcpToken(tokenId)
+  if (session?.keyId) touchAgentKey(session.keyId)
   const owner = session?.userId ? await getUserName(session.userId) : undefined
   const oauthClientId = session?.clientId
   const clientName =

@@ -4,6 +4,13 @@ Behaviour notes, read on demand (not auto-imported). Each entry says how the fea
 alters it, edit the entry in place rather than appending, and leave dates and PR numbers to git. Index of every
 page: [INDEX.md](INDEX.md).
 
+## Hosted teams
+
+With Whop membership enabled, the server selects an active organization for each authenticated member.
+A workspace role alone cannot open a private canvas. A creator shares explicitly and folder permissions
+apply to the shared work. The [teams guide](../../docs/tondo-teams.md) covers invitations, role changes,
+offboarding, ownership confirmation and seat retention. The workspace defaults below apply to independent installations.
+
 ## Access and sign-in
 
 - Canvas access: `canvasRole` in `server/access.ts` is the highest of what applies: a personal
@@ -127,26 +134,29 @@ page: [INDEX.md](INDEX.md).
   a registration naming scopes Tondo does not offer or response types besides `code`
   (`registrationBody`). `allowInsecureRedirectUri` admits plain-http redirects only on an
   instance itself served over http.
-  Consent is the provider's own: a client gets a code without the page only once this person
-  approved it for every scope asked (`oauth_client_consent`). The authorize endpoint sends the
-  browser to `/auth` (signed out) or `/oauth/consent` with the request as the page's query,
+  Self-hosted instances reuse provider consent when the person already approved every requested
+  scope (`oauth_client_consent`). Hosted instances ask which active organization to authorize on
+  each new browser approval. A server-issued consent reference keeps the grant bound through
+  offline refresh. Switching the browser organization leaves existing grants in place.
+  The authorize endpoint sends the browser to `/auth` (signed out) or `/oauth/consent` with the request as the page's query,
   signed by the server (`sig`, `exp`, `ba_*`). The sign-in page's auth client
   (`oauthProviderClient` in `src/lib/auth.ts`) sends that query with the sign-in and follows the
   answer; a provider sign-in comes back through `authorizeResumePath` (`shared/signInPath.ts`).
   The signature lasts ten minutes and the server refuses any sign-in sent with a spent one, so
   a page left open that long has the request signed again before its next request
   (`refreshStaleAuthorizeQuery`, `signedQueryStale`; `staleAuthorizeQuery.test.ts`).
-  The consent page posts it to `POST /api/mcp-consent` (`GET` names the client), which checks
-  the signature (`consentClient`) and records the answer for the session's account
-  (`auth.api.oauth2Consent`). Signing out of the browser ends the access tokens issued under
+  `GET /api/mcp-consent` names the client and lists eligible hosted organizations. The consent
+  page posts the query to the same endpoint, which checks the signature (`consentClient`) and
+  records the answer for the session's account (`auth.api.oauth2Consent`). Signing out of the browser ends the access tokens issued under
   that session; a grant with `offline_access` (what `/mcp` asks clients for) keeps refreshing.
-  Settings → Agent keys lists the clients a person approved that still hold a live token
+  AI connections (`/connections`, [first use](../../docs/connections.md)) lists approved clients with live tokens
   (`server/mcpConnections.ts`, `GET /api/mcp-connections`: name from the client, first
-  connected, last used, `last_used_at` touched at most once a minute by `/mcp`), and
+  connected, OAuth scopes, authorized organization on hosted Tondo, and last use, initially null and
+  updated at most once a minute by `/mcp`).
   Disconnect (`DELETE /api/mcp-connections/:clientId`) deletes that person's token rows and consent
   for the client, so its next call is refused and reconnecting shows the consent page. A daily
-  prune deletes expired refresh tokens and expired access tokens but keeps the newest access
-  token per user and client, since `allowance.ts` reads any row as proof an agent once connected.
+  prune keeps the newest access token per user and client for `allowance.ts` and the last token
+  used for the activity timestamp. It deletes other expired access tokens and expired refresh tokens.
   Tests: `mcpConsent.server.test.ts`, `mcpConnections.server.test.ts`, `mcpTokens.test.ts`,
   `mcpOAuthAliases.server.test.ts`, `mcpOAuthPaths.fast.test.ts`, `mcpLoginPage.server.test.ts`.
 - Reading a failed auth call (`src/lib/authError.ts`): only our own API sends a string

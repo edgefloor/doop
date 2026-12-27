@@ -1,4 +1,5 @@
-import { bindCredential, scope } from '../tondo/membership.ts'
+import { connectionOrganization, MembershipError, organizations } from '../tondo/membership.ts'
+import { bindMcpClient } from '../mcpConnections.ts'
 import { env } from '../env.ts'
 import { handleLocalAgentMcp } from '../localAgent.ts'
 import { handleGeminiCloudMcp } from '../geminiCloudMcp.ts'
@@ -6,7 +7,7 @@ import type express from 'express'
 import { fromNodeHeaders } from 'better-auth/node'
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider'
 import { auth } from '../auth.ts'
-import { consentClient, MCP_SCOPES } from '../mcpOAuth.ts'
+import { consentClient, consentReference, MCP_SCOPES } from '../mcpOAuth.ts'
 import { handleMcpRequest } from '../mcp.ts'
 
 export function mountAgentMcpRoutes(app: express.Express): void {
@@ -31,7 +32,9 @@ export function mountMcpConsentRoutes(app: express.Express): void {
       const query = typeof req.query.oauth_query === 'string' ? req.query.oauth_query : ''
       const client = await consentClient(query, (await auth.$context).secret)
       if (!client) return res.status(404).json({ error: CONSENT_EXPIRED })
-      res.json(client)
+      if (!env.TONDO_HOSTED) return res.json(client)
+      const choices = await organizations(req.user!.id)
+      res.json({ ...client, organizations: choices.map(({ id, name }) => ({ id, name })) })
     } catch (error) {
       next(error)
     }
@@ -44,20 +47,27 @@ export function mountMcpConsentRoutes(app: express.Express): void {
       const query = typeof req.body.oauth_query === 'string' ? req.body.oauth_query.replace(/^\?/, '') : ''
       if (!(await consentClient(query, (await auth.$context).secret)))
         return res.status(404).json({ error: CONSENT_EXPIRED })
+      const consent = () =>
+        auth.api.oauth2Consent({
+          headers: fromNodeHeaders(req.headers),
+          body: { accept: req.body.accept, oauth_query: query },
+        })
       if (env.TONDO_HOSTED && req.body.accept) {
-        if (req.body.workspaceId !== scope.getStore()?.workspaceId)
-          return res.status(409).json({ error: 'Organization changed. Reopen this connection request.' })
-        const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
-        if (!session) return res.sendStatus(401)
-        const clientId = new URLSearchParams(query).get('client_id')
-        await bindCredential(req.user!.id, 'oauth:' + session.session.id + ':' + clientId)
+        const userId = req.user!.id
+        if (typeof req.body.workspaceId !== 'string') return res.status(400).json({ error: 'Choose an organization.' })
+        const org = await connectionOrganization(userId, req.body.workspaceId)
+        if (!org) return res.sendStatus(403)
+        const clientId = new URLSearchParams(query).get('client_id')!
+        const reference = await bindMcpClient(userId, clientId, org.id)
+        if (!reference)
+          return res.status(409).json({ error: 'Disconnect this client before changing its organization.' })
+        const result = await consentReference.run(reference, consent)
+        return res.json({ redirectURI: result.url })
       }
-      const result = await auth.api.oauth2Consent({
-        headers: fromNodeHeaders(req.headers),
-        body: { accept: req.body.accept, oauth_query: query },
-      })
+      const result = await consent()
       res.json({ redirectURI: result.url })
     } catch (error) {
+      if (error instanceof MembershipError) return res.status(403).json({ error: error.message })
       next(error)
     }
   })

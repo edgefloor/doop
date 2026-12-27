@@ -25,6 +25,16 @@ const EQUIVALENT: Record<string, string[]> = {
 
 /** Already in every resident run's prompt, or meaningless for an agent that lives on one canvas. */
 const BY_CONTEXT = [
+  'get_orbit_instructions', // resident tasks receive the selected scopes in their kickoff
+  /* A resident uses the canvas's installed tokens and guidelines. Reading
+     or comparing arbitrary private kits and reviewing or changing the
+     installed kit require a member's own authorized client. */
+  'list_brand_kits',
+  'get_brand_kit',
+  'get_brand_asset',
+  'check_brand_consistency',
+  'review_brand_kit',
+  'apply_brand_kit',
   'get_guide', // the system prompt carries the guide's sections
   'get_feedback', // feedback, cards and comments arrive in the kickoff
   'get_comments',

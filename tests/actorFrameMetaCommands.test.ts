@@ -379,6 +379,20 @@ describe.skipIf(!!sqliteUnavailable)('a frame command run by the server and as a
   })
 
   describe('element ids', () => {
+    it('refuses to stamp a positional target from a different revision', async () => {
+      const command = {
+        type: 'stamp-element-id' as const,
+        frameId: screen,
+        selector: 'body > main > h1',
+        by: 'Ada',
+        elementId: MINTED,
+        ifUpdatedAt: frameOf(screen).updatedAt - 1,
+      }
+      const result = await bothHosts({ ...command, streaming: false }, command)
+      expect(result.server).toBeInstanceOf(FrameVersionConflict)
+      expect(result.actor).toEqual({ ok: false, conflict: fieldsOf(frameOf(screen)) })
+    })
+
     it('stamps an id into an element as an annotation, and finds one already there', async () => {
       actions.setFrameApproval(screen, true, ada)
       const author = frameOf(screen).updatedBy

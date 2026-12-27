@@ -102,6 +102,15 @@ it('leaves refresh tokens that are still valid alone', async () => {
   expect(await remainingRefresh()).toEqual(['live-new', 'live-old'])
 })
 
+it('preserves the latest actual use when newer tokens were only refreshed', async () => {
+  await token('first', 'alice', 'claude', 4, 30)
+  await token('used', 'alice', 'claude', 3, 30)
+  await token('unused', 'alice', 'claude', 2, 30)
+  await pg.exec(`update oauth_opaque_access_token set last_used_at = created_at where id <> 'unused'`)
+  expect(await pruneExpiredMcpTokens(NOW)).toBe(1)
+  expect(await remaining()).toEqual(['unused', 'used'])
+})
+
 it('compares expiry in UTC whatever time zone the process runs in', async () => {
   /* node-postgres writes a Date parameter in the process's local time, and a `timestamp` column
      reads that as UTC: in Berlin, an access token with an hour left was deleted. PGlite sends a

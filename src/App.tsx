@@ -1,8 +1,16 @@
+import { isLearnPath } from '../shared/learn'
 import { startLocalAgent } from './lib/localAgent'
 import { useEffect, useRef, useState } from 'react'
 import { useKeyboardViewport } from './hooks/use-mobile'
+import BrandsPage from './pages/BrandsPage'
+import LearnPage from './pages/learn/LearnPage'
 import { Home } from './pages/Home'
+import { Templates } from './pages/Templates'
+import { useTondo } from './lib/tondo'
 import { Community } from './pages/Community'
+import { Connections } from './pages/Connections'
+import { legacyConnectionsPath } from './lib/connectionPaths'
+import { navigate } from './lib/navigate'
 import { Settings } from './pages/Settings'
 import { CanvasPage } from './pages/CanvasPage'
 import { PrototypePage } from './pages/PrototypePage'
@@ -61,6 +69,7 @@ function reportProviderSignup() {
 
 export function App() {
   useKeyboardViewport()
+  const hosted = useTondo()
   const [route, setRoute] = useState(location.pathname + location.search)
   const path = route.split('?')[0]!
   const { data: session, isPending } = authClient.useSession()
@@ -79,6 +88,11 @@ export function App() {
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
+
+  const moved = legacyConnectionsPath(path, location.search)
+  useEffect(() => {
+    if (moved) navigate(moved, { replace: true })
+  }, [moved])
 
   /* Reaching /admin mid "view as" — usually the Back button, since /admin
      stays in history when impersonation starts — can only mean "return to
@@ -235,9 +249,17 @@ export function App() {
     <OAuthConsent email={session.user.email} />
   ) : path.startsWith('/admin') ? (
     <Admin />
-  ) : path.startsWith('/settings') ? (
+  ) : path === '/connections' || path === '/connections/' ? (
+    <Connections key={session.user.id} />
+  ) : moved ? null : path.startsWith('/settings') ? (
     <Settings />
-  ) : path.startsWith('/community') ? (
+  ) : path === '/brands' || path === '/brands/' ? (
+    <BrandsPage key={route} />
+  ) : isLearnPath(path) ? (
+    <LearnPage key={session.user.id + ':' + route} />
+  ) : path === '/templates' || path === '/templates/' ? (
+    <Templates key={route} workspaceId={hosted?.org.id ?? new URLSearchParams(location.search).get('workspaceId')} />
+  ) : !hosted && path.startsWith('/community') ? (
     <Community />
   ) : path.startsWith('/integrations') ? (
     <Integrations />

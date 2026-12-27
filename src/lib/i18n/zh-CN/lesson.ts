@@ -1,0 +1,27 @@
+import type { Catalog } from '..'
+
+export const lesson: Catalog['lesson'] = {
+  learn: '学习',
+  panel: '课程',
+  start: '开始练习',
+  opening: '正在创建画布…',
+  resume: '继续 v{version}',
+  restart: '从 v{version} 重新开始',
+  kept: '重新开始会创建一个新的私密画布。之前的作品会保留。',
+  private: '练习将在私密画布中打开。',
+  startFailed: '无法打开此练习，请重试。',
+  loadFailed: '无法加载课程。',
+  saveFailed: '无法保存进度，请重试。',
+  client: '推荐使用 Codex。你可以将每条提示词粘贴到任何已连接的 MCP 客户端。',
+  whop: '在 Whop 中打开',
+  prompt: '提示词 {number}（含画布说明）',
+  materials: '素材和参考图',
+  reference: '参考图 {number}',
+  expected: '预期元素',
+  detected: '在此画布上检测到 · {frames}',
+  selfReview: '自查',
+  manual: '请逐项自查并自行标记完成。系统不会自动为设计评分。',
+  finish: '标记为完成',
+  reopen: '已完成 · 重新打开',
+  details: '返回课程详情',
+}

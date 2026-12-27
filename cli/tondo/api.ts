@@ -104,7 +104,7 @@ async function request(
     throw new CliError(
       `${connection.server} refused the agent key`,
       EXIT.auth,
-      'run `tondo login` again, or set TONDO_API_KEY to an agent key from Settings → Agent keys',
+      'run `tondo login` again, or set TONDO_API_KEY to an agent key from AI connections → Developer keys',
     )
   if (code === 'not_found')
     throw new CliError(message, EXIT.notFound, '`tondo canvases` and `tondo frames` list what this key can open')

@@ -64,6 +64,9 @@ export const auth: Catalog['auth'] = {
   consentTitle: '连接 {name}？',
   consentTitleGeneric: '连接你的 Agent',
   consentSignedInAs: '当前登录：{email}',
+  consentOrganization:
+    '此客户端可在「{name}」中以你的身份执行操作，包括在你的权限范围内读取、创建、编辑和删除设计。要连接到其他组织，请先在“AI 连接”中断开此客户端。',
+  consentConflict: '请检查所选组织，并在“AI 连接”中移除此客户端之前的授权。然后从客户端重新发起连接。',
   consentScope:
     '该 Agent 将有权读取你的个人资料，并在你可访问的画布上读取、创建、编辑和删除设计。其更改将记在你的名下。',
   consentExpired: '此连接请求已过期，请从你的 Agent 重新发起。',

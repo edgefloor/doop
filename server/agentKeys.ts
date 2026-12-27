@@ -1,11 +1,12 @@
-import { bindCredential } from './tondo/membership.ts'
+import type { AgentKeyInfo } from '../shared/agentConnections.ts'
+import { bindCredential, connectionOrganization, credentialOrganizations } from './tondo/membership.ts'
 import { createHash } from 'node:crypto'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { db } from './db/index.ts'
 import { capture } from './analytics.ts'
 import { agentConnectionEvent } from './extensions.ts'
-import { agentKeys } from './db/schema.ts'
+import { agentKeys, whopConnections } from './db/schema.ts'
 import { session as authSession } from './db/auth-schema.ts'
 
 /**
@@ -26,15 +27,6 @@ const PREFIX = 'dpk_'
 
 /** Keys per account. A ceiling against unbounded growth, not a plan limit. */
 const MAX_KEYS = 25
-
-export interface AgentKeyInfo {
-  id: string
-  name: string
-  /** the secret's first characters — enough to recognise, never to use */
-  start: string
-  createdAt: number
-  lastUsedAt: number | null
-}
 
 const publicColumns = {
   id: agentKeys.id,
@@ -62,7 +54,9 @@ export function isAgentKeySecret(bearer: string): boolean {
 export async function createAgentKey(
   userId: string,
   name: string,
+  workspaceId?: unknown,
 ): Promise<(AgentKeyInfo & { secret: string }) | null> {
+  const organization = await connectionOrganization(userId, workspaceId)
   const secret = PREFIX + nanoid(32)
   const info: AgentKeyInfo = {
     id: nanoid(8),
@@ -70,24 +64,33 @@ export async function createAgentKey(
     start: secret.slice(0, PREFIX.length + 4),
     createdAt: Date.now(),
     lastUsedAt: null,
+    organization,
   }
-  const inserted = await db
-    .insert(agentKeys)
-    .select(
-      sql`select ${info.id}::text, ${hash(secret)}::text, ${userId}::text, ${info.name}::text, ${info.start}::text,
+  const inserted = await db.transaction(async (tx) => {
+    const rows = await tx
+      .insert(agentKeys)
+      .select(
+        sql`select ${info.id}::text, ${hash(secret)}::text, ${userId}::text, ${info.name}::text, ${info.start}::text,
           ${info.createdAt}::bigint, null::bigint
           where (select count(*) from ${agentKeys} where ${agentKeys.userId} = ${userId}) < ${MAX_KEYS}`,
-    )
-    .returning({ id: agentKeys.id })
-  if (!inserted.length) return null
-  await bindCredential(userId, 'key:' + info.id)
+      )
+      .returning({ id: agentKeys.id })
+    if (!rows.length) return false
+    if (organization) await bindCredential(tx, userId, 'key:' + info.id, organization.id)
+    return true
+  })
+  if (!inserted) return null
   const event = agentConnectionEvent()
   if (event) capture(userId, event, { kind: 'key' })
   return { ...info, secret }
 }
 
-export function listAgentKeys(userId: string): Promise<AgentKeyInfo[]> {
-  return db.select(publicColumns).from(agentKeys).where(eq(agentKeys.userId, userId)).orderBy(desc(agentKeys.createdAt))
+export async function listAgentKeys(userId: string): Promise<AgentKeyInfo[]> {
+  const [keys, orgs] = await Promise.all([
+    db.select(publicColumns).from(agentKeys).where(eq(agentKeys.userId, userId)).orderBy(desc(agentKeys.createdAt)),
+    credentialOrganizations(userId),
+  ])
+  return keys.map((key) => ({ ...key, organization: orgs.get('key:' + key.id) ?? null }))
 }
 
 /** The `userAgent` of the browser sessions a key's editor extension opened for its
@@ -99,15 +102,20 @@ export function embedSessionAgent(keyId: string): string {
 /** Revocation is deletion: the next MCP request with the secret gets a 401, and
  *  the canvas views an editor extension signed in with it are signed out. */
 export async function deleteAgentKey(userId: string, id: string): Promise<boolean> {
-  const gone = await db
-    .delete(agentKeys)
-    .where(and(eq(agentKeys.id, id), eq(agentKeys.userId, userId)))
-    .returning({ id: agentKeys.id })
-  if (gone.length)
-    await db
+  return db.transaction(async (tx) => {
+    const gone = await tx
+      .delete(agentKeys)
+      .where(and(eq(agentKeys.id, id), eq(agentKeys.userId, userId)))
+      .returning({ id: agentKeys.id })
+    if (!gone.length) return false
+    await tx
+      .delete(whopConnections)
+      .where(and(eq(whopConnections.userId, userId), eq(whopConnections.credential, 'key:' + id)))
+    await tx
       .delete(authSession)
       .where(and(eq(authSession.userId, userId), eq(authSession.userAgent, embedSessionAgent(id))))
-  return gone.length > 0
+    return true
+  })
 }
 
 /* lastUsedAt is display metadata ("still in use?"), not an audit log — one
@@ -124,13 +132,16 @@ export async function verifyAgentKey(secret: string): Promise<{ userId: string; 
     .from(agentKeys)
     .where(eq(agentKeys.secretHash, hash(secret)))
   if (!key) return null
-  const now = Date.now()
-  if (now - (touched.get(key.id) ?? 0) > TOUCH_INTERVAL_MS) {
-    touched.set(key.id, now)
+  return { userId: key.userId, keyId: key.id }
+}
+
+export function touchAgentKey(keyId: string, now = Date.now()) {
+  if (now - (touched.get(keyId) ?? 0) > TOUCH_INTERVAL_MS) {
+    touched.set(keyId, now)
+    if (touched.size > 10_000) touched.clear()
     db.update(agentKeys)
       .set({ lastUsedAt: now })
-      .where(eq(agentKeys.id, key.id))
+      .where(eq(agentKeys.id, keyId))
       .catch((err: unknown) => console.error('[agent-keys] lastUsedAt write failed', err))
   }
-  return { userId: key.userId, keyId: key.id }
 }

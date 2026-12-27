@@ -101,6 +101,11 @@ describe('admin surface', () => {
       expect((await boss.get('/api/admin/canvases')).status).toBe(404)
     })
 
+    it('keeps credential lists private to their owner', async () => {
+      expect((await boss.get('/api/agent-keys')).status).toBe(403)
+      expect((await boss.get('/api/mcp-connections')).status).toBe(403)
+    })
+
     it('cannot mint an MCP token as the person being viewed', async () => {
       const res = await boss.get('/api/auth/mcp/authorize?client_id=x&response_type=code')
       expect(res.status).toBe(403)

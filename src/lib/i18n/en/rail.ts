@@ -1,5 +1,6 @@
 /** The signed-in shell's rail (AppRail) and its ⌘K canvas search palette. */
 export const rail = {
+  brands: 'Brand kits',
   navigation: 'Navigation',
   showSidebar: 'Show sidebar',
   hideSidebar: 'Hide sidebar',
@@ -26,6 +27,7 @@ export const rail = {
   explore: 'Explore',
   community: 'Community',
   resources: 'Resources',
+  tools: 'Tools',
   automations: 'Automations',
   integrations: 'Integrations',
   agents: 'Agents',

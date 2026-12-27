@@ -137,6 +137,7 @@ async function keyHolder(req: Request, res: Response) {
     res.status(401).json({ error: 'unauthorized' })
     return null
   }
+  agentKeys.touchAgentKey(key.keyId)
   return { ...key, user: { name: user.name, email: user.email } }
 }
 

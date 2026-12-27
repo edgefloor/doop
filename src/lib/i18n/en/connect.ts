@@ -1,5 +1,32 @@
 /** Connect AI: the agent picker, each agent's setup steps, and the desktop Codex hand-off. */
 export const connect = {
+  copyPrompt: 'Copy Codex prompt',
+  promptCopied: 'Prompt copied. Paste it into Codex.',
+  contextUnavailable: 'A target or reference is unavailable. Check your selection and try again.',
+  privateTask: 'Remove markup, credentials and signed links from the task before copying.',
+  copyPromptManually: 'Select and copy this prompt for Codex',
+  canvasScope: 'Use this canvas',
+  includesDraft: 'Includes Orbit draft',
+  referenceCount: 'References · {count}',
+  frameScope: 'Selected frames · {count}',
+  workflow: 'How do you want to work?',
+  manual: 'Explore first',
+  manualHint: 'Start with a blank canvas. You can connect an agent anytime from the sidebar.',
+  codexRemote:
+    'Sign in with your own Codex account. Add a remote MCP server named “tondo” using this URL, then approve access to this organization.',
+  codexTerminal: 'Set up with the Codex CLI',
+  firstPrompt: 'First message',
+  listCanvases: 'Use Tondo to list my canvases without changing anything.',
+  usage:
+    'Your Whop membership covers Tondo. You pay your AI provider for model usage. Configure Orbit separately in Settings.',
+  invitation: 'You’re invited to {name}',
+  viewInvites: 'View invitations',
+  retryAccess: 'Couldn’t refresh access. Retrying shortly.',
+  privateWork: 'Members own their private canvases. Arrange a handoff before removing anyone.',
+  removeMember:
+    'Remove {name}? They will lose access to this organization. Their private canvases will not transfer to you.',
+  openTondo: 'Open Tondo',
+
   blurbClaudeCode: 'Connect from your terminal',
   blurbClaude: 'Add Tondo to Claude',
   blurbChatgpt: 'Connect in your browser',
@@ -120,7 +147,7 @@ export const connect = {
   agentKeyCreateTitle: 'Create an agent key',
   agentKeyCreateBody:
     'Name it after the agent that will use it. Copy the key when it appears: it is shown only once, and you can revoke it there at any time.',
-  agentKeyOpen: 'Open Settings → Agent keys',
+  agentKeyOpen: 'Open developer keys',
   agentKeySendTitle: 'Send it with every request',
   agentKeySendBody:
     'Add the server with your key as a bearer header, replacing dpk_… with it. n8n’s MCP Client node, Mastra’s MCPClient and most MCP SDKs take headers like this.',

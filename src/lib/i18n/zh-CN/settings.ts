@@ -17,8 +17,6 @@ export const settings: Catalog['settings'] = {
   agentBlurb: '你的模型连接，以及在未指定连接时处理评论、@ 提及和自动化的默认模型。',
   fontsTitle: '字体',
   fontsBlurb: '供个人画布使用的自定义字体。',
-  keysTitle: 'Agent 密钥',
-  keysBlurb: '供无头 Agent 以你的身份进行设计的 Bearer 凭证。',
   webhooksTitle: 'Webhook',
   webhooksBlurb: '当你可访问的画布发生事件时，向你的系统发送 HTTP 请求。',
   accountTitle: '你的账号',

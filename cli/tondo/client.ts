@@ -77,7 +77,7 @@ async function rpc(connection: Connection, method: string, params: Record<string
     throw new CliError(
       `${connection.server} refused the agent key`,
       EXIT.auth,
-      'run `tondo login` again, or set TONDO_API_KEY to an agent key from Settings → Agent keys',
+      'run `tondo login` again, or set TONDO_API_KEY to an agent key from AI connections → Developer keys',
     )
   if (!response.ok)
     throw new CliError(`${connection.server} answered ${response.status}: ${(await response.text()).slice(0, 300)}`)

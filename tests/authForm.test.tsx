@@ -196,6 +196,17 @@ describe('sign-in policy', () => {
     expect(labels).not.toContain('No account yet? Sign up')
   })
 
+  it('keeps exercise links for returning and first-time provider sign-ins', async () => {
+    Object.assign(loginConfig, { ...SSO, ssoAutoRedirect: true })
+    await open('/learn/exercise-one')
+    await settle(() => location.hash === '#idp')
+    expect(oauthStarts[0]).toMatchObject({
+      callbackURL: '/learn/exercise-one',
+      newUserCallbackURL: '/learn/exercise-one',
+      errorCallbackURL: '/learn/exercise-one',
+    })
+  })
+
   it('goes straight to the provider when the policy says so', async () => {
     await openUnder({ ...SSO, ssoAutoRedirect: true })
     await settle(() => location.hash === '#idp')

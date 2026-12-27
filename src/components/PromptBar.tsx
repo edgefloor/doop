@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
-import { pickedSelectors, useStore, type ComposerSend } from '../lib/store'
-import { api, type Allowance } from '../lib/api'
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
+import { useStore, type ComposerSend } from '../lib/store'
+import { api, ApiError, type Allowance } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { formatMegabytes } from '../lib/planFeatures'
 import { PRO_UPLOAD_BYTES } from '../../shared/billing'
@@ -13,18 +13,19 @@ import { Textarea } from './ui/textarea'
 import { Note } from './ui/note'
 import { Tooltip } from './ui/tooltip'
 import { TondoMark } from './Logo'
-import { ArrowUpIcon, AttachmentIcon, BookOpenIcon, FrameIcon, XIcon } from './ui/icons'
+import { ArrowUpIcon, AttachmentIcon, BookOpenIcon, CopyIcon, PlusIcon, UploadIcon, XIcon } from './ui/icons'
 import { ModelPicker } from './ModelPicker'
 import { navigate } from '../lib/navigate'
 import { useSkillMenu } from './SkillMenu'
 import { currentRunnerPick, useRunnerPick } from '../lib/runnerPick'
 import { resolveRunnerPick } from '../../shared/agentRunner'
 import { AGENT_ROLES, DEFAULT_ROLE_ID, mentionedRoles } from '../../shared/agents'
-import { LayerKindIcon } from './LayerKindIcon'
-import { findLayer, layerName, layerTreeOf } from '../lib/layers'
-import type { CardScope, CardTarget } from '../../shared/types'
-import { exceedsCardTargetLimit, MAX_CARD_TARGETS, scopeFromTargets } from '../../shared/cardScope'
-import type { LayerKind } from '../lib/layers'
+import { MAX_ORBIT_REFERENCES, type OrbitContext } from '../../shared/orbitContext'
+import { exceedsCardTargetLimit, MAX_CARD_TARGETS, MAX_CARD_CHARS } from '../../shared/cardScope'
+import { useOrbitDraft } from '@/lib/orbitContext'
+import { copyCanvasPrompt } from '@/lib/canvasPrompt'
+import { OrbitContextPicker } from './OrbitContextPicker'
+import { OrbitChips, OrbitSuggestions, staleContext } from './OrbitSelection'
 import { t as translate, useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
@@ -40,27 +41,12 @@ import { cn } from '@/lib/utils'
  */
 
 const MAX_ATTACHMENTS = 4
-/** the scope chip's label is cut here so a long text node never eats the row */
-const MAX_SCOPE_LABEL = 24
-/** Bottom padding for the scrolling list right above the composer: the scope
- *  chip's row (34px: its 10px top padding and the 24px chip) floats over the
- *  end of that list, and 12px more keeps the last line off the chip's edge. */
-export const SCOPE_ROW_CLEARANCE = 'pb-[46px]'
+/* The chips float over this reserved strip so picking a layer doesn't shift chat. */
+export const SCOPE_ROW_CLEARANCE = 'pb-12 phone:pb-2'
 /** the field grows with the draft up to this many lines, then scrolls */
 const MAX_COMPOSER_LINES = 6
 /** a ⌘/ older than this is ignored by a composer that mounts later */
 const FOCUS_REQUEST_TTL_MS = 2000
-
-interface ScopeChip {
-  scope: CardScope
-  /** what the chip reads: an element's "aside.rail", a frame's name */
-  label: string
-  kind: LayerKind | 'frame'
-}
-
-function clip(text: string): string {
-  return text.length > MAX_SCOPE_LABEL ? `${text.slice(0, MAX_SCOPE_LABEL - 1).trimEnd()}…` : text
-}
 
 /** How long after a submit a newly created frame still gets the camera. */
 const FLY_WINDOW_MS = 3 * 60_000
@@ -118,10 +104,11 @@ async function sendPrompt(args: {
   canvasId: string
   text: string
   files: File[]
-  scope: CardScope | undefined
+  context: OrbitContext
   allowance: Allowance | null
 }): Promise<void> {
-  const { canvasId, text, files, scope, allowance } = args
+  const { canvasId, text, files, context, allowance } = args
+  const { scope } = context
   const store = useStore.getState()
   if (store.composerSend?.status === 'busy') return
   /* Check before uploading files when the allowance looks exhausted. Text alone
@@ -131,6 +118,7 @@ async function sendPrompt(args: {
     setSend({ canvasId, status: 'busy' })
     const fresh = await api.agentAllowance().catch(() => null)
     setSend(null)
+    if (useStore.getState().canvas?.id !== canvasId) return
     if (fresh && !fresh.byoModel && fresh.used >= fresh.limit) {
       store.setLimitWall(true)
       return
@@ -143,6 +131,7 @@ async function sendPrompt(args: {
        designing. Known-ids include them so the camera saves its flight for
        the agent's deliverable, not the user's own screenshots. */
     const refFrames = await uploadImageFrames(canvasId, files, { fallbackName: 'Attached image' })
+    if (staleContext(useStore.getState().canvas, canvasId, context)) throw new Error(translate('panels.orbitStale'))
     /* the composer's pick rides on the card, so the task runs on what the
        picker beside the send button shows */
     const runner = currentRunnerPick()
@@ -156,6 +145,7 @@ async function sendPrompt(args: {
       refFrames.map((f) => f.id),
       scope,
       runner,
+      context,
     )
     if (card.failedAt) throw new Error(card.failureReason || translate('panels.promptSendFailed'))
     if (card.submission === 'existing') {
@@ -171,10 +161,11 @@ async function sendPrompt(args: {
       targets: scope ? 1 + (scope.additionalTargets?.length ?? 0) : 0,
       runner: runner?.provider ?? 'default',
     })
-    flyToNextFrame(
-      canvasId,
-      refFrames.map((f) => f.id),
-    )
+    if (useStore.getState().canvas?.id === canvasId)
+      flyToNextFrame(
+        canvasId,
+        refFrames.map((f) => f.id),
+      )
     store.setComposerDraft(canvasId, '')
     const sent: ComposerSend = { canvasId, status: 'sent', at: Date.now() }
     setSend(sent)
@@ -190,7 +181,12 @@ async function sendPrompt(args: {
       setSend({
         canvasId,
         status: 'error',
-        message: err instanceof Error ? err.message : translate('panels.promptSendFailed'),
+        message:
+          err instanceof ApiError && err.status === 409
+            ? translate('panels.orbitStale')
+            : err instanceof Error
+              ? err.message
+              : translate('panels.promptSendFailed'),
         at: Date.now(),
       })
     }
@@ -215,24 +211,23 @@ interface Attachment {
 }
 
 export function PromptBar({ canvasId }: { canvasId: string }) {
+  const workspaceId = useStore((s) => s.canvas?.workspaceId)
+  return <CanvasComposer key={JSON.stringify([canvasId, workspaceId])} canvasId={canvasId} />
+}
+
+function CanvasComposer({ canvasId }: { canvasId: string }) {
   const t = useT()
-  const selectedIds = useStore((s) => s.selectedIds)
-  const selectedElements = useStore((s) => s.selectedElements)
-  const selectedId = useStore((s) => s.selectedId)
-  const selectedElement = useStore((s) => s.selectedElement)
-  /* the scoped frame's name and HTML, never the frames list: a peer's drag step or an agent's chunk into
-     another frame makes a new list many times a second, and the layer name below costs a parse of the HTML */
-  const frameId = selectedElement?.frameId ?? selectedId
-  const frameName = useStore((s) => s.canvas?.frames.find((f) => f.id === frameId)?.name)
-  const frameHtml = useStore((s) =>
-    selectedElement ? s.canvas?.frames.find((f) => f.id === frameId)?.html : undefined,
-  )
+  const { context, setContext, reset } = useOrbitDraft(canvasId)
+  const { scope, references = [] } = context
+  const [picker, setPicker] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [copying, setCopying] = useState(false)
   const focusAt = useStore((s) => s.composerFocusAt)
   const text = useStore((s) => s.composerDrafts[canvasId] ?? '')
   const setDraft = useStore((s) => s.setComposerDraft)
   /* this canvas's send only: another canvas's outcome is not ours to show */
   const send = useStore((s) => (s.composerSend?.canvasId === canvasId ? s.composerSend : null))
-  const busy = send?.status === 'busy'
+  const busy = send?.status === 'busy' || uploading || copying
   const sent = send?.status === 'sent'
   const sendError = send?.status === 'error' ? send.message : null
   const { allowance } = useAllowance()
@@ -240,34 +235,6 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
   const runnerStore = useRunnerPick()
   const picked = resolveRunnerPick(runnerStore.runners, runnerStore.stored)
   const pickedProvider = picked?.pick.provider
-  /* the selection is the prompt's scope until the chip is dismissed — × or
-     Esc drops it entirely, no stepping up to the frame. Keyed on the scope
-     so a new selection brings the chip back. */
-  const [dismissed, setDismissed] = useState<string | null>(null)
-  const chip = useMemo<ScopeChip | null>(() => {
-    if (!frameId || frameName === undefined) return null
-    const targets: CardTarget[] = selectedIds.filter((id) => id !== frameId).map((id) => ({ frameId: id }))
-    if (selectedElement) {
-      for (const selector of pickedSelectors({ selectedElement, selectedElements })) {
-        targets.push({ frameId, selector })
-      }
-    } else targets.push({ frameId })
-    const scope = scopeFromTargets(targets)!
-    if (dismissed === JSON.stringify(scope)) return null
-    if (scope.additionalTargets) {
-      const label = selectedElement
-        ? t('panels.promptSelectionCount', { count: targets.length })
-        : t('rail.frameCount', { count: targets.length })
-      return { scope, label, kind: selectedElement ? 'box' : 'frame' }
-    }
-    if (!selectedElement) return { scope, label: frameName, kind: 'frame' }
-    const node = findLayer(layerTreeOf({ id: frameId, html: frameHtml ?? '' }), selectedElement.selector)
-    return {
-      scope,
-      label: node ? layerName(node) : (selectedElement.selector.split(' > ').at(-1) ?? ''),
-      kind: node?.kind ?? 'box',
-    }
-  }, [frameId, frameName, frameHtml, selectedIds, selectedElement, selectedElements, dismissed, t])
   const [attachments, setAttachments] = useState<Attachment[]>([])
   /* attachment slips (too big, too many) — local and brief, unlike a failed
      send, which the store keeps until the draft changes */
@@ -332,28 +299,99 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
     setAttachments((cur) => cur.filter((a) => a.preview !== preview))
   }
 
+  function insert(value: string) {
+    setPicker(false)
+    setDraft(canvasId, text ? text + '\n' + value : value)
+    inputRef.current?.focus({ preventScroll: true })
+  }
+
+  function valid() {
+    if (exceedsCardTargetLimit(scope)) {
+      showError(t('panels.promptTooManyTargets', { count: MAX_CARD_TARGETS }))
+      return false
+    }
+    if (staleContext(useStore.getState().canvas, canvasId, context)) {
+      showError(t('panels.orbitStale'))
+      return false
+    }
+    setAttachError(null)
+    return true
+  }
+
+  function clearFiles() {
+    attachments.forEach((a) => URL.revokeObjectURL(a.preview))
+    setAttachments([])
+  }
+
+  /* Clipboard text cannot refer to a local File. Placing it on the canvas is
+     a separate, visible action and does not also copy or submit the draft. */
+  async function upload() {
+    if (busy || !valid()) return
+    if (references.length + attachments.length > MAX_ORBIT_REFERENCES) {
+      showError(t('panels.orbitLimit', { count: MAX_ORBIT_REFERENCES }))
+      return
+    }
+    setUploading(true)
+    try {
+      const frames = await uploadImageFrames(
+        canvasId,
+        attachments.map((a) => a.file),
+      )
+      const state = useStore.getState()
+      if (state.canvas?.id !== canvasId) return
+      for (const frame of frames) state.upsertFrame(frame)
+      const current = useStore.getState().orbitDraft
+      if (current)
+        useStore.setState({
+          orbitDraft: {
+            ...current,
+            context: {
+              ...current.context,
+              references: [
+                ...(current.context.references ?? []),
+                ...frames.map((f) => ({ kind: 'image' as const, frameId: f.id })),
+              ],
+            },
+          },
+        })
+      clearFiles()
+    } catch (error) {
+      showError(error instanceof Error ? error.message : t('panels.promptSendFailed'))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  async function copy() {
+    if (busy || attachments.length || !valid()) return
+    setCopying(true)
+    try {
+      await copyCanvasPrompt(canvasId, [], useStore.getState().pushNotice, { ...context, task: text })
+    } finally {
+      setCopying(false)
+    }
+  }
+
   async function submit(prompt: string) {
     const clean = prompt.trim()
-    if (!clean || busy) return
-    if (exceedsCardTargetLimit(chip?.scope)) {
-      showError(t('panels.promptTooManyTargets', { count: MAX_CARD_TARGETS }))
+    if (!clean || busy || !valid()) return
+    if (clean.length > MAX_CARD_CHARS) {
+      showError(t('panels.orbitTaskLength', { count: MAX_CARD_CHARS }))
       return
     }
     const files = attachments.map((a) => a.file)
-    await sendPrompt({ canvasId, text: clean, files, scope: chip?.scope, allowance })
-    /* the thumbnails go once the card is queued: the files were handed to
-       the upload, and a failure keeps the text and the previews for a retry */
+    await sendPrompt({ canvasId, text: clean, files, context, allowance })
     if (useStore.getState().composerDrafts[canvasId] === '') {
-      attachments.forEach((a) => URL.revokeObjectURL(a.preview))
-      setAttachments([])
+      clearFiles()
+      reset()
     }
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (skillMenu.onKeyDown(e)) return
-    if (e.key === 'Escape' && chip) {
+    if (e.key === 'Escape' && scope && !busy) {
       e.preventDefault()
-      setDismissed(JSON.stringify(chip.scope))
+      setContext({ ...context, scope: undefined })
       return
     }
     /* Enter sends, ⇧Enter breaks the line; an Enter that commits an IME
@@ -387,66 +425,35 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
   return (
     <div
       className={cn(
-        'relative flex shrink-0 flex-col gap-1.5 border-t border-line-soft bg-surface px-3 pt-2.5 pb-2',
-        /* the chip's row above carries the composer's top edge */
-        chip && 'border-t-transparent',
+        'relative mx-2 mb-2 flex min-w-0 shrink-0 flex-col gap-1.5 rounded-panel bg-surface px-2.5 py-2 shadow-float',
+        /* The skill list opens above the form and must be able to leave the shell. */
+        !skillMenu.menu &&
+          'phone:max-h-[calc(100%-1rem)] phone:overflow-y-auto phone:overscroll-contain phone:[&>*]:shrink-0',
         dropping && 'bg-paper-deep',
       )}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {/* the scope chip floats above the composer over the strip the
-          conversation keeps clear at its end (SCOPE_ROW_CLEARANCE), so picking
-          an element or a frame moves nothing in the panel: the composer
-          grows upward over empty space instead of pushing the chat */}
-      {chip && (
-        <div
-          className={cn(
-            'absolute inset-x-0 bottom-full flex border-t border-line-soft bg-surface px-3 pt-2.5',
-            dropping && 'bg-paper-deep',
-          )}
-        >
-          <span
-            className="flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-row pr-1 pl-2 text-label text-ink-soft shadow-ring"
-            title={
-              chip.scope.additionalTargets
-                ? chip.label
-                : chip.kind === 'frame'
-                  ? t('panels.promptScopedFrame', { name: chip.label })
-                  : t('panels.promptScopedElement', { name: chip.label || t('panels.promptElement') })
-            }
-          >
-            <span className="flex-none text-ink-faint">
-              {chip.kind === 'frame' ? <FrameIcon className="size-3.5" /> : <LayerKindIcon kind={chip.kind} />}
-            </span>
-            <span className="min-w-0 truncate">{clip(chip.label || t('panels.promptElement'))}</span>
-            <Button
-              variant="bare"
-              className="size-4 flex-none justify-center rounded-full p-0 text-ink-faint hover:bg-paper-deep hover:text-ink"
-              aria-label={
-                chip.scope.additionalTargets
-                  ? t('panels.promptRemoveSelectionScope')
-                  : chip.kind === 'frame'
-                    ? t('panels.promptRemoveFrameScope')
-                    : t('panels.promptRemoveElementScope')
-              }
-              disabled={busy}
-              onClick={() => setDismissed(JSON.stringify(chip.scope))}
-            >
-              <XIcon className="size-3" aria-hidden />
-            </Button>
-          </span>
-        </div>
+      {(scope || references.length > 0) && <OrbitChips context={context} setContext={setContext} disabled={busy} />}
+      <OrbitSuggestions scope={scope} disabled={busy} onInsert={insert} />
+      {picker && (
+        <OrbitContextPicker
+          canvasId={canvasId}
+          references={references}
+          onChange={(next) => setContext({ ...context, references: next })}
+          onClose={() => setPicker(false)}
+          onInsert={insert}
+        />
       )}
       {attachments.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {attachments.map((a) => (
             <div key={a.preview} className="relative h-11 w-11 overflow-hidden rounded-row bg-paper shadow-ring">
               <img src={a.preview} alt={a.file.name} className="block h-full w-full object-cover" />
               <Button
                 variant="bare"
-                className="absolute right-0.5 top-0.5 size-4 justify-center rounded-full bg-black/55 p-0 text-label leading-none text-white hover:bg-black/70 hover:text-white"
+                className="absolute right-0.5 top-0.5 size-4 justify-center rounded-full bg-black/55 p-0 text-label leading-none text-white hover:bg-black/70 hover:text-white phone:size-6"
                 aria-label={t('panels.promptRemoveAttachment', { name: a.file.name })}
                 disabled={busy}
                 onClick={() => removeAttachment(a.preview)}
@@ -455,6 +462,16 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
               </Button>
             </div>
           ))}
+          <Button
+            size="sm"
+            variant="bare"
+            className="max-w-full whitespace-normal text-left"
+            disabled={busy}
+            onClick={() => void upload()}
+          >
+            <UploadIcon />
+            {t('panels.orbitUpload')}
+          </Button>
         </div>
       )}
       <form
@@ -483,12 +500,12 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
           variant="bare"
           rows={1}
           aria-label={t('panels.promptAria')}
-          className="block overflow-y-auto px-0.5 placeholder:text-ink-ghost desktop:text-body"
+          className="block overflow-y-auto phone:max-h-[max(3rem,calc(var(--app-height)*0.15))] px-0.5 placeholder:text-ink-ghost desktop:text-body"
           value={text}
           disabled={busy}
           placeholder={
-            chip
-              ? chip.kind === 'frame'
+            scope
+              ? !scope.selector
                 ? t('panels.promptPlaceholderFrame')
                 : t('panels.promptPlaceholderElement')
               : t('panels.promptPlaceholder')
@@ -505,9 +522,19 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
         />
         <div className="mt-2 flex items-center gap-1">
           <Button
+            size="sm"
+            variant="bare"
+            className="min-w-0 shrink gap-1 px-1.5 phone:min-h-9"
+            disabled={busy}
+            onClick={() => setPicker(true)}
+          >
+            <PlusIcon className="size-3.5" />
+            <span className="truncate">{t('panels.orbitContext')}</span>
+          </Button>
+          <Button
             variant="bare"
             size="icon-sm"
-            className="size-7 rounded-row text-ink-faint hover:bg-paper-deep hover:text-ink"
+            className="size-7 rounded-row text-ink-soft phone:size-9"
             aria-label={t('panels.promptAttach')}
             title={t('panels.promptAttachTitle')}
             disabled={busy}
@@ -518,7 +545,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
           <Button
             variant="bare"
             size="icon-sm"
-            className="size-7 rounded-row text-ink-faint hover:bg-paper-deep hover:text-ink"
+            className="size-7 rounded-row text-ink-soft phone:size-9"
             aria-label={t('skills.menuLabel')}
             title={t('skills.menuButton')}
             disabled={busy}
@@ -530,11 +557,23 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
           </Button>
           <span className="flex-1" />
           <ModelPicker disabled={busy} />
+        </div>
+        <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5">
+          <Button
+            size="sm"
+            className="min-w-0 flex-1 px-1.5 phone:min-h-9"
+            disabled={busy || attachments.length > 0}
+            onClick={() => void copy()}
+            title={attachments.length ? t('panels.orbitUpload') : t('panels.orbitCopy')}
+          >
+            <CopyIcon className="size-3.5" />
+            <span className="truncate">{t('panels.orbitCopy')}</span>
+          </Button>
           {/* the meter rides on the send button; a disabled button takes no
               pointer events, so the span under it is what the tooltip hangs on */}
           <Tooltip label={meter ?? t('panels.promptSendTooltip')} side="top" align="end">
             <span
-              className="inline-flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-faint"
+              className="inline-flex min-w-0 rounded-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-faint"
               /* while the button is disabled the wrapper takes its tab stop,
                  so the meter can be reached and read without a pointer */
               tabIndex={busy || !text.trim() ? 0 : -1}
@@ -542,13 +581,18 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
             >
               <Button
                 variant="primary"
-                size="icon-sm"
-                className="size-7 rounded-full"
+                size="sm"
+                className="min-w-0 phone:min-h-9"
                 type="submit"
                 aria-label={t('panels.promptSend')}
                 disabled={busy || !text.trim()}
               >
-                {busy ? <span aria-hidden>…</span> : <ArrowUpIcon className="size-3.5" strokeWidth={1.6} />}
+                <span className="truncate">{t('panels.promptAria')}</span>
+                {send?.status === 'busy' ? (
+                  <span aria-hidden>…</span>
+                ) : (
+                  <ArrowUpIcon className="size-3.5" strokeWidth={1.6} />
+                )}
               </Button>
             </span>
           </Tooltip>

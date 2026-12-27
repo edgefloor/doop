@@ -1,0 +1,20 @@
+import { pgTable, text, type AnyPgColumn } from 'drizzle-orm/pg-core'
+
+/** Bind to the core tables without importing the schema that exports these tables. */
+export function orbitTables(canvas: AnyPgColumn, workspace: AnyPgColumn) {
+  const projectInstructions = pgTable('orbit_project_instructions', {
+    canvasId: text('canvas_id')
+      .primaryKey()
+      .references(() => canvas, { onDelete: 'cascade' }),
+    // A project moved between organizations must never bring the old team's instructions along.
+    workspaceId: text('workspace_id').references(() => workspace, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+  })
+  const organizationInstructions = pgTable('orbit_organization_instructions', {
+    workspaceId: text('workspace_id')
+      .primaryKey()
+      .references(() => workspace, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+  })
+  return { projectInstructions, organizationInstructions }
+}

@@ -153,6 +153,7 @@ const SHARED_PARAMETERS = {
   get_page_insights: residentParameters(TOOL_SHAPES.get_page_insights),
   export_layer: residentParameters(TOOL_SHAPES.export_layer),
   list_frame_versions: residentParameters(TOOL_SHAPES.list_frame_versions),
+  get_frame_version: residentParameters(TOOL_SHAPES.get_frame_version),
   restore_frame_version: residentParameters(TOOL_SHAPES.restore_frame_version),
 } satisfies Record<SharedToolName, z.ZodObject>
 
@@ -481,6 +482,11 @@ const TOOLS: Anthropic.Tool[] = [
     description:
       'List the earlier states of a frame on this canvas, newest first: every design a replace, a rewrite or a restore overwrote, with who authored it (savedBy, savedByKind) and when. The frame as it is now is not in the list. HTML is not included — restore_frame_version brings a state back.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.list_frame_versions),
+  },
+  {
+    name: 'get_frame_version',
+    description: 'Read an earlier version of this frame without restoring it. Continue with next_offset for long HTML.',
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_frame_version),
   },
   {
     name: 'restore_frame_version',

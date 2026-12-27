@@ -32,7 +32,7 @@ The app's Connect AI dialog walks a person through each client:
 
 Both ways in lead to a Tondo account, and the agent then acts as that account:
 
-- **Agent keys**, made and revoked in Settings and sent as a bearer token. For scripts and CI, which cannot do a
+- **Agent keys**, made and revoked in AI connections and sent as a bearer token. For scripts and CI, which cannot do a
   browser sign-in. A revoked key stops working on the next call.
 - **OAuth sign-in**: the client opens Tondo in the person's browser, they sign in (and approve, when the client
   asks for consent), and the client gets a token it refreshes for about a month.

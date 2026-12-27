@@ -16,8 +16,6 @@ export const settings = {
   agentBlurb: 'Your connections, and the one the agent runs on when nobody picks: comments, @mentions and automations.',
   fontsTitle: 'Fonts',
   fontsBlurb: 'Your own fonts, for designing on your personal canvases.',
-  keysTitle: 'Agent keys',
-  keysBlurb: 'Bearer credentials that let headless agents design as you.',
   webhooksTitle: 'Webhooks',
   webhooksBlurb: 'HTTP calls to your systems when something happens on a canvas you can open.',
   accountTitle: 'Your account',

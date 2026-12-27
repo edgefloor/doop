@@ -64,6 +64,7 @@ describe('agent keys', () => {
 
     const listed = (await (await owner.get('/api/agent-keys')).json()) as Record<string, unknown>[]
     expect(listed).toHaveLength(1)
+    expect(listed[0]).toMatchObject({ organization: null, lastUsedAt: null })
     expect(listed[0]).not.toHaveProperty('secret')
     expect(listed[0]).not.toHaveProperty('secretHash')
     expect(listed[0]!.start).toBe(secret.slice(0, 8))
@@ -74,6 +75,9 @@ describe('agent keys', () => {
     expect(res.status).toBe(200)
     const body = await res.text()
     expect(body).toContain('serverInfo')
+    await expect
+      .poll(async () => (await (await owner.get('/api/agent-keys')).json())[0].lastUsedAt)
+      .toBeTypeOf('number')
   })
 
   it('still routes everything else to the OAuth gate', async () => {

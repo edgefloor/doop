@@ -187,6 +187,7 @@ export function dryRunOf(command: CanvasWrite, before: Known): DryRunCommand | u
         type: 'stamp-element-id',
         frameId: command.frameId,
         selector: command.selector,
+        ...(command.ifUpdatedAt !== undefined ? { ifUpdatedAt: command.ifUpdatedAt } : {}),
         by: command.by,
         ...(command.like !== undefined ? { like: command.like } : {}),
         streaming: !!before.streaming,

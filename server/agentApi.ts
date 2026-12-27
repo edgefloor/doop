@@ -7,7 +7,7 @@ import { canvasPages } from '../shared/pages.ts'
 import type { Actor, Frame } from '../shared/types.ts'
 import { canvasRole } from './access.ts'
 import * as actions from './actions.ts'
-import { isAgentKeySecret, verifyAgentKey } from './agentKeys.ts'
+import { isAgentKeySecret, touchAgentKey, verifyAgentKey } from './agentKeys.ts'
 import { captureThrottled } from './analytics.ts'
 import { getUserName, isBanned } from './auth.ts'
 import { createDocument, saveDocument, type DocumentSaved } from './agentDocuments.ts'
@@ -151,10 +151,13 @@ export function mountAgentApi(app: express.Express): void {
           res,
           401,
           'unauthorized',
-          'send an agent key as `Authorization: Bearer dpk_…` (Settings → Agent keys)',
+          'send an agent key as `Authorization: Bearer dpk_…` (AI connections → Developer keys)',
         )
       if (await isBanned(key.userId))
         return fail(res, 403, 'forbidden', 'this account has been disabled on this server')
+      const access = env.TONDO_HOSTED ? await credentialScope(key.userId, 'key:' + key.keyId) : undefined
+      if (env.TONDO_HOSTED && !access) return fail(res, 403, 'forbidden', 'Organization access required')
+      touchAgentKey(key.keyId)
       const name = agentNameOf(req)
       const actor = actions.resolveActor({
         name,
@@ -166,11 +169,7 @@ export function mountAgentApi(app: express.Express): void {
       captureThrottled(key.userId, 'custom_agent_used', {
         first_tool: `api ${req.method} ${req.route?.path ?? req.path}`,
       })
-      if (env.TONDO_HOSTED) {
-        const access = await credentialScope(key.userId, 'key:' + key.keyId)
-        if (!access) return fail(res, 403, 'forbidden', 'Organization access required')
-        return scope.run(access, next)
-      }
+      if (access) return scope.run(access, next)
       next()
     } catch (error) {
       next(error)

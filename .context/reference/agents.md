@@ -59,6 +59,12 @@ page: [INDEX.md](INDEX.md).
   `/api/skills` for the scope it will make the canvas in. The composer also has a Skills button that
   writes the `/`, and its menu ends with "New skill", the skills card's form via `?skill=new`. Tests: `skills.fast.test.ts`, `skills.server.test.ts`, `residentSkills.test.ts`,
   `skillMenu.test.tsx`, `skillsCard.test.tsx`, `agentInstructionsSkills.test.tsx`.
+- [Orbit and Codex context](../../docs/orbit-context.md) uses `shared/orbitContext.ts` for selections and references.
+  The editor keeps references for the open canvas. Explicit copy and submit resolve them in `server/orbit/context.ts`,
+  stamping unstamped elements against the selected frame revision. Only the task and identifiers go into the Codex
+  handoff. MCP checks access on each read. Resident runs check the references again at each stage. Shared instructions
+  require durable access and explicit writes. Tests cover the composer, Orbit routes, and MCP handoff in
+  `promptComposer.test.tsx`, `orbit.server.test.ts`, `orbitContext.test.ts`, and `orbitHandoff.server.test.ts`.
 - Chat in the Agents tab (`src/components/AgentChat.tsx`, `src/lib/agentChat.ts`): under Recent
   tasks, each composer prompt (a board card without a `kind`) and any feedback left on it is a
   turn, oldest first, with the agent's answer under it: waiting, working, the run's closing words,

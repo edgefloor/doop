@@ -1,3 +1,4 @@
+import { MembershipError } from '../tondo/membership.ts'
 import { wake as wakeUserWork } from '../localAgent.ts'
 import type express from 'express'
 import { reportError } from '../errorReports.ts'
@@ -95,19 +96,29 @@ export function mountAgentSettingsRoutes(app: express.Express): void {
 }
 
 export function mountAgentConnectionRoutes(app: express.Express): void {
+  app.use(['/api/agent-keys', '/api/mcp-connections'], (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store')
+    if (req.impersonatedBy) return res.sendStatus(403)
+    next()
+  })
+
   /* ---- Agent keys: account-scoped bearer credentials for /mcp, the headless
      agent path (see server/agentKeys.ts). The secret appears exactly once, in
-     the create response; the list carries only each key's start. The /api
-     session gate above means impersonating admins can look but not mint. */
+     the create response; the list carries only each key's start. */
 
   app.get('/api/agent-keys', async (req, res) => {
     res.json(await agentKeys.listAgentKeys(req.user!.id))
   })
 
   app.post('/api/agent-keys', async (req, res) => {
-    const key = await agentKeys.createAgentKey(req.user!.id, String(req.body?.name ?? ''))
-    if (!key) return res.status(400).json({ error: 'agent key limit reached — revoke one you no longer use' })
-    res.json(key)
+    try {
+      const key = await agentKeys.createAgentKey(req.user!.id, String(req.body?.name ?? ''), req.body?.workspaceId)
+      if (!key) return res.status(400).json({ error: 'agent key limit reached — revoke one you no longer use' })
+      res.json(key)
+    } catch (error) {
+      if (error instanceof MembershipError) return res.status(403).json({ error: error.message })
+      throw error
+    }
   })
 
   app.delete('/api/agent-keys/:id', async (req, res) => {

@@ -1,3 +1,4 @@
+import { resolveOrbitContext, staleContext } from './orbit/context.ts'
 import { env } from './env.ts'
 import { canEditCanvas } from './access.ts'
 import { membership } from './tondo/membership.ts'
@@ -251,7 +252,31 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
   /* structured repo cards (the GitHub import) have their own runner with
      repo-reading tools; only prompt cards go through the chat loop below */
   const repoCards = allCards.filter((c) => c.kind)
-  const cards = allCards.filter((c) => !c.kind)
+  const cards: AgentTask[] = []
+  const prompts = new Map<string, string>()
+  for (const card of allCards) {
+    if (card.kind) continue
+    if (card.context) {
+      // Re-read permissions and current references for every stage. A stale selection
+      // pauses only this card, without giving the model an unscoped instruction.
+      try {
+        const resolved =
+          payer &&
+          (await canEditCanvas(payer, { id: canvasId })) &&
+          (await resolveOrbitContext(canvasId, payer, card.context))
+        if (!resolved) {
+          await actions.failCard(canvasId, card.id, staleContext.error)
+          continue
+        }
+        prompts.set(card.id, resolved.prompt)
+      } catch {
+        await actions.failCard(canvasId, card.id, 'Could not load the selected context. Retry when you are ready.')
+        continue
+      }
+    }
+    cards.push(card)
+  }
+  if (!cards.length && !repoCards.length && !claimed.length && !comments.length) return 'ran'
   /* latched: Retry clears a stopped card's failure on this same object, and
      the old run, still letting go, must not take the retried card for its own */
   let stopped = false
@@ -355,8 +380,8 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
                       ? 'Leave these references unchanged and apply the request to the selected targets.'
                       : 'They are source material — leave them as they are and deliver in a separate frame.')
                   : ''
-              const scoped = describeScope(c.scope)
-              return `- from ${c.queuedBy}: "${c.status}"${route}${scoped}${refs}`
+              const scoped = describeScope(c.context?.scope ?? c.scope)
+              return `- from ${c.queuedBy}: "${c.status}"${route}${scoped}${refs}${prompts.get(c.id) ?? ''}`
             })
             .join('\n'),
       )

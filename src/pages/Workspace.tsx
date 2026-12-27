@@ -7,6 +7,7 @@ import type {
   WorkspaceSummary,
 } from '../../shared/types'
 import { billedSeats, formatUsd, TEAM_SEAT_PRICE, type WorkspaceStatus } from '../../shared/billing'
+import { useTondo } from '../lib/tondo'
 import { navigate } from '../lib/navigate'
 import { useUrlParam } from '../hooks/use-url-param'
 import { api, errorMessage, paywalledWorkspace } from '../lib/api'
@@ -96,6 +97,7 @@ function dateText(at: number): string {
  * back (?checkout=success), so the plan takes effect on the screen they see.
  */
 export function Workspace({ workspaceId }: { workspaceId: string }) {
+  const hosted = useTondo()
   const t = useT()
   const { data: session } = authClient.useSession()
   const meId = session?.user.id
@@ -192,8 +194,12 @@ export function Workspace({ workspaceId }: { workspaceId: string }) {
   const isOwner = ws?.role === 'owner'
   /* billing and settings are for the owner and admins; anyone else asking
      for them (a stale link) sees the people */
-  const panes = workspacePanesFor(ws?.role)
-  const pane: Pane = !ws || panes.includes(picked) ? picked : 'members'
+  const panes = workspacePanesFor(ws?.role, !!hosted)
+  const pane: Pane = panes.includes(picked) ? picked : 'members'
+  useEffect(() => {
+    if (hosted && pane === 'members' && hosted.org.id === workspaceId) location.replace('/organization')
+  }, [hosted, pane, workspaceId])
+  if (hosted && pane === 'members' && hosted.org.id === workspaceId) return null
 
   if (missing) {
     return (
@@ -240,9 +246,11 @@ export function Workspace({ workspaceId }: { workspaceId: string }) {
               <DashTitle className="truncate">{ws?.name ?? '…'}</DashTitle>
               <DashSubtitle>
                 {ws
-                  ? `${t('workspace.memberCount', { count: ws.memberCount })} · ${t('workspace.canvasCount', {
-                      count: ws.canvasCount,
-                    })} · ${ws.billing.enabled ? t(STATUS_LABEL[ws.status]) : t('workspace.selfHostedIncluded')}`
+                  ? hosted
+                    ? t('workspace.memberCount', { count: ws.memberCount })
+                    : `${t('workspace.memberCount', { count: ws.memberCount })} · ${t('workspace.canvasCount', {
+                        count: ws.canvasCount,
+                      })} · ${ws.billing.enabled ? t(STATUS_LABEL[ws.status]) : t('workspace.selfHostedIncluded')}`
                   : '…'}
               </DashSubtitle>
             </div>

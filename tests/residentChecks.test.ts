@@ -377,6 +377,55 @@ async function runCard(model: unknown, given: Partial<AgentTask> = {}, another =
 
 const LIMIT: LocalAgentResult = { success: false, text: 'Reached maximum number of turns (200)', limitReached: true }
 
+it('uses only this card’s live Orbit references and pauses before a turn if its element is gone', async () => {
+  const frame = actions.createFrame(
+    canvasId,
+    {
+      name: 'Selected',
+      width: 300,
+      height: 100,
+      html: page('<h1 data-tondo-id="abc123">Headline</h1>'),
+      x: 0,
+      y: 0,
+    },
+    actor(),
+  )!
+  actions.setGuideline(canvasId, 'brand-guide', 'Private guideline content', actor())
+  const instructions = vi
+    .spyOn(await import('../server/orbit/instructions.ts'), 'readOrbitInstructions')
+    .mockResolvedValue({
+      project: { text: 'Use the current palette', canEdit: true },
+      organization: { text: 'Unselected team guidance', canEdit: false },
+    })
+  const scope = { frameId: frame.id, selector: '[data-tondo-id="abc123"]', elementId: 'abc123' }
+  const run = vi.fn((_req: AgentTurnRequest) => Promise.resolve({ stop_reason: 'refusal', content: [] }))
+  const model = { provider: 'anthropic-key', label: 'Mock', userId: OWNER, run }
+  await runCard(model, {
+    scope,
+    context: {
+      scope,
+      references: [
+        { kind: 'frame', frameId: hoursId },
+        { kind: 'guideline', name: 'brand-guide' },
+        { kind: 'brand' },
+        { kind: 'project' },
+      ],
+    },
+  })
+  const prompt = run.mock.calls[0]?.[0].messages[0]?.content
+  expect(prompt).toContain(scope.selector)
+  expect(prompt).toContain('reference frame ' + hoursId)
+  expect(prompt).toContain('get_guidelines with name=brand-guide')
+  expect(prompt).toContain('get_tokens')
+  expect(prompt).not.toContain('Private guideline content')
+  expect(instructions).toHaveBeenCalledWith(canvasId, OWNER)
+  expect(prompt).toContain('Use the current palette')
+  expect(prompt).not.toContain('Unselected team guidance')
+  const gone = await runCard(model, { scope, context: { scope: { ...scope, elementId: 'def456' } } })
+  expect(gone.failureReason).toContain('no longer available')
+  expect(run).toHaveBeenCalledTimes(1)
+})
+
 it('looks up design resources on demand from both the CLI and API startup prompts', async () => {
   const canvas = store.getCanvas(canvasId)!
   const guide = '# Sheet spacing\nUse the footer inset from the approved spacing scale.'

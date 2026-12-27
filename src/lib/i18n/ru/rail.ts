@@ -1,6 +1,7 @@
 import type { Catalog } from '..'
 
 export const rail: Catalog['rail'] = {
+  brands: 'Брендбуки',
   navigation: 'Навигация',
   showSidebar: 'Показать боковую панель',
   hideSidebar: 'Скрыть боковую панель',
@@ -27,6 +28,7 @@ export const rail: Catalog['rail'] = {
   explore: 'Обзор',
   community: 'Сообщество',
   resources: 'Ресурсы',
+  tools: 'Инструменты',
   automations: 'Автоматизации',
   integrations: 'Интеграции',
   agents: 'Агенты',

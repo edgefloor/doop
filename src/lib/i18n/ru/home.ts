@@ -1,6 +1,8 @@
 import type { Catalog } from '..'
 
 export const home: Catalog['home'] = {
+  extractBrand: 'Создать брендбук из холста',
+  applyBrand: 'Применить брендбук',
   import: 'Импорт',
   newCanvas: 'Новый холст',
   newShort: 'Создать',

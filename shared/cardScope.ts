@@ -1,5 +1,7 @@
+import { elementIdOf, elementIdSelector, isElementId } from './elementId.ts'
 import type { CardScope, CardTarget } from './types.ts'
 
+export const MAX_CARD_CHARS = 4_000
 export const MAX_CARD_TARGETS = 128
 
 export function exceedsCardTargetLimit(scope: unknown): boolean {
@@ -19,7 +21,8 @@ export function scopeFromTargets(targets: CardTarget[]): CardScope | undefined {
 }
 
 export function scopeTargets(scope: CardScope): CardTarget[] {
-  return [...(scope.additionalTargets ?? []), scope]
+  const { additionalTargets = [], ...primary } = scope
+  return [...additionalTargets, primary]
 }
 
 export function parseCardScope(value: unknown, hasFrame?: (id: string) => boolean): CardScope | undefined {
@@ -29,10 +32,15 @@ export function parseCardScope(value: unknown, hasFrame?: (id: string) => boolea
   const targets = new Map<string, CardTarget>()
   for (const item of [...additional, value]) {
     if (!item || typeof item !== 'object') continue
-    const { frameId, selector } = item as Record<string, unknown>
+    const { frameId, selector, elementId, frameUpdatedAt } = item as Record<string, unknown>
     if (typeof frameId !== 'string' || (hasFrame && !hasFrame(frameId))) continue
     const trimmed = typeof selector === 'string' ? selector.trim().slice(0, 1_000) : ''
-    const target = trimmed ? { frameId, selector: trimmed } : { frameId }
+    const stable = isElementId(elementId) ? elementId : elementIdOf(trimmed)
+    const target = stable
+      ? { frameId, elementId: stable, selector: elementIdSelector(stable) }
+      : trimmed
+        ? { frameId, selector: trimmed, ...(typeof frameUpdatedAt === 'number' && { frameUpdatedAt }) }
+        : { frameId }
     const key = JSON.stringify(target)
     targets.delete(key)
     targets.set(key, target)

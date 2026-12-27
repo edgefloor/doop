@@ -21,10 +21,10 @@ function deletedRows(result: unknown): number {
 
 /** Deletes the token rows that can no longer be used: refresh tokens past
  *  their expiry (a retired one stays until then, so its reuse is still
- *  recognised) and expired access tokens, keeping the newest access token per
- *  user and client. That newest row stays because `hasOwnAgent` in
- *  `allowance.ts` reads any row, expired or not, as proof the user once
- *  connected an agent. Returns the number of rows deleted. */
+ *  recognised) and expired access tokens. Per user and client keep the
+ *  latest actual use for AI connections, plus the newest token as proof
+ *  the user once connected an agent (`hasOwnAgent` in `allowance.ts`).
+ *  Returns the number of rows deleted. */
 export async function pruneExpiredMcpTokens(now = new Date()): Promise<number> {
   /* The columns are `timestamp` holding UTC, as drizzle writes them. A Date handed to node-postgres
      as it is goes out in the process's own time zone, which the column would read as UTC: east of
@@ -33,11 +33,12 @@ export async function pruneExpiredMcpTokens(now = new Date()): Promise<number> {
   const access = await db.execute(sql`
     delete from oauth_opaque_access_token where id in (
       select id from (
-        select id, expires_at,
+        select id, expires_at, last_used_at,
+          row_number() over (partition by user_id, client_id order by last_used_at desc nulls last, id desc) as last_used,
           row_number() over (partition by user_id, client_id order by created_at desc, id desc) as newest
         from oauth_opaque_access_token
       ) ranked
-      where newest > 1 and expires_at < ${before}
+      where newest > 1 and (last_used_at is null or last_used > 1) and expires_at < ${before}
     )`)
   /* an access token outlives the refresh token it came from only as that kept row */
   const refresh = await db.execute(sql`delete from oauth_refresh_token where expires_at < ${before}`)

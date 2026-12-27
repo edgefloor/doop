@@ -215,7 +215,7 @@ export function resolveConnection(env: NodeJS.ProcessEnv, options: ConnectionOpt
     throw new CliError(
       `no agent key for ${server}`,
       EXIT.auth,
-      'run `tondo login`, or set TONDO_API_KEY to an agent key from Settings → Agent keys',
+      'run `tondo login`, or set TONDO_API_KEY to an agent key from AI connections → Developer keys',
     )
   return {
     server,

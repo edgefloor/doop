@@ -222,6 +222,7 @@ export type RestoreVersionCommand = {
 export type StampElementIdCommand = {
   type: 'stamp-element-id'
   frameId: string
+  ifUpdatedAt?: number
   selector: string
   by: string
   like?: string

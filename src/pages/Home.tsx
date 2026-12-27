@@ -1,3 +1,8 @@
+import { TemplatePublisher } from '../components/templates/TemplatePublisher'
+import { templatesPath } from '../lib/tondoTemplates'
+import { brandsPath } from '../lib/brands'
+import { copyCanvasPrompt } from '../lib/canvasPrompt'
+import { AppIcon } from '../components/ui/brand-mark'
 import { DEFAULT_ROLE_ID } from '../../shared/agents'
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -62,13 +67,17 @@ import {
 } from '../components/ui/dropdown-menu'
 import {
   BuildingIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
+  LayoutTemplateIcon,
   CopyIcon,
   EditIcon,
   FolderIcon,
   FolderPlusIcon,
   GridIcon,
   HistoryIcon,
+  ImportIcon,
+  PaletteIcon,
   LockIcon,
   ListIcon,
   MoreHorizontalIcon,
@@ -107,6 +116,7 @@ export function Home() {
   const [scope, setScope] = useUrlParam('scope', { defaultValue: 'all', validate: isHomeScope })
   const [sort, setSort] = useState<Sort>('updated')
   const [view, setView] = useState<'grid' | 'list'>('grid')
+  const [templateSource, setTemplateSource] = useState<CanvasMeta | null>(null)
   const [shareCanvas, setShareCanvas] = useState<ClientCanvas | null>(null)
   const [deleteCanvas, setDeleteCanvas] = useState<CanvasMeta | null>(null)
   const [moveCanvas, setMoveCanvas] = useState<CanvasMeta | null>(null)
@@ -415,6 +425,7 @@ export function Home() {
     else if (scopedFolder && folderList && !currentFolder) setScope(`ws:${scopedWorkspace}`, { replace: true })
   }, [scopedWorkspace, workspacesLoaded, currentWorkspace, scopedFolder, folderList, currentFolder, setScope])
 
+  const openTemplates = () => navigate(templatesPath(scopedWorkspace))
   function canvasActions(c: CanvasMeta, compact = false) {
     return (
       <CanvasActions
@@ -429,7 +440,9 @@ export function Home() {
         canvas={c}
         duplicating={duplicatingId === c.id}
         onShare={() => share(c)}
+        onCopyPrompt={() => void copyCanvasPrompt(c.id, [], showToast)}
         onDuplicate={() => duplicate(c)}
+        onTemplate={session && c.ownerId === session.user.id ? () => setTemplateSource(c) : undefined}
         onRename={() => setRenameCanvas(c)}
         onMove={workspaces.length && canManage(c) ? () => setMoveCanvas(c) : undefined}
         onMoveToFolder={c.workspaceId && canManage(c) ? () => setFolderMove(c) : undefined}
@@ -514,11 +527,33 @@ export function Home() {
               >
                 <UploadIcon width={15} height={15} className="text-ink-soft" /> {t('home.import')}
               </Button>
-              <Button className="row-start-2" variant="primary" size="bar" onClick={createCanvas}>
-                <PlusIcon width={15} height={15} strokeWidth={1.75} />
-                <span className="max-md:hidden">{t('home.newCanvas')}</span>
-                <span className="hidden max-md:inline">{t('home.newShort')}</span>
-              </Button>
+              <div className="row-start-2 flex items-center">
+                <Button className="rounded-r-none" variant="primary" size="bar" onClick={createCanvas}>
+                  <PlusIcon width={15} height={15} strokeWidth={1.75} />
+                  <span className="max-md:hidden">{t('home.newCanvas')}</span>
+                  <span className="hidden max-md:inline">{t('home.newShort')}</span>
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      className="rounded-l-none border-l-paper/25 px-2"
+                      variant="primary"
+                      size="bar"
+                      aria-label={t('templates.newOptions')}
+                    >
+                      <ChevronDownIcon size={14} />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" width="md">
+                    <DropdownMenuItem onSelect={createCanvas}>
+                      <PlusIcon /> {t('templates.blankCanvas')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={openTemplates}>
+                      <LayoutTemplateIcon /> {t('templates.fromTemplate')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             </>
           )}
         </DashHeader>
@@ -538,7 +573,7 @@ export function Home() {
                 onConnectAgents: () => setShowConnect(true),
                 onAutomations: () => navigate('/automations'),
                 onIntegrations: () => navigate('/integrations'),
-                onCommunity: () => navigate('/community'),
+                onTemplates: openTemplates,
               }}
             />
           )}
@@ -796,6 +831,13 @@ export function Home() {
           }}
         />
       )}
+      {templateSource && (
+        <TemplatePublisher
+          workspaceId={templateSource.workspaceId ?? null}
+          canvas={templateSource}
+          onClose={() => setTemplateSource(null)}
+        />
+      )}
       {creatingWorkspace && (
         <CreateWorkspaceModal
           onClose={() => setCreatingWorkspace(false)}
@@ -1011,7 +1053,9 @@ function CanvasActions({
   compact = false,
   duplicating,
   onShare,
+  onCopyPrompt,
   onDuplicate,
+  onTemplate,
   onRename,
   onMove,
   onMoveToFolder,
@@ -1025,7 +1069,9 @@ function CanvasActions({
   onRestore?: () => void
   duplicating: boolean
   onShare: () => void
+  onCopyPrompt: () => void
   onDuplicate: () => void
+  onTemplate?: () => void
   onRename: () => void
   onMove?: () => void
   /** file it in a folder of its workspace */
@@ -1058,8 +1104,22 @@ function CanvasActions({
             <DropdownMenuItem onSelect={onShare}>
               <ShareIcon className="size-4" /> {t('home.share')}
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onCopyPrompt}>
+              <AppIcon brand="codex" size={16} /> {t('connect.copyPrompt')}
+            </DropdownMenuItem>
             <DropdownMenuItem disabled={duplicating} onSelect={onDuplicate}>
               <CopyIcon className="size-4" /> {duplicating ? t('home.duplicating') : t('home.duplicate')}
+            </DropdownMenuItem>
+            {onTemplate && (
+              <DropdownMenuItem onSelect={onTemplate}>
+                <LayoutTemplateIcon /> {t('templates.saveTemplate')}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => navigate(brandsPath(canvas.workspaceId, 'extract', canvas.id))}>
+              <ImportIcon /> {t('home.extractBrand')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => navigate(brandsPath(canvas.workspaceId, 'apply', canvas.id))}>
+              <PaletteIcon /> {t('home.applyBrand')}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={onRename}>
               <EditIcon className="size-4" /> {t('home.rename')}

@@ -16,8 +16,6 @@ export const settings: Catalog['settings'] = {
   agentBlurb: 'Ваши подключения и выбор по умолчанию для комментариев, @упоминаний и автоматизаций.',
   fontsTitle: 'Шрифты',
   fontsBlurb: 'Ваши шрифты для личных холстов.',
-  keysTitle: 'Ключи агентов',
-  keysBlurb: 'Токены Bearer для работы агентов без интерфейса от вашего имени.',
   webhooksTitle: 'Вебхуки',
   webhooksBlurb: 'HTTP-запросы к вашим системам при событиях на доступных вам холстах.',
   accountTitle: 'Ваш аккаунт',

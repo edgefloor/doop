@@ -30,7 +30,29 @@ docker inspect "$(docker compose ps -q db)" --format '{{range .Mounts}}{{println
 
 Set `TONDO_PG_VOLUME` to the exact volume name mounted at `/var/lib/postgresql/data`. Keep `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` equal to the existing values. The previous stock configuration used `doop` for all three and `<project>_doop-pg` for the volume. Check `docker volume inspect "$TONDO_PG_VOLUME"` with the name exported in the shell. A misspelling can create an empty database. Preserve any custom bind mount or external `DATABASE_URL` separately. Never run `docker compose down -v` during this upgrade.
 
-Stop the old application service using its old Compose file. Update references to the new service in the reverse proxy. Start one new instance and watch the logs before adding replicas.
+### Preserve Docker uploads
+
+Older Compose installations may store uploads inside the app container. Recreating that container can discard the only copy. Inspect the old app's mounts and storage configuration before replacing it. The new Compose file passes the bucket settings through to the app, so check for unused `BUCKET` entries in your environment too.
+
+- If you use object storage, keep the same bucket, endpoint, region and credentials. Switching backends requires a separate data copy.
+- If you already mounted a volume at `/app/data/assets`, set `TONDO_ASSETS_VOLUME` to its exact name. For a bind mount or a volume mounted at a parent directory, preserve the original mount and remove any nested mount that would hide the files.
+- If your files live inside the container, stop writes and stop the app using the old Compose configuration. Keep the stopped container until the transfer is verified. Record its ID as `OLD_APP`. Run the following in a private backup directory with a fresh volume name. The example uses the old image to copy the files without starting the app.
+
+```sh
+set -eu
+: "${OLD_APP:?Set OLD_APP to the stopped application container ID}"
+export TONDO_ASSETS_VOLUME="tondo-uploads-$(date +%s)"
+mkdir -m 700 uploads-backup
+docker cp "$OLD_APP:/app/data/assets/." uploads-backup/
+image=$(docker inspect --format '{{.Image}}' "$OLD_APP")
+docker volume create "$TONDO_ASSETS_VOLUME"
+docker run --rm --network none --entrypoint sh \
+  -v "$PWD/uploads-backup:/backup:ro" -v "$TONDO_ASSETS_VOLUME:/uploads" \
+  "$image" -ec 'test -z "$(ls -A /uploads)" && cp -a /backup/. /uploads/ && diff -qr /backup /uploads'
+printf 'TONDO_ASSETS_VOLUME=%s\n' "$TONDO_ASSETS_VOLUME"
+```
+
+Save the printed setting in the new Compose project's `.env`. If the copy or comparison fails, keep the old container and resolve the discrepancy before continuing. Check the volume names in the resolved Compose configuration. Update the reverse proxy to use the new service. Start one instance and verify an existing image-backed canvas and export before adding replicas.
 
 ## What changes
 

@@ -1,6 +1,33 @@
 import type { Catalog } from '..'
 
 export const connect: Catalog['connect'] = {
+  copyPrompt: 'Copiar prompt do Codex',
+  promptCopied: 'Prompt copiado. Cole no Codex.',
+  contextUnavailable: 'Um alvo ou referência não está disponível. Confira a seleção e tente de novo.',
+  privateTask: 'Remova marcação, credenciais e links assinados da tarefa antes de copiar.',
+  copyPromptManually: 'Selecione e copie este prompt para o Codex',
+  canvasScope: 'Usar este canvas',
+  includesDraft: 'Inclui rascunho do Orbit',
+  referenceCount: 'Referências · {count}',
+  frameScope: 'Quadros selecionados · {count}',
+  workflow: 'Como você quer trabalhar?',
+  manual: 'Explorar primeiro',
+  manualHint: 'Comece com um canvas em branco. Conecte um agente pela barra lateral quando quiser.',
+  codexRemote:
+    'Entre na sua conta do Codex. Adicione um servidor MCP remoto chamado “tondo” com esta URL e autorize o acesso a esta organização.',
+  codexTerminal: 'Configurar pela CLI do Codex',
+  firstPrompt: 'Primeira mensagem',
+  listCanvases: 'Use o Tondo para listar meus canvases sem alterar nada.',
+  usage:
+    'Sua assinatura do Whop cobre o Tondo. Você paga ao provedor de IA pelo uso dos modelos. Configure o Orbit separadamente em Configurações.',
+  invitation: 'Você recebeu um convite para {name}',
+  viewInvites: 'Ver convites',
+  retryAccess: 'Não foi possível atualizar o acesso. Nova tentativa em breve.',
+  privateWork: 'Cada membro é dono dos próprios canvases privados. Combine a transferência antes de remover alguém.',
+  removeMember:
+    'Remover {name}? Essa pessoa perderá o acesso à organização. Os canvases privados não serão transferidos para você.',
+  openTondo: 'Abrir Tondo',
+
   blurbClaudeCode: 'Conecte pelo seu terminal',
   blurbClaude: 'Adicione o Tondo ao Claude',
   blurbChatgpt: 'Conecte pelo navegador',
@@ -127,7 +154,7 @@ export const connect: Catalog['connect'] = {
   agentKeyCreateTitle: 'Crie uma chave de agente',
   agentKeyCreateBody:
     'Dê a ela o nome do agente que vai usá-la. Copie a chave quando ela aparecer: ela só é mostrada uma vez, e você pode revogá-la lá a qualquer momento.',
-  agentKeyOpen: 'Abrir Configurações → Chaves de agente',
+  agentKeyOpen: 'Abrir chaves de desenvolvedor',
   agentKeySendTitle: 'Envie-a em cada requisição',
   agentKeySendBody:
     'Adicione o servidor com sua chave como cabeçalho bearer, substituindo dpk_… por ela. O nó MCP Client do n8n, o MCPClient do Mastra e a maioria dos SDKs MCP aceitam cabeçalhos assim.',

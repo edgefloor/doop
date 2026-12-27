@@ -27,6 +27,19 @@ describe.skipIf(!findBrowserPath())('Tondo hosted entry', { timeout: 30000 }, ()
     )
     await page.waitForFunction(() => location.search === '?scenario=login', { timeout: 5000 })
   })
+  it('creates a single-use link and lets the owner revoke it on a phone', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 375, height: 720 })
+    await page.goto(fixtureUrl('tondo.html') + '?scenario=team')
+    await page.waitForSelector('.td-invite button[type=submit]')
+    await page.click('.td-invite button[type=submit]')
+    await page.waitForSelector('.td-reservation')
+    const text = await page.evaluate(() => document.querySelector('.td-reservation')!.textContent)
+    expect(text).toContain('/organization?invite=' + 'i'.repeat(32))
+    expect(await page.evaluate(() => document.querySelector('.td-shell')!.scrollWidth)).toBeLessThanOrEqual(375)
+    await page.click('.td-reservation .td-row button')
+    await page.waitForSelector('.td-reservation', { hidden: true })
+  })
   for (const [scenario, copy] of [
     ['login', 'Continue with Whop'],
     ['mixed', 'Sign in with Pocket ID'],
@@ -34,6 +47,8 @@ describe.skipIf(!findBrowserPath())('Tondo hosted entry', { timeout: 30000 }, ()
     ['inactive', 'Join or renew'],
     ['outage', 'Whop is unavailable'],
     ['invite', 'Accept seat'],
+    ['link', 'Accept seat'],
+    ['expired', 'This invitation expired'],
     ['team', 'Share with organization'],
     ['course', 'Connect Codex'],
   ] as const) {
@@ -49,7 +64,7 @@ describe.skipIf(!findBrowserPath())('Tondo hosted entry', { timeout: 30000 }, ()
         expect(Boolean(await page.$('input[type=password]'))).toBe(scenario === 'mixed')
       }
       expect(text).not.toContain('Private dashboard')
-      if (scenario === 'outage' || scenario === 'invite') expect(text).not.toContain('Join or renew')
+      if (['outage', 'invite', 'link', 'expired'].includes(scenario)) expect(text).not.toContain('Join or renew')
       expect(await page.evaluate(() => document.querySelector('.td-shell')!.scrollWidth)).toBeLessThanOrEqual(375)
       if (scenario === 'course') {
         await page.click('button.primary')

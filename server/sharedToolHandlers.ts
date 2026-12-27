@@ -23,7 +23,8 @@ import {
 import type { Surface } from '../shared/inlineData.ts'
 import { samePages } from '../shared/pages.ts'
 import { DECISION_CAPTURE_OFF } from '../shared/designDecisions.ts'
-import type { Actor, Canvas } from '../shared/types.ts'
+import { versionAsShown } from './frameRestore.ts'
+import type { Actor, Canvas, Frame } from '../shared/types.ts'
 
 /**
  * One handler for each simple tool that MCP agents (server/mcp.ts) and the Orbit (server/resident.ts) both
@@ -335,4 +336,20 @@ type CheckedHandler = {
 /** The shared handler of a tool, if it has one. */
 export function sharedToolHandler(name: string): CheckedHandler | undefined {
   return Object.hasOwn(HANDLERS, name) ? (HANDLERS[name as SharedToolName] as CheckedHandler | undefined) : undefined
+}
+
+/** Read a page of history only after the caller has established access to the current frame. */
+export async function readFrameVersion(frame: Frame, versionId: string, offset = 0) {
+  const version = await persist.getFrameVersion(frame.id, versionId)
+  if (!version || version.canvasId !== frame.canvasId) return
+  const html = await versionAsShown(frame, version.html)
+  const end = offset + 30_000
+  return {
+    frame_id: frame.id,
+    version_id: version.id,
+    width: version.width,
+    height: version.height,
+    html: html.slice(offset, end),
+    next_offset: end < html.length ? end : undefined,
+  }
 }

@@ -18,7 +18,7 @@ const actions = {
   onConnectAgents: vi.fn(),
   onAutomations: vi.fn(),
   onIntegrations: vi.fn(),
-  onCommunity: vi.fn(),
+  onTemplates: vi.fn(),
 }
 
 beforeEach(() => {
@@ -96,4 +96,13 @@ it('cannot hide a prompt while it is being submitted', async () => {
   await click('[aria-label="Hide Prompt Box"]')
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(container.querySelector('textarea')).not.toBeNull()
+})
+
+it('opens Templates from the dashboard shortcut', async () => {
+  await render()
+  const shortcut = Array.from(container.querySelectorAll('button')).find(
+    (button) => button.textContent === 'Explore templates',
+  )
+  await act(async () => shortcut!.click())
+  expect(actions.onTemplates).toHaveBeenCalledOnce()
 })

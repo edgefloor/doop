@@ -14,6 +14,7 @@ import { INSTRUCTIONS } from './mcp/instructions.ts'
 import { serveMcpRequest } from './mcp/http.ts'
 import { registerDiscoveryTools } from './mcp/tools/discovery.ts'
 import { registerCanvasTools } from './mcp/tools/canvases.ts'
+import { registerBrandTools } from './tondo/brands/tools.ts'
 import { registerDesignSystemTools } from './mcp/tools/designSystem.ts'
 import { registerCollaborationTools } from './mcp/tools/collaboration.ts'
 import { registerRepoCardTools } from './mcp/tools/repoCards.ts'
@@ -89,6 +90,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
   registerDiscoveryTools(server, ctx)
   registerCanvasTools(server, ctx)
   registerDesignSystemTools(server, ctx)
+  registerBrandTools(server, ctx)
   registerCollaborationTools(server, ctx)
   registerRepoCardTools(server, ctx)
   registerReportingTools(server, ctx)

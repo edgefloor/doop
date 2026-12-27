@@ -1,3 +1,5 @@
+import { orbitHandoff } from '../lib/orbitContext'
+import { copyCanvasPrompt } from '../lib/canvasPrompt'
 import { useCanvasKeyboard } from '../hooks/use-canvas-keyboard'
 import { useCanvasClipboard } from '../hooks/use-canvas-clipboard'
 import { useCanvasDrop } from '../hooks/use-canvas-drop'
@@ -27,6 +29,7 @@ import {
 import { LivePresence } from '../components/LivePresence'
 import { claimNewCanvas, ensureTab, openExternal } from '../lib/desktop'
 import { Stage } from '../components/Stage'
+import { LessonPanel } from '../components/learn/LessonPanel'
 import { FrameTemplatesPanel } from '../components/FrameTemplatesPanel'
 import { Inspector } from '../components/Inspector'
 import { PagePanel } from '../components/PagePanel'
@@ -775,6 +778,7 @@ export function CanvasPage({
               <span className="ml-1 whitespace-nowrap text-accent-ink">{t('canvas.reconnecting')}</span>
             )}
           </BarPill>
+          {editorReady && <LessonPanel canvasId={canvasId} hidden={uiHidden} onConnect={openConnect} />}
         </div>
         {/* the presence pill takes the bar's true centre from 1500px; below
             that the actions need it, so the pill sits in the room between the
@@ -1278,7 +1282,11 @@ function CanvasIdMenu({ canvasId, onCopied }: { canvasId: string; onCopied: (msg
           {canvasId}
         </Pressable>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="bottom" align="start" width="sm">
+      <DropdownMenuContent side="bottom" align="start" width="md">
+        <DropdownMenuItem onSelect={() => void copyCanvasPrompt(canvasId, [], onCopied, orbitHandoff(canvasId))}>
+          <AppIcon brand="codex" size={16} />
+          {t('connect.copyPrompt')}
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void copy(canvasId, t('canvas.idCopied'))}>
           <CopyIcon size="rail" />
           {t('canvas.copyId')}

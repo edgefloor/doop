@@ -42,7 +42,6 @@ import {
   MinusIcon,
   PlusIcon,
   UploadIcon,
-  WebIcon,
   XIcon,
 } from './ui/icons'
 import { useT, type PlainMessageKey } from '../lib/i18n'
@@ -61,7 +60,7 @@ export interface HeroActions {
   onConnectAgents: () => void
   onAutomations: () => void
   onIntegrations: () => void
-  onCommunity: () => void
+  onTemplates: () => void
 }
 
 /** a chip either fills the composer with a brief or runs an action */
@@ -96,7 +95,7 @@ const CHIPS: Chip[] = [
     icon: <BlocksIcon {...chipIcon} />,
     action: 'onIntegrations',
   },
-  { id: 'templates', label: 'home.chipTemplates', icon: <WebIcon {...chipIcon} />, action: 'onCommunity' },
+  { id: 'templates', label: 'home.chipTemplates', icon: <LayoutTemplateIcon {...chipIcon} />, action: 'onTemplates' },
 ]
 
 /** the beam walks the strip while nobody hovers, like a slow carousel */

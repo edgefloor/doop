@@ -1,3 +1,7 @@
+import { scopeTargets } from '../../shared/cardScope'
+import { useOrbitDraft } from '../lib/orbitContext'
+import type { CanvasPromptContext } from '../lib/canvasPrompt'
+import { canvasPrompt, copyCanvasPrompt } from '../lib/canvasPrompt'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { navigate } from '../lib/navigate'
@@ -75,13 +79,22 @@ export function ConnectModal({
   showAgentStatus?: boolean
 }) {
   const [view, setView] = useState<View>(initialAgent ?? 'agents')
+  const selection = useStore((s) => (canvasId && s.canvas?.id === canvasId ? s.selectedIds : undefined))
+  const { context } = useOrbitDraft(canvasId ?? '')
+  const task = useStore((s) => (canvasId && s.canvas?.id === canvasId ? s.composerDrafts[canvasId] : undefined))
+  const handoff = context.scope || context.references?.length || task ? { ...context, task } : undefined
+  const prompt = canvasId ? canvasPrompt(canvasId, view === 'codex' ? [] : selection) : ''
   return (
     <Modal size="lg" className="flex flex-col overflow-hidden p-0 sm:p-0" onClose={onClose}>
       {view === 'agents' ? (
-        <AgentPicker onPick={setView} />
+        <AgentPicker canvasId={canvasId} context={handoff} onPick={setView} />
       ) : (
         <AgentSteps
           agent={view}
+          prompt={prompt}
+          handoff={
+            view === 'codex' && canvasId && handoff ? <CodexHandoff canvasId={canvasId} context={handoff} /> : undefined
+          }
           canvasId={canvasId}
           showAgentStatus={showAgentStatus}
           onBack={() => setView('agents')}
@@ -94,12 +107,51 @@ export function ConnectModal({
 
 /* ---------- pick the agent, then its three steps ---------- */
 
-function AgentPicker({ onPick }: { onPick: (agent: AgentId) => void }) {
+function CodexHandoff({ canvasId, context }: { canvasId: string; context?: CanvasPromptContext }) {
+  const [copied, setCopied] = useState('')
+  const t = useT()
+  const targets = context?.scope ? scopeTargets(context.scope) : []
+  const count = targets.length
+  const label =
+    count === 0
+      ? t('connect.canvasScope')
+      : targets.some((item) => item.selector)
+        ? t('panels.promptSelectionCount', { count })
+        : t('connect.frameScope', { count })
+  const summary = [
+    label,
+    context?.task?.trim() && t('connect.includesDraft'),
+    context?.references?.length ? t('connect.referenceCount', { count: context.references.length }) : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-panel bg-sub p-3">
+      <span className="text-label text-ink-soft" role="status">
+        {copied || summary}
+      </span>
+      <Button size="sm" onClick={() => void copyCanvasPrompt(canvasId, [], setCopied, context)}>
+        <AppIcon brand="codex" size={16} /> {t('connect.copyPrompt')}
+      </Button>
+    </div>
+  )
+}
+
+function AgentPicker({
+  canvasId,
+  context,
+  onPick,
+}: {
+  canvasId?: string
+  context?: CanvasPromptContext
+  onPick: (agent: AgentId) => void
+}) {
   const t = useT()
   return (
     <div className={body}>
       <ModalTitle>{t('connect.chooseTitle')}</ModalTitle>
       <ModalLede>{t('connect.chooseLede')}</ModalLede>
+      {canvasId && <CodexHandoff canvasId={canvasId} context={context} />}
       <ChoiceList className="mt-5">
         {AGENTS.map((option) => (
           <ChoiceRow
@@ -126,10 +178,11 @@ interface Step {
 }
 
 interface StepOptions {
+  handoff?: ReactNode
   claudeConnection: ClaudeConnection
   mcpConnection: McpConnection
   canvasId?: string | undefined
-  /** opens Settings → Agent keys, coming back to this canvas */
+  /** opens AI connections → Developer keys, coming back to this canvas */
   openAgentKeys: () => void
 }
 
@@ -163,13 +216,14 @@ function agentSteps(
   agent: AgentId,
   mcpUrl: string,
   prompt: string,
-  { claudeConnection, mcpConnection, canvasId, openAgentKeys }: StepOptions,
+  { claudeConnection, mcpConnection, canvasId, openAgentKeys, handoff }: StepOptions,
 ): { lede: string; steps: Step[] } {
   const jsonConfig = JSON.stringify({ mcpServers: { tondo: { type: 'http', url: mcpUrl } } }, null, 2)
   const pointAt: Step = {
     title: t('connect.pointAtTitle'),
     body: prompt ? t('connect.pointAtWithPrompt') : t('connect.pointAtNoPrompt'),
-    code: prompt || undefined,
+    code: handoff ? undefined : prompt || undefined,
+    action: handoff,
   }
   switch (agent) {
     case 'claude-code':
@@ -419,12 +473,16 @@ function agentSteps(
 
 function AgentSteps({
   agent,
+  prompt,
+  handoff,
   canvasId,
   showAgentStatus,
   onBack,
   onClose,
 }: {
   agent: AgentId
+  prompt: string
+  handoff?: ReactNode
   canvasId?: string
   showAgentStatus: boolean
   onBack: () => void
@@ -437,22 +495,17 @@ function AgentSteps({
   const [claudeConnection, setClaudeConnection] = useState<ClaudeConnection>(() =>
     canAddToClaudeDesktop() || !claudeConnectorInstallUrl(mcpUrl) ? 'desktop' : 'web',
   )
-  /* Deliberately thin: the MCP server ships its own INSTRUCTIONS on connect and the
-     rest lives behind get_guide. The only thing this prompt knows that they don't is
-     which canvas the human is looking at. */
-  const prompt = canvasId
-    ? `Work on Tondo canvas ${canvasId}. Start with get_guide({ topic: "tondo-instructions" }) and follow it.`
-    : ''
   const [mcpConnection, setMcpConnection] = useState<McpConnection>('browser')
   /* a browser keeps these steps open beside the new tab; the desktop shell's
      tabs hold canvases only, and the system browser may not be signed in, so
-     there it goes in place and Settings' back link returns to the canvas */
+     there it goes in place and the back link returns to the canvas */
   const openAgentKeys = () => {
     const from = canvasId ? `&from=${encodeURIComponent(`/c/${canvasId}`)}` : ''
-    if (isDesktopShell()) navigate(`/settings?pane=keys${from}`)
-    else window.open('/settings?pane=keys', '_blank', 'noopener')
+    if (isDesktopShell()) navigate(`/connections?section=keys${from}`)
+    else window.open('/connections?section=keys', '_blank', 'noopener')
   }
   const { lede, steps } = agentSteps(t, agent, mcpUrl, prompt, {
+    handoff,
     claudeConnection,
     mcpConnection,
     canvasId,

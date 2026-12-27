@@ -9,8 +9,7 @@ import { AccountSettings } from '../components/AccountSettings'
 import { PlanSettings } from '../components/PlanSettings'
 import { AppearanceSettings } from '../components/AppearanceSettings'
 import { GeneralSettings } from '../components/GeneralSettings'
-import { AgentKeys } from '../components/AgentKeys'
-import { ConnectedAgents } from '../components/ConnectedAgents'
+import { canvasReturnPath, connectionsPath } from '../lib/connectionPaths'
 import { Webhooks } from '../components/Webhooks'
 import { FontLibrary } from '../components/FontLibrary'
 import { CustomAgents } from '../components/CustomAgents'
@@ -21,7 +20,7 @@ import {
   BellIcon,
   ChevronLeftIcon,
   CreditCardIcon,
-  KeyIcon,
+  LinkIcon,
   MoonIcon,
   GearIcon,
   SparkIcon,
@@ -44,14 +43,13 @@ import {
   DashTitle,
 } from '../components/ui/dash'
 
-type Pane = 'general' | 'account' | 'plan' | 'appearance' | 'agent' | 'keys' | 'webhooks' | 'fonts'
+type Pane = 'general' | 'account' | 'plan' | 'appearance' | 'agent' | 'webhooks' | 'fonts'
 
 /* the heading over each pane, and the line under it */
 const panes: Record<Pane, { title: PlainMessageKey; blurb: PlainMessageKey }> = {
   general: { title: 'settings.generalTitle', blurb: 'settings.generalBlurb' },
   agent: { title: 'settings.agentTitle', blurb: 'settings.agentBlurb' },
   fonts: { title: 'settings.fontsTitle', blurb: 'settings.fontsBlurb' },
-  keys: { title: 'settings.keysTitle', blurb: 'settings.keysBlurb' },
   webhooks: { title: 'settings.webhooksTitle', blurb: 'settings.webhooksBlurb' },
   account: { title: 'settings.accountTitle', blurb: 'settings.accountBlurb' },
   plan: { title: 'plans.settingsTitle', blurb: 'plans.settingsBlurb' },
@@ -62,15 +60,6 @@ function isPane(value: string | null): value is Pane {
   return value !== null && Object.hasOwn(panes, value)
 }
 
-/**
- * Account settings. Today it holds one thing — which model account the Tondo
- * Agent runs on once the free tasks are spent — but it is the account-level
- * home for that kind of setting, so the canvas surfaces can link here instead
- * of carrying their own copy of it.
- *
- * It wears the same shell as the home dashboard: same rail, same top bar, same
- * account menu. Only the rail's middle changes, to a settings sub-nav.
- */
 export function Settings() {
   /* the sub-nav switches panes rather than scrolling to an anchor — on a page
      this short an anchor jump looks like nothing happened */
@@ -80,8 +69,8 @@ export function Settings() {
   const left = allowance ? Math.max(0, allowance.limit - allowance.used) : null
   /* arriving from a canvas (the free-tier wall) should not cost you your
      place — only same-origin canvas paths are honoured */
-  const from = new URLSearchParams(location.search).get('from')
-  const back = from && /^\/c\/[A-Za-z0-9_-]+$/.test(from) ? from : '/'
+  const back = canvasReturnPath(location.search) ?? '/'
+  const openConnections = () => navigate(connectionsPath(location.search))
 
   /* with a connection of their own the table below says what runs; the
      line only counts free tasks, or names the operator's pilot */
@@ -149,13 +138,8 @@ export function Settings() {
           >
             {t('settings.agentTitle')}
           </DashNavItem>
-          <DashNavItem
-            density="rail"
-            icon={<KeyIcon size="rail" />}
-            active={pane === 'keys'}
-            onClick={() => setPane('keys')}
-          >
-            {t('settings.keysTitle')}
+          <DashNavItem density="rail" icon={<LinkIcon size="rail" />} onClick={openConnections}>
+            {t('connections.title')}
           </DashNavItem>
           <DashNavItem
             density="rail"
@@ -194,7 +178,14 @@ export function Settings() {
             </div>
           </div>
 
-          <Tabs value={pane} onValueChange={(next) => setPane(next as Pane)} className="mt-4 flex md:hidden">
+          <Tabs
+            value={pane}
+            onValueChange={(next) => {
+              if (isPane(next)) setPane(next)
+              else if (next === 'connections') openConnections()
+            }}
+            className="mt-4 flex md:hidden"
+          >
             <TabsList
               variant="card"
               className="grid h-auto grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-3 [&>*]:h-8"
@@ -208,8 +199,8 @@ export function Settings() {
               <TabsTrigger value="fonts">
                 <TextIcon size="rail" /> {t('settings.fontsTitle')}
               </TabsTrigger>
-              <TabsTrigger value="keys">
-                <KeyIcon size="rail" /> {t('settings.keysTitle')}
+              <TabsTrigger value="connections" className="whitespace-normal leading-tight">
+                <LinkIcon size="rail" /> {t('connections.title')}
               </TabsTrigger>
               <TabsTrigger value="webhooks">
                 <BellIcon size="rail" /> {t('settings.webhooksTitle')}
@@ -252,11 +243,6 @@ export function Settings() {
             </>
           ) : pane === 'fonts' ? (
             <FontLibrary />
-          ) : pane === 'keys' ? (
-            <>
-              <AgentKeys />
-              <ConnectedAgents />
-            </>
           ) : pane === 'webhooks' ? (
             <Webhooks />
           ) : pane === 'account' ? (

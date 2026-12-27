@@ -353,6 +353,11 @@ export const TOOL_SHAPES = {
   list_frame_versions: {
     frame_id: z.string(),
   },
+  get_frame_version: {
+    frame_id: z.string(),
+    version_id: z.string().describe('A version id from list_frame_versions'),
+    offset: z.number().int().nonnegative().optional().describe('Start reading the saved HTML at this character'),
+  },
   restore_frame_version: {
     frame_id: z.string(),
     version_id: z.string().describe('A version id from list_frame_versions'),

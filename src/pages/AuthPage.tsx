@@ -1,3 +1,4 @@
+import { isLearnPath } from '../../shared/learn'
 import { Fragment, useEffect, useState } from 'react'
 import { authClient } from '../lib/auth'
 import { authErrorCode, authErrorMessage } from '../lib/authError'
@@ -5,11 +6,7 @@ import { BrandMark } from '../components/ui/brand-mark'
 import { setName } from '../lib/identity'
 import { beginBrowserSignIn, supportsBrowserSignIn } from '../lib/desktop'
 import type { DesktopSignInProvider, ProviderRedirects } from '../lib/desktopAuth'
-import { safeRelativeTarget } from '../lib/safeTarget'
-import { CODEX_SETUP_PATH } from '../lib/codexConnection'
-import { VIBE_SETUP_PATH } from '../lib/vibeConnection'
-import { EDITOR_CONNECT_PATH } from '../../shared/editorConnect'
-import { CLI_CONNECT_PATH, CLI_DEVICE_PATH } from '../../shared/cliConnect'
+import { interruptedTarget } from '../lib/signInTarget'
 import { signupLanding } from '../../shared/firstCanvas'
 import { isDesktopShell } from '../lib/shell'
 import { posthog } from '../lib/posthog'
@@ -23,10 +20,8 @@ import { Callout } from '../components/ui/callout'
 import { useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { emailChangeAwaitsSignIn, landingMessage, readEmailChangeLanding } from '../lib/emailChange'
 import { useOidcConfig, type OidcClientConfig } from '../lib/loginMethods'
-import { authorizeResumePath, SIGN_IN_PATH, withoutSignInError } from '../../shared/signInPath'
+import { SIGN_IN_PATH, withoutSignInError } from '../../shared/signInPath'
 
-/* If login interrupted an MCP OAuth authorize redirect, send the browser
-   back into the flow so the agent connection completes. */
 /* better-auth deliberately returns the same "invalid email or password" for
    unknown emails and wrong passwords; this tells the two apart so the login
    page can route would-be signups to the right form. */
@@ -49,33 +44,16 @@ async function accountExists(email: string): Promise<boolean> {
   }
 }
 
-function interruptedTarget(): string | null {
-  if (
-    location.pathname === '/oauth/consent' ||
-    location.pathname === CODEX_SETUP_PATH ||
-    location.pathname === VIBE_SETUP_PATH ||
-    location.pathname === EDITOR_CONNECT_PATH ||
-    location.pathname === CLI_CONNECT_PATH ||
-    location.pathname === CLI_DEVICE_PATH
-  )
-    return location.pathname + location.search
-  const params = new URLSearchParams(location.search)
-  const target = safeRelativeTarget(params.get('redirect_to') || params.get('redirect_uri'))
-  if (target) return target
-  if (params.has('client_id') && params.has('response_type')) return authorizeResumePath(location.search)
-  return null
-}
-
 /* Where the verification link lands a signup that had to confirm its email
    first (SMTP on): the interrupted flow if there was one, else the shared
    link the person opened, else the first canvas — the same landing an
    instantly signed-in signup gets below. */
 function verifiedLanding(hosted: boolean): string {
-  return interruptedTarget() ?? (hosted ? '/' : signupLanding(location.pathname, location.search))
+  return interruptedTarget(location, hosted) ?? (hosted ? '/' : signupLanding(location.pathname, location.search))
 }
 
-function resumeOAuthFlow(): boolean {
-  const target = interruptedTarget()
+function resumeSignIn(hosted: boolean): boolean {
+  const target = interruptedTarget(location, hosted)
   if (target) location.href = target
   return target !== null
 }
@@ -149,15 +127,15 @@ function ssoErrorFromUrl(): SsoError | null {
 /* Where a provider sign-in should land, mirroring what the email form does
    after submit — but handed to the server as redirect URLs rather than
    navigated to directly. The browser leaves for the IdP and returns already
-   carrying a session, so this component's own resumeOAuthFlow() never gets
+   carrying a session, so this component's own resumeSignIn() never gets
    to run for this path; the equivalent logic has to travel with the
    request instead. An interrupted flow wins for everyone; otherwise a
    returning user comes back to this page and a new account lands on the
    shared link it opened or else its first canvas, the same place the email
    signup goes, tagged with the provider so the app can report the signup
    once it lands (App.tsx). */
-function ssoRedirects(provider: DesktopSignInProvider): ProviderRedirects {
-  const target = interruptedTarget()
+function ssoRedirects(provider: DesktopSignInProvider, hosted: boolean): ProviderRedirects {
+  const target = interruptedTarget(location, hosted)
   if (target) return { callbackURL: target, newUserCallbackURL: target }
   return {
     callbackURL: location.pathname + location.search,
@@ -283,7 +261,7 @@ export function AuthPage({
            signs in through the system browser and gets the session handed
            back over a tondo:// link (src/lib/desktopAuth.ts). The browser
            starts the provider round trip itself, from a tondo page. */
-        if (!(await beginBrowserSignIn(provider, ssoRedirects(provider)))) {
+        if (!(await beginBrowserSignIn(provider, ssoRedirects(provider, hosted)))) {
           setError(startFailed)
           return
         }
@@ -292,12 +270,14 @@ export function AuthPage({
         return
       }
       const landing =
-        interruptedTarget() ?? (location.pathname.startsWith('/auth') ? '/' : location.pathname + location.search)
+        interruptedTarget(location, hosted) ??
+        (location.pathname.startsWith('/auth') ? '/' : location.pathname + location.search)
       const res = await start({
         ...(hosted || provider === 'whop'
           ? { callbackURL: landing, newUserCallbackURL: landing }
-          : ssoRedirects(provider)),
-        errorCallbackURL: SIGN_IN_PATH + withoutSignInError(location.search),
+          : ssoRedirects(provider, hosted)),
+        errorCallbackURL:
+          (isLearnPath(location.pathname) ? location.pathname : SIGN_IN_PATH) + withoutSignInError(location.search),
       })
       if (res.error) setError(authErrorMessage(res.error, startFailed, t('auth.unreachable')))
     } catch {
@@ -400,7 +380,7 @@ export function AuthPage({
         /* land new users on the shared link they opened, else on their
            auto-created first canvas, where the demo agent is waiting to
            perform */
-        if (!resumeOAuthFlow() && mode === 'signup') location.href = verifiedLanding(hosted)
+        if (!resumeSignIn(hosted) && mode === 'signup') location.href = verifiedLanding(hosted)
       }
     } catch {
       setError(t(NETWORK_ERROR))

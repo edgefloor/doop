@@ -22,7 +22,7 @@ bun run dev
 
 Open [localhost:4300](http://localhost:4300), create an account and open your first canvas. The dev server proxies API, WebSocket and MCP traffic to port 4400. Embedded Postgres stores your work in `data/pg`.
 
-You can edit by hand without a model account. For Orbit, connect your own model account in **Settings**. For an external agent, connect its client directly to Tondo.
+You can edit by hand without a model account. Open **AI connections** in the sidebar to connect Codex or another MCP client. Use the **Orbit** tab to configure the built-in assistant separately.
 
 ## Connect Codex
 
@@ -41,7 +41,7 @@ Course exercises use Codex with OpenAI models so learners can follow the same st
 
 ## Self-hosting
 
-**Upgrading an existing installation?** Follow the [breaking upgrade guide](docs/tondo-upgrade.md) before starting this version. Back up your designs and explicitly reconnect the existing database volume.
+**Upgrading an existing installation?** Follow the [breaking upgrade guide](docs/tondo-upgrade.md) before starting this version. Back up the database and [preserve uploaded files](docs/tondo-upgrade.md#preserve-docker-uploads) before replacing the app container.
 
 For a **new** Docker installation, clone the repository and create a local `.env` using [`.env.example`](.env.example) as a reference. Set `BETTER_AUTH_SECRET` once to a long random value, set `BETTER_AUTH_URL` to your public origin and leave `TONDO_HOSTED=false`. Keep `.env` private. See [sign-in methods and account linking](docs/self-hosting.md#sign-in-methods-and-account-linking) for optional OIDC, social and Whop sign-in.
 
@@ -51,6 +51,8 @@ docker compose up -d --build
 
 The web app and API share port 4400. Visit [localhost:4400](http://localhost:4400) for a local installation. For a public installation, forward HTTPS and WebSocket traffic to that port.
 
+Compose keeps PostgreSQL and uploads in separate volumes. Back up both together. To use S3-compatible storage, configure the [object storage variables](.env.example) before the first upload.
+
 | Installation   | Sign-in and access                                                                                               | Setup                                    |
 | -------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
 | Self-hosted    | Local accounts or configured sign-in providers. Whop is off by default.                                          | [Operations guide](docs/self-hosting.md) |
@@ -59,7 +61,12 @@ The web app and API share port 4400. Visit [localhost:4400](http://localhost:440
 ## Guides
 
 - [Canvas editor](docs/canvas.md) covers comments, prototypes, design sync, approvals and exports.
-- [Orbit](docs/orbit.md) explains how to connect an account and delegate work.
+- [AI connections](docs/connections.md) covers client authorization, organization selection and developer keys.
+- [Teams](docs/tondo-teams.md) covers invitations, sponsored seats and ownership transfers.
+- [Brand kits](.context/reference/brands.md) explains how to apply a design system and review updates.
+- [Templates](.context/reference/templates.md) covers publishing versions and starting private copies.
+- [Learn](.context/reference/learn.md) explains how to publish a lesson and start a private exercise.
+- [Orbit](docs/orbit.md) explains how to connect an account and delegate work. [Orbit and Codex](docs/orbit-context.md) shows how to share the same design context with either assistant.
 - [MCP and HTTP API](docs/mcp.md) lists tools, agent keys and authentication options.
 - [Command line](docs/cli.md) covers working with local files and CI.
 - [Linear](docs/linear.md), [Slack](docs/slack.md) and [webhooks](docs/webhooks.md) connect Tondo to your team's workflow.

@@ -47,7 +47,7 @@ const COMMANDS: Record<string, Command> = {
       'tondo login                    opens your browser to approve this machine',
       'tondo login --device           prints a code to enter at <server>/cli/device on any device (SSH, containers)',
       'tondo login --no-browser       prints a link and takes the code it shows, for a machine with no browser',
-      'tondo login --key <dpk_…>      an agent key from Settings → Agent keys, for CI',
+      'tondo login --key <dpk_…>      an agent key from AI connections → Developer keys, for CI',
       '  --server <origin> signs in to a self-hosted server',
     ],
   },

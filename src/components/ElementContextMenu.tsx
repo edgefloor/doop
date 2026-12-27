@@ -1,3 +1,6 @@
+import { scopeFromTargets } from '../../shared/cardScope'
+import { elementTarget } from '../lib/orbitContext'
+import { OrbitMenuItems } from './OrbitMenuItems'
 import { useState } from 'react'
 import type { Frame } from '../../shared/types'
 import { copyElementLink } from '../lib/elementLink'
@@ -168,6 +171,21 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
           {t('common.cut')}
           <MenuHint>{MOD_KEY}X</MenuHint>
         </ContextMenuItem>
+      )}
+      {selector && exists && (
+        <OrbitMenuItems
+          canvasId={frame.canvasId}
+          readOnly={readOnly}
+          scope={scopeFromTargets(
+            asFrames
+              ? group.map((frameId) => ({ frameId }))
+              : selectors.map((item) =>
+                  item === selector && hit?.elementId
+                    ? { frameId: frame.id, selector, elementId: hit.elementId }
+                    : elementTarget(frame, item),
+                ),
+          )!}
+        />
       )}
       {selector && exists && (
         <ContextMenuSub>

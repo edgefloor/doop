@@ -1,3 +1,5 @@
+import { orbitTables } from '../orbit/schema.ts'
+import type { OrbitContext } from '../../shared/orbitContext.ts'
 import type { PrintColor } from '../../shared/printColors.ts'
 import {
   pgTable,
@@ -599,6 +601,7 @@ export const tasks = pgTable(
     payload: text('payload'),
     /** JSON CardScope: the frame/element the prompt was scoped to when queued */
     scope: text('scope'),
+    orbitContext: jsonb('orbit_context').$type<OrbitContext>(),
     /** comma-joined ids of the frames edited while the task was open, most recent last */
     frameIds: text('frame_ids'),
     /** JSON RunnerPick: the connection and model the composer picked for a card */
@@ -1461,3 +1464,10 @@ export const whopShared = pgTable('whop_shared', {
   canvasId: text('canvas_id').primaryKey(),
   workspaceId: text('workspace_id').notNull(),
 })
+
+export * from '../tondo/learn/schema.ts'
+export * from './teams.ts'
+export { templateVersions, templateCopies } from '../tondo/templates/schema.ts'
+export { brandAssetRefs, brandLinks, brandVersions } from '../tondo/brands/schema.ts'
+export { brandUploads } from '../tondo/brands/uploads.ts'
+export const { projectInstructions, organizationInstructions } = orbitTables(canvases.id, workspaces.id)

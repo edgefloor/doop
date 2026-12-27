@@ -1,9 +1,13 @@
+import type { ConnectionOrganization } from '../../shared/agentConnections'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { useTondo } from '../lib/tondo'
 import { useEffect, useState } from 'react'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import { Button } from '../components/ui/button'
 import { Callout } from '../components/ui/callout'
 import { useT, type PlainMessageKey } from '../lib/i18n'
+
+type ConsentClient = { name: string; organizations?: ConnectionOrganization[] }
 
 /** A failure we describe ourselves (`key`), or one the browser described (`text`). */
 type Failure = { key: PlainMessageKey } | { text: string }
@@ -31,7 +35,12 @@ export function OAuthConsent({ email }: { email: string }) {
      query; the server reads the client from it and records the answer against it */
   const hosted = useTondo()
   const oauthQuery = location.search.replace(/^\?/, '')
-  const [client, setClient] = useState<{ name: string } | null>(null)
+  const [client, setClient] = useState<ConsentClient | null>(null)
+  const [chosenId, setChosenId] = useState<string>()
+  const organizations = client?.organizations
+  // Only an explicit choice on this screen may override the current organization.
+  const organization =
+    organizations?.find((org) => org.id === (chosenId ?? hosted?.org.id)) ?? (organizations ? undefined : hosted?.org)
   const [error, setError] = useState<Failure | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -40,7 +49,7 @@ export function OAuthConsent({ email }: { email: string }) {
     fetch(`/api/mcp-consent?oauth_query=${encodeURIComponent(oauthQuery)}`, { signal: controller.signal })
       .then(async (res) => {
         if (!res.ok) throw new ConsentError('auth.consentExpired')
-        return res.json() as Promise<{ name: string }>
+        return res.json() as Promise<ConsentClient>
       })
       .then(setClient)
       .catch((err: unknown) => {
@@ -56,8 +65,9 @@ export function OAuthConsent({ email }: { email: string }) {
       const res = await fetch('/api/mcp-consent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accept, oauth_query: oauthQuery, workspaceId: hosted?.org.id }),
+        body: JSON.stringify({ accept, oauth_query: oauthQuery, workspaceId: organization?.id }),
       })
+      if (hosted && res.status === 409) throw new ConsentError('auth.consentConflict')
       if (!res.ok) throw new ConsentError('auth.consentFinishFailedRetry')
       const result = (await res.json()) as { redirectURI: string }
       location.assign(result.redirectURI)
@@ -71,20 +81,44 @@ export function OAuthConsent({ email }: { email: string }) {
     <AuthScreen>
       <AuthCard title={client ? t('auth.consentTitle', { name: client.name }) : t('auth.consentTitleGeneric')}>
         <AuthCardText className="break-all">{t('auth.consentSignedInAs', { email })}</AuthCardText>
-        {hosted ? (
-          <AuthCardText>
-            This client can read and edit the canvases you can access in <strong>{hosted.org.name}</strong>. You can
-            revoke access in Settings.
-          </AuthCardText>
-        ) : (
-          <AuthCardText>{t('auth.consentScope')}</AuthCardText>
+        {hosted && organizations && (organizations.length > 1 || !organization) && (
+          <Select
+            value={organization?.id ?? ''}
+            disabled={busy}
+            onValueChange={(id) => {
+              setChosenId(id)
+              setError(null)
+            }}
+          >
+            <SelectTrigger aria-label={t('connections.chooseOrg')} className="w-full phone:min-h-11">
+              <SelectValue placeholder={t('connections.chooseOrg')} />
+            </SelectTrigger>
+            <SelectContent>
+              {organizations.map((org) => (
+                <SelectItem key={org.id} value={org.id}>
+                  {org.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         )}
+        {organization ? (
+          <AuthCardText className="[overflow-wrap:anywhere]">
+            {t('auth.consentOrganization', { name: organization.name })}
+          </AuthCardText>
+        ) : !hosted ? (
+          <AuthCardText>{t('auth.consentScope')}</AuthCardText>
+        ) : null}
         {error && <Callout tone="error">{'key' in error ? t(error.key) : error.text}</Callout>}
         <div className="flex justify-end gap-2">
           <Button disabled={!client || busy} onClick={() => void respond(false)}>
             {t('common.cancel')}
           </Button>
-          <Button variant="solid" disabled={!client || busy} onClick={() => void respond(true)}>
+          <Button
+            variant="solid"
+            disabled={!client || busy || (!!hosted && !organization)}
+            onClick={() => void respond(true)}
+          >
             {busy ? t('auth.connecting') : t('auth.connect')}
           </Button>
         </div>

@@ -181,7 +181,8 @@ async function callTool(server: string, key: string, name: string, args: Record<
       params: { name, arguments: { agent_name: 'tondo-storybook', ...args } },
     }),
   })
-  if (response.status === 401) fail('Tondo refused the key: make one in Settings → Agent keys and pass it as TONDO_KEY')
+  if (response.status === 401)
+    fail('Tondo refused the key: make one in AI connections → Developer keys and pass it as TONDO_KEY')
   if (!response.ok) fail(`Tondo answered ${response.status}: ${(await response.text()).slice(0, 300)}`)
   const body = (await response.json()) as {
     result?: { content: { type: string; text?: string }[]; isError?: boolean }

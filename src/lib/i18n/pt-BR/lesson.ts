@@ -1,0 +1,27 @@
+import type { Catalog } from '..'
+
+export const lesson: Catalog['lesson'] = {
+  learn: 'Aprender',
+  panel: 'Aula',
+  start: 'Iniciar exercício',
+  opening: 'Criando tela…',
+  resume: 'Retomar v{version}',
+  restart: 'Recomeçar com a v{version}',
+  kept: 'Ao recomeçar, você cria uma nova tela privada. O trabalho anterior fica salvo.',
+  private: 'O exercício abre em uma tela privada.',
+  startFailed: 'Não foi possível abrir o exercício. Tente novamente.',
+  loadFailed: 'Não foi possível carregar a aula.',
+  saveFailed: 'Não foi possível salvar seu progresso. Tente novamente.',
+  client: 'Recomendamos o Codex. Cole cada prompt em qualquer cliente MCP conectado.',
+  whop: 'Abrir no Whop',
+  prompt: 'Prompt {number} com instruções da tela',
+  materials: 'Recursos e referências',
+  reference: 'Imagem de referência {number}',
+  expected: 'Elementos esperados',
+  detected: 'Detectado nesta tela · {frames}',
+  selfReview: 'Autoavaliação',
+  manual: 'Confira cada item. Você indica a conclusão sem avaliação automática do design.',
+  finish: 'Marcar como concluído',
+  reopen: 'Concluído · Reabrir',
+  details: 'Voltar aos detalhes da aula',
+}

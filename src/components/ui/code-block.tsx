@@ -25,7 +25,7 @@ const COPIED_MS = 1500
    timer, and once the block unmounts neither the timer nor a clipboard write
    still in flight touches state: a late update would reach React after the
    page (or a test's DOM) is gone. */
-function useCopied(): [copied: boolean, copy: (text: string) => void] {
+function useCopied(): [copied: boolean, copy: (text: string, content: HTMLElement | null) => void] {
   const [copied, setCopied] = React.useState(false)
   const live = React.useRef({ mounted: false, timer: 0 })
   React.useEffect(() => {
@@ -36,14 +36,23 @@ function useCopied(): [copied: boolean, copy: (text: string) => void] {
       window.clearTimeout(state.timer)
     }
   }, [])
-  const copy = (text: string) => {
-    navigator.clipboard.writeText(text).then(() => {
+  const copy = async (text: string, content: HTMLElement | null) => {
+    try {
+      await navigator.clipboard.writeText(text)
       const state = live.current
       if (!state.mounted) return
       setCopied(true)
       window.clearTimeout(state.timer)
       state.timer = window.setTimeout(() => setCopied(false), COPIED_MS)
-    }, console.error)
+    } catch {
+      // Self-hosted HTTP origins may not expose the Clipboard API.
+      if (!live.current.mounted || !content) return
+      const range = document.createRange()
+      range.selectNodeContents(content)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+    }
   }
   return [copied, copy]
 }
@@ -55,10 +64,13 @@ function CodeBlock({
   ...props
 }: Omit<React.ComponentProps<'div'>, 'children'> & VariantProps<typeof codeBlockVariants> & { text: string }) {
   const [copied, copy] = useCopied()
+  const content = React.useRef<HTMLSpanElement>(null)
   const t = useT()
   return (
     <div data-slot="code-block" className={cn(codeBlockVariants({ density, className }))} {...props}>
-      {text}
+      <span ref={content} className="select-text">
+        {text}
+      </span>
       <button
         type="button"
         aria-label={copied ? t('common.copied') : t('common.copy')}
@@ -66,7 +78,7 @@ function CodeBlock({
           'absolute rounded-[6px] bg-white/[0.08] px-2 py-1 text-caption/3.5 text-code-ink transition-colors hover:bg-white/[0.18]',
           density === 'rail' ? 'right-[5px] top-[5px]' : 'right-2 top-2',
         )}
-        onClick={() => copy(text)}
+        onClick={() => copy(text, content.current)}
       >
         {copied ? <CheckIcon size={12} /> : t('ui.copyCode')}
       </button>

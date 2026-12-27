@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api, errorMessage, type AgentKeyInfo } from '../lib/api'
+import { useTondo } from '../lib/tondo'
 import { posthog } from '../lib/posthog'
 import { timeAgo } from '../lib/time'
 import { t as translate, useT } from '../lib/i18n'
+import { OrganizationChoice } from './connections/OrganizationChoice'
 import { ConfirmDialog } from './ui/alert-dialog'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -11,15 +13,13 @@ import { CodeBlock } from './ui/code-block'
 import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
 import { TrashIcon } from './ui/icons'
 
-/* same fixed-column-on-desktop rhythm as the other settings cards */
-
 /** The MCP config a headless client needs, with the key in place. Shown once,
  *  right after minting — the moment the person actually has the secret. */
-function headlessConfig(secret: string): string {
+function headlessConfig(secret: string, url: string): string {
   return JSON.stringify(
     {
       mcpServers: {
-        tondo: { type: 'http', url: `${location.origin}/mcp`, headers: { Authorization: `Bearer ${secret}` } },
+        tondo: { type: 'http', url, headers: { Authorization: `Bearer ${secret}` } },
       },
     },
     null,
@@ -27,13 +27,14 @@ function headlessConfig(secret: string): string {
   )
 }
 
-/** The "Agent keys" pane of /settings: mint, list and revoke the bearer
- *  credentials headless MCP clients (Mastra, n8n, CI) connect with. The
+/** Mint, list and revoke the bearer credentials for headless MCP clients. The
  *  secret appears exactly once, in the mint response — after that the list
  *  knows only each key's first characters. */
 export function AgentKeys() {
   const t = useT()
+  const hosted = useTondo()
   const [keys, setKeys] = useState<AgentKeyInfo[] | null>(null)
+  const [loadError, setLoadError] = useState('')
   const [name, setName] = useState('')
   const [minting, setMinting] = useState(false)
   const [error, setError] = useState('')
@@ -43,24 +44,30 @@ export function AgentKeys() {
      is a silent "cancel" in the desktop shell's webview */
   const [confirmRevoke, setConfirmRevoke] = useState<AgentKeyInfo | null>(null)
 
-  /* `keys === null` is "still loading", and minting stays disabled until it
-     resolves: a list request in flight would otherwise land after the key it
-     doesn't know about and drop it from the list. A failed load still opens
-     the pane — an empty list you can mint into beats a dead card. */
+  // A list in flight must not overwrite a newly minted key. A failed
+  // request still allows creation, but cannot tell us the list is empty.
+  const loading = keys === null && !loadError
   useEffect(() => {
-    api.listAgentKeys().then(setKeys, (e: unknown) => {
-      console.error(e)
-      setKeys([])
-      /* the free translator: the effect runs once, and useT's `t` is new every render */
-      setError(errorMessage(e, translate('agentKeys.loadFailed')))
-    })
-  }, [])
+    if (!loading) return
+    let current = true
+    api.listAgentKeys().then(
+      (rows) => {
+        if (current) setKeys(rows)
+      },
+      (e: unknown) => {
+        if (current) setLoadError(errorMessage(e, translate('agentKeys.loadFailed')))
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [loading])
 
   async function mint() {
     setMinting(true)
     setError('')
     try {
-      const { secret, ...info } = await api.createAgentKey(name)
+      const { secret, ...info } = await api.createAgentKey(name, hosted?.org.id)
       posthog.capture('agent_key_created')
       setName('')
       setMinted({ id: info.id, secret })
@@ -73,11 +80,12 @@ export function AgentKeys() {
   }
 
   async function revoke(key: AgentKeyInfo) {
+    setError('')
     try {
       await api.deleteAgentKey(key.id)
       posthog.capture('agent_key_revoked')
       setKeys((current) => current?.filter((k) => k.id !== key.id) ?? null)
-      if (minted?.id === key.id) setMinted(null)
+      setMinted((current) => (current?.id === key.id ? null : current))
     } catch (e) {
       setError(errorMessage(e, t('agentKeys.revokeFailed')))
     }
@@ -87,13 +95,14 @@ export function AgentKeys() {
     <SettingsCard>
       <CardHeader>
         <CardTitle>{t('agentKeys.title')}</CardTitle>
-        <CardDescription>{t('agentKeys.description')}</CardDescription>
+        <CardDescription>{t('connections.keysDescription')}</CardDescription>
+        <OrganizationChoice />
       </CardHeader>
 
       <CardRow
         label={t('agentKeys.newKeyRow')}
         action={
-          <Button size="sm" disabled={minting || keys === null} onClick={mint}>
+          <Button size="sm" className="phone:min-h-11" disabled={minting || loading} onClick={mint}>
             {minting ? t('agentKeys.creating') : t('agentKeys.createKey')}
           </Button>
         }
@@ -119,19 +128,46 @@ export function AgentKeys() {
             <Note tone="success">{t('agentKeys.copyNow')}</Note>
             <CodeBlock className="mt-2" text={minted.secret} />
             <p className="mb-1.5 mt-3 text-caption font-medium text-ink-faint">{t('agentKeys.headlessConfigLabel')}</p>
-            <CodeBlock text={headlessConfig(minted.secret)} />
+            <CodeBlock text={headlessConfig(minted.secret, hosted?.config.mcp ?? `${location.origin}/mcp`)} />
           </div>
         </CardRow>
       )}
 
+      {loading && (
+        <CardRow>
+          <Note role="status">{t('common.loading')}</Note>
+        </CardRow>
+      )}
+      {loadError && (
+        <CardRow
+          action={
+            <Button
+              size="sm"
+              className="phone:min-h-11"
+              disabled={minting}
+              onClick={() => {
+                setKeys(null)
+                setLoadError('')
+              }}
+            >
+              {t('common.retry')}
+            </Button>
+          }
+        >
+          <Note role="alert" tone="error">
+            {loadError}
+          </Note>
+        </CardRow>
+      )}
       {keys?.map((key) => (
         <CardRow
           key={key.id}
-          label={key.name}
+          label={<span className="[overflow-wrap:anywhere]">{key.name}</span>}
           action={
             <Button
               size="sm"
               variant="ghost"
+              className="phone:min-h-11"
               aria-label={t('agentKeys.revokeAria', { name: key.name })}
               onClick={() => setConfirmRevoke(key)}
             >
@@ -140,14 +176,21 @@ export function AgentKeys() {
           }
         >
           <span className="font-mono text-body text-ink-soft">{key.start}…</span>
+          {key.organization ? (
+            <span className="text-body text-ink-soft [overflow-wrap:anywhere]">
+              {t('connections.organization', { name: key.organization.name })}
+            </span>
+          ) : (
+            hosted && <Note>{t('connections.unboundKey')}</Note>
+          )}
           <Note>
-            {key.lastUsedAt
+            {key.lastUsedAt !== null
               ? t('agentKeys.createdLastUsed', { created: timeAgo(key.createdAt), used: timeAgo(key.lastUsedAt) })
               : t('agentKeys.createdNeverUsed', { created: timeAgo(key.createdAt) })}
           </Note>
         </CardRow>
       ))}
-      {keys && keys.length === 0 && !minted && (
+      {keys?.length === 0 && !loadError && !minted && (
         <CardRow label={t('agentKeys.noKeysRow')}>
           <Note>{t('agentKeys.noKeysNote')}</Note>
         </CardRow>
@@ -156,7 +199,16 @@ export function AgentKeys() {
         open={!!confirmRevoke}
         onOpenChange={(open) => !open && setConfirmRevoke(null)}
         title={t('agentKeys.revokeConfirmTitle', { name: confirmRevoke?.name ?? '' })}
-        description={t('agentKeys.revokeConfirmDescription')}
+        description={
+          <>
+            {confirmRevoke?.organization && (
+              <span className="mb-1 block [overflow-wrap:anywhere]">
+                {t('connections.organization', { name: confirmRevoke.organization.name })}
+              </span>
+            )}
+            {t('agentKeys.revokeConfirmDescription')}
+          </>
+        }
         confirmLabel={t('agentKeys.revokeConfirm')}
         destructive
         onConfirm={() => {

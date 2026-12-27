@@ -1,79 +1,20 @@
+import { isLearnPath } from '../../shared/learn'
+import { useT } from '../lib/i18n'
+import { WorkspaceSetup } from './WorkspaceSetup'
+import { Toast, ToastAction } from './ui/toast'
 import { Button } from './ui/button'
-import { Input } from './ui/input'
-import { Hosted, type Config, type Organization } from '../lib/tondo'
+import { CodeBlock } from './ui/code-block'
+import { OrganizationCenter, type Membership } from './OrganizationCenter'
+import { Hosted, type Config } from '../lib/tondo'
 import { useMemo, useEffect, useState, type ReactNode } from 'react'
-import { ArrowRight, Check, Copy, ExternalLink } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ExternalLink, X } from 'lucide-react'
 import { AuthPage } from '../pages/AuthPage'
 import { authClient } from '../lib/auth'
 import { connectIdentity } from '../lib/loginMethods'
 import { Dough } from './Logo'
 import './tondoMembership.css'
 
-type Membership = {
-  needsWhop?: boolean
-  selected?: Organization
-  orgs: Organization[]
-  unavailable: boolean
-  subject: string
-  invitations: { id: string; name: string; workspaceId: string }[]
-  seats?: { id: string; name: string; role: string; active: boolean }[]
-  pending?: { id: string; subject: string }[]
-  projects: { id: string; name: string; shared: string | null }[]
-}
 const endpoint = '/api/tondo/membership'
-
-function CopyValue({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false)
-  const [failed, setFailed] = useState(false)
-  return (
-    <div className="td-copy">
-      <code>{value}</code>
-      <Button
-        aria-label="Copy"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(value)
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1500)
-          } catch {
-            setFailed(true)
-          }
-        }}
-      >
-        {copied ? <Check size={16} /> : failed ? 'Select text' : <Copy size={16} />}
-      </Button>
-    </div>
-  )
-}
-
-function Setup({ mcp }: { mcp: string }) {
-  return (
-    <section>
-      <h2>Connect Codex</h2>
-      <p>
-        Every lesson uses Codex with an OpenAI model. Choose the model and settings shown in the lesson for similar
-        results. You can also use any compatible MCP client or design by hand.
-      </p>
-      <p>
-        Sign in to Codex with your own account. Add a remote MCP server named <strong>tondo</strong> with this URL.
-      </p>
-      <CopyValue value={mcp} />
-      <p>
-        Approve access to this organization, then ask Codex to list your Tondo canvases. You can disconnect clients in
-        Settings.
-      </p>
-      <details>
-        <summary>Set up with the Codex CLI</summary>
-        <CopyValue value={`codex mcp add tondo --url "${mcp}"`} />
-        <CopyValue value="codex mcp login tondo" />
-      </details>
-      <p>
-        Orbit is Tondo’s built-in assistant. Configure its provider separately in Settings. Your Whop membership covers
-        Tondo access. Your AI provider handles model usage.
-      </p>
-    </section>
-  )
-}
 
 function MemberApp({ config, children }: { config: Config; children: ReactNode }) {
   const { data: session, isPending } = authClient.useSession()
@@ -85,11 +26,12 @@ function MemberApp({ config, children }: { config: Config; children: ReactNode }
   )
 }
 function MemberView({ config, user, children }: { config: Config; user?: string; children: ReactNode }) {
+  const t = useT()
   const [state, setState] = useState<Membership>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [target, setTarget] = useState('')
-  const [dismissed, setDismissed] = useState(false)
+  const [dismissed, setDismissed] = useState('')
+  const [refreshFailed, setRefreshFailed] = useState(false)
   const org = state?.selected
   const onboardingKey = 'tondo.welcome.' + user + '.' + org?.id
   const [opened, setOpened] = useState('')
@@ -101,59 +43,75 @@ function MemberView({ config, user, children }: { config: Config; user?: string;
       return false
     }
   }, [opened, onboardingKey])
-  const [name, setName] = useState('')
-  const atCenter = location.pathname === '/organization'
+  const consent = location.pathname === '/oauth/consent'
+  const atCenter =
+    location.pathname === '/organization' ||
+    (location.pathname === '/auth' && new URLSearchParams(location.search).has('invite'))
+  const invite = atCenter ? new URLSearchParams(location.search).get('invite') : null
+  const membershipUrl = invite
+    ? endpoint + '?invite=' + encodeURIComponent(invite)
+    : atCenter
+      ? endpoint
+      : endpoint + '?summary=1'
   const [epoch, setEpoch] = useState(0)
   useEffect(() => {
-    if (!user) return
+    if (!user || busy) return
     let live = true
+    let timer: number
     const load = async () => {
       try {
-        const r = await fetch(endpoint, { cache: 'no-store' })
+        const r = await fetch(membershipUrl, { cache: 'no-store' })
         if (!live) return
         if (r.status === 401) {
           location.reload()
           return
         }
-        if (!r.ok) throw Error('We couldn’t verify your membership. Please try again or switch accounts.')
+        if (r.status === 403) setState(undefined)
+        if (!r.ok) throw Error(r.statusText)
         const next = (await r.json()) as Membership
         if (live) {
           setState(next)
-          setError('')
+          setRefreshFailed(false)
         }
-      } catch (e) {
-        if (live) {
-          setState(undefined)
-          setError(e instanceof Error ? e.message : 'Check your connection.')
-        }
+      } catch {
+        // Keep the mounted editor on network errors. A confirmed denial or
+        // an authoritative response without an organization still gates it.
+        if (live) setRefreshFailed(true)
+      } finally {
+        if (live) timer = window.setTimeout(load, 60_000)
       }
     }
     void load()
-    const timer = setInterval(() => void load(), 60_000)
     return () => {
       live = false
-      clearInterval(timer)
+      clearTimeout(timer)
     }
-  }, [user, epoch])
+  }, [user, epoch, busy, membershipUrl])
   async function perform(op: string, target = '', workspaceId = org?.id ?? '') {
     setBusy(true)
     setError('')
     try {
-      const r = await fetch(endpoint, {
+      const r = await fetch(membershipUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-tondo': '1' },
         body: JSON.stringify({ op, target, workspaceId }),
       })
-      const data = await r.json()
-      if (!r.ok) throw Error(data.error || 'Try again.')
-      if (op === 'select' || op === 'accept') {
-        location.assign('/')
-        return
+      const data = await r.json().catch(() => null)
+      if (!r.ok || !data) throw Error(data?.error || t('common.retry'))
+      // A sponsored member can arrive here straight from an MCP client.
+      // Keep the signed consent query intact and mount consent in place.
+      if ((op === 'select' || op === 'accept' || op === 'leave') && !consent) {
+        const destination = op === 'select' ? '/organization' : '/'
+        location.assign(
+          op === 'accept' && isLearnPath(location.pathname) ? location.pathname + location.search : destination,
+        )
+        return true
       }
       setState(data)
-      setTarget('')
+      return true
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Please try again.')
+      setError(e instanceof Error ? e.message : t('common.retry'))
+      return false
     } finally {
       setBusy(false)
     }
@@ -163,255 +121,151 @@ function MemberView({ config, user, children }: { config: Config; user?: string;
     try {
       await connectIdentity('whop', location.pathname + location.search)
     } catch {
-      setError('Couldn’t connect Whop. Sign in again and retry.')
+      setError(t('teams.connectError'))
       setBusy(false)
     }
   }
   const signOut = async () => {
     await authClient.signOut()
-    location.assign('/')
+    location.assign(invite ? '/organization?invite=' + encodeURIComponent(invite) : '/')
   }
-  const alerts = state?.invitations.length && !dismissed
-  const skip = location.pathname === '/oauth/consent' || location.pathname === '/auth'
-  if (user && !state && !error)
+  const invitationKey =
+    state?.invitations
+      .map((invite) => invite.id)
+      .sort()
+      .join(',') ?? ''
+  const alerts = !!invitationKey && (!org || dismissed !== invitationKey)
+  const invalidInvite = !!invite && !!state && !state.invitations.some((i) => i.id === invite)
+  const skip = consent || location.pathname === '/auth'
+  if (user && !state && !refreshFailed && !error)
     return (
       <div className="td-shell" role="status">
-        Checking membership…
+        {t('teams.checking')}
       </div>
     )
-  if (user && org && state && !atCenter && !alerts && (ready || skip)) {
+  if (user && org && state && !atCenter && !invite && (ready || skip)) {
     return (
       <Hosted.Provider value={{ config, org }}>
         <div key={org.id} style={{ display: 'contents' }}>
           {children}
         </div>
+        {!skip &&
+          (refreshFailed ? (
+            <Toast>
+              {t('connect.retryAccess')}
+              <ToastAction onClick={() => setEpoch((x) => x + 1)}>{t('common.retry')}</ToastAction>
+            </Toast>
+          ) : alerts && state.invitations[0] ? (
+            <Toast className="flex-wrap">
+              <span className="min-w-0 flex-1">{t('connect.invitation', { name: state.invitations[0].name })}</span>
+              <a href="/organization#invitations" className="shrink-0 underline">
+                {t('connect.viewInvites')}
+              </a>
+              <ToastAction aria-label={t('common.close')} onClick={() => setDismissed(invitationKey)}>
+                <X size={14} />
+              </ToastAction>
+            </Toast>
+          ) : null)}
       </Hosted.Provider>
     )
   }
   return (
     <div className="td-shell">
-      <main className="td-members">
+      <main className="td-members" data-center={atCenter && !!org}>
         <header>
           <Dough className="w-[110px]" />
-          {user && <Button onClick={signOut}>Switch account</Button>}
+          {user && <Button onClick={signOut}>{t('teams.switchAccount')}</Button>}
         </header>
         {!user ? (
           <>
+            {invite && <p>{t('teams.inviteSignIn')}</p>}
             <AuthPage inSheet hosted />
-            <a href={config.join}>
-              Join the community <ExternalLink size={14} />
-            </a>
+            {!invite && (
+              <a href={config.join}>
+                {t('teams.joinCommunity')} <ExternalLink size={14} />
+              </a>
+            )}
           </>
         ) : state?.needsWhop ? (
           <>
-            <h1>Connect Whop</h1>
-            <p>
-              Connect the Whop account you used to join the community or accept a team seat. You can keep using your
-              current sign-in method.
-            </p>
-            <Button className="primary" disabled={busy} onClick={connectWhop}>
-              Connect Whop <ArrowRight size={17} />
+            <h1>{t('teams.connectWhop')}</h1>
+            <p>{t('teams.linkWhop')}</p>
+            <Button variant="primary" block size="lg" className="primary" disabled={busy} onClick={connectWhop}>
+              {t('teams.connectWhop')} <ArrowRight size={17} />
             </Button>
-            {new URLSearchParams(location.search).has('error') && (
-              <p role="alert">
-                Couldn’t connect this Whop account. Make sure its email is verified and it isn’t already connected to
-                another Tondo account.
-              </p>
-            )}
+            {new URLSearchParams(location.search).has('error') && <p role="alert">{t('teams.connectError')}</p>}
           </>
         ) : !state ? (
-          <Button onClick={() => setEpoch((x) => x + 1)}>Try again</Button>
+          <Button onClick={() => setEpoch((x) => x + 1)}>{t('common.retry')}</Button>
         ) : (
           <>
+            {invalidInvite && <p role="alert">{t('teams.invalid')}</p>}
             {!!alerts && (
-              <section>
-                <h2>Team invitations</h2>
+              <section id="invitations">
+                <h2>{t('teams.invitations')}</h2>
+                <p>{t('teams.sponsored')}</p>
                 {state.invitations.map((inv) => (
                   <div key={inv.id} className="td-row">
                     <span>{inv.name}</span>
                     <Button disabled={busy} onClick={() => perform('accept', inv.id, inv.workspaceId)}>
-                      Accept seat
+                      {t('teams.accept')}
                     </Button>
                   </div>
                 ))}
-                <p>Your team pays for your seat. You can use this organization without a separate purchase.</p>
-                {org && <Button onClick={() => setDismissed(true)}>Decide later</Button>}
+
+                {org && <Button onClick={() => setDismissed(invitationKey)}>{t('teams.later')}</Button>}
               </section>
             )}
-            {!org && !alerts && (
+            {!org && !alerts && invalidInvite && <a href="/">{t('common.back')}</a>}
+            {!org && !alerts && !invalidInvite && (
               <>
-                <h1>{state.unavailable ? 'Whop is unavailable' : 'Membership required'}</h1>
-                <p>
-                  {state.unavailable
-                    ? 'We couldn’t check your access. Please try again shortly.'
-                    : 'Join or renew your membership, then check again. If a team is inviting you, send the owner your Whop ID.'}
-                </p>
+                <h1>{state.unavailable ? t('teams.outage') : t('teams.required')}</h1>
+                <p>{state.unavailable ? t('teams.outageHelp') : t('teams.requiredHelp')}</p>
                 {!state.unavailable && (
                   <>
-                    <CopyValue value={state.subject} />
-                    <a className="primary" href={config.join}>
-                      Join or renew <ArrowRight size={16} />
-                    </a>
+                    <CodeBlock text={state.subject} />
+                    <Button asChild variant="primary" block size="lg" className="primary">
+                      <a href={config.join}>
+                        {t('teams.renew')} <ArrowRight size={16} />
+                      </a>
+                    </Button>
                   </>
                 )}
                 <Button disabled={busy} onClick={() => perform('refresh')}>
-                  Check again
+                  {t('teams.check')}
                 </Button>
               </>
             )}
             {org && (!alerts || atCenter) && (
               <>
-                <h1>{org.name}</h1>
-                {atCenter ? (
-                  <a href="/">← All canvases</a>
-                ) : (
-                  <p>Your organization is ready. New canvases are private until you choose to share them.</p>
-                )}
                 {atCenter && (
+                  <a className="mb-3 text-ink-soft" href="/">
+                    <ArrowLeft size={14} />
+                    {t('home.allCanvases')}
+                  </a>
+                )}
+                {atCenter ? (
+                  <OrganizationCenter
+                    key={org.id}
+                    state={state}
+                    org={org}
+                    userId={user}
+                    config={config}
+                    busy={busy}
+                    perform={perform}
+                  />
+                ) : (
                   <>
-                    {org.role === 'owner' && (
-                      <form
-                        className="td-row"
-                        onSubmit={async (e) => {
-                          e.preventDefault()
-                          setBusy(true)
-                          try {
-                            const response = await fetch('/api/workspaces/' + org.id, {
-                              method: 'PATCH',
-                              headers: { 'content-type': 'application/json' },
-                              body: JSON.stringify({ name: name.trim() }),
-                            })
-                            if (!response.ok) throw Error()
-                            setName('')
-                            setEpoch((x) => x + 1)
-                          } catch {
-                            setError('Couldn’t rename this organization.')
-                          } finally {
-                            setBusy(false)
-                          }
-                        }}
-                      >
-                        <Input
-                          aria-label="Organization name"
-                          maxLength={80}
-                          placeholder={org.name}
-                          value={name}
-                          onChange={(e) => setName(e.target.value)}
-                        />
-                        <Button type="submit" disabled={busy || !name.trim()}>
-                          Rename
-                        </Button>
-                      </form>
-                    )}
-                    {state.orgs.length > 1 && (
-                      <section>
-                        <h2>Organizations</h2>
-                        {state.orgs.map((o) => (
-                          <div className="td-row" key={o.id}>
-                            {o.name}
-                            {org.id === o.id ? (
-                              <Check size={16} />
-                            ) : (
-                              <Button onClick={() => perform('select', '', o.id)}>Switch</Button>
-                            )}
-                          </div>
-                        ))}
-                      </section>
-                    )}
-                    <section>
-                      <h2>{org.role === 'owner' ? 'Members' : 'Team seat'}</h2>
-                      {org.role === 'owner' ? (
-                        <>
-                          <p>
-                            {state.seats?.filter((m) => m.active).length} of {org.capacity} seats used ·{' '}
-                            {state.pending?.length} reserved
-                          </p>
-                          {state.seats?.map((m) => (
-                            <div className="td-row" key={m.id}>
-                              <span>
-                                {m.name} · {m.active ? m.role : 'Suspended'}
-                              </span>
-                              {m.role !== 'owner' && (
-                                <Button
-                                  disabled={busy}
-                                  onClick={() => {
-                                    if (confirm('Remove ' + m.name + ' from this organization?'))
-                                      void perform('remove', m.id)
-                                  }}
-                                >
-                                  Remove
-                                </Button>
-                              )}
-                            </div>
-                          ))}
-                          {state.pending?.map((p) => (
-                            <div className="td-row" key={p.id}>
-                              <span>{p.subject} · Invited</span>
-                              <Button disabled={busy} onClick={() => perform('cancel', p.id)}>
-                                Cancel
-                              </Button>
-                            </div>
-                          ))}
-                          {(state.seats?.length ?? 0) + (state.pending?.length ?? 0) < org.capacity && (
-                            <form
-                              onSubmit={(e) => {
-                                e.preventDefault()
-                                void perform('invite', target.trim())
-                              }}
-                            >
-                              <p>
-                                Reserve a seat for seven days. Ask your teammate to sign in to Tondo with this Whop ID
-                                to accept.
-                              </p>
-                              <div className="td-row">
-                                <Input
-                                  required
-                                  value={target}
-                                  onChange={(e) => setTarget(e.target.value)}
-                                  aria-label="Teammate Whop ID"
-                                  placeholder="user_…"
-                                />
-                                <Button type="submit" disabled={busy}>
-                                  Invite
-                                </Button>
-                              </div>
-                            </form>
-                          )}
-                          <a href={config.manage}>
-                            Manage on Whop <ExternalLink size={14} />
-                          </a>
-                          <Button disabled={busy} onClick={() => perform('refresh')}>
-                            Check again
-                          </Button>
-                        </>
-                      ) : (
-                        <p>Your organization owner pays for your seat.</p>
-                      )}
-                      <p>Your Whop ID</p>
-                      <CopyValue value={state.subject} />
-                    </section>
-                    {!!state.projects.length && (
-                      <section>
-                        <h2>Your canvases</h2>
-                        <p>
-                          Sharing allows other active members of this organization to edit a canvas, subject to folder
-                          permissions.
-                        </p>
-                        {state.projects.map((p) => (
-                          <div className="td-row" key={p.id}>
-                            <span>{p.name}</span>
-                            <Button disabled={busy} onClick={() => perform(p.shared ? 'unshare' : 'share', p.id)}>
-                              {p.shared ? 'Make private' : 'Share with organization'}
-                            </Button>
-                          </div>
-                        ))}
-                      </section>
-                    )}
+                    <h1>{org.name}</h1>
+                    <p>{t('teams.ready')}</p>
+                    <WorkspaceSetup key={onboardingKey} storageKey={onboardingKey + '.workflow'} mcp={config.mcp} />
                   </>
                 )}
-                <Setup mcp={config.mcp} />
                 {!atCenter && (
                   <Button
+                    variant="primary"
+                    block
+                    size="lg"
                     className="primary"
                     onClick={() => {
                       try {
@@ -422,17 +276,18 @@ function MemberView({ config, user, children }: { config: Config; user?: string;
                       setOpened(onboardingKey)
                     }}
                   >
-                    Open Tondo <ArrowRight size={16} />
+                    {t('connect.openTondo')} <ArrowRight size={16} />
                   </Button>
                 )}
               </>
             )}
           </>
         )}
+        {refreshFailed && <p role="alert">{t('connect.retryAccess')}</p>}
         {error && <p role="alert">{error}</p>}
         <footer>
-          <a href={config.source}>Source code</a>
-          <a href={config.support}>Get help</a>
+          <a href={config.source}>{t('teams.source')}</a>
+          <a href={config.support}>{t('teams.help')}</a>
         </footer>
       </main>
     </div>
@@ -440,6 +295,7 @@ function MemberView({ config, user, children }: { config: Config; user?: string;
 }
 
 export function TondoBoundary({ children }: { children: ReactNode }) {
+  const t = useT()
   const [config, setConfig] = useState<Config>()
   const [error, setError] = useState(false)
   useEffect(() => {
@@ -457,7 +313,7 @@ export function TondoBoundary({ children }: { children: ReactNode }) {
   if (error)
     return (
       <div className="td-shell">
-        <Button onClick={() => location.reload()}>Couldn’t reach Tondo. Retry</Button>
+        <Button onClick={() => location.reload()}>{t('teams.retry')}</Button>
       </div>
     )
   if (!config) return null

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { McpConnectionInfo } from '../shared/agentConnections.ts'
 import { Client, sharedServer, type Server } from './harness.ts'
 
 /* People could not see or sign out the MCP clients they approved over OAuth,
@@ -18,13 +19,6 @@ const CALLBACK = 'http://127.0.0.1:9/cb'
 interface Tokens {
   access_token: string
   refresh_token: string
-}
-
-interface Connection {
-  clientId: string
-  name: string
-  connectedAt: number
-  lastUsedAt: number
 }
 
 async function register(name: string): Promise<string> {
@@ -94,10 +88,10 @@ function mcpPing(accessToken: string) {
   })
 }
 
-async function connections(person: Client): Promise<Connection[]> {
+async function connections(person: Client): Promise<McpConnectionInfo[]> {
   const res = await person.get('/api/mcp-connections')
   expect(res.status).toBe(200)
-  return (await res.json()) as Connection[]
+  return (await res.json()) as McpConnectionInfo[]
 }
 
 describe('connected agents', () => {
@@ -111,14 +105,42 @@ describe('connected agents', () => {
     const before = await connections(person)
     expect(before.map((c) => c.name).sort()).toEqual(['Claude Code (tondo)', 'Cursor'])
 
-    expect((await mcpPing(tokens.access_token)).status).toBe(200)
+    expect(before.find((c) => c.clientId === claude)).toEqual({
+      name: 'Claude Code (tondo)',
+      clientId: claude,
+      scopes: ['openid', 'offline_access'],
+      organization: null,
+      connectedAt: expect.any(Number),
+      lastUsedAt: null,
+    })
+    const rotated = (await (await refresh(claude, tokens.refresh_token)).json()) as Tokens
+    expect((await connections(person)).find((c) => c.clientId === claude)?.lastUsedAt).toBeNull()
+    expect((await mcpPing(rotated.access_token)).status).toBe(200)
     await expect
       .poll(async () => (await connections(person)).find((c) => c.clientId === claude)!.lastUsedAt)
-      .toBeGreaterThan(before.find((c) => c.clientId === claude)!.lastUsedAt)
+      .toBeTypeOf('number')
+    const used = (await connections(person)).find((c) => c.clientId === claude)
+    expect((await refresh(claude, rotated.refresh_token)).status).toBe(200)
+    expect((await connections(person)).find((c) => c.clientId === claude)).toEqual(used)
 
     /* nobody else sees them */
     const stranger = await new Client(server).signUp('connected-stranger@test.dev', 'Stranger')
     expect(await connections(stranger)).toEqual([])
+  })
+
+  it('reports only live grants when an expired token and old approval had broader scopes', async () => {
+    const person = await new Client(server).signUp('connected-scopes@test.dev', 'Scoped')
+    const clientId = await register('Scoped Agent')
+    const tokens = await connect(person, clientId)
+    await server.sql(`update oauth_opaque_access_token set expires_at = '2000-01-01', scopes = array['email']
+      where client_id = '${clientId}'`)
+    await server.sql(`update oauth_client_consent set scopes = array['email', 'profile', 'openid', 'offline_access']
+      where client_id = '${clientId}'`)
+    expect(await connections(person)).toMatchObject([
+      { clientId, scopes: ['openid', 'offline_access'], lastUsedAt: null },
+    ])
+    expect((await person.delete('/api/mcp-connections/' + clientId)).status).toBe(200)
+    expect((await refresh(clientId, tokens.refresh_token)).status).toBe(400)
   })
 
   it('disconnecting signs the client out at once and asks for consent again', async () => {
@@ -126,6 +148,7 @@ describe('connected agents', () => {
     const other = await new Client(server).signUp('connected-keep@test.dev', 'Keeper')
     const clientId = await register('Leaky Agent')
     const tokens = await connect(person, clientId)
+    const unrelated = await connect(person, await register('Other Agent'))
     const othersTokens = await connect(other, clientId)
     expect((await mcpPing(tokens.access_token)).status).toBe(200)
 
@@ -133,7 +156,8 @@ describe('connected agents', () => {
 
     expect((await mcpPing(tokens.access_token)).status).toBe(401)
     expect((await refresh(clientId, tokens.refresh_token)).status).toBe(400)
-    expect(await connections(person)).toEqual([])
+    expect((await connections(person)).map((client) => client.name)).toEqual(['Other Agent'])
+    expect((await mcpPing(unrelated.access_token)).status).toBe(200)
     /* the same client on someone else's account keeps working */
     expect((await mcpPing(othersTokens.access_token)).status).toBe(200)
 

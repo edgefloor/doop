@@ -7,6 +7,9 @@
     <div id="root"></div>
     <script>
       const scenario = new URLSearchParams(location.search).get('scenario')
+      const token = 'i'.repeat(32)
+      let pending = []
+      if (scenario === 'link' || scenario === 'expired') history.replaceState(null, '', '/organization?invite=' + token)
       if (scenario === 'team') history.replaceState(null, '', '/organization')
       if (scenario === 'settings') {
         localStorage.setItem('tondo.welcome.settings-user.w1', 'done')
@@ -53,18 +56,29 @@
                   user: { id: scenario === 'settings' ? 'settings-user' : 'u', name: 'Raphael', email: 'r@test.dev' },
                 },
           )
-        if (path === '/api/tondo/membership')
+        if (path === '/api/tondo/membership') {
+          const supplied = new URL(input, location.origin).searchParams.get('invite')
+          const action = init?.body && JSON.parse(init.body)
+          if (action?.workspaceId === org.id && init.headers['x-tondo'] === '1') {
+            if (action.op === 'invite')
+              pending = [{ id: token, subject: action.target || 'link_' + token, expiresAt: Date.now() + 604800000 }]
+            if (action.op === 'cancel' && action.target === token) pending = []
+          }
           return Response.json({
             needsWhop: scenario === 'connect',
             subject: 'user_abc',
             orgs: [org],
             selected: ['team', 'course', 'settings'].includes(scenario) ? org : null,
             unavailable: scenario === 'outage',
-            invitations: scenario === 'invite' ? [{ id: 'i', workspaceId: 'w1', name: org.name }] : [],
+            invitations:
+              scenario === 'invite' || (scenario === 'link' && supplied === token)
+                ? [{ id: token, workspaceId: 'w1', name: org.name }]
+                : [],
             seats: [{ id: 'u', name: 'Raphael', role: 'owner', active: true }],
-            pending: [],
-            projects: [{ id: 'a', name: 'Design study', shared: null }],
+            pending,
+            projects: [{ id: 'a', name: 'Design study', shared: null, mine: true }],
           })
+        }
         return realFetch(input, init)
       }
     </script>

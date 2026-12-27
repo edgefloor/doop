@@ -1,3 +1,5 @@
+import { parseOrbitContext } from '../../shared/orbitContext.ts'
+import { resolveOrbitContext, staleContext } from '../orbit/context.ts'
 import type express from 'express'
 import * as actions from '../actions.ts'
 import * as persist from '../db/persist.ts'
@@ -36,7 +38,7 @@ async function submit(req: express.Request, res: express.Response, canvasId: str
       return res
         .status(404)
         .json({ error: 'retry' in input ? 'card not found' : 'Canvas or selected targets no longer available' })
-    if ('error' in result) return res.status(403).json(result)
+    if ('error' in result) return res.status(result === staleContext ? 409 : 403).json(result)
     if (key && !pending) {
       recentSends.set(key, result.card.id)
       if (recentSends.size > MAX_RECENT_SENDS) recentSends.delete(recentSends.keys().next().value!)
@@ -48,8 +50,15 @@ async function submit(req: express.Request, res: express.Response, canvasId: str
 }
 
 async function runSubmission(canvasId: string, name: string, id: string, input: actions.CardSubmission) {
+  if ('context' in input && input.context) {
+    const resolved = await resolveOrbitContext(canvasId, id, input.context, name)
+    if (!resolved) return staleContext
+    input = { ...input, context: resolved.context }
+  }
   let plan = await actions.planSubmission(canvasId, name, input)
   if (!plan || plan.action === 'existing') return plan
+  if ('retry' in input && plan.card.context && !(await resolveOrbitContext(canvasId, id, plan.card.context)))
+    return staleContext
   const gate = await allowance.consumeResidentTask(id)
   if (!gate.ok) {
     /* The other send may have spent the last task starting this very card. */
@@ -69,12 +78,20 @@ export function mountCardRoutes(app: express.Express): void {
     if (exceedsCardTargetLimit(req.body?.scope)) {
       return res.status(400).json({ error: `Select up to ${MAX_CARD_TARGETS} targets per prompt` })
     }
+    const context = parseOrbitContext(req.body?.context === undefined ? {} : req.body.context)
+    if (!context) return res.status(400).json({ error: 'Invalid Orbit context.' })
+    if (req.body?.scope !== undefined) {
+      const legacy = parseOrbitContext({ scope: req.body.scope })
+      if (!legacy?.scope || (context.scope && JSON.stringify(context.scope) !== JSON.stringify(legacy.scope)))
+        return res.status(400).json({ error: 'Invalid or conflicting targets.' })
+      context.scope = legacy.scope
+    }
     return submit(req, res, req.params.id, {
       title,
       agents: req.body?.agents,
       attachments: req.body?.attachments,
       userId: req.user!.id,
-      scope: req.body?.scope,
+      context: context.scope || context.references?.length ? context : undefined,
       runner: req.body?.runner,
     })
   })

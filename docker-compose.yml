@@ -12,6 +12,11 @@ services:
       - '4400:4400'
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-tondo}:${POSTGRES_PASSWORD:-tondo}@db:5432/${POSTGRES_DB:-tondo}
+      BUCKET: ${BUCKET:-}
+      ACCESS_KEY_ID: ${ACCESS_KEY_ID:-}
+      SECRET_ACCESS_KEY: ${SECRET_ACCESS_KEY:-}
+      ENDPOINT: ${ENDPOINT:-}
+      REGION: ${REGION:-auto}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-change-me-please-not-for-production}
       TONDO_HOSTED: ${TONDO_HOSTED:-false}
       ACCESS_PROVIDER: ${ACCESS_PROVIDER:-}
@@ -56,6 +61,10 @@ services:
       FEEDBACK_EMAIL: ${FEEDBACK_EMAIL:-}
       SECRETS_ENCRYPTION_KEYS: ${SECRETS_ENCRYPTION_KEYS:-}
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-}
+    # Existing disk installs must copy their uploads before recreating the app.
+    # See docs/tondo-upgrade.md.
+    volumes:
+      - tondo-assets:/app/data/assets
     depends_on:
       db:
         condition: service_healthy
@@ -79,5 +88,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  tondo-assets:
+    name: ${TONDO_ASSETS_VOLUME:-${COMPOSE_PROJECT_NAME}_tondo-assets}
   tondo-pg:
     name: ${TONDO_PG_VOLUME:-${COMPOSE_PROJECT_NAME}_tondo-pg}

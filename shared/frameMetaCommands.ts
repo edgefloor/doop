@@ -95,6 +95,7 @@ export type FrameMetaCommand =
   | { type: 'restore-version'; frameId: string; version: RestoredVersion; by: string }
   | {
       type: 'stamp-element-id'
+      ifUpdatedAt?: number
       frameId: string
       selector: string
       by: string
@@ -399,8 +400,8 @@ function stampable(store: FrameMetaCommandStore, frameId: string): string {
 
 /** actions.ensureElementId: the id the element carries, else one stamped in. */
 function stampOne(store: FrameMetaCommandStore, command: Of<'stamp-element-id'>): FrameMetaOutcome {
-  const before = store.frame(command.frameId)
-  if (!before) return { ok: false, missing: true }
+  const before = current(store, command.frameId, command.ifUpdatedAt)
+  if ('ok' in before) return before
   if (command.streaming) return { ok: false, streaming: true }
   const html = stampable(store, before.id)
   const selector = command.selector.slice(0, MAX_ELEMENT_SELECTOR_CHARS)
