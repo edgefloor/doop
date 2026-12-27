@@ -49,7 +49,16 @@ export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise
      pixels cannot all be read is for the server */
   if (snapshot && snapshot.html === null) throw new Error('the frame cannot be drawn here')
   const html = snapshot?.html ?? (await savedHtml(frame))
+  // WebKit can fire both load and decode on the outer SVG before its
+  // foreignObject paints nested images. The resulting PNG/JPEG is valid
+  // but empty where the artwork belongs. Use the existing Chromium fallback
+  // for those exports, including images supplied by canvas components.
+  const webkit = navigator.vendor === 'Apple Computer, Inc.' || /iPhone|iPad|iPod/.test(navigator.userAgent)
+  if (webkit && /<(?:img|image|picture|video)\b/i.test(html))
+    throw new Error('WebKit needs the server to render images')
   const svg = await inlineDocument(html, { width: frame.width, height: frame.height, signal })
+  // Backgrounds and masks can arrive in an external stylesheet.
+  if (webkit && /data:image\//i.test(svg)) throw new Error('WebKit needs the server to render images')
   return drawSvg(svg, { width: frame.width, height: frame.height, ...opts })
 }
 

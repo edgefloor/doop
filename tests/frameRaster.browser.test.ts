@@ -43,6 +43,23 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
     expect(out.paper).toEqual([255, 255, 255, 255])
   })
 
+  it('hands WebKit image exports to the server but keeps text and shapes local', async () => {
+    await page.evaluate(() => Object.defineProperty(navigator, 'vendor', { value: 'Apple Computer, Inc.' }))
+    await expect(render()).rejects.toThrow('WebKit needs the server to render images')
+    await expect(
+      render({ type: 'jpeg', html: '<style>body{background:url(/tests/fixtures/raster/blue.svg)}</style>' }),
+    ).rejects.toThrow('WebKit needs the server to render images')
+    const simple = await render({ html: '<div style="width:100px;height:100px;background:red"></div>' })
+    expect(simple.block).toEqual([255, 0, 0, 255])
+  })
+
+  it('also defers images in live snapshots on iOS when the saved source has none', async () => {
+    await page.evaluate(() => Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (iPhone)' }))
+    await expect(render({ live: true, html: '<body></body>' })).rejects.toThrow(
+      'WebKit needs the server to render images',
+    )
+  })
+
   it('renders at 2x for a retina export', async () => {
     const out = await render({ scale: 2 })
     expect([out.width, out.height]).toEqual([600, 600])
