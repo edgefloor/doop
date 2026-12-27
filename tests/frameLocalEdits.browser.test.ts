@@ -93,7 +93,7 @@ describe.skipIf(!findBrowserPath())('local frame edits', () => {
     await frame.evaluate(() => {
       window.localEditRenders = 0
       window.addEventListener('message', (event) => {
-        if (event.data?.type === 'doop:html') window.localEditRenders++
+        if (event.data?.type === 'tondo:html') window.localEditRenders++
       })
     })
     await page.click('[aria-label="Width"]', { count: 3 })

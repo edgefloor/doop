@@ -1,14 +1,14 @@
 import { referenceStyles } from '../shared/componentCommands.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { htmlBlocks, withoutBlocks } from '../shared/htmlBlocks.ts'
 
 /* What the CSS an author wrote into a frame says: its colors and its fonts. */
 
-const DOOP_STYLE = new RegExp(`\\b(?:${DOOP_ATTR.tokens}|${DOOP_ATTR.fonts}|${DOOP_ATTR.componentCss})\\b`, 'i')
+const TONDO_STYLE = new RegExp(`\\b(?:${TONDO_ATTR.tokens}|${TONDO_ATTR.fonts}|${TONDO_ATTR.componentCss})\\b`, 'i')
 
-/** The CSS the author wrote: their <style> blocks and style attributes, without the blocks Doop writes. */
+/** The CSS the author wrote: their <style> blocks and style attributes, without the blocks Tondo writes. */
 export function authoredCss(html: string): { sheets: string[]; inline: string[] } {
-  const own = withoutBlocks(html, 'style', DOOP_STYLE)
+  const own = withoutBlocks(html, 'style', TONDO_STYLE)
   const sheets = [...htmlBlocks(own, 'style')].map(({ body }) => body)
   /* a quoted font name stands in the attribute as &quot;, whose semicolon would end the declaration */
   const inline = [...own.matchAll(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((match) =>

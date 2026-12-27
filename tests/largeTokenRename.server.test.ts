@@ -10,7 +10,7 @@ let owner: Client
 let canvas: Canvas
 let frames: Frame[]
 
-const cells = '<doop-use component="Cell"></doop-use>'.repeat(300)
+const cells = '<tondo-use component="Cell"></tondo-use>'.repeat(300)
 const plain = '<div class="card"><p>Text</p></div>'.repeat(6000)
 const document = (title: string, body: string) =>
   `<!doctype html><html><head><style>h1{color:var(--ink)}</style></head><body><h1>${title}</h1>${body}</body></html>`
@@ -33,10 +33,10 @@ beforeAll(async () => {
   await answer(owner.post(url('/tokens'), { tokens: [ink] }))
   const component = (name: string, html: string, css = '') =>
     answer(owner.post(url('/components'), { name, html, css }))
-  await component('Tag', '<b class="tag"><span data-doop-prop="label">New</span></b>', '.tag{color:var(--ink)}')
+  await component('Tag', '<b class="tag"><span data-tondo-prop="label">New</span></b>', '.tag{color:var(--ink)}')
   await component(
     'Cell',
-    `<div class="cell">${'<doop-use component="Tag" label="in cell"></doop-use>'.repeat(6)}</div>`,
+    `<div class="cell">${'<tondo-use component="Tag" label="in cell"></tondo-use>'.repeat(6)}</div>`,
   )
   frames = []
   for (const [name, body] of Object.entries({ first: cells, second: cells, plain }))

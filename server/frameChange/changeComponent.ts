@@ -13,7 +13,7 @@ import {
   type UpdateInput,
 } from '../../shared/componentCommands.ts'
 import type { ComponentDef } from '../../shared/components.ts'
-import { DOOP_ATTR } from '../../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../../shared/tondoAttrs.ts'
 import { withIdStream } from '../../shared/elementId.ts'
 import { repairEscapedHtml } from '../../shared/escapedHtml.ts'
 import type { FrameFields, NewFrameFields } from '../../shared/frameCommands.ts'
@@ -31,7 +31,7 @@ export interface ComponentInput extends CanvasCopy {
   main?: { frame: FrameFields; document: FrameDocument }
   by: string
   agent: boolean
-  /** an agent's write is refused, not saved, when it leaves a `<doop-use>` open */
+  /** an agent's write is refused, not saved, when it leaves a `<tondo-use>` open */
   refuseUnclosed: boolean
   /** every id the command may need, so that it writes the same ones when it is worked out again */
   ids: CommandIds
@@ -114,7 +114,7 @@ function recordingHost({ input, prior, snapshot, saved, effects }: Recording): C
     readHtml: (id) => frames.get(id)?.html,
     frameIds: () => [...frames.keys()],
     frameHoldsMain: (frameId, id) =>
-      frames.get(frameId)?.html.includes(`${DOOP_ATTR.component}="${id}"`) ?? snapshot.frameHoldsMain(frameId, id),
+      frames.get(frameId)?.html.includes(`${TONDO_ATTR.component}="${id}"`) ?? snapshot.frameHoldsMain(frameId, id),
     usage: () => usage,
     writeFrame(frameId, patch) {
       const frame = frames.get(frameId) ?? unsent()
@@ -166,6 +166,6 @@ function recordingHost({ input, prior, snapshot, saved, effects }: Recording): C
     now: () => Date.now(),
     /* only the canvas's queue knows: the commit answers it */
     propagationPending: () => false,
-    deferPropagation: env.DOOP_DEFER_COMPONENT_PROPAGATION,
+    deferPropagation: env.TONDO_DEFER_COMPONENT_PROPAGATION,
   }
 }

@@ -49,7 +49,7 @@ import {
 import { DEFAULT_ROLE_ID, roleName } from '../shared/agents.ts'
 import { renderedHtml } from './rendered.ts'
 import type { Actor } from '../shared/types.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 const OWNER = 'owner-soft-delete'
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
@@ -70,7 +70,7 @@ function setup(pages = 6) {
     buttonMain.id,
     {
       html: doc(
-        `<button class="btn" ${DOOP_ATTR.component}="${button.id}"><span data-doop-prop="label">Buy</span></button>`,
+        `<button class="btn" ${TONDO_ATTR.component}="${button.id}"><span data-tondo-prop="label">Buy</span></button>`,
         '.btn { padding: 8px; background: teal }',
       ),
     },
@@ -83,7 +83,7 @@ function setup(pages = 6) {
     cardMain.id,
     {
       html: doc(
-        `<div class="card" ${DOOP_ATTR.component}="${card.id}"><h2 data-doop-prop="title">Title</h2><doop-use component="Button" label="Inside"></doop-use></div>`,
+        `<div class="card" ${TONDO_ATTR.component}="${card.id}"><h2 data-tondo-prop="title">Title</h2><tondo-use component="Button" label="Inside"></tondo-use></div>`,
         '.card { border: 1px solid }',
       ),
     },
@@ -93,8 +93,8 @@ function setup(pages = 6) {
     const frame = actions.createFrame(canvas.id, { name: `Page ${index}`, html: '' }, actor)!
     const body =
       index % 2 === 0
-        ? `<doop-use component="Button" label="Go ${index}"></doop-use><p>text ${index}</p>`
-        : `<doop-use component="Card" title="Card ${index}"></doop-use>`
+        ? `<tondo-use component="Button" label="Go ${index}"></tondo-use><p>text ${index}</p>`
+        : `<tondo-use component="Card" title="Card ${index}"></tondo-use>`
     actions.updateFrame(frame.id, { html: doc(body) }, actor)
     return frame
   })
@@ -154,7 +154,7 @@ describe('deleting a component', () => {
     const edited = framed(buttonMain.id).replace('class="btn"', 'class="btn stale-edit"')
     actions.updateFrame(buttonMain.id, { html: edited }, actor)
     expect(framed(buttonMain.id)).toContain('btn stale-edit')
-    expect(framed(buttonMain.id)).toContain(`${DOOP_ATTR.component}="${button.id}"`)
+    expect(framed(buttonMain.id)).toContain(`${TONDO_ATTR.component}="${button.id}"`)
     expect(propagation.pendingFrames(canvas.id)).toBe(0)
     await propagation.whenIdle()
 
@@ -166,7 +166,7 @@ describe('deleting a component', () => {
     const page = frames[0]!
     actions.updateFrame(page.id, { html: framed(page.id) }, actor)
     expect(framed(page.id)).toBe(before[page.id])
-    expect(framed(page.id)).toContain(`data-doop-component-css="${button.id}"`)
+    expect(framed(page.id)).toContain(`data-tondo-component-css="${button.id}"`)
   })
 
   it('does not come back when its main reappears in another frame', () => {
@@ -178,7 +178,7 @@ describe('deleting a component', () => {
     actions.updateFrame(fresh.id, { html: doc(`${main.replace('Buy', 'Sell')}<p>pasted</p>`) }, actor)
     expect(current(canvas.id, button.id)).toBe(definition)
     expect(framed(fresh.id)).toContain('Sell')
-    expect(framed(fresh.id)).toContain(`${DOOP_ATTR.component}="${button.id}"`)
+    expect(framed(fresh.id)).toContain(`${TONDO_ATTR.component}="${button.id}"`)
     expect(actions.takeComponentIssues(fresh.id)).toEqual([])
   })
 
@@ -188,7 +188,7 @@ describe('deleting a component', () => {
     const page = frames[0]!
     actions.updateFrame(
       page.id,
-      { html: doc(`<p>kept</p><doop-use component="Button" label="New"></doop-use>`) },
+      { html: doc(`<p>kept</p><tondo-use component="Button" label="New"></tondo-use>`) },
       actor,
     )
     expect(framed(page.id)).toContain('<p>kept</p>')
@@ -206,12 +206,12 @@ describe('deleting a component', () => {
   it('reads back as full markup, so writing a frame back never asks for it again', () => {
     const { canvas, frames } = setup(2)
     const page = frames[0]!
-    expect(compactFrameHtml(store.getFrame(page.id)!)).toContain('<doop-use component="Button"')
+    expect(compactFrameHtml(store.getFrame(page.id)!)).toContain('<tondo-use component="Button"')
     deleteComponent(canvas.id, 'Button', actor)
     const before = framed(page.id)
     const compact = compactFrameHtml(store.getFrame(page.id)!)
-    expect(compact).not.toContain('<doop-use')
-    expect(compact).toContain(DOOP_ATTR.instance)
+    expect(compact).not.toContain('<tondo-use')
+    expect(compact).toContain(TONDO_ATTR.instance)
     actions.updateFrame(page.id, { html: compact }, actor)
     expect(framed(page.id)).toBe(before)
     expect(actions.takeComponentIssues(page.id)).toEqual([])
@@ -233,7 +233,7 @@ describe('deleting a component', () => {
     expect(framed(cardPage.id)).toContain('class="btn"')
     expect(framed(cardMain.id)).toContain('Inside')
     /* a new Card can still be placed, Button and all */
-    actions.updateFrame(frames[0]!.id, { html: doc(`<doop-use component="Card" title="Fresh"></doop-use>`) }, actor)
+    actions.updateFrame(frames[0]!.id, { html: doc(`<tondo-use component="Card" title="Fresh"></tondo-use>`) }, actor)
     expect(framed(frames[0]!.id)).toContain('Fresh')
     expect(framed(frames[0]!.id)).toContain('Inside')
     expect(actions.takeComponentIssues(frames[0]!.id)).toEqual([])
@@ -242,14 +242,14 @@ describe('deleting a component', () => {
   it('still lets one instance be detached, and refuses to change one', () => {
     const { canvas, frames } = setup(2)
     const page = frames[0]!
-    const instanceId = /data-doop-id="([^"]+)"/.exec(framed(page.id))![1]!
+    const instanceId = /data-tondo-id="([^"]+)"/.exec(framed(page.id))![1]!
     deleteComponent(canvas.id, 'Button', actor)
     expect(() => changeInstances(canvas.id, page.id, [{ instanceId, props: { label: 'x' } }], actor)).toThrow(
       /was deleted/,
     )
     changeInstances(canvas.id, page.id, [{ instanceId, detach: true }], actor)
-    expect(framed(page.id)).not.toContain(` ${DOOP_ATTR.instance}="`)
-    expect(framed(page.id)).toContain('data-doop-detached-from')
+    expect(framed(page.id)).not.toContain(` ${TONDO_ATTR.instance}="`)
+    expect(framed(page.id)).toContain('data-tondo-detached-from')
     expect(framed(page.id)).toContain('Go 0')
   })
 })
@@ -275,10 +275,10 @@ describe('importing a component built from a deleted one', () => {
     expect(framed(card.mainFrameId!)).toContain('Inside')
     expect(framed(card.mainFrameId!)).toContain('class="btn"')
     const page = actions.createFrame(target.id, { name: 'Page', html: '' }, actor)!
-    actions.updateFrame(page.id, { html: doc('<doop-use component="Card" title="Mine"></doop-use>') }, actor)
+    actions.updateFrame(page.id, { html: doc('<tondo-use component="Card" title="Mine"></tondo-use>') }, actor)
     expect(framed(page.id)).toContain('Mine')
     expect(framed(page.id)).toContain('Inside')
-    expect(framed(page.id)).toContain(`data-doop-component-css="${source.button.id}"`)
+    expect(framed(page.id)).toContain(`data-tondo-component-css="${source.button.id}"`)
     expect(actions.takeComponentIssues(page.id)).toEqual([])
     /* and it is not there to be used by itself */
     expect(() => insertInstance(target.id, { frameId: page.id, component: 'Button' }, actor)).toThrow(/was deleted/)
@@ -356,7 +356,7 @@ describe('restoring a component', () => {
     const def = current(canvas.id, button.id)
     expect(def.mainFrameId).not.toBeNull()
     expect(def.mainFrameId).not.toBe(buttonMain.id)
-    expect(framed(def.mainFrameId!)).toContain(`${DOOP_ATTR.component}="${button.id}"`)
+    expect(framed(def.mainFrameId!)).toContain(`${TONDO_ATTR.component}="${button.id}"`)
     expect(framed(def.mainFrameId!)).toContain('Buy')
     expect(def.template).toContain('btn')
     expect(framed(frames[0]!.id)).toBe(before)
@@ -418,8 +418,8 @@ describe('detaching every instance', () => {
     await propagation.whenIdle()
     expect(Math.max(...perTurn.values())).toBe(1)
     const direct = framed(frames[0]!.id)
-    expect(direct).not.toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
-    expect(direct).toContain(`data-doop-detached-from="${button.id}.`)
+    expect(direct).not.toContain(` ${TONDO_ATTR.instance}="${button.id}"`)
+    expect(direct).toContain(`data-tondo-detached-from="${button.id}.`)
     expect(direct).toContain('Go 0')
     expect(deletedComponentsInUse(canvas)).toEqual([])
     const line = activityOf(canvas.id).find((item) => item.message.startsWith('detached'))
@@ -433,12 +433,12 @@ describe('detaching every instance', () => {
     const streaming = frames[0]!
     actions.appendFrameHtml(
       streaming.id,
-      '<!doctype html><html><head></head><body><doop-use component="Button" label="Streamed"></doop-use>',
+      '<!doctype html><html><head></head><body><tondo-use component="Button" label="Streamed"></tondo-use>',
       agent,
       { start: true },
     )
     expect(actions.isFrameMidStream(streaming.id)).toBe(true)
-    expect(framed(streaming.id)).toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
+    expect(framed(streaming.id)).toContain(` ${TONDO_ATTR.instance}="${button.id}"`)
 
     let visits = 0
     const immediate = globalThis.setImmediate
@@ -451,8 +451,8 @@ describe('detaching every instance', () => {
     await propagation.whenIdle()
 
     /* everything else is done, the queue is empty, and the request is kept, not dropped */
-    expect(framed(frames[2]!.id)).not.toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
-    expect(framed(streaming.id)).toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
+    expect(framed(frames[2]!.id)).not.toContain(` ${TONDO_ATTR.instance}="${button.id}"`)
+    expect(framed(streaming.id)).toContain(` ${TONDO_ATTR.instance}="${button.id}"`)
     expect(propagation.pendingFrames(canvas.id)).toBe(0)
     expect(propagation.deferredFrames()).toContain(streaming.id)
     const settled = visits
@@ -462,8 +462,8 @@ describe('detaching every instance', () => {
 
     actions.appendFrameHtml(streaming.id, '<p>last</p></body></html>', agent, { done: true })
     await propagation.whenIdle()
-    expect(framed(streaming.id)).not.toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
-    expect(framed(streaming.id)).toContain(`data-doop-detached-from="${button.id}.`)
+    expect(framed(streaming.id)).not.toContain(` ${TONDO_ATTR.instance}="${button.id}"`)
+    expect(framed(streaming.id)).toContain(`data-tondo-detached-from="${button.id}.`)
     expect(framed(streaming.id)).toContain('Streamed')
     expect(propagation.deferredFrames()).toEqual([])
     expect(deletedComponentsInUse(canvas)).toEqual([])
@@ -476,17 +476,17 @@ describe('detaching every instance', () => {
     const streaming = frames[0]!
     actions.appendFrameHtml(
       streaming.id,
-      '<!doctype html><html><head></head><body><doop-use component="Button" label="Left"></doop-use></body></html>',
+      '<!doctype html><html><head></head><body><tondo-use component="Button" label="Left"></tondo-use></body></html>',
       agent,
       { start: true },
     )
     detachAllInstances(canvas.id, 'Button', actor)
     await propagation.whenIdle()
-    expect(framed(streaming.id)).toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
+    expect(framed(streaming.id)).toContain(` ${TONDO_ATTR.instance}="${button.id}"`)
 
     await settleIdleStreams(Date.now() + 60 * 60_000)
     await propagation.whenIdle()
-    expect(framed(streaming.id)).not.toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
+    expect(framed(streaming.id)).not.toContain(` ${TONDO_ATTR.instance}="${button.id}"`)
     expect(framed(streaming.id)).toContain('Left')
     expect(propagation.deferredFrames()).toEqual([])
   })
@@ -496,7 +496,7 @@ describe('detaching every instance', () => {
     await propagation.whenIdle()
     detachAllInstances(canvas.id, 'Button', actor)
     await propagation.whenIdle()
-    expect(framed(frames[0]!.id)).not.toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
+    expect(framed(frames[0]!.id)).not.toContain(` ${TONDO_ATTR.instance}="${button.id}"`)
     expect(current(canvas.id, button.id).status ?? 'active').toBe('active')
     expect(catalog(canvas).find((entry) => entry.name === 'Button')!.instances).toBe(0)
   })
@@ -544,7 +544,7 @@ describe('agents', () => {
     ])
 
     const frame = await call('get_frame', { frame_id: frames[0]!.id })
-    expect(frame.text).not.toContain('<doop-use component=\\"Button\\"')
+    expect(frame.text).not.toContain('<tondo-use component=\\"Button\\"')
 
     const used = await call('insert_instance', { canvas_id: canvas.id, frame_id: frames[0]!.id, component: 'Button' })
     expect(used.isError).toBe(true)
@@ -572,7 +572,7 @@ describe('agents', () => {
     expect(deleted.isError).toBe(false)
     expect(deleted.data.detach).toMatchObject({ queued: true, frames: 7 })
     await propagation.whenIdle()
-    expect(framed(frames[0]!.id)).toContain(`data-doop-detached-from="${button.id}.`)
+    expect(framed(frames[0]!.id)).toContain(`data-tondo-detached-from="${button.id}.`)
     await client.close()
   })
 

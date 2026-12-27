@@ -1,10 +1,10 @@
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 import { htmlTokens } from './htmlTokens.ts'
 import { holdsOverrides, readValue, valuesInTag, writeValue } from './quotedValues.ts'
 
 /**
  * How a stored reference says which slot its content is in: `<template slot="<name>"
- * data-doop-slot-key="<part key>">` (`slotFill`, shared/componentEngine.ts). The key stays the
+ * data-tondo-slot-key="<part key>">` (`slotFill`, shared/componentEngine.ts). The key stays the
  * slot's when it is renamed, so it decides; the name is for reading. References stored before
  * there were keys have the name alone and are not rewritten for it, so stored text is compared
  * here with either form taken for the other.
@@ -19,11 +19,11 @@ interface SlotFill {
   key?: string
 }
 
-const FILL = new RegExp(`^<template slot="([^"]*)"(?: ${DOOP_ATTR.slotKey}="([^"]*)")?>$`)
+const FILL = new RegExp(`^<template slot="([^"]*)"(?: ${TONDO_ATTR.slotKey}="([^"]*)")?>$`)
 const STRINGS = /"(?:[^"\\]|\\.)*"/g
 
 const tagOf = ({ name, key }: SlotFill) =>
-  `<template slot="${name}"${key === undefined ? '' : ` ${DOOP_ATTR.slotKey}="${key}"`}>`
+  `<template slot="${name}"${key === undefined ? '' : ` ${TONDO_ATTR.slotKey}="${key}"`}>`
 
 /** The markup with the tag of every slot's content put through `change`. */
 function mapFills(markup: string, change: (fill: SlotFill) => string): string {
@@ -71,18 +71,18 @@ function mapOverrides(json: string, change: (fill: SlotFill) => string): string 
  *  when stored, and nothing else? */
 export function isSlotFill(attrs: ArrayLike<{ name: string }>): boolean {
   return (
-    attrs[0]?.name === 'slot' && (attrs.length === 1 || (attrs.length === 2 && attrs[1]?.name === DOOP_ATTR.slotKey))
+    attrs[0]?.name === 'slot' && (attrs.length === 1 || (attrs.length === 2 && attrs[1]?.name === TONDO_ATTR.slotKey))
   )
 }
 
 export function withoutSlotKeys(markup: string): string {
-  return markup.includes(DOOP_ATTR.slotKey) ? mapFills(markup, ({ name }) => tagOf({ name })) : markup
+  return markup.includes(TONDO_ATTR.slotKey) ? mapFills(markup, ({ name }) => tagOf({ name })) : markup
 }
 
 /** Stored markup as someone edited it from `before`. Content they gave another slot's name goes to
  *  that slot: the key left beside the name is dropped. */
 export function slotsAsEdited(markup: string, before: string): string {
-  if (!markup.includes(DOOP_ATTR.slotKey)) return markup
+  if (!markup.includes(TONDO_ATTR.slotKey)) return markup
   const known = new Set<string>()
   mapFills(before, (fill) => {
     known.add(tagOf(fill))

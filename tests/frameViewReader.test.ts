@@ -35,7 +35,7 @@ beforeEach(() => {
     y: 0,
     width: 100,
     height: 100,
-    html: Array.from({ length: 8 }, (_, n) => `<doop-use component="ctext00001" id="${id}${n}"></doop-use>`).join(''),
+    html: Array.from({ length: 8 }, (_, n) => `<tondo-use component="ctext00001" id="${id}${n}"></tondo-use>`).join(''),
     createdAt: 1,
     updatedAt: 1,
     updatedBy: 'ada',

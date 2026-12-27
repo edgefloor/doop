@@ -70,11 +70,17 @@ const { onActorMade, onActorOpened } = await import('../server/actorLoad.ts')
 const { noteActorCanvasOpened, seedNewActorCanvas } = await import('../server/actorCanvases.ts')
 const { htmlLoaded } = await import('../server/frameHtml.ts')
 
-const earlier = { rev: 1, name: 'Button', template: '<button data-doop-part="root">Sell</button>', head: [], props: [] }
+const earlier = {
+  rev: 1,
+  name: 'Button',
+  template: '<button data-tondo-part="root">Sell</button>',
+  head: [],
+  props: [],
+}
 const { history: _none, ...button } = {
   ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
   rev: 2,
-  template: '<button data-doop-part="root">Buy</button>',
+  template: '<button data-tondo-part="root">Buy</button>',
 }
 const definition = button
 const noContent: CanvasContent = { components: [], revisions: [], tokens: [], settings: {} } as never
@@ -270,7 +276,7 @@ async function canvasUsingButton() {
     revisions: [{ componentId: button.id, rev: 1, length: 1 }],
   })
   const canvas = await canvasOnActor()
-  canvas.home.html = `<main><doop-use component="${button.id}" id="abc123"></doop-use></main>`
+  canvas.home.html = `<main><tondo-use component="${button.id}" id="abc123"></tondo-use></main>`
   return canvas
 }
 

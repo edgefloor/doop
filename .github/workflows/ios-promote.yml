@@ -75,6 +75,7 @@ jobs:
         env:
           TAG: ${{ needs.verify.outputs.tag }}
           BUILD: ${{ needs.verify.outputs.build }}
+          TONDO_IOS_APP_ID: ${{ vars.TONDO_IOS_APP_ID }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}

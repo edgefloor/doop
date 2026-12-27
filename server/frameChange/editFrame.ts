@@ -19,7 +19,7 @@ export interface EditInput extends CanvasCopy {
   document: FrameDocument
   by: string
   change: FrameChangeText
-  /** an agent's write is refused, not saved, when it leaves a `<doop-use>` open */
+  /** an agent's write is refused, not saved, when it leaves a `<tondo-use>` open */
   refuseUnclosed: boolean
 }
 
@@ -47,7 +47,7 @@ function incomingOf({ change, defs, supplies }: EditInput, html: string, snapsho
   const forms = () => frameForms(html, { components: defs, ...supplies }, contextFor(snapshot))
   if ('find' in change) return matchFrameEdit(forms(), change.find, change.replace, defs)
   const { incoming, inline } = change
-  /* the Doop Agent reads a frame as it is stored, others in any of its forms */
+  /* the Orbit reads a frame as it is stored, others in any of its forms */
   const held = () => (inline === 'mcp' ? heldText(forms()) : html)
   const found = inline ? newInlineData(incoming, held) : []
   return found.length ? ({ ok: false, inline: found } as const) : ({ ok: true, html: incoming } as const)

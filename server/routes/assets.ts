@@ -93,10 +93,10 @@ export function mountFrameImageRoutes(app: express.Express): void {
       }
     }
 
-    /* ?element=<data-doop-id> or ?selector=<css>: one layer, cut from the render */
+    /* ?element=<data-tondo-id> or ?selector=<css>: one layer, cut from the render */
     const layer = layerRefFromQuery(req.query)
     if (layer === null)
-      return res.status(400).json({ error: 'element must be a data-doop-id; selector a CSS selector' })
+      return res.status(400).json({ error: 'element must be a data-tondo-id; selector a CSS selector' })
     /* any multiplier the export picker offers; a missing or unreadable one
        is 1x, as before there was a picker */
     const requested = fitExportScale(frame, parseExportScale(req.query.scale) ?? 1)
@@ -241,15 +241,15 @@ export function mountPublicAssetRoutes(app: express.Express): void {
     }
   })
 
-  /* search_icons' icons from Doop's origin (server/iconProxy.ts) */
+  /* search_icons' icons from Tondo's origin (server/iconProxy.ts) */
   app.get('/icons/iconify/:prefix/:file', (req, res) => void serveIcon(req, res))
-  /* search_images' photos from Doop's origin (server/photoProxy.ts) */
+  /* search_images' photos from Tondo's origin (server/photoProxy.ts) */
   app.get('/photos/pexels/:file', (req, res) => void servePhoto(req, res))
 
   /* ------------------------------------------------------------------ */
   /* One-time asset uploads: the upload_asset MCP tool mints a ticket and */
   /* the agent curls the file here (curl -T file /u/<token>), so bytes    */
-  /* go disk -> doop without ever passing through the model. Mounted      */
+  /* go disk -> tondo without ever passing through the model. Mounted      */
   /* before express.json — the body IS the file. The token is the         */
   /* capability: unguessable, single-use, 15-minute TTL.                  */
   /* ------------------------------------------------------------------ */

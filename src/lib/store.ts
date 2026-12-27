@@ -326,7 +326,7 @@ export interface State {
   bumpLibrary(): void
   /** replace the open canvas's design tokens and themes (the room sends the whole list) */
   setTokensLocal(tokens: DesignToken[], themes: string[]): void
-  /** the canvas's Doop Agent team changed (a room `team` message) */
+  /** the canvas's Orbit team changed (a room `team` message) */
   setTeamLocal(team: AgentRole[]): void
   /** the canvas's workspace changed its frame statuses */
   setFrameStatusesLocal(statuses: FrameStatus[]): void
@@ -419,10 +419,10 @@ export interface State {
   setStream(frameId: string, actor: StreamActor | null): void
 }
 
-const LAYERS_OPEN_KEY = 'doop:layers-open'
+const LAYERS_OPEN_KEY = 'tondo:layers-open'
 /* the key predates the Inspector sharing the flag: kept so a closed panel stays closed */
-const PROPERTIES_CLOSED_KEY = 'doop:element-panel-closed'
-const RULERS_KEY = 'doop:rulers'
+const PROPERTIES_CLOSED_KEY = 'tondo:element-panel-closed'
+const RULERS_KEY = 'tondo:rulers'
 /* Allow time to render and verify a large export before clearing the notice. */
 const BUSY_NOTICE_MAX_MS = 5 * 60_000
 

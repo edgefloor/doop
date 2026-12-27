@@ -8,7 +8,7 @@ This guide covers the default web installation (`TONDO_HOSTED=false`). For Whop 
 
 1. Record the current image or commit, application origin, Compose project name, volume mounts, environment and proxy routes. Keep a copy of the running configuration and secrets outside the repository.
 2. Pause writes. Back up PostgreSQL and uploaded files together. For embedded PGlite, stop the process and wait for it to exit before copying `data/pg`. Verify you can restore the backup.
-3. Build from [this fork](https://github.com/edgefloor/doop) with `TONDO_HOSTED=false`. Keep the existing database, mounted storage, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and encryption keys. Reusing the Compose project name keeps its named volumes attached. The database, service and volume identifiers in the [Compose file](../docker-compose.yml) are intentional.
+3. Build from [this fork](https://github.com/edgefloor/tondo) with `TONDO_HOSTED=false`. Keep the existing database, mounted storage, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and encryption keys. Follow the [breaking upgrade guide](tondo-upgrade.md) to reconnect your existing volume and migrate saved designs.
 4. Start the new server and let migrations finish. Check `/healthz` and confirm `/api/tondo` reports `"hosted": false`. Check sign-in, an existing canvas, a saved edit, uploaded images, live updates and a connected MCP client before reopening traffic.
 5. For rollback, stop the new server and use the exact previous image, configuration and compatible data backup. The Git tag `pre-tondo` identifies the source before the fork's first release. Your previous deployment may be on a different revision.
 
@@ -151,8 +151,8 @@ This is the short list a self-hoster usually touches:
 | Sign-in            | `OIDC_*`, `GOOGLE_*`, `MICROSOFT_*`, `APPLE_*`, `SIGNUP_EMAIL_DOMAINS`, `ADMIN_EMAILS` ([Accounts](#accounts))                                                       | Email/password only, open signup                                                   |
 | Email              | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SECURE`, `EMAIL_FROM`, `REQUIRE_EMAIL_VERIFICATION`                                                        | Emails print to the server log; no verification                                    |
 | Object storage     | `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `ENDPOINT`, `REGION` (any S3-compatible store)                                                                       | Uploaded assets stored under `data/assets`                                         |
-| Orbit              | `ANTHROPIC_API_KEY`, `RESIDENT_TASK_LIMIT`, `DOOP_AGENT_*`, `AZURE_OPENAI_*` ([Orbit](orbit.md))                                                                     | Runs only on accounts users connect                                                |
-| Image generation   | `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ARK_API_KEY` (Seedream), `DOOP_IMAGE_MODEL`                                                                                     | Runs only on accounts users connect; Seedream off                                  |
+| Orbit              | `ANTHROPIC_API_KEY`, `RESIDENT_TASK_LIMIT`, `TONDO_AGENT_*`, `AZURE_OPENAI_*` ([Orbit](orbit.md))                                                                    | Runs only on accounts users connect                                                |
+| Image generation   | `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ARK_API_KEY` (Seedream), `TONDO_IMAGE_MODEL`                                                                                    | Runs only on accounts users connect; Seedream off                                  |
 | Agent search tools | `PEXELS_API_KEY` (photos), `BRANDFETCH_CLIENT_ID` (logos), `BACKGROUNDS_ORIGIN`, `CONTEXT_DEV_API_KEY`                                                               | No photo search; open-source and favicon logos; local Chromium                     |
 | Screenshots        | `CHROME_PATH`, `CHROME_NO_SANDBOX` (the Docker image sets both up)                                                                                                   | Auto-detected Chrome/Chromium                                                      |
 | Integrations       | `META_APP_ID`/`_SECRET`, `LINEAR_*` ([setup](linear.md)), `SLACK_*` ([setup](slack.md)), `GITHUB_APP_*`                                                              | That integration is unavailable; GitHub import uses a personal token               |
@@ -160,8 +160,8 @@ This is the short list a self-hoster usually touches:
 | Rate limits        | `MCP_UPLOADS_PER_MIN`, `MCP_SEARCHES_PER_MIN`, `MCP_GENERATIONS_PER_MIN`, `MCP_IMPORTS_PER_MIN`, `SYNC_INGESTS_PER_MIN`, `PREVIEW_RENDERS_PER_MIN`, `SYNC_FREEZE_MS` | Defaults sized for the hosted service; requests over a cap get `429`               |
 | Webhooks           | `WEBHOOK_ALLOW_PRIVATE_URLS` ([webhooks](webhooks.md))                                                                                                               | Webhook URLs on private networks are refused                                       |
 | Analytics          | `VITE_POSTHOG_KEY` (build time: a Docker build `ARG`), `POSTHOG_KEY`, `POSTHOG_*_HOST`                                                                               | No analytics; when set, the browser reports through the same-origin `/relay` proxy |
-| iOS push           | `DOOP_APNS_TEAM_ID`, `DOOP_APNS_KEY_ID`, `DOOP_APNS_PRIVATE_KEY`, `DOOP_APNS_BUNDLE_ID`                                                                              | No Live Activity pushes; the app polls                                             |
-| Gemini cloud pilot | `DOOP_GEMINI_CLOUD_WORKERS` ([pilot guide](gemini-cloud-pilot.md))                                                                                                   | Off                                                                                |
+| iOS push           | `TONDO_APNS_TEAM_ID`, `TONDO_APNS_KEY_ID`, `TONDO_APNS_PRIVATE_KEY`, `TONDO_APNS_BUNDLE_ID`                                                                          | No Live Activity pushes; the app polls                                             |
+| Gemini cloud pilot | `TONDO_GEMINI_CLOUD_WORKERS` ([pilot guide](gemini-cloud-pilot.md))                                                                                                  | Off                                                                                |
 
 ## Optional canvas actors
 
@@ -175,7 +175,7 @@ they are.
 2. Run `bun run flags enable canvas-actors editor@example.com` with the account's email.
 3. Run `bun run dev:actors` and create a canvas. The launcher starts a local runtime on port
    7100 and keeps its state in `data/actors`. Back up this directory along with the database.
-   Set `DOOP_ACTORS_PORT` or `DOOP_ACTORS_DATA_DIR` to change those defaults.
+   Set `TONDO_ACTORS_PORT` or `TONDO_ACTORS_DATA_DIR` to change those defaults.
 
 For an existing runtime, set `DURABLE_ACTORS_CONTROL_PLANE_URL`, `DURABLE_ACTORS_PROJECT_ID`
 and `DURABLE_ACTORS_API_KEY` on the server. Use HTTPS for remote connections. The browser

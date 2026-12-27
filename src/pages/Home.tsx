@@ -1,3 +1,4 @@
+import { DEFAULT_ROLE_ID } from '../../shared/agents'
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ClientCanvas, CanvasMeta, WorkspaceSummary } from '../../shared/types'
@@ -205,7 +206,14 @@ export function Home() {
     try {
       const canvas = await api.createCanvas(canvasNameFromPrompt(text), workspaceId, addingTo())
       try {
-        await api.addCard(canvas.id, draftsCardTitle(text, drafts), ['doop'], undefined, undefined, currentRunnerPick())
+        await api.addCard(
+          canvas.id,
+          draftsCardTitle(text, drafts),
+          [DEFAULT_ROLE_ID],
+          undefined,
+          undefined,
+          currentRunnerPick(),
+        )
         posthog.capture('home_prompt_submitted', { drafts, workspace: !!workspaceId })
       } catch (error) {
         /* the brief — with its draft count — rides along as the canvas

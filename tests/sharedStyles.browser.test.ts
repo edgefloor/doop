@@ -6,7 +6,7 @@ import { type DesignToken } from '../shared/designTokens'
 import type { Canvas } from '../shared/types'
 import { pagePerTest } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
-import { DOOP_ATTR } from '../shared/doopAttrs'
+import { TONDO_ATTR } from '../shared/tondoAttrs'
 
 /* The store holds each frame's source; the canvas page composes the canvas's
    component stylesheets and token values into what it posts to the frame's
@@ -32,8 +32,8 @@ describe.skipIf(!findBrowserPath())('shared styles in a mounted frame', () => {
     name: 'Button',
     description: '',
     template:
-      '<button class="btn" data-doop-part="r"><span data-doop-part="a" data-doop-prop="label">Buy</span></button>',
-    css: ':where([data-doop-instance="cbutton"]).btn { background-color: rgb(0, 0, 255); border: 0 }',
+      '<button class="btn" data-tondo-part="r"><span data-tondo-part="a" data-tondo-prop="label">Buy</span></button>',
+    css: ':where([data-tondo-instance="cbutton"]).btn { background-color: rgb(0, 0, 255); border: 0 }',
     rawCss: '.btn { background-color: rgb(0, 0, 255); border: 0 }',
     head: [],
     props: [{ name: 'label', type: 'text' }],
@@ -48,10 +48,10 @@ describe.skipIf(!findBrowserPath())('shared styles in a mounted frame', () => {
   const SOURCE =
     '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
     '<h1 style="margin:0;color:var(--ink)">Title</h1>' +
-    '<button class="btn" data-doop-instance="cbutton" data-doop-rev="1" data-doop-id="i1"><span data-doop-part="a">Go</span></button>' +
+    '<button class="btn" data-tondo-instance="cbutton" data-tondo-rev="1" data-tondo-id="i1"><span data-tondo-part="a">Go</span></button>' +
     '</body></html>'
   const FRAME = { ...canvasFrame({ id: 'card', name: 'Card', x: 0, y: 0, width: 400, height: 300 }), html: SOURCE }
-  const SHARED = [DOOP_ATTR.tokens, DOOP_ATTR.componentCss, DOOP_ATTR.componentHead]
+  const SHARED = [TONDO_ATTR.tokens, TONDO_ATTR.componentCss, TONDO_ATTR.componentHead]
 
   beforeEach(async () => {
     patches = []
@@ -66,7 +66,7 @@ describe.skipIf(!findBrowserPath())('shared styles in a mounted frame', () => {
   })
 
   const frameDocument = async (): Promise<BrowserFrame> =>
-    (await (await page.waitForSelector('iframe[data-doop-frame]'))!.contentFrame())!
+    (await (await page.waitForSelector('iframe[data-tondo-frame]'))!.contentFrame())!
   const colorOf = (doc: BrowserFrame, selector: string, property: 'color' | 'backgroundColor') =>
     doc.$eval(selector, (el, property) => getComputedStyle(el)[property], property)
   const waitForColor = (doc: BrowserFrame, selector: string, property: 'color' | 'backgroundColor', value: string) =>
@@ -86,9 +86,9 @@ describe.skipIf(!findBrowserPath())('shared styles in a mounted frame', () => {
     await waitForColor(doc, 'h1', 'color', 'rgb(255, 0, 0)')
     await waitForColor(doc, '.btn', 'backgroundColor', 'rgb(0, 0, 255)')
     /* in the frame's document, not in the store's copy of the frame */
-    expect(await doc.$(`style[${DOOP_ATTR.tokens}]`)).not.toBeNull()
-    expect(await doc.$(`style[${DOOP_ATTR.componentCss}="cbutton"]`)).not.toBeNull()
-    expect(await doc.$eval(`style[${DOOP_ATTR.tokens}]`, (el) => el.textContent)).not.toContain('--unused')
+    expect(await doc.$(`style[${TONDO_ATTR.tokens}]`)).not.toBeNull()
+    expect(await doc.$(`style[${TONDO_ATTR.componentCss}="cbutton"]`)).not.toBeNull()
+    expect(await doc.$eval(`style[${TONDO_ATTR.tokens}]`, (el) => el.textContent)).not.toContain('--unused')
     expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('card'))).toBe(SOURCE)
   })
 
@@ -117,7 +117,7 @@ describe.skipIf(!findBrowserPath())('shared styles in a mounted frame', () => {
     const doc = await frameDocument()
     await waitForColor(doc, '.btn', 'backgroundColor', 'rgb(0, 0, 255)')
     const inner = await doc.$eval('h1', (el) => el.getBoundingClientRect().toJSON())
-    const outer = await page.$eval('iframe[data-doop-frame]', (el) => el.getBoundingClientRect().toJSON())
+    const outer = await page.$eval('iframe[data-tondo-frame]', (el) => el.getBoundingClientRect().toJSON())
     const zoom = outer.width / FRAME.width
     await page.mouse.click(outer.x + (inner.x + 5) * zoom, outer.y + (inner.y + 5) * zoom, { count: 2 })
     await doc.waitForSelector('[contenteditable]')
@@ -127,7 +127,7 @@ describe.skipIf(!findBrowserPath())('shared styles in a mounted frame', () => {
     const stored = await page.evaluate(() => window.canvasPageHarness.frameHtml('card'))
     for (const mark of SHARED) expect(stored).not.toContain(mark)
     expect(stored).toContain('color:var(--ink)')
-    expect(stored).toContain('data-doop-instance="cbutton"')
+    expect(stored).toContain('data-tondo-instance="cbutton"')
     expect(patches.length).toBeGreaterThan(0)
     for (const patch of patches) for (const mark of SHARED) expect(patch.html ?? '').not.toContain(mark)
     expect(patches.at(-1)!.html).toContain('Edited')

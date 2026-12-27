@@ -56,7 +56,7 @@ export const automations: Catalog['automations'] = {
   examplePosthogWeeklyName: 'Еженедельный редизайн на основе данных',
   examplePosthogWeeklyBlurb:
     'Каждый понедельник анализировать показатели страницы в PostHog и предлагать изменения на основе этих данных.',
-  roleBlurbDoop: 'Дизайнер-универсал, создаёт макеты',
+  roleBlurbTondo: 'Дизайнер-универсал, создаёт макеты',
   roleBlurbUx: 'Сценарии, иерархия, состояния, подсказки',
   roleBlurbCopy: 'Заголовки, микротексты, подписи, призывы',
   roleBlurbBrand: 'Палитра, шрифты, логотип, тон',
@@ -238,7 +238,7 @@ export const automations: Catalog['automations'] = {
   linearConnectFailed: 'Не удалось подключить Linear.',
   linearKeyReplaced: 'Ключ Linear заменён.',
   linearConnected: 'Linear подключён.',
-  doopAgentIn: 'Агент Tondo · {workspace}',
+  tondoAgentIn: 'Агент Tondo · {workspace}',
   linearAccount: 'Аккаунт Linear',
   linearPitch: 'Передавайте задачи агенту Tondo',
   automaticPickup: 'Автоприём задач',

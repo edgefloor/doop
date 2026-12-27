@@ -1,4 +1,4 @@
-# TECHSTACK - doop
+# TECHSTACK - tondo
 
 The stack only: languages, frameworks, libraries and tools, with their versions and where they are wired in. Where
 everything else goes: [INDEX.md](INDEX.md#where-new-documentation-goes).
@@ -24,7 +24,7 @@ everything else goes: [INDEX.md](INDEX.md#where-new-documentation-goes).
 - Zustand 5.1 - client-side state management.
 - Radix UI primitives (`@radix-ui/react-*`, ^1.x-2.x) + shadcn 4.24.1 - accessible UI primitives
   generated into `src/components/ui`; `cmdk` 1.x behind the ⌘K palette.
-- `@anthropic-ai/sdk` 1.19.0 and `@modelcontextprotocol/sdk` 1.32.2 - power the built-in Doop
+- `@anthropic-ai/sdk` 1.19.0 and `@modelcontextprotocol/sdk` 1.32.2 - power the built-in Tondo
   Agent and the MCP server that lets external agents (e.g. Claude Code) design on a canvas.
 - `mcp-remote` 0.18.3 - MCP proxy bundled in the Claude extension by `scripts/build-claude-extension.mjs`.
 - `stripe` 23.3.0 - workspace subscriptions, checkout and webhooks in `server/billing.ts`.
@@ -77,7 +77,7 @@ One line each; the reference page has the detail.
 - A canvas is reached from an entry point with `await store.open(id)` (a frame: `store.openFrame`); an idle canvas
   leaves memory and `getCanvas` of one not loaded throws `CanvasNotLoadedError`.
   [reference/frame-storage.md](reference/frame-storage.md)
-- Stored frame HTML is the frame's source: component instances rest as `<doop-use>` references and component CSS
+- Stored frame HTML is the frame's source: component instances rest as `<tondo-use>` references and component CSS
   and the token block are composed in on the way out (`composeFrameHtml`).
   [reference/frame-storage.md](reference/frame-storage.md)
 - A tag goes into a frame's head or body through `placeInHead` / `bodySlots` (`shared/htmlSlots.ts`), never a search
@@ -136,8 +136,8 @@ One line each; the reference page has the detail.
     with minor and patch releases grouped by ecosystem.
   - `.github/workflows/cla.yml` - CLA check (this is an AGPL-3.0 project with CLA-based
     contribution).
-  - `.github/workflows/publish-cli.yml` - publishes the doop CLI to npm as `@doop-design/cli` on a `cli-v*` tag
-    ([RELEASE.md](RELEASE.md#doop-cli-npm)).
+  - `.github/workflows/publish-cli.yml` - publishes the tondo CLI to npm as `@edgefloor/tondo-cli` on a `cli-v*` tag
+    ([RELEASE.md](RELEASE.md#tondo-cli-npm)).
   - `.github/workflows/desktop.yml` / `desktop-release.yml` - Tauri desktop app CI and installer
     release (tag `desktop-v*`, universal macOS DMG, Windows NSIS, Linux AppImage/.deb/.rpm,
     optional Apple signing/notarization).
@@ -171,5 +171,5 @@ One line each; the reference page has the detail.
 - `bun run agent-eval` (`scripts/agent-eval/index.ts`) scores component edits on synthetic canvases.
   It creates a temporary local app for each run and runs signed-in agent CLIs, which may incur charges.
   Press Ctrl+C to stop the agents and remove the temporary app. Completed runs keep their transcripts.
-  Use `--tasks`, `--agents` and `--repeat` to narrow a run. Keep the transcripts under `~/.doop-agent-eval/`
+  Use `--tasks`, `--agents` and `--repeat` to narrow a run. Keep the transcripts under `~/.tondo-agent-eval/`
   local. The `agentEvalChecks` tests verify scoring on fixtures without contacting model providers.

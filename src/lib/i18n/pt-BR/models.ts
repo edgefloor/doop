@@ -113,9 +113,9 @@ export const models: Catalog['models'] = {
   planDesktopOffline: 'Roda no seu app desktop · offline — as tarefas esperam até ele voltar',
   planModelOnDesktop: 'Troque o modelo no app desktop',
   cliAgentShort: '{agent} neste computador, com os provedores que ele já usa',
-  cliAgentOnlyDoopTools:
+  cliAgentOnlyTondoTools:
     'As tarefas recebem só as ferramentas de canvas do Tondo: o {agent} não tem acesso aos seus arquivos nem ao terminal. Os provedores e logins dele ficam neste computador.',
-  cliAgentUpdateDoop: 'Atualize o app desktop do Tondo para conectar o {agent}.',
+  cliAgentUpdateTondo: 'Atualize o app desktop do Tondo para conectar o {agent}.',
   cliAgentNotFound: 'O {agent} não foi encontrado neste computador. Instale e clique em Atualizar.',
   cliAgentOutdated:
     'O {agent} {version} é mais antigo que a versão {min} de que o Tondo precisa. Atualize-o em um terminal e clique em Atualizar.',
@@ -151,7 +151,7 @@ export const models: Catalog['models'] = {
   pinAria: 'Fixar um id de modelo',
   pinPlaceholder: 'Fixe um id de modelo, ex.: claude-opus-5-20260901',
   pin: 'Fixar',
-  updateDoop: 'Atualize o Tondo para conectar o Claude.',
+  updateTondo: 'Atualize o Tondo para conectar o Claude.',
   outdatedBefore: 'O Claude Code {version} em ',
   outdatedMiddle: ' é mais antigo que a versão {min} de que o Tondo precisa. Rode ',
   outdatedAfter: ' em um terminal, ou {fix}, e depois clique em Atualizar.',

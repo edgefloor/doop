@@ -1,11 +1,11 @@
 import Foundation
-import DoopCore
+import TondoCore
 
 enum CanvasSocketChecks {
     static func run() throws {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
-        let task = CanvasSocket.task(session: session, request: URLRequest(url: URL(string: "wss://doop.design/ws")!))
+        let task = CanvasSocket.task(session: session, request: URLRequest(url: URL(string: "wss://tondo.example.org/ws")!))
         defer { task.cancel(with: .goingAway, reason: nil) }
         // A canvas can contain many megabytes of HTML. Check the actual socket
         // factory and decode an init larger than the old limit without dialing.
@@ -50,11 +50,11 @@ enum CanvasSocketChecks {
         precondition(CanvasSocket.failure(for: lost, closeCode: 1009) == .messageTooLarge)
         // A collaborator can replace an artboard with standalone artwork and back.
         var frame = event.canvas!.frames[0]
-        frame.html = #"<body style="margin:0" data-doop-canvas-element="true"><img></body>"#
+        frame.html = #"<body style="margin:0" data-tondo-canvas-element="true"><img></body>"#
         precondition(frame.isCanvasElement)
-        frame.html = #"<BODY DATA-DOOP-CANVAS-ELEMENT="true"><svg></svg></BODY>"#
+        frame.html = #"<BODY DATA-TONDO-CANVAS-ELEMENT="true"><svg></svg></BODY>"#
         precondition(frame.isCanvasElement)
-        frame.html = #"<body><div data-doop-canvas-element="true"></div></body>"#
+        frame.html = #"<body><div data-tondo-canvas-element="true"></div></body>"#
         precondition(!frame.isCanvasElement)
 
         let oversized = NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.EMSGSIZE.rawValue))

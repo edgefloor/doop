@@ -103,16 +103,16 @@ beforeEach(async () => {
   canvasId = store.createCanvas('checks', OWNER).id
   const created = await exec(runState(), 'create_component', {
     name: 'Button',
-    html: '<a class="btn"><span data-doop-prop="label">Book</span></a>',
+    html: '<a class="btn"><span data-tondo-prop="label">Book</span></a>',
     css: '.btn { border-radius: 999px; background: #111; color: #fff }',
   })
   mainFrameId = JSON.parse(created.split('\n')[0]!).main_frame_id
   const screen = (name: string, body: string) =>
     actions.createFrame(canvasId, { name, width: 390, height: 844, html: page(body), x: 0, y: 0 }, actor())!.id
-  poolId = screen('Pool – pick a slot', '<doop-use component="Button" label="Book"></doop-use>')
+  poolId = screen('Pool – pick a slot', '<tondo-use component="Button" label="Book"></tondo-use>')
   bookedId = screen(
     'Booked',
-    '<doop-use component="Button" label="Add"></doop-use><doop-use component="Button"></doop-use>',
+    '<tondo-use component="Button" label="Add"></tondo-use><tondo-use component="Button"></tondo-use>',
   )
   notesId = screen('Notes', '<h1>Lanes</h1>')
   hoursId = screen('Hours', '<p>Open late</p>')
@@ -176,7 +176,7 @@ it('distinguishes component markers from text and URLs when inspecting a propert
   const frame = store.getFrame(bookedId)!
   const instance_id = instancesIn(frame)[0]!.instance_id
   const inspect = (html: string) => inspectFrameInstances({ ...frame, html }, { instance_id, property: 'label' })
-  for (const marker of ['data-doop-component', 'data-doop-overrides', 'data-doop-lost-use']) {
+  for (const marker of ['data-tondo-component', 'data-tondo-overrides', 'data-tondo-lost-use']) {
     const value = 'Try ' + marker + '=here'
     const label = frame.html.replace('>Add<', '>' + value + '<').replace('&quot;Add&quot;', '&quot;' + value + '&quot;')
     expect(label).not.toBe(frame.html)
@@ -186,12 +186,12 @@ it('distinguishes component markers from text and URLs when inspecting a propert
     })
     expect(inspect(frame.html + '<template>' + value + '</template>')).toMatchObject({ binding: { instance_id } })
   }
-  for (const marker of ['data-doop-overrides', 'data-doop-lost-use']) {
+  for (const marker of ['data-tondo-overrides', 'data-tondo-lost-use']) {
     const real = '<p ' + marker + ' = "real">Example</p>'
     expect(inspect(frame.html + real).error).toBeTruthy()
     expect(inspect(frame.html + '<template><template>' + real + '</template></template>').error).toBeTruthy()
   }
-  const inert = frame.html + '<template><p data-doop-instance="other" data-doop-id="abc123"></p></template>'
+  const inert = frame.html + '<template><p data-tondo-instance="other" data-tondo-id="abc123"></p></template>'
   expect(inspect(inert).error).toBeTruthy()
   expect(inspectFrameInstances({ ...frame, html: inert }, {})).toEqual(inspectFrameInstances(frame, {}))
 })
@@ -201,14 +201,14 @@ it('allows property inspection beside a main but refuses a placement inside it',
   const frame = store.getFrame(bookedId)!
   const { instance_id, component_id } = instancesIn(frame)[0]!
   const inspect = (html: string) => inspectFrameInstances({ ...frame, html }, { instance_id, property: 'label' })
-  const main = `<section data-doop-component="${component_id}">Book</section>`
+  const main = `<section data-tondo-component="${component_id}">Book</section>`
   for (const sibling of [main, '<template><template>' + main + '</template></template>']) {
     expect(inspect(frame.html.replace('</body>', sibling + '</body>'))).toMatchObject({
       binding: { instance_id, value: 'Add' },
     })
   }
   const inside = frame.html
-    .replace('<body>', '<body><section data-doop-component="owner">')
+    .replace('<body>', '<body><section data-tondo-component="owner">')
     .replace('</body>', '</section></body>')
   expect(inspect(inside)).toMatchObject({ error: 'Edit this placement through its main.' })
 })
@@ -635,7 +635,7 @@ describe('finishing a card', () => {
     expect((await onApi([], review, true)).prompt).not.toContain('finish_without_changes')
   })
 
-  it('can report a problem to Doop during a review without losing the answer', async () => {
+  it('can report a problem to Tondo during a review without losing the answer', async () => {
     const { card, results } = await onPlan(
       [
         call('report_issue', { category: 'bug', message: 'A preview was missing.' }),

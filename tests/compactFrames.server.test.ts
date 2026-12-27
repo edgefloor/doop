@@ -17,7 +17,7 @@ import { findBrowserPath } from '../server/screenshot.ts'
 import type { Canvas, Frame, ServerMessage, WireFrame } from '../shared/types.ts'
 import { Client, startServer, type Server } from './harness.ts'
 import { until } from './support/until.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 /**
  * Compact frame storage against the real server and its database. A frame's row holds each component instance as a reference; what the
@@ -31,11 +31,11 @@ import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 const BLUE = 'rgb(0, 0, 255)'
 const GREEN = 'rgb(0, 255, 0)'
 const badge = (color: string) =>
-  `<span class="badge" style="display:block;height:40px;background:${color}"><b data-doop-prop="label">Hi</b></span>`
+  `<span class="badge" style="display:block;height:40px;background:${color}"><b data-tondo-prop="label">Hi</b></span>`
 const page = (label: string) =>
-  `<!doctype html><html><head><style>body{margin:0}</style></head><body><doop-use component="Badge" label="${label}"></doop-use><p>below</p></body></html>`
+  `<!doctype html><html><head><style>body{margin:0}</style></head><body><tondo-use component="Badge" label="${label}"></tondo-use><p>below</p></body></html>`
 
-const LOST_USE_ATTR = 'data-doop-lost-use'
+const LOST_USE_ATTR = 'data-tondo-lost-use'
 
 type Statement = [sql: string, params?: unknown[]]
 
@@ -188,7 +188,7 @@ describe('compact storage', () => {
     versioned = await create('Versioned', first, 'Versioned')
     const loaded = await json<Canvas>(composing(`/api/canvases/${canvas.id}`))
     badgeId = loaded.components!.find((def) => def.name === 'Badge')!.id
-    main = loaded.frames.find((frame) => frame.html.includes(`${DOOP_ATTR.component}="${badgeId}"`))!
+    main = loaded.frames.find((frame) => frame.html.includes(`${TONDO_ATTR.component}="${badgeId}"`))!
   }, 120_000)
 
   afterAll(() => server?.stop())
@@ -210,15 +210,15 @@ describe('compact storage', () => {
 
   it('stores a reference per instance, and answers with the frame written out, read back from the database too', async () => {
     const before = await framesOf()
-    expect(before.get(open.id)!.html).toContain(`${DOOP_ATTR.instance}="${badgeId}"`)
+    expect(before.get(open.id)!.html).toContain(`${TONDO_ATTR.instance}="${badgeId}"`)
     expect(before.get(open.id)!.html).toContain('>Open</b>')
     const rows = await cold()
     const row = rows.frames.get(open.id)!.html
-    expect(row).not.toContain(DOOP_ATTR.instance)
-    expect(row).toMatch(new RegExp(`<doop-use component="${badgeId}" id="[a-z0-9]{6}" label="Open"></doop-use>`))
+    expect(row).not.toContain(TONDO_ATTR.instance)
+    expect(row).toMatch(new RegExp(`<tondo-use component="${badgeId}" id="[a-z0-9]{6}" label="Open"></tondo-use>`))
     expect(row.length).toBeLessThan(before.get(open.id)!.html.length)
     /* the main is the component itself: written out */
-    expect(rows.frames.get(main.id)!.html).toContain(`${DOOP_ATTR.component}="${badgeId}"`)
+    expect(rows.frames.get(main.id)!.html).toContain(`${TONDO_ATTR.component}="${badgeId}"`)
     const after = await framesOf()
     for (const [id, frame] of before) {
       expect(after.get(id)!.html, frame.name).toBe(frame.html)
@@ -230,11 +230,11 @@ describe('compact storage', () => {
     const own = await json<Canvas>(owner.post('/api/canvases', { name: 'Slots' }))
     const made = await owner.post(`/api/canvases/${own.id}/components`, {
       name: 'Panel',
-      html: '<section><header data-doop-slot="top"><p>Top</p></header><div data-doop-slot="body"><p>Body</p></div></section>',
+      html: '<section><header data-tondo-slot="top"><p>Top</p></header><div data-tondo-slot="body"><p>Body</p></div></section>',
     })
     const panel = (await json<{ component: { id: string } }>(Promise.resolve(made))).component.id
     const use =
-      '<doop-use component="Panel"><template slot="top"><i>My top</i></template><template slot="body"><i>My body</i></template></doop-use>'
+      '<tondo-use component="Panel"><template slot="top"><i>My top</i></template><template slot="body"><i>My body</i></template></tondo-use>'
     /* one converted on the request thread, and one large enough for a worker */
     const ids: string[] = []
     for (const count of [1, 200]) {
@@ -256,12 +256,12 @@ describe('compact storage', () => {
     ]
     expect(await shown()).toEqual(put)
     const renamed = await owner.patch(`/api/canvases/${own.id}/components/${panel}`, {
-      find: 'data-doop-slot="top"',
-      replace: 'data-doop-slot="head"',
+      find: 'data-tondo-slot="top"',
+      replace: 'data-tondo-slot="head"',
     })
     expect(renamed.status).toBe(200)
     await expect
-      .poll(async () => (await framesOf(own.id)).get(ids[1]!)!.html.includes('data-doop-slot="top"'), {
+      .poll(async () => (await framesOf(own.id)).get(ids[1]!)!.html.includes('data-tondo-slot="top"'), {
         timeout: 15_000,
       })
       .toBe(false)
@@ -275,10 +275,10 @@ describe('compact storage', () => {
     const edited = await patchFrame(open.id, { html: before.html.replace('>Open</b>', '>Edited</b>') })
     expect(edited.html).toContain('>Edited</b>')
     const rows = await cold()
-    expect(rows.frames.get(open.id)!.html).toContain('label="Edited"></doop-use>')
+    expect(rows.frames.get(open.id)!.html).toContain('label="Edited"></tondo-use>')
     const after = (await framesOf()).get(open.id)!
     expect(after.html).toBe(edited.html)
-    expect(after.html).toContain('data-doop-props="{&quot;label&quot;:&quot;Edited&quot;}"')
+    expect(after.html).toContain('data-tondo-props="{&quot;label&quot;:&quot;Edited&quot;}"')
     open = after
   }, 60_000)
 
@@ -295,7 +295,7 @@ describe('compact storage', () => {
       expectedUpdatedAt: original.updatedAt,
     })
     const rows = await cold()
-    const marker = `<doop-use component="${badgeId}"`
+    const marker = `<tondo-use component="${badgeId}"`
     expect(rows.frames.get(original.id)!.html).toContain(marker)
     const version = rows.versions.find((v) => v.frameId === original.id)!
     expect(version.html).toContain(marker)
@@ -316,12 +316,12 @@ describe('compact storage', () => {
     })
     const rows = await cold()
     const row = rows.versions.find((version) => version.frameId === versioned.id)!
-    expect(row.html).toContain(`<doop-use component="${badgeId}"`)
+    expect(row.html).toContain(`<tondo-use component="${badgeId}"`)
 
     const preview = await json<{ html: string }>(composing(`/api/frames/${versioned.id}/versions/${versions[0]!.id}`))
-    expect(preview.html).toContain(`${DOOP_ATTR.instance}="${badgeId}"`)
+    expect(preview.html).toContain(`${TONDO_ATTR.instance}="${badgeId}"`)
     expect(preview.html).toContain('>Versioned</b>')
-    expect(preview.html).not.toContain('<doop-use')
+    expect(preview.html).not.toContain('<tondo-use')
 
     const restored = await json<{ frame: Frame }>(
       composing(`/api/frames/${versioned.id}/versions/${versions[0]!.id}/restore`, { method: 'POST' }),
@@ -410,7 +410,7 @@ describe('compact storage', () => {
     /* a copy is stored as it is in memory, written out: a whole canvas is never made compact
        in one turn. Each frame goes compact on its own first write */
     for (const id of [twin.id, pageTwin.id])
-      expect(rows.frames.get(id)!.html).toContain(`${DOOP_ATTR.instance}="${badgeId}"`)
+      expect(rows.frames.get(id)!.html).toContain(`${TONDO_ATTR.instance}="${badgeId}"`)
     expect((await framesOf(copy.id)).get(twin.id)!.html).toBe(twin.html)
     expect((await framesOf()).get(pageTwin.id)!.html).toContain('>Closed</b>')
   }, 60_000)
@@ -427,7 +427,7 @@ describe('compact storage', () => {
     ])
     const lostRow = rowsBroken.edited[0]![0]!
     const reference = rowsBroken.frames.get(before.id)!.html
-    expect(reference).toContain(`<doop-use component="${badgeId}"`)
+    expect(reference).toContain(`<tondo-use component="${badgeId}"`)
 
     const broken = (await framesOf(copy.id)).get(before.id)!
     expect(broken.html).toContain(LOST_USE_ATTR)
@@ -456,7 +456,7 @@ describe('compact storage', () => {
   it('commits one guarded property, its approval and history, then retries and undoes from the database', async () => {
     const html = page('Old').replace(
       '<p>below</p>',
-      '<!-- 🦖 --><p  class="below">below</p><doop-use component="Badge" label="Sibling"></doop-use>',
+      '<!-- 🦖 --><p  class="below">below</p><tondo-use component="Badge" label="Sibling"></tondo-use>',
     )
     const created = await json<Frame>(
       owner.post(`/api/canvases/${canvas.id}/frames`, {
@@ -597,7 +597,7 @@ describe('compact storage', () => {
     async (form) => {
       const html = page('Left').replace(
         '<p>below</p>',
-        '<!-- 🦖 --><p  class="below">below</p><doop-use component="Badge" label="Right"></doop-use>',
+        '<!-- 🦖 --><p  class="below">below</p><tondo-use component="Badge" label="Right"></tondo-use>',
       )
       const padding = form === 'expanded' ? '<!--' + 'x '.repeat(17500) + '-->' : ''
       const frame = await json<Frame>(
@@ -676,7 +676,7 @@ describe('compact storage', () => {
     const { component } = await json<{ component: { id: string; rev: number } }>(
       owner.post('/api/canvases/' + canvas.id + '/components', {
         name: 'Styled',
-        html: '<div class="styled"><b data-doop-prop="label">Buy</b></div>',
+        html: '<div class="styled"><b data-tondo-prop="label">Buy</b></div>',
         css: '.styled { color: red; }',
       }),
     )
@@ -706,9 +706,9 @@ describe('compact storage', () => {
     }
     expect(await json(send(detach))).toMatchObject({ kind: 'committed', changed: true })
     const plain = (await framesOf()).get(frame.id)!.html
-    expect(plain).toContain('data-doop-detached-from="' + component.id + '.')
-    expect(plain).toContain('data-doop-detached-css')
-    expect(plain).not.toContain('data-doop-instance=')
+    expect(plain).toContain('data-tondo-detached-from="' + component.id + '.')
+    expect(plain).toContain('data-tondo-detached-css')
+    expect(plain).not.toContain('data-tondo-instance=')
     expect(plain).toContain('>Mine</b>')
     await cold()
     expect(await json(send(detach))).toMatchObject({ kind: 'repeated' })
@@ -740,8 +740,8 @@ describe('compact storage', () => {
     await patchFrame(one.id, { name: 'One!' })
 
     const rows = await cold()
-    expect(rows.frames.get(one.id)!.html).toContain('<doop-use')
-    expect(rows.frames.get(one.id)!.html).not.toContain(DOOP_ATTR.instance)
+    expect(rows.frames.get(one.id)!.html).toContain('<tondo-use')
+    expect(rows.frames.get(one.id)!.html).not.toContain(TONDO_ATTR.instance)
     expect(rows.frames.get(two.id)!.html).toBe(two.html)
     const after = await framesOf()
     for (const frame of [one, two]) expect(after.get(frame.id)!.html).toBe(frame.html)
@@ -756,7 +756,7 @@ describe('compact storage', () => {
     const created = await json<Frame>(
       owner.post(`/api/canvases/${canvas.id}/frames`, {
         name: 'MCP',
-        html: page('Before').replace('<doop-use component="Badge" label="Before"></doop-use>', agentUse(seal.id)),
+        html: page('Before').replace('<tondo-use component="Badge" label="Before"></tondo-use>', agentUse(seal.id)),
         width: 200,
         height: 80,
         pageId: first,
@@ -783,7 +783,7 @@ describe('compact storage', () => {
     const before = await framesOf()
     await server.settleWrites()
     await server.stop({ keepData: true })
-    server = await startServer({ DOOP_TEST_COMPONENT_CUTOVER: 'true' }, server.dataDir)
+    server = await startServer({ TONDO_TEST_COMPONENT_CUTOVER: 'true' }, server.dataDir)
     const again = await framesOf()
     for (const [id, { html, updatedAt, name }] of before) expect(again.get(id), name).toMatchObject({ html, updatedAt })
     const saved = await cold()
@@ -805,14 +805,14 @@ describe('compact storage', () => {
     const after = await stored()
     // Resets remove the pins. The rapid edits share one history snapshot.
     const cutSource = after.frames.get(detachable.id)!.html
-    expect(cutSource).toContain('data-doop-detached-from=')
+    expect(cutSource).toContain('data-tondo-detached-from=')
     expect(cutSource).toContain('>Keep this</b>')
     expect(cutSource).toContain('title="mine"')
     expect(cutSource).toContain('<em>Still here</em>')
     expect(cutSource).toContain('>My note</b>')
     expect(cutSource).toContain('label="Still linked"')
     const resetSource = after.frames.get(resettable.id)!.html
-    expect(resetSource).toContain('<doop-use component=')
+    expect(resetSource).toContain('<tondo-use component=')
     expect(resetSource).not.toContain('overrides=')
     expect(resetSource).not.toContain('label="Before"')
     expect(resetSource).not.toContain('My note')

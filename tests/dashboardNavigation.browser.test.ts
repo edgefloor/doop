@@ -77,7 +77,7 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     })
     expect(bounds.inside).toBe(true)
     expect(bounds.text).toContain('Settings')
-    expect(bounds.text).not.toMatch(/Doop|Get desktop app|Free plan/i)
+    expect(bounds.text).not.toMatch(/Tondo|Get desktop app|Free plan/i)
   })
 
   it('restores full height on Done even when Safari reports a stale keyboard size', async () => {

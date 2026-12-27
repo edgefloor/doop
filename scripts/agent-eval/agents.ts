@@ -1,12 +1,12 @@
-/* How each agent is run: its own CLI, headless, with the doop MCP server as its only tools and the person's own
+/* How each agent is run: its own CLI, headless, with the tondo MCP server as its only tools and the person's own
    sign-in of that CLI. Nothing of the person's setup comes along (settings, hooks, plugins, other MCP servers,
    instructions files): each run starts in an empty folder. Models are pinned, so a later run compares with the
    baseline on the same models; update them together with a new baseline.
 
-   The Doop Agent is the built-in agent, run as the desktop app runs it on a Claude Plan: the run queues a card on
+   The Orbit is the built-in agent, run as the desktop app runs it on a Claude Plan: the run queues a card on
    the canvas, plays the desktop shell's part (polls the relay for the job, runs Claude Code with the job's system
    prompt, the job's run-scoped MCP endpoint and the flags of desktop/src-tauri/src/claude.rs, plus --no-chrome,
-   reports the result), so the prompt, the tools and the instructions are the Doop Agent's own. */
+   reports the result), so the prompt, the tools and the instructions are the Orbit's own. */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
@@ -23,7 +23,7 @@ export interface RunContext {
   mcp: string
   /** the eval account's agent key */
   key: string
-  /** the eval account's signed-in REST client, for the Doop Agent's relay */
+  /** the eval account's signed-in REST client, for the Orbit's relay */
   api<T = unknown>(method: string, apiPath: string, body?: unknown, requestSignal?: AbortSignal): Promise<T>
   /** an empty folder of the run's own: the agent's working folder and its transcript */
   dir: string
@@ -44,7 +44,7 @@ export interface Agent {
   run(ctx: RunContext): Promise<RunOutput>
 }
 
-/** A run longer than this is stopped and counted as not done; the Doop Agent's own limit is 30 minutes. */
+/** A run longer than this is stopped and counted as not done; the Orbit's own limit is 30 minutes. */
 const TIME_LIMIT_MS = 15 * 60_000
 
 /** Runs a command to its end or the time limit, its stdout and stderr in the run's folder; the exit code, or null
@@ -140,8 +140,8 @@ function claudePath(): string {
   return 'claude'
 }
 
-/** Claude Code with only the doop MCP server, as desktop/src-tauri/src/claude.rs runs it; `system` replaces its own
- *  system prompt (the Doop Agent's), otherwise it keeps Claude Code's. */
+/** Claude Code with only the tondo MCP server, as desktop/src-tauri/src/claude.rs runs it; `system` replaces its own
+ *  system prompt (the Orbit's), otherwise it keeps Claude Code's. */
 async function runClaude(
   ctx: RunContext,
   { model, url, token, prompt, system, effort }: ClaudeRun,
@@ -150,7 +150,7 @@ async function runClaude(
   const settings = path.join(ctx.dir, 'settings.json')
   writeFileSync(
     config,
-    JSON.stringify({ mcpServers: { doop: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }),
+    JSON.stringify({ mcpServers: { tondo: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }),
   )
   writeFileSync(settings, JSON.stringify({ disableAllHooks: true }))
   const args = [
@@ -164,7 +164,7 @@ async function runClaude(
     '--tools',
     '',
     '--allowedTools',
-    'mcp__doop__*',
+    'mcp__tondo__*',
     '--permission-mode',
     'dontAsk',
     '--disable-slash-commands',
@@ -231,13 +231,13 @@ const codex = (model: string): Agent => ({
       '-c',
       'web_search="disabled"',
       '-c',
-      `mcp_servers.doop.url="${ctx.mcp}/mcp"`,
+      `mcp_servers.tondo.url="${ctx.mcp}/mcp"`,
       '-c',
-      'mcp_servers.doop.bearer_token_env_var="DOOP_AGENT_EVAL_KEY"',
+      'mcp_servers.tondo.bearer_token_env_var="TONDO_AGENT_EVAL_KEY"',
       /* the tools that say they rewrite or delete (set_frame_html, delete_component) wait for an approval a
          headless run cannot give, and are cancelled: approved, as a person at the prompt would */
       '-c',
-      'mcp_servers.doop.default_tools_approval_mode="approve"',
+      'mcp_servers.tondo.default_tools_approval_mode="approve"',
       '-',
     ]
     /* through a shell on Windows, where an npm install is a .cmd launcher */
@@ -245,7 +245,7 @@ const codex = (model: string): Agent => ({
       dir: ctx.dir,
       signal: ctx.signal,
       input: ctx.prompt,
-      env: { DOOP_AGENT_EVAL_KEY: ctx.key },
+      env: { TONDO_AGENT_EVAL_KEY: ctx.key },
       shell: true,
     })
     if (code === null) return { ok: false, failure: 'stopped at the time limit' }
@@ -256,12 +256,12 @@ const codex = (model: string): Agent => ({
   },
 })
 
-/** Where agy keeps the schemas of the doop server's tools: it loads MCP tools lazily, naming them to the model and
- *  leaving each one's schema in a file here for the agent to read before it calls the tool (all of doop's tools
+/** Where agy keeps the schemas of the tondo server's tools: it loads MCP tools lazily, naming them to the model and
+ *  leaving each one's schema in a file here for the agent to read before it calls the tool (all of tondo's tools
  *  loaded eagerly overrun agy's prompt budget, and it drops some). */
-const AGY_DOOP_SCHEMAS = path.join(homedir(), '.gemini', 'antigravity-cli', 'mcp', 'doop')
+const AGY_TONDO_SCHEMAS = path.join(homedir(), '.gemini', 'antigravity-cli', 'mcp', 'tondo')
 
-/** Antigravity's CLI (`agy`) on the person's Google sign-in, with the doop MCP server from the run folder's
+/** Antigravity's CLI (`agy`) on the person's Google sign-in, with the tondo MCP server from the run folder's
  *  workspace config (.agents/mcp_config.json), so the person's own agy setup is not written to. It runs as a custom
  *  agent of that folder whose only tool of agy's own is read_file, for the schemas above, and the session's
  *  permissions let it read nothing outside the run folder but them and the long tool results agy keeps in the
@@ -279,21 +279,21 @@ const antigravity = (model: string): Agent => ({
     writeFileSync(
       path.join(agents, 'mcp_config.json'),
       JSON.stringify({
-        mcpServers: { doop: { serverUrl: `${ctx.mcp}/mcp`, headers: { Authorization: `Bearer ${ctx.key}` } } },
+        mcpServers: { tondo: { serverUrl: `${ctx.mcp}/mcp`, headers: { Authorization: `Bearer ${ctx.key}` } } },
       }),
     )
     writeFileSync(
-      path.join(agents, 'agents', 'doop-eval.md'),
-      '---\nname: doop-eval\ndescription: Works on a Doop canvas through the doop MCP server.\ntools: [read_file]\n---\n',
+      path.join(agents, 'agents', 'tondo-eval.md'),
+      '---\nname: tondo-eval\ndescription: Works on a Tondo canvas through the tondo MCP server.\ntools: [read_file]\n---\n',
     )
     /* for this session only (--settings is never saved): the default mode, where reading outside the workspace asks
-       first, and a headless run turns down what it cannot ask; MCP tools ask first too, so the doop ones are allowed */
-    const settings = { agentMode: '', permissions: { allow: ['mcp(doop/*)', `read_file(${AGY_DOOP_SCHEMAS})`] } }
+       first, and a headless run turns down what it cannot ask; MCP tools ask first too, so the tondo ones are allowed */
+    const settings = { agentMode: '', permissions: { allow: ['mcp(tondo/*)', `read_file(${AGY_TONDO_SCHEMAS})`] } }
     const args = [
       '--output-format',
       'stream-json',
       '--agent',
-      'doop-eval',
+      'tondo-eval',
       '--model',
       model,
       '--disable-slash-commands',
@@ -314,10 +314,10 @@ const antigravity = (model: string): Agent => ({
   },
 })
 
-/** The Doop Agent on a Claude Plan: the eval account's Plan is switched on with `model`, the run plays the desktop. */
-const doopAgent = (model: string, effort: string): Agent => ({
-  id: 'doop-agent',
-  label: `Doop Agent (Claude Plan, ${model})`,
+/** The Orbit on a Claude Plan: the eval account's Plan is switched on with `model`, the run plays the desktop. */
+const tondoAgent = (model: string, effort: string): Agent => ({
+  id: 'tondo-agent',
+  label: `Orbit (Claude Plan, ${model})`,
   async run(ctx) {
     await ctx.api('PUT', '/api/local-agent', { enabled: true, model, effort })
     const deviceId = randomUUID()
@@ -364,8 +364,8 @@ export const AGENTS: Agent[] = [
   /* the subscription's default model */
   antigravity('gemini-4-neon-high'),
   codex('gpt-6.2-sol'),
-  doopAgent('claude-opus-5-5', 'medium'),
+  tondoAgent('claude-opus-5-5', 'medium'),
 ]
 
 /** Where runs are kept: outside the repo, one folder per eval. */
-export const RUNS = path.join(homedir(), '.doop-agent-eval')
+export const RUNS = path.join(homedir(), '.tondo-agent-eval')

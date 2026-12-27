@@ -8,7 +8,7 @@
    What a run does: starts a disposable local app through `bun run local`, in production mode and afresh (a new
    build of this checkout on a new database: a running one would serve the server code it started with), signs in
    its default account and makes it an agent key, then for each task and agent seeds a canvas of its own
-   (canvas.ts), hands the agent the request through its own CLI, headless, with the doop MCP server as its only
+   (canvas.ts), hands the agent the request through its own CLI, headless, with the tondo MCP server as its only
    tools (agents.ts), and checks the canvas afterwards (tasks.ts). Every tool call goes through a recording proxy
    (proxy.ts), so the counts mean the same for every agent. Agents run side by side, each through its tasks in turn.
 
@@ -18,13 +18,13 @@
 
    The table, per task and agent (means over the repeats):
      done         runs where the change asked for is there and nothing else moved (tasks.ts says what each checks)
-     written out  writes that sent a component copy as markup rather than <doop-use> (proxy.ts)
+     written out  writes that sent a component copy as markup rather than <tondo-use> (proxy.ts)
      refused      written-out writes the server refused
      retries      failed tool calls the agent then called again
      tool calls   every MCP tool call of the run
      time, cost   wall time; cost where the CLI reports it (Claude Code, an estimate on a subscription)
    Under it, why each run that was not done failed. Every run keeps its transcript, its tool calls and the canvas
-   before and after in ~/.doop-agent-eval/<time>/<task>-<agent>-<n>/, with the table as table.md. */
+   before and after in ~/.tondo-agent-eval/<time>/<task>-<agent>-<n>/, with the table as table.md. */
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -39,7 +39,7 @@ import { lookIn } from './look.ts'
 import { TASKS, type Task } from './tasks.ts'
 
 const APP = `agent-eval-${randomUUID().slice(0, 18)}`
-const EMAIL = 'dev@doop.test'
+const EMAIL = 'dev@tondo.test'
 const PASSWORD = 'password12345'
 
 const { values } = parseArgs({
@@ -81,7 +81,7 @@ for (const [name, code] of [
     process.off(name, interrupt)
   })
 }
-const appDir = path.join(homedir(), '.doop-local', APP)
+const appDir = path.join(homedir(), '.tondo-local', APP)
 if (existsSync(appDir)) throw new Error(`The app ${APP} already exists`)
 const local = path.join(import.meta.dirname, '..', 'local', 'index.ts')
 const record = path.join(appDir, 'app.json')
@@ -150,7 +150,7 @@ async function run(task: Task, agent: Agent, n: number): Promise<Result> {
   mkdirSync(dir, { recursive: true })
   const canvasId = await seedCanvas(base, key.secret, `${task.id} · ${agent.label} · ${n}`, signal)
   const before = await readCanvas(base, key.secret, canvasId, signal)
-  const prompt = `My Doop canvas: ${app.url}/c/${canvasId}\n\n${task.prompt}`
+  const prompt = `My Tondo canvas: ${app.url}/c/${canvasId}\n\n${task.prompt}`
   const started = performance.now()
   const output = await agent
     .run({ prompt, canvasId, mcp: proxy.url(name), key: key.secret, api, dir, signal })
@@ -243,7 +243,7 @@ function table(results: Result[]): string {
   return lines.join('\n')
 }
 
-if (agents.some((agent) => agent.id === 'doop-agent'))
+if (agents.some((agent) => agent.id === 'tondo-agent'))
   cleanup.defer(async () => {
     await api('PUT', '/api/local-agent', { enabled: false, model: 'opus' }, AbortSignal.timeout(10_000))
   })

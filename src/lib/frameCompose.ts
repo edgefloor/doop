@@ -66,5 +66,5 @@ export function useComposedFrame(html: string, options?: ComposeOptions): Compos
 
 /** Show `html` (a frame's source) in the frame's runtime, composed. */
 export function showFrameHtml(frameId: string, html: string) {
-  return requestFrame(frameId, 'doop:html', { html: composeFrame(html) })
+  return requestFrame(frameId, 'tondo:html', { html: composeFrame(html) })
 }

@@ -35,7 +35,7 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
         .join('; ')}.`,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
-        topic: z.enum([...GUIDE_TOPICS, 'doop-instructions']).describe('Guide topic to load'),
+        topic: z.enum(GUIDE_TOPICS).describe('Guide topic to load'),
       },
     },
     async ({ topic }) => {

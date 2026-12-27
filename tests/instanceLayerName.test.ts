@@ -18,7 +18,7 @@ import * as actions from '../server/actions.ts'
 import { blankComponent } from '../server/components.ts'
 import type { Actor } from '../shared/types.ts'
 import { buildLayerTree, rootPartKey, type LayerNode } from '../src/lib/layers.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 /* The Layers row shows an instance's own name only when its saved overrides
    give its root one: a name its main carries is rendered onto every instance.
@@ -54,17 +54,18 @@ describe('an instance’s own layer name', () => {
   it('is told from an inherited one on a nested instance', () => {
     const button = component(
       'Button',
-      (id) => `<button class="btn" ${DOOP_ATTR.component}="${id}" data-doop-name="Main name">Buy</button>`,
+      (id) => `<button class="btn" ${TONDO_ATTR.component}="${id}" data-tondo-name="Main name">Buy</button>`,
     )
     const card = component(
       'Card',
-      (id) => `<div class="card" ${DOOP_ATTR.component}="${id}"><doop-use component="${button.id}"></doop-use></div>`,
+      (id) =>
+        `<div class="card" ${TONDO_ATTR.component}="${id}"><tondo-use component="${button.id}"></tondo-use></div>`,
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="${card.id}"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="${card.id}"></tondo-use>`) }, actor)
 
     const nestedTag = (html: string) =>
-      new RegExp(`<button[^>]*${DOOP_ATTR.instance}="${button.id}"[^>]*>`).exec(html)![0]
+      new RegExp(`<button[^>]*${TONDO_ATTR.instance}="${button.id}"[^>]*>`).exec(html)![0]
     const before = store.getFrame(page.id)!.html
     /* unnamed, the nested instance only inherits the main's name */
     const defs = store.getComponents(canvasId)
@@ -77,7 +78,7 @@ describe('an instance’s own layer name', () => {
     const tag = nestedTag(before)
     actions.updateFrame(
       page.id,
-      { html: before.replace(tag, tag.replace('data-doop-name="Main name"', 'data-doop-name="Mine"')) },
+      { html: before.replace(tag, tag.replace('data-tondo-name="Main name"', 'data-tondo-name="Mine"')) },
       actor,
     )
     const after = store.getFrame(page.id)!.html

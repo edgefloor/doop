@@ -22,7 +22,7 @@ export const store: FrameWriteStore = {
 
 export function define(id: string, name: string, html: string) {
   store.saveComponent(blankComponent(() => id, { name, by: 'Ada', now: 1 }))
-  const main = html.replace(/^<(\w+)/, `<$1 data-doop-component="${id}"`)
+  const main = html.replace(/^<(\w+)/, `<$1 data-tondo-component="${id}"`)
   const wrapped = html.startsWith('<tr') ? `<table><tbody>${main}</tbody></table>` : main
   prepareFrameHtml(store, 'mains', `<!doctype html><html><head></head><body>${wrapped}</body></html>`, 'Ada')
 }
@@ -31,33 +31,33 @@ define('cicon00001', 'Icon', '<svg class="icon" viewBox="0 0 24 24"><path d="M3 
 define(
   'cbutton001',
   'Button',
-  '<button class="btn"><doop-use component="Icon"></doop-use><span data-doop-prop="label">Go</span></button>',
+  '<button class="btn"><tondo-use component="Icon"></tondo-use><span data-tondo-prop="label">Go</span></button>',
 )
 define(
   'ccard00001',
   'Card',
-  '<article class="card"><h3 data-doop-prop="title">Title</h3><div data-doop-slot="body"><p>Body</p></div><doop-use component="Button" label="Open"></doop-use></article>',
+  '<article class="card"><h3 data-tondo-prop="title">Title</h3><div data-tondo-slot="body"><p>Body</p></div><tondo-use component="Button" label="Open"></tondo-use></article>',
 )
-define('crow000001', 'Row', '<tr class="row"><td data-doop-prop="name">Name</td><td><b>1</b></td></tr>')
+define('crow000001', 'Row', '<tr class="row"><td data-tondo-prop="name">Name</td><td><b>1</b></td></tr>')
 
 const document = (body: string) =>
   `<!doctype html><html><head><style>.a > .b { color: red }</style></head><body>${body}</body></html>`
 export const prepared = (html: string, prior = '') => prepareFrameHtml(store, 'frame', html, 'Ada', prior).html
 
 export const DOCUMENTS = {
-  icons: document(`<main>${'<doop-use component="Icon"></doop-use>\n'.repeat(12)}<p>Text</p></main>`),
+  icons: document(`<main>${'<tondo-use component="Icon"></tondo-use>\n'.repeat(12)}<p>Text</p></main>`),
   cards: document(
     [0, 1, 2, 3]
       .map(
         (at) =>
-          `<section><h2>Part ${at}</h2><doop-use component="Card" title="Card ${at}"><p>Item ${at}</p><doop-use component="Button" label="In ${at}"></doop-use></doop-use></section>`,
+          `<section><h2>Part ${at}</h2><tondo-use component="Card" title="Card ${at}"><p>Item ${at}</p><tondo-use component="Button" label="In ${at}"></tondo-use></tondo-use></section>`,
       )
       .join('\n'),
   ),
   table: document(
-    `<table><tbody>${[0, 1, 2, 3, 4].map((at) => `<doop-use component="Row" name="Row ${at}"></doop-use>`).join('')}</tbody></table><p>After</p>`,
+    `<table><tbody>${[0, 1, 2, 3, 4].map((at) => `<tondo-use component="Row" name="Row ${at}"></tondo-use>`).join('')}</tbody></table><p>After</p>`,
   ),
-  touching: document(`${'<doop-use component="Button" label="Same"></doop-use>'.repeat(6)}`),
+  touching: document(`${'<tondo-use component="Button" label="Same"></tondo-use>'.repeat(6)}`),
 }
 
 /** A generator of its own per seed, so a failure names the run that found it. */
@@ -90,7 +90,7 @@ export const EDITS: Record<string, (html: string, pick: Pick) => string> = {
     insertAt(
       html,
       oneOf(pick, positions(html, /(?=<(?:main|section|p|h2)[ >])/g)),
-      '<doop-use component="Card" title="New"></doop-use>',
+      '<tondo-use component="Card" title="New"></tondo-use>',
     ),
   'an element deleted': (html, pick) => {
     const found = [...html.matchAll(/<(p|h2|section|article|button|svg|tr)[ >][^]*?<\/\1>/g)]

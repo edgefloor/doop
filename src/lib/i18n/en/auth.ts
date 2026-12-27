@@ -83,7 +83,7 @@ export const auth = {
   desktopSignedIn: "You're signed in.",
   desktopHandoffFailed: 'Could not hand the sign-in over to the Tondo app. Go back to the app and try again.',
   desktopSendingBack: 'Sending you back to the Tondo app… You can close this tab afterwards.',
-  openDoop: 'Open Tondo',
+  openTondo: 'Open Tondo',
   desktopConnectTitle: 'Back to the Tondo app.',
   desktopConnectBody:
     'Tondo finishes connecting in the app, for the account signed in there. You can close this tab afterwards.',
@@ -117,7 +117,7 @@ export const auth = {
   editorConnectOpen: 'Open {editor}',
   editorConnectFailed: 'Could not connect the editor. Go back to it and try again.',
   editorConnectBadLink: 'This link is incomplete or not from a Tondo editor extension. Start again from your editor.',
-  /* signing the doop CLI in (src/pages/CliConnect.tsx) */
+  /* signing the tondo CLI in (src/pages/CliConnect.tsx) */
   cliConnectTitle: 'Connect the Tondo CLI',
   cliConnectBody:
     'The Tondo CLI on {name} will open your canvases and design on them, as {email}. Only continue if you just started signing in there. You can disconnect it any time in Settings → Connect AI.',
@@ -129,7 +129,7 @@ export const auth = {
   cliConnectCodeBody: 'It works once, for two minutes, and only in the terminal that asked for it.',
   cliConnectFailed: 'Could not connect the CLI. Restart sign-in from your terminal.',
   cliConnectBadLink: 'This link is incomplete or not from the Tondo CLI. Restart sign-in from your terminal.',
-  /* `doop login --device` (src/pages/CliDevice.tsx) */
+  /* `tondo login --device` (src/pages/CliDevice.tsx) */
   cliDeviceEnterBody: 'Enter the code your terminal shows when you started signing in.',
   cliDeviceCodeLabel: 'Code',
   cliDeviceContinue: 'Continue',

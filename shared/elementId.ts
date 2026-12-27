@@ -1,14 +1,14 @@
 /**
  * The one way anything outside a frame refers to an element inside it: a
- * `data-doop-id` attribute stamped onto the element the first time something
+ * `data-tondo-id` attribute stamped onto the element the first time something
  * needs to point at it (a comment, an element link). It lives in the frame's
  * HTML, so it travels with the element through moves, re-orders and copies,
  * where a positional CSS path (`main > div:nth-of-type(2)`) would break.
- * Agents are told to keep every `data-doop-*` attribute when they rewrite
+ * Agents are told to keep every `data-tondo-*` attribute when they rewrite
  * markup; an element that lost its id is simply stamped again next time.
  */
 
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 
 /** A selector is free text in a public URL: long enough for any real one. */
 export const MAX_LAYER_SELECTOR_CHARS = 500
@@ -139,11 +139,11 @@ function seededBytes(seed: string): (bytes: Uint8Array) => void {
 
 /** The CSS selector that finds a stamped element in a live document. */
 export function elementIdSelector(id: string): string {
-  return `[${DOOP_ATTR.id}="${id}"]`
+  return `[${TONDO_ATTR.id}="${id}"]`
 }
 
 /** The id an element-id selector names, or null for any other selector. */
 export function elementIdOf(selector: string): string | null {
-  const match = new RegExp(`^\\[${DOOP_ATTR.id}="([a-z0-9]{6})"\\]$`).exec(selector)
+  const match = new RegExp(`^\\[${TONDO_ATTR.id}="([a-z0-9]{6})"\\]$`).exec(selector)
   return match?.[1] ?? null
 }

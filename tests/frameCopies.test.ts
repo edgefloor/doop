@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentDef } from '../shared/components.ts'
-import { DOOP_ATTR, FIGMA_COMPONENT_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR, FIGMA_COMPONENT_ATTR } from '../shared/tondoAttrs.ts'
 import { wakingMap } from '../shared/frameLift.ts'
 import { blankComponent } from '../shared/framePipeline.ts'
 import { wakingHtml } from '../shared/frameWake.ts'
@@ -19,7 +19,7 @@ const { onOperation } = await import('../server/workBudget.ts')
 const card: ComponentDef = {
   ...blankComponent(() => 'ccard00001', { name: 'Card', by: 'Ada', now: 1 }),
   rev: 1,
-  template: `<section data-doop-part="root"><b data-doop-part="name" data-doop-prop="label">Name</b><i data-doop-part="fill">${'x'.repeat(40_000)}</i></section>`,
+  template: `<section data-tondo-part="root"><b data-tondo-part="name" data-tondo-prop="label">Name</b><i data-tondo-part="fill">${'x'.repeat(40_000)}</i></section>`,
   props: [{ name: 'label', type: 'text' }],
 }
 
@@ -30,7 +30,7 @@ const frameWith = (id: string, html: string): Frame => ({ id, canvasId: 'canvas'
 function large(id: string, body: string, { use = '', defs = [card] }: { use?: string; defs?: ComponentDef[] } = {}) {
   const uses = Array.from(
     { length: 4 },
-    (_, at) => `<doop-use component="ccard00001" id="p0000${at}"${at ? '' : use}></doop-use>`,
+    (_, at) => `<tondo-use component="ccard00001" id="p0000${at}"${at ? '' : use}></tondo-use>`,
   )
   const source = `<html><body>${body}${uses.join('')}</body></html>`
   const { view, map } = wakingMap(source, defs, id)
@@ -44,7 +44,7 @@ const ids = new Map([
   ['start', 'start-copy'],
   ['target', 'target-copy'],
 ])
-const link = (to: string) => `<a ${DOOP_ATTR.action}="navigate:${to}">Go</a>`
+const link = (to: string) => `<a ${TONDO_ATTR.action}="navigate:${to}">Go</a>`
 
 async function copied(frames: Frame[], defs = [card], options: { withoutImports?: boolean } = {}) {
   const sources = await copySources(
@@ -103,7 +103,7 @@ it('stores large frames without components as they are', async () => {
 })
 
 describe('a link to a copied frame that an instance shows', () => {
-  const opens = (to: string) => ` ${DOOP_ATTR.action}="navigate:${to}"`
+  const opens = (to: string) => ` ${TONDO_ATTR.action}="navigate:${to}"`
   const json = (value: unknown) => JSON.stringify(value).replaceAll('"', '&quot;')
   const cases = {
     'its component’s markup has': {
@@ -159,7 +159,7 @@ it('leaves out of a Community copy which imported component anything is', async 
   const start = large('start', `<p${key}>Start</p>`)
   const plain = frameWith('target', `<div${key}>${'<p>word</p>'.repeat(15_000)}</div>`)
   const { stored } = await copied([start.frame, plain], [card], { withoutImports: true })
-  expect(stored.get('start-copy')!.html).toContain('>Start</p><doop-use component="ccard00001"')
+  expect(stored.get('start-copy')!.html).toContain('>Start</p><tondo-use component="ccard00001"')
   for (const { html } of stored.values()) expect(html).not.toContain('secret')
   const imported = { ...card, template: `<b${key}>x</b>`, head: [`<style${key}></style>`] }
   const { id: _id, history: _history, ...version } = imported

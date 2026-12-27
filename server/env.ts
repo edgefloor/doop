@@ -103,8 +103,8 @@ const schema = {
   DURABLE_ACTORS_API_KEY: str({ default: undefined }),
   CANVAS_ACTORS_SIGNUP_CAP: nonNegativeInt({ default: 0 }),
   DATABASE_POOL_MAX: positiveInt({ default: 30 }),
-  DOOP_TEST_COMPONENT_CUTOVER: bool({ default: false }),
-  DOOP_WORK_BUDGET_RESTYLE_MS: nonNegativeInt({ default: 20_000 }),
+  TONDO_TEST_COMPONENT_CUTOVER: bool({ default: false }),
+  TONDO_WORK_BUDGET_RESTYLE_MS: nonNegativeInt({ default: 20_000 }),
   STALL_STACK: bool({ default: true }),
   GC_PAUSE_LOG_MS: nonNegativeInt({ default: 1000 }),
   HEAP_JUMP_LOG_MB: nonNegativeInt({ default: 1024, devDefault: 0 }),
@@ -177,9 +177,9 @@ const schema = {
   POSTHOG_ALLOW_PRIVATE_HOSTS: bool({ default: false }),
 
   /* ------------------------------------------------ resident agents */
-  DOOP_AGENT_PROVIDER: str({ choices: ['anthropic', 'azure', 'mistral'], default: 'anthropic' }),
+  TONDO_AGENT_PROVIDER: str({ choices: ['anthropic', 'azure', 'mistral'], default: 'anthropic' }),
   ANTHROPIC_API_KEY: str({ default: undefined }),
-  /* Mistral La Plateforme key for the free tier when DOOP_AGENT_PROVIDER=mistral */
+  /* Mistral La Plateforme key for the free tier when TONDO_AGENT_PROVIDER=mistral */
   MISTRAL_API_KEY: str({ default: undefined }),
   AZURE_OPENAI_ENDPOINT: str({ default: undefined }),
   AZURE_OPENAI_API_KEY: str({ default: undefined }),
@@ -189,29 +189,29 @@ const schema = {
   RESIDENT_TASK_LIMIT: nonNegativeInt({ default: 0 }),
   /* incident kill switch: a frame write stops pushing a changed main into every
      other frame synchronously (each catches up on its own next write) */
-  DOOP_DEFER_COMPONENT_PROPAGATION: bool({ default: false }),
+  TONDO_DEFER_COMPONENT_PROPAGATION: bool({ default: false }),
   /* temporary kill switch: false stores every frame with its component stylesheets and
      token block written in, as before lean storage, and token changes rewrite frames again.
      Reads compose either way (server/frameCompose.ts). To be removed once lean storage
      has run in production */
-  DOOP_LEAN_FRAME_STORAGE: bool({ default: true }),
+  TONDO_LEAN_FRAME_STORAGE: bool({ default: true }),
   /* for tests: serve POST /test/settle-writes, so a test awaits the database writes the
      server has waiting instead of sleeping past their debounce, shut down on a `shutdown`
      message over an IPC channel the way SIGTERM shuts it down, and, outside production,
      serve GET /test/mail, the mail sent to an address, links and all (server/index.ts) */
-  DOOP_TEST_HOOKS: bool({ default: false }),
+  TONDO_TEST_HOOKS: bool({ default: false }),
   /* what one operation (a request, a tool call, one frame of the propagation queue) may
      hand the component engine's HTML parser, and how long it may spend in it
      (server/workBudget.ts); 0 lifts a limit */
-  DOOP_WORK_BUDGET_PARSE_MB: nonNegativeInt({ default: 96 }),
-  DOOP_WORK_BUDGET_MS: nonNegativeInt({ default: 2000 }),
+  TONDO_WORK_BUDGET_PARSE_MB: nonNegativeInt({ default: 96 }),
+  TONDO_WORK_BUDGET_MS: nonNegativeInt({ default: 2000 }),
   /* what a store write outside any write boundary does (server/journal.ts): nothing, a
      logged line per kind of write, or a thrown error. Unset: 'warn' in development, 'off'
      in production and under test (the integration harness sets 'throw'). */
-  DOOP_WRITE_BOUNDARY: str({ choices: ['', 'off', 'warn', 'throw'], default: '' }),
+  TONDO_WRITE_BOUNDARY: str({ choices: ['', 'off', 'warn', 'throw'], default: '' }),
   /* what a pass that writes out many frames in one turn of the event loop does
      (server/writeOutGuard.ts): a logged line per place, or a thrown error (the integration harness) */
-  DOOP_WRITE_OUT_GUARD: str({ choices: ['warn', 'throw'], default: 'warn' }),
+  TONDO_WRITE_OUT_GUARD: str({ choices: ['warn', 'throw'], default: 'warn' }),
   /* the stall watchdog (server/stallWatchdog.ts): a watcher thread logs the operations in
      flight once the event loop has not answered for STALL_LOG_MS, and ends the process
      (for the supervisor to restart it) after STALL_EXIT_MS; an operation that took
@@ -223,19 +223,19 @@ const schema = {
   /* bounds the whole shutdown, including pending writes and closing PGlite.
      The platform's stop grace must be above this. */
   SHUTDOWN_LIMIT_MS: positiveInt({ default: 15_000 }),
-  DOOP_AGENT_MODEL: str({ default: 'claude-opus-5-5' }),
-  DOOP_DISTILL_MODEL: str({ default: 'claude-haiku-5-5' }),
-  DOOP_AGENT_OPENAI_MODEL: str({ default: 'gpt-6.2-sol' }),
-  DOOP_AGENT_OPENAI_EFFORT: str({ default: 'medium' }),
-  DOOP_AGENT_OPENROUTER_MODEL: str({ default: DEFAULT_OPENROUTER_MODEL }),
-  DOOP_AGENT_GEMINI_MODEL: str({ default: DEFAULT_GEMINI_MODEL }),
-  DOOP_AGENT_DEEPSEEK_MODEL: str({ default: DEFAULT_DEEPSEEK_MODEL }),
-  DOOP_AGENT_KIMI_MODEL: str({ default: DEFAULT_KIMI_MODEL }),
-  DOOP_AGENT_KIMI_CODE_MODEL: str({ default: DEFAULT_KIMI_CODE_MODEL }),
-  DOOP_AGENT_MISTRAL_MODEL: str({ default: DEFAULT_MISTRAL_MODEL }),
+  TONDO_AGENT_MODEL: str({ default: 'claude-opus-5-5' }),
+  TONDO_DISTILL_MODEL: str({ default: 'claude-haiku-5-5' }),
+  TONDO_AGENT_OPENAI_MODEL: str({ default: 'gpt-6.2-sol' }),
+  TONDO_AGENT_OPENAI_EFFORT: str({ default: 'medium' }),
+  TONDO_AGENT_OPENROUTER_MODEL: str({ default: DEFAULT_OPENROUTER_MODEL }),
+  TONDO_AGENT_GEMINI_MODEL: str({ default: DEFAULT_GEMINI_MODEL }),
+  TONDO_AGENT_DEEPSEEK_MODEL: str({ default: DEFAULT_DEEPSEEK_MODEL }),
+  TONDO_AGENT_KIMI_MODEL: str({ default: DEFAULT_KIMI_MODEL }),
+  TONDO_AGENT_KIMI_CODE_MODEL: str({ default: DEFAULT_KIMI_CODE_MODEL }),
+  TONDO_AGENT_MISTRAL_MODEL: str({ default: DEFAULT_MISTRAL_MODEL }),
   /* JSON; parsed and shape-checked where it is used so a parse error never
      echoes the worker secrets it contains */
-  DOOP_GEMINI_CLOUD_WORKERS: str({ default: undefined }),
+  TONDO_GEMINI_CLOUD_WORKERS: str({ default: undefined }),
   CHATGPT_CONNECT_DISABLED: bool({ default: false }),
   CHATGPT_OAUTH_ISSUER: origin({ default: 'https://auth.openai.com' }),
   CHATGPT_OAUTH_CLIENT_ID: str({ default: 'app_EMoamEEZ73f0CkXaXp7hrann' }),
@@ -279,13 +279,13 @@ const schema = {
   MISTRAL_CHAT_URL: str({ default: 'https://api.mistral.ai/v1/chat/completions' }),
   /* the management API the sign-in's tenant discovery reads */
   MISTRAL_API_URL: str({ default: 'https://api.mistral.ai/v1' }),
-  /* custom providers (Settings → Doop Agent → Custom provider): any OpenAI-
+  /* custom providers (Settings → Orbit → Custom provider): any OpenAI-
      or Anthropic-compatible endpoint a person names. Off switches the feature
      off and takes existing ones out of use. Their URLs are user input, so they
      are reached only over public addresses unless PRIVATE_HOSTS is on, for a
      self-hosted instance whose models run on its own network */
-  DOOP_CUSTOM_PROVIDERS: bool({ default: true }),
-  DOOP_CUSTOM_PROVIDER_PRIVATE_HOSTS: bool({ default: false }),
+  TONDO_CUSTOM_PROVIDERS: bool({ default: true }),
+  TONDO_CUSTOM_PROVIDER_PRIVATE_HOSTS: bool({ default: false }),
 
   /* ------------------------------------------------ image generation */
   OPENAI_API_KEY: str({ default: undefined }),
@@ -293,8 +293,8 @@ const schema = {
   ARK_API_KEY: str({ default: undefined }),
   ARK_IMAGES_URL: str({ default: 'https://ark.ap-southeast.bytepluses.com/api/v3/images/generations' }),
   GEMINI_MODELS_URL: str({ default: 'https://generativelanguage.googleapis.com/v1beta/models' }),
-  DOOP_IMAGE_MODEL: str({ default: 'gpt-image-2' }),
-  DOOP_IMAGE_ROUTER_MODEL: str({ default: undefined }),
+  TONDO_IMAGE_MODEL: str({ default: 'gpt-image-2' }),
+  TONDO_IMAGE_ROUTER_MODEL: str({ default: undefined }),
 
   /* ------------------------------------------------------ integrations */
   META_APP_ID: str({ default: undefined }),
@@ -318,7 +318,7 @@ const schema = {
   PEXELS_API_KEY: str({ default: undefined }),
   /* an Iconify API of our own (github.com/iconify/api), asked in place of api.iconify.design */
   ICONIFY_API_URL: origin({ default: undefined }),
-  /* sent to ICONIFY_API_URL as `Authorization: Bearer …`, for a proxy in front of it that admits only Doop */
+  /* sent to ICONIFY_API_URL as `Authorization: Bearer …`, for a proxy in front of it that admits only Tondo */
   ICONIFY_API_KEY: str({ default: undefined }),
   BRANDFETCH_CLIENT_ID: str({ default: undefined }),
   ONEPAGELOVE_API_KEY: str({ default: undefined }),
@@ -389,10 +389,10 @@ const schema = {
   SYNC_FREEZE_MS: nonNegativeInt({ default: 15 * 60_000 }),
 
   /* ------------------------------------------------------- iOS push */
-  DOOP_APNS_TEAM_ID: str({ default: undefined }),
-  DOOP_APNS_KEY_ID: str({ default: undefined }),
-  DOOP_APNS_PRIVATE_KEY: str({ default: undefined }),
-  DOOP_APNS_BUNDLE_ID: str({ default: 'design.doop.ios' }),
+  TONDO_APNS_TEAM_ID: str({ default: undefined }),
+  TONDO_APNS_KEY_ID: str({ default: undefined }),
+  TONDO_APNS_PRIVATE_KEY: str({ default: undefined }),
+  TONDO_APNS_BUNDLE_ID: str({ default: 'com.edgefloor.tondo.ios' }),
 
   ...optionalEnv,
 }
@@ -430,7 +430,7 @@ function reporter({ errors }: ReporterOptions<unknown>): void {
 function parse() {
   const source = presentVars(process.env)
   /* envalid applies devDefault only when NODE_ENV is explicitly set to
-     something other than production; doop treats an unset NODE_ENV as
+     something other than production; tondo treats an unset NODE_ENV as
      development (bun run dev, the test harness), so say so */
   source.NODE_ENV ??= 'development'
   const parsed = cleanEnv(source, schema, { reporter })

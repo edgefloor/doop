@@ -15,7 +15,7 @@ import { commitVersionedFrame } from './frameMutations'
 import { requestFrame } from './frameBridge'
 import type { FrameRequests } from '../frame-runtime/protocol'
 import { useStore } from './store'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 export type PathMatrix = Matrix
 export interface EditablePath {
@@ -41,9 +41,9 @@ export function shapePath(svg: Element): SVGPathElement | null {
 
 export async function loadPathEdit(
   frame: Frame,
-  where: FrameRequests['doop:path']['send'],
+  where: FrameRequests['tondo:path']['send'],
 ): Promise<PathEditSource | null> {
-  const reply = await requestFrame(frame.id, 'doop:path', where)
+  const reply = await requestFrame(frame.id, 'tondo:path', where)
   const hit = reply?.hit
   /* a path without a `d` draws nothing to edit */
   if (!hit?.data) return null
@@ -115,10 +115,10 @@ function placeInGroup(el: HTMLElement | SVGElement, box: Box, group: Box) {
 /** When a group's box moves or grows, every layer laid out in percentages of
  *  it (an imported file's shapes) is re-placed so it stays where it was. */
 function relayoutGroup(root: Element, from: Box, to: Box) {
-  for (const el of root.querySelectorAll<HTMLElement | SVGElement>(`[${DOOP_ATTR.drawing}]`)) {
+  for (const el of root.querySelectorAll<HTMLElement | SVGElement>(`[${TONDO_ATTR.drawing}]`)) {
     const style = el.style
     const values = [style.left, style.top, style.width, style.height]
-    if (el.getAttribute(DOOP_ATTR.drawing) === 'group' || !values.every((value) => value.endsWith('%'))) continue
+    if (el.getAttribute(TONDO_ATTR.drawing) === 'group' || !values.every((value) => value.endsWith('%'))) continue
     const [left, top, width, height] = values.map(parseFloat) as [number, number, number, number]
     placeInGroup(
       el,
@@ -136,7 +136,7 @@ function relayoutGroup(root: Element, from: Box, to: Box) {
 /** The outermost group a nested shape belongs to: the import's root. */
 function groupRoot(svg: Element): Element | null {
   let root: Element | null = null
-  for (let el = svg.parentElement; el && el.getAttribute(DOOP_ATTR.drawing) === 'group'; el = el.parentElement)
+  for (let el = svg.parentElement; el && el.getAttribute(TONDO_ATTR.drawing) === 'group'; el = el.parentElement)
     root = el
   return root
 }
@@ -146,7 +146,7 @@ export function updatePathFrame(frame: Frame, source: PathEditSource, path: Edit
   const doc = new DOMParser().parseFromString(frame.html, 'text/html')
   const svg = doc.querySelector<SVGSVGElement>(source.selector)
   const element = svg && shapePath(svg)
-  if (!svg || !element || svg.outerHTML !== source.markup || svg.closest(`[${DOOP_ATTR.locked}]`)) return null
+  if (!svg || !element || svg.outerHTML !== source.markup || svg.closest(`[${TONDO_ATTR.locked}]`)) return null
   const bounds = paddedBounds(path.subpaths, strokePad(source.paint.strokeWidth))
   const standalone = isCanvasElement(frame.html)
   const nested = svg.parentElement !== doc.body

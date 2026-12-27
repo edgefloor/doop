@@ -102,7 +102,7 @@ it('deleting a canvas waits for its queued writes, so no row comes back', async 
 })
 
 it('finds the canvases whose agent comment waits for an agent, without opening them', async () => {
-  const row = { snippet: '', fromName: 'Kevin', text: '@Doop make it calmer', at: 1, forAgent: true }
+  const row = { snippet: '', fromName: 'Kevin', text: '@Tondo make it calmer', at: 1, forAgent: true }
   await db.insert(t.comments).values([
     { ...row, id: 'waiting', canvasId: 'canvas-waiting' },
     { ...row, id: 'taken', canvasId: 'canvas-taken', claimedBy: 'Doop' },

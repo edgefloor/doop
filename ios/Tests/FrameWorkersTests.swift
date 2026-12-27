@@ -1,5 +1,5 @@
 import Foundation
-import DoopCore
+import TondoCore
 
 enum FrameWorkersChecks {
     static func run() throws {

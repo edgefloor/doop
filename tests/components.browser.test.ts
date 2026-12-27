@@ -160,13 +160,13 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     await until(async () => ((await canvas()).components?.length ?? 0) === 1, 'the component')
     const made = (await canvas()).components![0]!
     expect(made.name).toBe('Pill')
-    expect(await frameHtml()).toContain(`data-doop-component="${made.id}"`)
+    expect(await frameHtml()).toContain(`data-tondo-component="${made.id}"`)
 
     /* undo takes back this step, not whatever came before it, and redo links the main again */
     await shortcut('z')
-    await until(async () => !(await frameHtml()).includes('data-doop-component='), 'undo of the create')
+    await until(async () => !(await frameHtml()).includes('data-tondo-component='), 'undo of the create')
     await shortcut('z', true)
-    await until(async () => (await frameHtml()).includes(`data-doop-component="${made.id}"`), 'redo of the create')
+    await until(async () => (await frameHtml()).includes(`data-tondo-component="${made.id}"`), 'redo of the create')
   })
 
   it('lists it in the panel with a preview, and places it into the selected frame', async () => {
@@ -184,7 +184,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     page.on('request', countInsert)
     try {
       await page.click('[data-component-card="Pill"]')
-      expect(await frameHtml()).not.toContain(' data-doop-instance=')
+      expect(await frameHtml()).not.toContain(' data-tondo-instance=')
       await Promise.all([
         page.waitForResponse(
           (response) => response.request().method() === 'POST' && response.url().endsWith('/instances'),
@@ -194,12 +194,12 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
           await clickByText('Insert instance')
         })(),
       ])
-      await until(async () => (await frameHtml()).includes(' data-doop-instance='), 'the instance')
+      await until(async () => (await frameHtml()).includes(' data-tondo-instance='), 'the instance')
     } finally {
       page.off('request', countInsert)
     }
     expect(inserts).toHaveLength(1)
-    expect((await frameHtml()).split(' data-doop-instance=')).toHaveLength(2)
+    expect((await frameHtml()).split(' data-tondo-instance=')).toHaveLength(2)
     expect(await frameHtml()).toContain('Buy now')
   })
 
@@ -250,7 +250,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         expectedValue: 'Buy now',
       })
       await until(async () => echoed, 'the room echo before the reply')
-      expect(await frameHtml()).toMatch(/data-doop-props="[^"]*Sign up/)
+      expect(await frameHtml()).toMatch(/data-tondo-props="[^"]*Sign up/)
     } finally {
       await release.evaluate((resume) => resume())
       await release.dispose()
@@ -260,7 +260,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       for (const child of page.frames()) {
         if (
           await child
-            .evaluate(() => document.querySelector('[data-doop-instance]')?.textContent === 'Sign up')
+            .evaluate(() => document.querySelector('[data-tondo-instance]')?.textContent === 'Sign up')
             .catch(() => false)
         )
           return true
@@ -271,7 +271,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     await shortcut('z')
     await until(async () => !(await frameHtml()).includes('Sign up'), 'undo')
-    expect(await frameHtml()).toContain(' data-doop-instance=')
+    expect(await frameHtml()).toContain(' data-tondo-instance=')
   })
 
   it('changes and resets the linked root width alongside its main', async () => {
@@ -384,7 +384,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       const frames = page.frames()
       for (const frame of frames) {
         const count = await frame
-          .evaluate(() => document.querySelectorAll('[data-doop-instance].live-update').length)
+          .evaluate(() => document.querySelectorAll('[data-tondo-instance].live-update').length)
           .catch(() => 0)
         if (count > 0) return true
       }
@@ -400,9 +400,9 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       button: 'right',
     })
     await clickByText('Detach instance')
-    await until(async () => !(await frameHtml()).includes(' data-doop-instance='), 'the detach')
+    await until(async () => !(await frameHtml()).includes(' data-tondo-instance='), 'the detach')
     const html = await frameHtml()
-    expect(html).toContain(' data-doop-component=')
+    expect(html).toContain(' data-tondo-component=')
     expect(html.match(/live-update/g)!.length).toBeGreaterThanOrEqual(2)
 
     /* cut loose, it still wears the component's styles: a ghost-free dark pill on the page */
@@ -410,7 +410,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       for (const frame of page.frames()) {
         const background = await frame
           .evaluate(() => {
-            const el = document.querySelector('[data-doop-detached-from]')
+            const el = document.querySelector('[data-tondo-detached-from]')
             return el ? getComputedStyle(el).backgroundColor : null
           })
           .catch(() => null)
@@ -465,7 +465,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     await switchTab('Components')
     await page.click('[data-component-card="Tag"] [data-component-menu]')
     await clickByText('Insert instance')
-    await until(async () => (await frameHtml()).includes(` data-doop-instance="${id}"`), 'the instance')
+    await until(async () => (await frameHtml()).includes(` data-tondo-instance="${id}"`), 'the instance')
     await switchTab('Layers')
     const instanceRow = await page.waitForFunction(
       (frame) =>
@@ -484,7 +484,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     await page.keyboard.press('Enter')
     const named = (html: string) =>
       new RegExp(
-        `data-doop-instance="${id}"[^>]*data-doop-name="Hero CTA"|data-doop-name="Hero CTA"[^>]*data-doop-instance="${id}"`,
+        `data-tondo-instance="${id}"[^>]*data-tondo-name="Hero CTA"|data-tondo-name="Hero CTA"[^>]*data-tondo-instance="${id}"`,
       ).test(html)
     await until(async () => named(await frameHtml()), 'the instance to carry its own name')
     expect((await component()).name).toBe('Tag')
@@ -521,7 +521,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             find: 'class="pill live-update renamed-check"',
-            replace: 'class="pill live-update renamed-check" data-doop-name="Old layer"',
+            replace: 'class="pill live-update renamed-check" data-tondo-name="Old layer"',
           }),
         })
         if (!res.ok) throw new Error(await res.text())
@@ -530,14 +530,14 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       id,
     )
     await until(
-      async () => (await frameHtml()).includes('data-doop-name="Old layer"'),
+      async () => (await frameHtml()).includes('data-tondo-name="Old layer"'),
       'the main to carry a layer name',
     )
     await switchTab('Components')
     await page.click('[data-component-card="Tag"] [data-component-menu]')
     await clickByText('Insert instance')
     await until(
-      async () => (await frameHtml()).split(` data-doop-instance="${id}"`).length - 1 >= 2,
+      async () => (await frameHtml()).split(` data-tondo-instance="${id}"`).length - 1 >= 2,
       'the second instance',
     )
     await switchTab('Layers')
@@ -561,7 +561,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         const res = await fetch(`/api/canvases/${canvas}/components/${ref}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ find: 'data-doop-name="Old layer"', replace: 'data-doop-name="Hero CTA"' }),
+          body: JSON.stringify({ find: 'data-tondo-name="Old layer"', replace: 'data-tondo-name="Hero CTA"' }),
         })
         if (!res.ok) throw new Error(await res.text())
       },
@@ -595,7 +595,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         y: 100,
         width: 80,
         height: 80,
-        html: '<!doctype html><html><head></head><body data-doop-canvas-element="true"><div data-doop-id="dotdot" data-doop-drawing="rect" style="width:80px;height:80px;background:#0177d3"></div></body></html>',
+        html: '<!doctype html><html><head></head><body data-tondo-canvas-element="true"><div data-tondo-id="dotdot" data-tondo-drawing="rect" style="width:80px;height:80px;background:#0177d3"></div></body></html>',
       })
       const { component } = await post(`/api/canvases/${id}/components`, {
         name: 'Dot',
@@ -842,11 +842,11 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     await author.post(`${base}/tokens`, { name: '--ink', type: 'color', value: '#111', themes: { dark: '#eee' } })
     await author.post(`${base}/components`, {
       name: 'Buy',
-      html: '<button data-doop-theme="dark" style="color:var(--ink)">Buy</button>',
+      html: '<button data-tondo-theme="dark" style="color:var(--ink)">Buy</button>',
     })
     await author.post(`${base}/components`, {
       name: 'Checkout',
-      html: '<div><doop-use component="Buy"></doop-use></div>',
+      html: '<div><tondo-use component="Buy"></tondo-use></div>',
     })
     const listing = await author.req(`${base}/publish`, { method: 'PUT', body: JSON.stringify({ category: 'app' }) })
     expect(listing.status).toBe(200)
@@ -880,7 +880,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     const colors = await preview!.evaluate(() => {
       const button = document.querySelector('button')!
       const themed = getComputedStyle(button).color
-      button.removeAttribute('data-doop-theme')
+      button.removeAttribute('data-tondo-theme')
       return [themed, getComputedStyle(button).color]
     })
     expect(colors).toEqual(['rgb(238, 238, 238)', 'rgb(17, 17, 17)'])
@@ -985,7 +985,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       const path = '/api/canvases/' + canvas.id
       await post(path + '/components', {
         name: 'Icon',
-        html: '<svg width="40" height="40" viewBox="0 0 40 40"><defs><rect width="30" height="30" fill="green" /></defs><g><circle data-doop-part="disc" cx="20" cy="20" r="12" fill="red" stroke="blue" /><path data-doop-part="line" d="M0 10H40V20Z" fill="red" stroke="blue" /></g></svg>',
+        html: '<svg width="40" height="40" viewBox="0 0 40 40"><defs><rect width="30" height="30" fill="green" /></defs><g><circle data-tondo-part="disc" cx="20" cy="20" r="12" fill="red" stroke="blue" /><path data-tondo-part="line" d="M0 10H40V20Z" fill="red" stroke="blue" /></g></svg>',
       })
       await post(path + '/components', {
         name: 'Swatch',
@@ -995,10 +995,10 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         name: 'Stipple',
         html: '<svg width="60" height="10">' + '<circle cx="4" cy="4" r="3" fill="blue" />'.repeat(21) + '</svg>',
       })
-      await post(path + '/components', { name: 'Tag', html: '<span data-doop-prop="label">Default</span>' })
+      await post(path + '/components', { name: 'Tag', html: '<span data-tondo-prop="label">Default</span>' })
       await post(path + '/components', {
         name: 'Cover',
-        html: '<div style="height: 50px; --paint: #123456; background: var(--paint)"><doop-use component="Tag" label="Featured"></doop-use></div>',
+        html: '<div style="height: 50px; --paint: #123456; background: var(--paint)"><tondo-use component="Tag" label="Featured"></tondo-use></div>',
       })
       const frame = await post(path + '/frames', {
         name: 'Screen',
@@ -1006,7 +1006,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         y: 100,
         width: 420,
         height: 320,
-        html: '<body><doop-use component="Icon"></doop-use><doop-use component="Swatch"></doop-use><doop-use component="Stipple"></doop-use><doop-use component="Cover"></doop-use></body>',
+        html: '<body><tondo-use component="Icon"></tondo-use><tondo-use component="Swatch"></tondo-use><tondo-use component="Stipple"></tondo-use><tondo-use component="Cover"></tondo-use></body>',
       })
       return { canvasId: canvas.id, frameId: frame.id }
     })
@@ -1042,7 +1042,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
             await frame
               .evaluate(
                 (name, color) => {
-                  const shapes = document.querySelectorAll('svg[data-doop-instance] g > *')
+                  const shapes = document.querySelectorAll('svg[data-tondo-instance] g > *')
                   return shapes.length === 2 && [...shapes].every((shape) => getComputedStyle(shape)[name] === color)
                 },
                 field,
@@ -1139,32 +1139,32 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       const path = '/api/canvases/' + made.id
       await post(path + '/components', {
         name: 'Emblem',
-        html: '<strong data-doop-prop="label">Default emblem</strong>',
+        html: '<strong data-tondo-prop="label">Default emblem</strong>',
       })
       await post(path + '/components', {
         name: 'RailItem',
-        html: '<span><i data-doop-slot="icon">Default icon</i><b data-doop-prop="label">Home</b></span>',
+        html: '<span><i data-tondo-slot="icon">Default icon</i><b data-tondo-prop="label">Home</b></span>',
       })
       await post(path + '/components', {
         name: 'NoteRow',
-        html: '<span><i data-doop-name="Accessory holder" data-doop-slot="accessory"></i></span>',
+        html: '<span><i data-tondo-name="Accessory holder" data-tondo-slot="accessory"></i></span>',
       })
       await post(path + '/components', {
         name: 'DeepNote',
-        html: '<b data-doop-prop="label">Nested</b>',
+        html: '<b data-tondo-prop="label">Nested</b>',
       })
       const caption = await post(path + '/components', {
         name: 'Caption',
-        html: '<u data-doop-prop="label">Caption text</u>',
+        html: '<u data-tondo-prop="label">Caption text</u>',
       })
-      await post(path + '/components', { name: 'Glyph', html: '<b data-doop-prop="label">Stamp</b>' })
+      await post(path + '/components', { name: 'Glyph', html: '<b data-tondo-prop="label">Stamp</b>' })
       const seal = await post(path + '/components', {
         name: 'Seal',
-        html: '<span><em data-doop-name="Seal text" data-doop-part="caption" data-doop-prop="label">Replacement</em><doop-use component="Glyph" data-doop-part="stamp"></doop-use></span>',
+        html: '<span><em data-tondo-name="Seal text" data-tondo-part="caption" data-tondo-prop="label">Replacement</em><tondo-use component="Glyph" data-tondo-part="stamp"></tondo-use></span>',
       })
       await post(path + '/components', {
         name: 'Badge',
-        html: '<a href="/buy?a=1&amp;b=2" data-doop-prop="href:url"><span data-doop-name="Title text" data-doop-part="title" data-doop-prop="label">Buy</span><span class="guarded-hint" data-doop-name="Hint text" data-doop-part="hint">Hint</span><i data-doop-if="visible">★</i><img data-doop-prop="art"><doop-use component="Emblem" label="Inner"></doop-use><doop-use data-doop-part="mark" component="Emblem"></doop-use><small data-doop-name="Note holder" data-doop-slot="note">Default</small><small data-doop-name="Message holder" data-doop-part="message" data-doop-slot="message">Hello</small><doop-use component="RailItem" label="Back"><template slot="icon"><i data-lucide="chevron-left"></i></template></doop-use></a>',
+        html: '<a href="/buy?a=1&amp;b=2" data-tondo-prop="href:url"><span data-tondo-name="Title text" data-tondo-part="title" data-tondo-prop="label">Buy</span><span class="guarded-hint" data-tondo-name="Hint text" data-tondo-part="hint">Hint</span><i data-tondo-if="visible">★</i><img data-tondo-prop="art"><tondo-use component="Emblem" label="Inner"></tondo-use><tondo-use data-tondo-part="mark" component="Emblem"></tondo-use><small data-tondo-name="Note holder" data-tondo-slot="note">Default</small><small data-tondo-name="Message holder" data-tondo-part="message" data-tondo-slot="message">Hello</small><tondo-use component="RailItem" label="Back"><template slot="icon"><i data-lucide="chevron-left"></i></template></tondo-use></a>',
         props: [{ name: 'tone', type: 'enum', options: ['solid', 'ghost'], default: 'solid' }],
       })
       const frame = await post(path + '/frames', {
@@ -1173,7 +1173,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         y: 100,
         width: 420,
         height: 320,
-        html: `<!doctype html><html><head><style>.guarded-hint { display: inline !important }/*${'x '.repeat(4500)}*/</style></head><body><doop-use component="Badge" label="Old" overrides='{"hint":{"text":"Custom"},"mark":{"swap":"${seal.component!.id}"},"title":{"style":{"color":"red"}}}'><template slot="note"><b>My note</b><doop-use component="Caption"></doop-use><doop-use component="Caption" label="Neighbor"></doop-use><doop-use component="NoteRow"><template slot="accessory"><doop-use component="DeepNote"></doop-use></template></doop-use></template></doop-use><h1>Title</h1></body></html>`,
+        html: `<!doctype html><html><head><style>.guarded-hint { display: inline !important }/*${'x '.repeat(4500)}*/</style></head><body><tondo-use component="Badge" label="Old" overrides='{"hint":{"text":"Custom"},"mark":{"swap":"${seal.component!.id}"},"title":{"style":{"color":"red"}}}'><template slot="note"><b>My note</b><tondo-use component="Caption"></tondo-use><tondo-use component="Caption" label="Neighbor"></tondo-use><tondo-use component="NoteRow"><template slot="accessory"><tondo-use component="DeepNote"></tondo-use></template></tondo-use></template></tondo-use><h1>Title</h1></body></html>`,
       })
       return { canvasId: made.id, frameId: frame.id, sealId: seal.component!.id, captionId: caption.component!.id }
     })
@@ -1187,7 +1187,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       {
         PORT: String(port),
         BETTER_AUTH_URL: web.origin,
-        DOOP_TEST_COMPONENT_CUTOVER: String(cutover),
+        TONDO_TEST_COMPONENT_CUTOVER: String(cutover),
       },
       dataDir,
     )
@@ -1219,7 +1219,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
           if (child === page.mainFrame()) continue
           const paint = await child
             .evaluate(() => {
-              if (document.querySelector('a [data-doop-part="title"]')?.textContent !== 'Old') return
+              if (document.querySelector('a [data-tondo-part="title"]')?.textContent !== 'Old') return
               const entry = performance.getEntriesByName('first-contentful-paint', 'paint')[0]
               return entry && performance.timeOrigin + entry.startTime
             })
@@ -1280,7 +1280,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       )
     const emblem = (html: string) => html.match(/<strong[^>]*>Inner<\/strong>/)?.[0]
     const originalChild = emblem(await frameHtml())
-    expect(originalChild).toContain('data-doop-id=')
+    expect(originalChild).toContain('data-tondo-id=')
     page.on('request', observe)
     try {
       await page.evaluate(() => {
@@ -1397,8 +1397,8 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       await editAndWait(() => page.keyboard.press('Enter'))
       await read('Child')
       expect(commands.at(-1)).toMatchObject({
-        instanceId: originalChild!.match(/data-doop-id="([^"]+)"/)![1],
-        parent: { instanceId: commands[0]!.instanceId, part: originalChild!.match(/data-doop-part="([^"]+)"/)![1] },
+        instanceId: originalChild!.match(/data-tondo-id="([^"]+)"/)![1],
+        parent: { instanceId: commands[0]!.instanceId, part: originalChild!.match(/data-tondo-part="([^"]+)"/)![1] },
         property: 'label',
         expected: { kind: 'inherit' },
         expectedValue: 'Inner',
@@ -1955,12 +1955,12 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       await editAndWait(() => page.click(section + ' button[aria-label="Detach"]'))
       const cut = commands.at(-1)!
       expect(cut).toMatchObject({ type: 'detach-component-instance', instanceId: commands[0]!.instanceId })
-      await until(async () => (await frameHtml()).includes('data-doop-detached-from='), 'guarded detach')
+      await until(async () => (await frameHtml()).includes('data-tondo-detached-from='), 'guarded detach')
       const plain = await frameHtml()
       expect(plain).toContain('>Their note</b>')
       expect(plain).toContain('>Neighbor</u>')
-      expect(plain).toContain('data-doop-instance="' + created.sealId + '"')
-      expect(plain).toContain('data-doop-id="' + sealId + '"')
+      expect(plain).toContain('data-tondo-instance="' + created.sealId + '"')
+      expect(plain).toContain('data-tondo-id="' + sealId + '"')
       await reverse()
       expect(commands.at(-1)).toMatchObject({ type: 'reverse-component-property', targetRequestId: cut.requestId })
       await until(async () => (await frameHtml()) === beforeDetach, 'restore detached instance')

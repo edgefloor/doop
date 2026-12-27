@@ -16,7 +16,7 @@ import { writtenFrames } from '../server/writeOut.ts'
 const def: ComponentDef = {
   ...blankComponent(() => 'cpicture01', { name: 'Picture', by: 'Ada', now: 1 }),
   rev: 1,
-  template: `<figure data-doop-part="root"><b data-doop-part="name" data-doop-prop="label">Name</b><i data-doop-part="fill">${'x'.repeat(40_000)}</i></figure>`,
+  template: `<figure data-tondo-part="root"><b data-tondo-part="name" data-tondo-prop="label">Name</b><i data-tondo-part="fill">${'x'.repeat(40_000)}</i></figure>`,
   props: [{ name: 'label', type: 'text' }],
 }
 
@@ -24,7 +24,7 @@ const def: ComponentDef = {
 function frameOf(id: string, words = id, copies = 90) {
   const uses = Array.from(
     { length: copies },
-    (_, at) => `<doop-use component="cpicture01" id="p${String(at).padStart(5, '0')}" label="${at}"></doop-use>`,
+    (_, at) => `<tondo-use component="cpicture01" id="p${String(at).padStart(5, '0')}" label="${at}"></tondo-use>`,
   )
   const { view, map } = wakingMap(`<html><body><p>${words}</p>${uses.join('')}</body></html>`, [def], id)
   const frame = { id, canvasId: 'canvas', name: id, x: 0, y: 0, width: 10, height: 10, html: view } as Frame
@@ -101,7 +101,7 @@ it('gives those who read the same canvas at once the same HTML, one of them leav
 /** A frame the worker refuses to write out, saying so each time it is asked to. */
 function refused(id: string) {
   const { frame } = frameOf(id, id, 1)
-  const source = '<doop-use component="cpicture01" id="p1"></doop-use>' as SourceHtml
+  const source = '<tondo-use component="cpicture01" id="p1"></tondo-use>' as SourceHtml
   /* a checksum no rendering has */
   setResidentSource(frame, source, () => `<p>${id}</p>`, 10, 'none', [def])
   return frame

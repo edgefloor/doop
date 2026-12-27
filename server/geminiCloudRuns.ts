@@ -13,7 +13,7 @@ export function geminiCloudWorkerFor(userId: string): GeminiCloudWorker | undefi
      worker image (workers/gemini/Dockerfile), which has none of the server's
      environment and must not validate it */
   // eslint-disable-next-line eslint-js/no-restricted-syntax
-  const raw = process.env.DOOP_GEMINI_CLOUD_WORKERS
+  const raw = process.env.TONDO_GEMINI_CLOUD_WORKERS
   if (!raw) return undefined
   try {
     const workers = z.record(z.string(), workerSchema).parse(JSON.parse(raw))
@@ -27,7 +27,7 @@ export function geminiCloudWorkerFor(userId: string): GeminiCloudWorker | undefi
     return Object.hasOwn(workers, userId) ? workers[userId] : undefined
   } catch {
     // Parsing errors can contain the supplied value, including worker secrets.
-    throw new Error('Invalid DOOP_GEMINI_CLOUD_WORKERS configuration')
+    throw new Error('Invalid TONDO_GEMINI_CLOUD_WORKERS configuration')
   }
 }
 
@@ -94,7 +94,7 @@ class GeminiCloudRuns {
             response.status === 409
               ? 'Gemini cloud worker is busy. Retry the task.'
               : 'Gemini cloud worker is unavailable. Ask the operator to check its connection.',
-          fromDoop: true,
+          fromTondo: true,
         }
       }
       return geminiCloudResultSchema.parse(await response.json())
@@ -102,7 +102,7 @@ class GeminiCloudRuns {
       return {
         success: false,
         text: 'Gemini cloud run failed or timed out. Check the worker before retrying; earlier canvas edits may already have completed.',
-        fromDoop: true,
+        fromTondo: true,
       }
     } finally {
       run.active = false

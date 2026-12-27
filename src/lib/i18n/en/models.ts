@@ -111,9 +111,9 @@ export const models = {
   planDesktopOffline: 'Runs in your desktop app · offline — tasks wait until it is back',
   planModelOnDesktop: 'Change the model in the desktop app',
   cliAgentShort: '{agent} on this computer, with the providers it is set up with',
-  cliAgentOnlyDoopTools:
+  cliAgentOnlyTondoTools:
     'Tasks get Tondo’s canvas tools only: {agent} is given no access to your files or terminal. Its providers and logins stay on this computer.',
-  cliAgentUpdateDoop: 'Update the Tondo desktop app to connect {agent}.',
+  cliAgentUpdateTondo: 'Update the Tondo desktop app to connect {agent}.',
   cliAgentNotFound: '{agent} was not found on this computer. Install it, then Refresh.',
   cliAgentOutdated: '{agent} {version} is older than the {min} Tondo needs. Update it in a terminal, then Refresh.',
   cliAgentVersion: '{agent} {version}',
@@ -148,7 +148,7 @@ export const models = {
   pinAria: 'Pin a model id',
   pinPlaceholder: 'Pin a model id, e.g. claude-opus-5-20260901',
   pin: 'Pin',
-  updateDoop: 'Update Tondo to connect Claude.',
+  updateTondo: 'Update Tondo to connect Claude.',
   outdatedBefore: 'Claude Code {version} at ',
   outdatedMiddle: ' is older than the {min} Tondo needs. Run ',
   outdatedAfter: ' in a terminal, or {fix}, then Refresh.',

@@ -58,7 +58,7 @@ import {
   type FlowPlacement,
   type MovedElement,
 } from './layers'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 export {
   linkedLayers,
@@ -184,7 +184,7 @@ function setLayersLocked(frame: Frame, selectors: string[], locked: boolean): bo
     html = next
   }
   saveFrameHtml(frame, html)
-  for (const selector of selectors) void requestFrame(frame.id, 'doop:lock', { selector, locked })
+  for (const selector of selectors) void requestFrame(frame.id, 'tondo:lock', { selector, locked })
   return true
 }
 
@@ -414,7 +414,7 @@ export function setLayersHidden(frame: Frame, selectors: string[], hidden: boole
   if (html === null) return false
   if (html !== frame.html) saveFrameHtml(frame, html)
   // Text editing withholds HTML updates; its next save serializes the live iframe.
-  for (const selector of selectors) void requestFrame(frame.id, 'doop:visibility', { selector, hidden })
+  for (const selector of selectors) void requestFrame(frame.id, 'tondo:visibility', { selector, hidden })
   return true
 }
 
@@ -574,7 +574,7 @@ export function styledCopy(html: string, selector: string): { html: string; sele
  *  dark section keeps its colors to itself), as a paste of several does. */
 export function styledCopies(html: string, selectors: string[]): { html: string; selectors: string[] } | null {
   const scopes = selectors.map(() => newScope())
-  const duplicated = duplicateElements(html, selectors, { name: DOOP_ATTR.carriedScope, value: scopes })
+  const duplicated = duplicateElements(html, selectors, { name: TONDO_ATTR.carriedScope, value: scopes })
   if (!duplicated || duplicated.selectors.length !== selectors.length) return null
   const css = Object.keys(duplicated.renamed).length
     ? renameInCss(
@@ -731,7 +731,7 @@ function placedCopy(
 function withoutElementIds(markup: string): string {
   const tpl = document.createElement('template')
   tpl.innerHTML = markup
-  for (const el of tpl.content.querySelectorAll(`[${DOOP_ATTR.id}]`)) el.removeAttribute(DOOP_ATTR.id)
+  for (const el of tpl.content.querySelectorAll(`[${TONDO_ATTR.id}]`)) el.removeAttribute(TONDO_ATTR.id)
   return tpl.innerHTML
 }
 

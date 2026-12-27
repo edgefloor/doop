@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-const STORAGE_KEY = 'doop-rail-sections'
+const STORAGE_KEY = 'tondo-rail-sections'
 
 function readFolded(): string[] {
   try {

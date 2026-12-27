@@ -25,7 +25,7 @@ import { ComponentError, type InstanceChange } from '../shared/componentCommands
 import type { PartOverride } from '../shared/components.ts'
 import { renderedHtml } from './rendered.ts'
 
-/* An override on a part of a component that is itself a `<doop-use>` (NavBar's Logo) applies to
+/* An override on a part of a component that is itself a `<tondo-use>` (NavBar's Logo) applies to
    the element that nested instance renders as its root, as it does on a plain element part.
    shared/componentEngine.ts `foldNestedParts`; refusals in `nestedPartRefusal`. */
 
@@ -71,11 +71,11 @@ afterEach(async () => {
 /** Logo nested in NavBar, a NavBar instance on a screen, and a Home frame to go to. */
 async function navBarScreen() {
   const canvas = store.createCanvas('Nested', OWNER)
-  await call('create_component', { canvas_id: canvas.id, name: 'Logo', html: '<a class="logo">Doop</a>' })
+  await call('create_component', { canvas_id: canvas.id, name: 'Logo', html: '<a class="logo">Tondo</a>' })
   await call('create_component', {
     canvas_id: canvas.id,
     name: 'NavBar',
-    html: '<nav class="bar"><doop-use component="Logo"></doop-use><button class="menu">Menu</button></nav>',
+    html: '<nav class="bar"><tondo-use component="Logo"></tondo-use><button class="menu">Menu</button></nav>',
   })
   const frame = async (name: string, body: string) => {
     const { data } = await call('create_frame', {
@@ -86,15 +86,15 @@ async function navBarScreen() {
     return data.frame.id as string
   }
   const home = await frame('Home', '<h1>Home</h1>')
-  const screen = await frame('Screen', '<doop-use component="NavBar" id="nav111"></doop-use>')
+  const screen = await frame('Screen', '<tondo-use component="NavBar" id="nav111"></tondo-use>')
   const navBar = store.getComponents(canvas.id).find((def) => def.name === 'NavBar')!
-  const logoKey = /<doop-use[^>]*data-doop-part="([a-z]+)"/.exec(navBar.template)?.[1]
+  const logoKey = /<tondo-use[^>]*data-tondo-part="([a-z]+)"/.exec(navBar.template)?.[1]
   expect(logoKey).toBeTruthy()
   return { canvas, home, screen, logoKey: logoKey! }
 }
 
-const PROTO = (target: string) => ({ 'data-doop-on': 'click', 'data-doop-action': `navigate:${target}` })
-const LOGO_WITH_CLICK = /<a class="logo"[^>]*data-doop-on="click"/
+const PROTO = (target: string) => ({ 'data-tondo-on': 'click', 'data-tondo-action': `navigate:${target}` })
+const LOGO_WITH_CLICK = /<a class="logo"[^>]*data-tondo-on="click"/
 
 // Agents can no longer write these overrides, but frames made before still hold them. Set them up
 // with the command below that check. All reads and later edits go through the tools.
@@ -123,15 +123,15 @@ describe('an attrs override on a part that is a nested instance', () => {
     expect(proto.data.interactions).toEqual(
       expect.arrayContaining([expect.objectContaining({ frameId: screen, action: `navigate:${home}` })]),
     )
-    await call('update_component', { canvas_id: canvas.id, component: 'Logo', html: '<a class="logo wide">Doop</a>' })
-    expect(renderedHtml(screen)).toMatch(/<a class="logo wide"[^>]*data-doop-on="click"/)
+    await call('update_component', { canvas_id: canvas.id, component: 'Logo', html: '<a class="logo wide">Tondo</a>' })
+    expect(renderedHtml(screen)).toMatch(/<a class="logo wide"[^>]*data-tondo-on="click"/)
     await call('update_component', {
       canvas_id: canvas.id,
       component: 'NavBar',
-      html: '<nav class="bar tall"><doop-use component="Logo"></doop-use><button class="menu">Menu</button></nav>',
+      html: '<nav class="bar tall"><tondo-use component="Logo"></tondo-use><button class="menu">Menu</button></nav>',
     })
     expect(renderedHtml(screen)).toContain('bar tall')
-    expect(renderedHtml(screen)).toMatch(/<a class="logo wide"[^>]*data-doop-action="navigate:/)
+    expect(renderedHtml(screen)).toMatch(/<a class="logo wide"[^>]*data-tondo-action="navigate:/)
   })
 
   it('is kept by the stored form of the frame, and by later writes to it', async () => {
@@ -139,7 +139,7 @@ describe('an attrs override on a part that is a nested instance', () => {
     await overrideLogo(canvas.id, screen, { attrs: PROTO(home), style: { color: 'red' } }, logoKey)
     const defs = store.getComponents(canvas.id)
     const stored = restingHtml(store.getFrame(screen)!.html, defs)
-    expect(stored).toContain('<doop-use')
+    expect(stored).toContain('<tondo-use')
     expect(stored).not.toContain('<a class="logo"')
     const woken = wakingHtml(stored, defs, screen)
     expect(woken).toMatch(LOGO_WITH_CLICK)
@@ -157,26 +157,26 @@ describe('an attrs override on a part that is a nested instance', () => {
     const full = store.getFrame(screen)!.html.replace(`navigate:${home}`, 'back')
     actions.updateFrame(screen, { html: full }, ADA)
     await propagation.whenIdle()
-    expect(renderedHtml(screen)).toMatch(/<a class="logo"[^>]*data-doop-action="back"/)
+    expect(renderedHtml(screen)).toMatch(/<a class="logo"[^>]*data-tondo-action="back"/)
     expect(renderedHtml(screen)).not.toContain(`navigate:${home}`)
   })
 
   it('merges a later override attribute by attribute, removes one set to null and goes on reset', async () => {
     const { canvas, home, screen, logoKey } = await navBarScreen()
     await overrideLogo(canvas.id, screen, { attrs: PROTO(home) }, logoKey)
-    await overrideLogo(canvas.id, screen, { attrs: { 'data-doop-transition': 'dissolve' } }, logoKey)
+    await overrideLogo(canvas.id, screen, { attrs: { 'data-tondo-transition': 'dissolve' } }, logoKey)
     expect(renderedHtml(screen)).toMatch(LOGO_WITH_CLICK)
-    expect(renderedHtml(screen)).toContain('data-doop-transition="dissolve"')
-    await overrideLogo(canvas.id, screen, { attrs: { 'data-doop-transition': null } }, logoKey)
+    expect(renderedHtml(screen)).toContain('data-tondo-transition="dissolve"')
+    await overrideLogo(canvas.id, screen, { attrs: { 'data-tondo-transition': null } }, logoKey)
     expect(renderedHtml(screen)).toMatch(LOGO_WITH_CLICK)
-    expect(renderedHtml(screen)).not.toContain('data-doop-transition')
+    expect(renderedHtml(screen)).not.toContain('data-tondo-transition')
     const reset = await call('update_instances', {
       canvas_id: canvas.id,
       frame_id: screen,
       instances: [{ instance_id: 'nav111', reset: [logoKey] }],
     })
     expect(reset.isError).toBe(false)
-    expect(renderedHtml(screen)).not.toContain('data-doop-on')
+    expect(renderedHtml(screen)).not.toContain('data-tondo-on')
   })
 
   it('keeps a click through hiding and showing the nested instance', async () => {
@@ -191,7 +191,7 @@ describe('an attrs override on a part that is a nested instance', () => {
     expect(renderedHtml(screen)).not.toContain('class="logo"')
     await change({ hidden: false })
     expect(renderedHtml(screen)).toMatch(LOGO_WITH_CLICK)
-    expect(renderedHtml(screen)).toContain(`data-doop-action="navigate:${home}"`)
+    expect(renderedHtml(screen)).toContain(`data-tondo-action="navigate:${home}"`)
   })
 
   it('ignores null parts inside use just like null parts at the top level', async () => {
@@ -211,22 +211,22 @@ describe('an attrs override on a part that is a nested instance', () => {
     await call('create_component', {
       canvas_id: canvas.id,
       name: 'MobileMenu',
-      html: '<div class="sheet"><doop-use component="Logo"></doop-use><p>Links</p></div>',
+      html: '<div class="sheet"><tondo-use component="Logo"></tondo-use><p>Links</p></div>',
     })
     await call('update_component', {
       canvas_id: canvas.id,
       component: 'NavBar',
-      html: '<nav class="bar"><doop-use component="MobileMenu"></doop-use><button class="menu">Menu</button></nav>',
+      html: '<nav class="bar"><tondo-use component="MobileMenu"></tondo-use><button class="menu">Menu</button></nav>',
     })
     const keyOf = (name: string) =>
-      /<doop-use[^>]*data-doop-part="([a-z]+)"/.exec(
+      /<tondo-use[^>]*data-tondo-part="([a-z]+)"/.exec(
         store.getComponents(canvas.id).find((d) => d.name === name)!.template,
       )![1]!
     const changed = await legacyOverrides(canvas.id, screen, {
       [keyOf('NavBar')]: { use: { parts: { [keyOf('MobileMenu')]: { attrs: PROTO(home) } } } },
     })
     expect(changed.isError).toBe(false)
-    expect(renderedHtml(screen)).toMatch(/<div class="sheet"[^>]*>\s*<a class="logo"[^>]*data-doop-on="click"/)
+    expect(renderedHtml(screen)).toMatch(/<div class="sheet"[^>]*>\s*<a class="logo"[^>]*data-tondo-on="click"/)
     const proto = await call('get_prototype', { canvas_id: canvas.id })
     expect(proto.data.interactions).toEqual(
       expect.arrayContaining([expect.objectContaining({ frameId: screen, action: `navigate:${home}` })]),
@@ -245,20 +245,20 @@ describe('an attrs override on a part that is a nested instance', () => {
     expect(store.getFrame(screen)!.html).toBe(before)
   })
 
-  it('applies one written in a <doop-use> overrides attribute, and says which kind it cannot apply', async () => {
+  it('applies one written in a <tondo-use> overrides attribute, and says which kind it cannot apply', async () => {
     const { canvas, home, logoKey } = await navBarScreen()
     const overrides = JSON.stringify({ [logoKey]: { attrs: PROTO(home) } })
     const made = await call('create_frame', {
       canvas_id: canvas.id,
       name: 'Written',
-      html: `<!doctype html><html><head></head><body><doop-use component="NavBar" overrides='${overrides}'></doop-use></body></html>`,
+      html: `<!doctype html><html><head></head><body><tondo-use component="NavBar" overrides='${overrides}'></tondo-use></body></html>`,
     })
     expect(renderedHtml(made.data.frame.id)).toMatch(LOGO_WITH_CLICK)
     const withText = JSON.stringify({ [logoKey]: { text: 'Hi' } })
     const noted = await call('create_frame', {
       canvas_id: canvas.id,
       name: 'Text',
-      html: `<!doctype html><html><head></head><body><doop-use component="NavBar" overrides='${withText}'></doop-use></body></html>`,
+      html: `<!doctype html><html><head></head><body><tondo-use component="NavBar" overrides='${withText}'></tondo-use></body></html>`,
     })
     expect(noted.text).toContain('nested “Logo” instance')
   })

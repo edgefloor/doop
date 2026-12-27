@@ -42,7 +42,7 @@ import {
  *    is no ByteDance BYO account.
  *
  * Any catalogue entry can also run on a custom provider (an OpenAI-compatible
- * gateway the person connected) that lists it among its image models: Doop
+ * gateway the person connected) that lists it among its image models: Tondo
  * calls that endpoint's Images API (`{base}/images/generations`) with the id
  * the endpoint knows the model by. A connected account of the model's own
  * provider goes first, then such a gateway, then a server key.
@@ -57,9 +57,9 @@ import {
  */
 
 /* the registry entry used when a user never picked one */
-const DEFAULT_IMAGE_MODEL = env.DOOP_IMAGE_MODEL
+const DEFAULT_IMAGE_MODEL = env.TONDO_IMAGE_MODEL
 /* the text model that fronts OpenAI's hosted tool; unset = the account's own tier */
-const ROUTER_MODEL = env.DOOP_IMAGE_ROUTER_MODEL
+const ROUTER_MODEL = env.TONDO_IMAGE_ROUTER_MODEL
 const FETCH_TIMEOUT_MS = 5 * 60 * 1000
 const PREVIEW_PX = 512
 
@@ -634,7 +634,7 @@ async function chosenImageModel(
   if (!fallback && !warnedDefault) {
     warnedDefault = true
     console.warn(
-      `[image-gen] DOOP_IMAGE_MODEL="${DEFAULT_IMAGE_MODEL}" is not on the image-model registry — ignoring it`,
+      `[image-gen] TONDO_IMAGE_MODEL="${DEFAULT_IMAGE_MODEL}" is not on the image-model registry — ignoring it`,
     )
   }
   if (fallback && available(fallback, accounts)) return fallback

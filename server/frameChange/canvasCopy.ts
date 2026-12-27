@@ -44,7 +44,7 @@ export function onCopy<T>(
 }
 
 /** A whole document prepared for a frame, as `prepareWrite` (server/actions/components.ts) does over the live store.
- *  `icons`: the document, when it shows icons Doop serves its copies of. */
+ *  `icons`: the document, when it shows icons Tondo serves its copies of. */
 export function prepareOnCopy(
   snapshot: FrameWriteStore,
   supplies: CanvasSupplies,

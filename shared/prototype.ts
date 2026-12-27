@@ -1,6 +1,6 @@
 import type { Canvas, Frame } from './types.ts'
 import { canvasPages, pageFrames } from './pages.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 
 /**
  * Clickable prototypes. Interactions live in the frame HTML as data
@@ -9,14 +9,14 @@ import { DOOP_ATTR } from './doopAttrs.ts'
  * tools. Spec: .context/specs/prototyping.md.
  *
  * One interaction (the canonical form the editor writes for one):
- *   data-doop-on="click" data-doop-action="navigate:<frameId>"
- *   data-doop-transition="dissolve" data-doop-duration="300"
+ *   data-tondo-on="click" data-tondo-action="navigate:<frameId>"
+ *   data-tondo-transition="dissolve" data-tondo-duration="300"
  * Several on one element (what the editor writes for two or more):
- *   data-doop-interactions='[{"on":"click","action":"navigate:abc"},{"on":"key:Escape","action":"back"}]'
+ *   data-tondo-interactions='[{"on":"click","action":"navigate:abc"},{"on":"key:Escape","action":"back"}]'
  * An overlay (`overlay:` or `swap-overlay:`) may say where it opens and how
  * it closes:
- *   data-doop-overlay-position="anchor" data-doop-overlay-offset="0,48"
- *   data-doop-overlay-close-outside="false" data-doop-overlay-backdrop="true"
+ *   data-tondo-overlay-position="anchor" data-tondo-overlay-offset="0,48"
+ *   data-tondo-overlay-close-outside="false" data-tondo-overlay-backdrop="true"
  * (`position`, `offset`, `closeOutside` and `backdrop` in the JSON form).
  */
 
@@ -91,7 +91,7 @@ export const DEFAULT_PROTO_DURATION = 300
 export const MAX_PROTO_DURATION = 5000
 export const MAX_PROTO_DELAY = 600_000
 /** Matches every element that may carry an interaction. */
-export const PROTO_SELECTOR = `[${DOOP_ATTR.on}],[${DOOP_ATTR.interactions}]`
+export const PROTO_SELECTOR = `[${TONDO_ATTR.on}],[${TONDO_ATTR.interactions}]`
 
 export interface Interaction {
   trigger: ProtoTrigger
@@ -125,15 +125,15 @@ export interface InteractionAttrs {
  *  a scanner's attribute map). */
 export function readInteractionAttrs(get: (name: string) => string | null | undefined): InteractionAttrs {
   return {
-    on: get(DOOP_ATTR.on),
-    action: get(DOOP_ATTR.action),
-    transition: get(DOOP_ATTR.transition),
-    duration: get(DOOP_ATTR.duration),
-    position: get(DOOP_ATTR.overlayPosition),
-    offset: get(DOOP_ATTR.overlayOffset),
-    closeOutside: get(DOOP_ATTR.overlayCloseOutside),
-    backdrop: get(DOOP_ATTR.overlayBackdrop),
-    interactions: get(DOOP_ATTR.interactions),
+    on: get(TONDO_ATTR.on),
+    action: get(TONDO_ATTR.action),
+    transition: get(TONDO_ATTR.transition),
+    duration: get(TONDO_ATTR.duration),
+    position: get(TONDO_ATTR.overlayPosition),
+    offset: get(TONDO_ATTR.overlayOffset),
+    closeOutside: get(TONDO_ATTR.overlayCloseOutside),
+    backdrop: get(TONDO_ATTR.overlayBackdrop),
+    interactions: get(TONDO_ATTR.interactions),
   }
 }
 
@@ -168,7 +168,7 @@ export function parseInteractions(attrs: InteractionAttrs): Interaction[] {
   function str(v: unknown): string | null {
     return typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : null
   }
-  /* a bare attribute (`data-doop-overlay-backdrop`) reads as on */
+  /* a bare attribute (`data-tondo-overlay-backdrop`) reads as on */
   function flag(v: unknown): boolean | null {
     if (typeof v === 'boolean') return v
     const s = str(v)
@@ -285,14 +285,14 @@ interface OverlayRaw {
   backdrop?: unknown
 }
 
-/** The trigger as written in `data-doop-on`. */
+/** The trigger as written in `data-tondo-on`. */
 export function triggerString(i: Pick<Interaction, 'trigger' | 'delay' | 'key'>): string {
   if (i.trigger === 'delay') return `delay:${i.delay ?? 0}`
   if (i.trigger === 'key') return `key:${i.key === ' ' ? 'Space' : (i.key ?? '')}`
   return i.trigger
 }
 
-/** The action as written in `data-doop-action`. */
+/** The action as written in `data-tondo-action`. */
 export function actionString(i: Pick<Interaction, 'action' | 'target'>): string {
   return i.action === 'back' || i.action === 'close-overlay' ? i.action : `${i.action}:${i.target ?? ''}`
 }
@@ -317,21 +317,21 @@ export function overlayValues(
  * The canonical attributes for a list of interactions: one interaction is
  * written as the single-attribute form (transition, duration and overlay
  * settings only when they differ from the defaults), two or more as
- * `data-doop-interactions`.
+ * `data-tondo-interactions`.
  * Every attribute the other form would use is set to null (= remove), so an
  * element never carries both forms after an editor write.
  */
 export function interactionAttributes(list: Interaction[]): Record<string, string | null> {
   const none: Record<string, string | null> = {
-    [DOOP_ATTR.on]: null,
-    [DOOP_ATTR.action]: null,
-    [DOOP_ATTR.transition]: null,
-    [DOOP_ATTR.duration]: null,
-    [DOOP_ATTR.overlayPosition]: null,
-    [DOOP_ATTR.overlayOffset]: null,
-    [DOOP_ATTR.overlayCloseOutside]: null,
-    [DOOP_ATTR.overlayBackdrop]: null,
-    [DOOP_ATTR.interactions]: null,
+    [TONDO_ATTR.on]: null,
+    [TONDO_ATTR.action]: null,
+    [TONDO_ATTR.transition]: null,
+    [TONDO_ATTR.duration]: null,
+    [TONDO_ATTR.overlayPosition]: null,
+    [TONDO_ATTR.overlayOffset]: null,
+    [TONDO_ATTR.overlayCloseOutside]: null,
+    [TONDO_ATTR.overlayBackdrop]: null,
+    [TONDO_ATTR.interactions]: null,
   }
   const [only] = list
   if (!only) return none
@@ -339,14 +339,14 @@ export function interactionAttributes(list: Interaction[]): Record<string, strin
     const o = overlayValues(only)
     return {
       ...none,
-      [DOOP_ATTR.on]: triggerString(only),
-      [DOOP_ATTR.action]: actionString(only),
-      [DOOP_ATTR.transition]: only.transition === 'instant' ? null : only.transition,
-      [DOOP_ATTR.duration]: only.duration === DEFAULT_PROTO_DURATION ? null : String(only.duration),
-      [DOOP_ATTR.overlayPosition]: o.position ?? null,
-      [DOOP_ATTR.overlayOffset]: o.offset ?? null,
-      [DOOP_ATTR.overlayCloseOutside]: o.closeOutside ?? null,
-      [DOOP_ATTR.overlayBackdrop]: o.backdrop ?? null,
+      [TONDO_ATTR.on]: triggerString(only),
+      [TONDO_ATTR.action]: actionString(only),
+      [TONDO_ATTR.transition]: only.transition === 'instant' ? null : only.transition,
+      [TONDO_ATTR.duration]: only.duration === DEFAULT_PROTO_DURATION ? null : String(only.duration),
+      [TONDO_ATTR.overlayPosition]: o.position ?? null,
+      [TONDO_ATTR.overlayOffset]: o.offset ?? null,
+      [TONDO_ATTR.overlayCloseOutside]: o.closeOutside ?? null,
+      [TONDO_ATTR.overlayBackdrop]: o.backdrop ?? null,
     }
   }
   const entries = list.map((i) => {
@@ -362,7 +362,7 @@ export function interactionAttributes(list: Interaction[]): Record<string, strin
       ...(o.backdrop ? { backdrop: o.backdrop === 'true' } : {}),
     }
   })
-  return { ...none, [DOOP_ATTR.interactions]: JSON.stringify(entries) }
+  return { ...none, [TONDO_ATTR.interactions]: JSON.stringify(entries) }
 }
 
 /** Interactions whose action leaves the frame for another one. */
@@ -372,13 +372,13 @@ export function targetsFrame(i: Interaction): i is Interaction & { target: strin
 
 /* an action or interactions attribute and its value, quoted or not */
 const TARGET_ATTRS = new RegExp(
-  `(\\s(?:${DOOP_ATTR.action}|${DOOP_ATTR.interactions})\\s*=\\s*)("[^"]*"|'[^']*'|[^\\s"'=<>\`]+)`,
+  `(\\s(?:${TONDO_ATTR.action}|${TONDO_ATTR.interactions})\\s*=\\s*)("[^"]*"|'[^']*'|[^\\s"'=<>\`]+)`,
   'gi',
 )
 
 /**
  * Point the frame targets in copied HTML at the copies: every `navigate:`,
- * `overlay:` and `swap-overlay:` in a `data-doop-action` or `data-doop-interactions` value whose
+ * `overlay:` and `swap-overlay:` in a `data-tondo-action` or `data-tondo-interactions` value whose
  * frame is in `ids` takes the new id (entity-encoded JSON included); targets
  * outside the copy, and the rest of the document, stay as they are.
  */
@@ -469,7 +469,7 @@ function textAfter(html: string, from: number): string {
     .slice(0, 40)
 }
 
-const interactionMarker = new RegExp([DOOP_ATTR.on, DOOP_ATTR.interactions, DOOP_ATTR.action].join('|'), 'i')
+const interactionMarker = new RegExp([TONDO_ATTR.on, TONDO_ATTR.interactions, TONDO_ATTR.action].join('|'), 'i')
 
 /** Every element in the HTML that carries interactions. Script and style
  *  bodies are skipped, in any letter case (HTML tag names are, and the `i`
@@ -496,7 +496,7 @@ export function scanInteractions(html: string): ScannedInteractive[] {
   return out
 
   function collect(rawTag: string, attrs: Map<string, string>, end: number) {
-    if (!attrs.has(DOOP_ATTR.on) && !attrs.has(DOOP_ATTR.interactions) && !attrs.has(DOOP_ATTR.action)) return
+    if (!attrs.has(TONDO_ATTR.on) && !attrs.has(TONDO_ATTR.interactions) && !attrs.has(TONDO_ATTR.action)) return
     // Only decode values used by an interactive element. Most text and attributes
     // on a design (including long styles and SVG paths) never enter the report.
     const get = (name: string) => {

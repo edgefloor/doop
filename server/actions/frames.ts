@@ -47,7 +47,7 @@ export interface PreparedEdit {
   prepared: PreparedHtml
   /** definitions the preparation wrote, in order */
   saved: ComponentDef[]
-  /** the document, when it shows icons Doop serves its copies of */
+  /** the document, when it shows icons Tondo serves its copies of */
   icons?: string
 }
 
@@ -136,7 +136,7 @@ export const createFrame = atomic(function createFrame(
 })
 
 /** Whether this design write is refused, rather than saved with a note, when it leaves a
- *  `<doop-use>` open: an agent's whole write. A frame mid-stream holds its stream's waiting tags:
+ *  `<tondo-use>` open: an agent's whole write. A frame mid-stream holds its stream's waiting tags:
  *  the streaming agent's own edit of it is not whole (its next chunks close them), another
  *  agent's is refused outright unless it replaces the design (set_frame_html). */
 export function refusesUnclosed(frameId: string, actor: Actor, replace: boolean): boolean {

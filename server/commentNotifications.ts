@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../shared/agents.ts'
 import * as actions from './actions.ts'
 import { store } from './store.ts'
 import { workspaceMemberIds } from './workspaces.ts'
@@ -73,7 +74,8 @@ export function onCanvasEvent(canvasId: string, event: CanvasEvent): void {
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return
   const item: PendingComment = {
-    comment: event.comment,
+    comment:
+      event.actorKind === 'agent' ? { ...event.comment, from: agentDisplayName(event.comment.from) } : event.comment,
     ...(event.frame ? { frameName: event.frame.name } : {}),
     actorKind: event.actorKind,
   }

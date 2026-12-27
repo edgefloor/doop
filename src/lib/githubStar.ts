@@ -4,7 +4,7 @@
 
 export const GITHUB_REPO_URL = import.meta.env.VITE_REPOSITORY_URL?.trim()
 
-const STORAGE_KEY = 'doop:github-star'
+const STORAGE_KEY = 'tondo:github-star'
 /** Distinct days of use before the card is offered. */
 const STAR_MIN_ACTIVE_DAYS = 3
 /** How long "Later" keeps the card away. */

@@ -118,14 +118,14 @@ export function installKeyRelay(): void {
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return
     if (editing) return endEditFromFrame()
-    if (!protoOn) return postToEditor({ type: 'doop:esc' })
+    if (!protoOn) return postToEditor({ type: 'tondo:esc' })
     /* a playing prototype gives the design's own scripts the key first, as
        an in-frame dropdown closing on Escape: they register after this
        listener, on document and window too, so the relay waits until the
        whole dispatch is over. One that called preventDefault() keeps it;
        the player then neither closes an overlay nor exits */
     setTimeout(() => {
-      if (!ev.defaultPrevented) postToEditor({ type: 'doop:esc' })
+      if (!ev.defaultPrevented) postToEditor({ type: 'tondo:esc' })
     }, 0)
   })
 }

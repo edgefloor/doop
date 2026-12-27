@@ -58,7 +58,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     const session = randomUUID()
     wrapMcpServer(server, {
       product: 'Tondo',
-      // Keep Doop's own reports and omit the SDK tool that forwards chat reactions.
+      // Keep Tondo's own reports and omit the SDK tool that forwards chat reactions.
       reportTools: false,
       reactionTool: false,
       ownReportTool: 'report_issue',

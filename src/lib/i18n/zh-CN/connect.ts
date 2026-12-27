@@ -128,5 +128,5 @@ export const connect: Catalog['connect'] = {
   vibeSetupTitle: '请打开对应的 Tondo 服务器',
   vibeSetupBody:
     '此配置链接对应另一个 Tondo 服务器或不完整。请在该服务器的桌面端应用中打开“连接 AI”，或在浏览器中使用手动 Vibe 配置。',
-  backToDoop: '返回 Tondo',
+  backToTondo: '返回 Tondo',
 }

@@ -1,4 +1,4 @@
-# Publishes the Tondo CLI to npm as @edgefloor/tondo-cli (scripts/pack-doop-cli.mjs).
+# Publishes the Tondo CLI to npm as @edgefloor/tondo-cli (scripts/pack-tondo-cli.mjs).
 #
 # Push the tag `cli-v<version>`, where <version> is the one in cli/package.json (the CLI's own,
 # bumped when the CLI changes), once a server the CLI needs is deployed. A manual run packs the

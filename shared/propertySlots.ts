@@ -1,5 +1,5 @@
 import { parseBindings, USE_TAG, type ComponentSlot, type WireComponentDef } from './components.ts'
-import { DOOP_ATTR, DOOP_ATTR_PREFIX } from './doopAttrs.ts'
+import { TONDO_ATTR, TONDO_ATTR_PREFIX } from './tondoAttrs.ts'
 import { isSlotFill } from './slotKeys.ts'
 
 // The browser and parse5 both keep a template's children in a separate fragment.
@@ -38,7 +38,7 @@ export function staticTemplateFills(use: FillNode, slots: readonly ComponentSlot
       if (
         tag === USE_TAG ||
         tag === 'template' ||
-        Array.from(node.attrs ?? node.attributes ?? []).some((a) => a.name.startsWith(DOOP_ATTR_PREFIX))
+        Array.from(node.attrs ?? node.attributes ?? []).some((a) => a.name.startsWith(TONDO_ATTR_PREFIX))
       )
         return false
       if (node.childNodes) for (const item of Array.from(node.childNodes)) stack.push(item)
@@ -69,19 +69,19 @@ export function staticPropertySlots<T extends { tagName: string; childNodes: { l
   const parts = new Map<string, string>()
   const fallbacks = new Map<string, { slot: string; component: string }>()
   for (const el of elements) {
-    const key = attr(el, DOOP_ATTR.part)
+    const key = attr(el, TONDO_ATTR.part)
     if (key && keys.has(key)) return false
     if (key) keys.add(key)
-    const slot = attr(el, DOOP_ATTR.slot)
+    const slot = attr(el, TONDO_ATTR.slot)
     const use = el.tagName.toLowerCase() === USE_TAG
-    const bound = attr(el, DOOP_ATTR.prop) != null || attr(el, DOOP_ATTR.if) != null
+    const bound = attr(el, TONDO_ATTR.prop) != null || attr(el, TONDO_ATTR.if) != null
     if (slot != null) {
       if (!slot || !names.delete(slot) || !key || key in Object.prototype || bound || use) return false
       parts.set(key, slot)
       if (!parent(el)) rootSlotPart = key
     } else if (!bound && !use) continue
     for (let node = parent(el); node; node = parent(node)) {
-      const enclosing = attr(node, DOOP_ATTR.slot)
+      const enclosing = attr(node, TONDO_ATTR.slot)
       if (enclosing != null) {
         // A fixed component in the default content is owned by the template.
         // Never allow a hidden binding, conditional or nested fill here.
@@ -94,7 +94,7 @@ export function staticPropertySlots<T extends { tagName: string; childNodes: { l
           el.childNodes.length ||
           attr(el, 'overrides') != null ||
           attr(el, 'id') != null ||
-          attr(el, DOOP_ATTR.id) != null
+          attr(el, TONDO_ATTR.id) != null
         )
           return false
         fallbacks.set(key, { slot: enclosing, component })
@@ -102,8 +102,8 @@ export function staticPropertySlots<T extends { tagName: string; childNodes: { l
       }
       if (
         slot != null &&
-        (attr(node, DOOP_ATTR.if) != null ||
-          parseBindings(attr(node, DOOP_ATTR.prop) ?? '', node.tagName.toLowerCase()).some(
+        (attr(node, TONDO_ATTR.if) != null ||
+          parseBindings(attr(node, TONDO_ATTR.prop) ?? '', node.tagName.toLowerCase()).some(
             ({ target }) => target === null,
           ))
       )
@@ -129,28 +129,28 @@ export function visiblePropertySlots<T extends { tagName: string; childNodes: { 
   const expected = new Map<T, Map<string, string>>()
   const templates = new Map<string, SlotTemplate>()
   for (const node of instances) {
-    const id = attr(node, DOOP_ATTR.instance)
+    const id = attr(node, TONDO_ATTR.instance)
     const def = id && definition(id)
     if (!def || def.id !== id) return
     if (slots.length) {
       let fallback: { key: string; slotName: string } | undefined
       for (let ancestor = parent(node); ancestor; ancestor = parent(ancestor)) {
-        const slotName = attr(ancestor, DOOP_ATTR.slot)
+        const slotName = attr(ancestor, TONDO_ATTR.slot)
         if (slotName != null) {
           // An instance root loses its own template key when rendered.
-          const owner = attr(ancestor, DOOP_ATTR.instance)
-          const part = owner ? templates.get(owner)?.rootSlotPart : attr(ancestor, DOOP_ATTR.part)
+          const owner = attr(ancestor, TONDO_ATTR.instance)
+          const part = owner ? templates.get(owner)?.rootSlotPart : attr(ancestor, TONDO_ATTR.part)
           if (!slotName || !part) return
-          const key = attr(node, DOOP_ATTR.part)
+          const key = attr(node, TONDO_ATTR.part)
           if (key != null) fallback = { key, slotName }
           else placed.set(node, { part, slotName })
         }
-        const ownerId = attr(ancestor, DOOP_ATTR.instance)
+        const ownerId = attr(ancestor, TONDO_ATTR.instance)
         if (ownerId != null) {
           if (fallback) {
             // Keyed defaults are not independent placements in the saved slot.
             const child = templates.get(ownerId)?.fallbacks.get(fallback.key)
-            if (child?.slot !== fallback.slotName || child.component !== id || attr(node, DOOP_ATTR.overrides) != null)
+            if (child?.slot !== fallback.slotName || child.component !== id || attr(node, TONDO_ATTR.overrides) != null)
               return
           }
           break
@@ -171,19 +171,19 @@ export function visiblePropertySlots<T extends { tagName: string; childNodes: { 
     // Main templates share the page with placements. Their slot markers
     // have no enclosing instance and never represent a fill.
     let ancestor: T | null | undefined = slot
-    while (ancestor && attr(ancestor, DOOP_ATTR.component) == null && attr(ancestor, DOOP_ATTR.instance) == null)
+    while (ancestor && attr(ancestor, TONDO_ATTR.component) == null && attr(ancestor, TONDO_ATTR.instance) == null)
       ancestor = parent(ancestor)
-    if (ancestor && attr(ancestor, DOOP_ATTR.component) != null) continue
-    const rootSlot = attr(slot, DOOP_ATTR.instance) != null
+    if (ancestor && attr(ancestor, TONDO_ATTR.component) != null) continue
+    const rootSlot = attr(slot, TONDO_ATTR.instance) != null
     let owner = rootSlot ? slot : parent(slot)
-    while (owner && attr(owner, DOOP_ATTR.instance) == null) {
-      if (attr(owner, DOOP_ATTR.slot) != null) return
+    while (owner && attr(owner, TONDO_ATTR.instance) == null) {
+      if (attr(owner, TONDO_ATTR.slot) != null) return
       owner = parent(owner)
     }
     if (!owner) return
     const parts = expected.get(owner)
-    const key = rootSlot ? templates.get(attr(slot, DOOP_ATTR.instance)!)?.rootSlotPart : attr(slot, DOOP_ATTR.part)
-    if (!parts || !key || parts.get(key) !== attr(slot, DOOP_ATTR.slot)) return
+    const key = rootSlot ? templates.get(attr(slot, TONDO_ATTR.instance)!)?.rootSlotPart : attr(slot, TONDO_ATTR.part)
+    if (!parts || !key || parts.get(key) !== attr(slot, TONDO_ATTR.slot)) return
     parts.delete(key)
     if (!parts.size) expected.delete(owner)
   }

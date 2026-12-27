@@ -12,7 +12,7 @@ page: [INDEX.md](INDEX.md).
   so dev, `vite build`, vitest, the fixture build and Storybook all get it) bundles `main.ts` with
   esbuild into one strict IIFE served as `virtual:frame-runtime`, and `FRAME_BOOTSTRAP`
   (`src/lib/frameRuntime.ts`) inlines it in each frame's `srcdoc`: frames stay sandboxed
-  (`allow-scripts`, no same origin), so the script is never loaded from Doop's origin. Every frame
+  (`allow-scripts`, no same origin), so the script is never loaded from Tondo's origin. Every frame
   compiles its own copy. A morph leaves alone a `<style>` or `<link>` a design script wrote into the head
   itself (Tailwind's Play CDN, CSS-in-JS): such a script writes it once, so taking it out left the design
   unstyled on the canvas. A save leaves those styles out of the frame's HTML (`serialize.ts`), and a copy that
@@ -31,12 +31,12 @@ page: [INDEX.md](INDEX.md).
   `tauri-runtime-cef` 3.0.0-alpha.8 (CEF 156, Chromium 156), so frame iframes render out of the
   editor's process. Same name, bundle id and executable as the WebKit app it replaces, so the
   WebKit app updates into it. Linking the CEF runtime makes `build.rs` set `cfg(chromium)`, which
-  selects the runtime in `main()`. The profile lives in `design.doop.desktop/cef` under
+  selects the runtime in `main()`. The profile lives in `com.edgefloor.tondo.desktop/cef` under
   Application Support on macOS or the XDG data directory on Linux (`cef-dev` for debug
   builds). Only macOS migrates WebKit cookies and localStorage (`src/webkit_migration.rs`). Menu
   types go through `ShellRuntime`. Run it with `bun run dev:chromium` or `build:chromium` in
   `desktop/` (Tauri 3 CLI, needs cmake + ninja); see `desktop/README.md`.
-  On macOS the release build uses its own `doop Safe Storage` keychain item for cookies.
+  On macOS the release build uses its own `tondo Safe Storage` keychain item for cookies.
 - The prototype player requests native full screen in the desktop shell
   (`src/lib/fullScreen.ts`, Tauri's `setFullscreen` and `core:window:allow-set-fullscreen`).
   In browsers and shells without that grant the player requests full screen on the document
@@ -49,7 +49,7 @@ page: [INDEX.md](INDEX.md).
   placeholders are type-checked. `Intl.PluralRules` selects `one`, `few`, `many` or `other` by
   `{count}`. Missing plural forms use `other`. A key kept
   in a table is a `PlainMessageKey` translated at render. The active language is this browser's pick
-  (`doop-locale` in `localStorage`, Settings -> General), else the server's
+  (`tondo-locale` in `localStorage`, Settings -> General), else the server's
   `DEFAULT_LOCALE` (`GET /api/locale-config`, asked once before React mounts), else `en`; the list
   lives in `shared/locales.ts`. `tests/i18n.test.ts` checks every catalog against English. Screens
   not yet converted still render English. Integrations can extend the tools catalog in each language.
@@ -65,13 +65,13 @@ page: [INDEX.md](INDEX.md).
   standalone shape) is stored as '' and shows no preview. The web app shows no frame count; `/api/canvases` keeps `frameCount` for the shipped iOS and Android apps, MCP `list_canvases` dropped it. Tests: `canvasPreview.fast.test.ts`,
   `canvasThumbnail.server.test.ts`, `canvasThumbnailMcp.test.ts`.
 - Home (`src/pages/Home.tsx`, `src/components/HomeHero.tsx`): a 12.5px rail (canvases, workspaces,
-  explore, resources, agents, an Ask Doop pill bound to ⌘/), Import + New canvas in the top bar, and
+  explore, resources, agents, an Ask Tondo pill bound to ⌘/), Import + New canvas in the top bar, and
   a hero over the brand's gradient wave: the hopping Disc-D, a greeting, a strip of suggestion chips
   (the "on" chip wears the drifting color beam from `src/styles.css`) and a composer. A prompt makes
   a canvas named after it (`src/lib/homePrompt.ts`), queues it as the first board card asking for N
   drafts, and opens the canvas; a card that cannot queue rides along as the canvas composer's draft.
   The hero's top-right close button asks to "Hide Prompt Box" before hiding the whole prompt area.
-  `src/lib/homePreferences.ts` remembers the choice in this browser under `doop.home.prompt-box-hidden`;
+  `src/lib/homePreferences.ts` remembers the choice in this browser under `tondo.home.prompt-box-hidden`;
   Settings → General → Show Prompt Box restores it. The preference also updates other open tabs.
   Import makes a canvas and opens it with `?import=1`, which `CanvasPage` turns into the import
   picker. `GET /api/canvases` lists the canvases a person has for good, newest change first, from Postgres
@@ -90,7 +90,7 @@ page: [INDEX.md](INDEX.md).
   Workspace alike (a page's own group goes in as children; Settings and Admin draw their own rails from
   the same `ui/dash.tsx` parts); it owns
   the ⌘K search palette (`CanvasSearchModal.tsx`), the connect-an-agent modal and the collapsed
-  narrow state (remembered in `localStorage` under `doop-rail`). Every full-width rail, Settings and
+  narrow state (remembered in `localStorage` under `tondo-rail`). Every full-width rail, Settings and
   Admin included, ends on `RailFooter`: the desktop-app card, Feedback, Upgrade to Pro and the account
   row, face, name and an up/down chevron, all one trigger for the account menu (`AccountMenu named`; the
   narrow rail keeps the face alone).

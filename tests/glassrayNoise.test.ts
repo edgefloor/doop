@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-/* What Doop sends to Glassray, held in memory: nothing leaves the machine. */
+/* What Tondo sends to Glassray, held in memory: nothing leaves the machine. */
 const sent: Record<string, unknown>[] = []
 vi.mock('@glassray/signals', () => ({
   init: () => {},
@@ -88,13 +88,13 @@ it('a tool that fails in a retry loop is one signal for the run', () => {
 it('a reply sent twice carries the same id, so it is stored once', () => {
   for (let n = 0; n < 2; n++)
     glassray.userReaction('correction', {
-      id: 'doop-reply-r1',
+      id: 'tondo-reply-r1',
       canvasId: 'c1',
       userId: 'u1',
       message: 'no, rounder corners',
     })
   expect(sent.map((s) => [s.id, s.kind])).toEqual([
-    ['doop-reply-r1', 'correction'],
-    ['doop-reply-r1', 'correction'],
+    ['tondo-reply-r1', 'correction'],
+    ['tondo-reply-r1', 'correction'],
   ])
 })

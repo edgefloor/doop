@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { ComponentDef } from '../../../shared/components.ts'
-import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../../../shared/tondoAttrs.ts'
 import { moveFrameMap, rendersFrom, restingMap } from '../../../shared/frameLift.ts'
 import { unpackMap, type FrameMap } from '../../../shared/frameMap.ts'
 import type { FrameVersion } from '../../../shared/types.ts'
@@ -94,7 +94,7 @@ export function atRest(canvasId: string, html: string, stored: IsStored, prior?:
     const key = restingKey(canvasId, html, defs, stored)
     const kept = keptResting.get(key)
     if (kept !== undefined) return { html: kept }
-    if (html.length < WORKER_THRESHOLD || !html.includes(DOOP_ATTR.instance)) {
+    if (html.length < WORKER_THRESHOLD || !html.includes(TONDO_ATTR.instance)) {
       const { source, map } = convert(canvasId, () => restingMap(html, defs, { stored }))
       return keepResting(key, { html: source, map })
     }

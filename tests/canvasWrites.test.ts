@@ -17,7 +17,7 @@ import type { FrameRunner } from '../server/propagation.ts'
 import { RetryLaterError } from '../server/retryLater.ts'
 import { WriteRefusedError } from '../server/writeRefusal.ts'
 import type { Actor, Frame, ServerMessage } from '../shared/types'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 const APPROVED = DEFAULT_FRAME_STATUSES.find((s) => s.category === 'approved')!
 
@@ -170,7 +170,7 @@ describe('browser saves', () => {
     const def = blankComponent({ name: 'Badge', by: user.name, props: [] })
     store.saveComponent(canvasId, def)
     const frame = screen()
-    const patch = { html: large(`<b ${DOOP_ATTR.component}="${def.id}">New badge</b>`), name: 'Edited', width: 960 }
+    const patch = { html: large(`<b ${TONDO_ATTR.component}="${def.id}">New badge</b>`), name: 'Edited', width: 960 }
     const prior = { ...frame }
     const run = vi.spyOn(Piscina.prototype, 'run')
     const request = openTransaction()
@@ -226,7 +226,7 @@ describe('browser saves', () => {
   it('reprepares a save against a component changed during the render', async () => {
     const { component } = createComponentFromHtml(canvasId, { name: 'Chip', html: '<b>Old</b>' }, user)
     const frame = screen()
-    const pending = save(frame, { html: large(`<doop-use component="${component.id}"></doop-use>`) })
+    const pending = save(frame, { html: large(`<tondo-use component="${component.id}"></tondo-use>`) })
     updateComponent(canvasId, component.id, { html: '<b>Fresh</b>' }, user)
     await pending
     expect(frame.html).toContain('Fresh')
@@ -270,7 +270,7 @@ describe('browser saves', () => {
 })
 
 describe('a browser save of a large frame of components', () => {
-  const uses = Array.from({ length: 400 }, (_, at) => `<doop-use component="Tag" label="Row ${at}"></doop-use>`).join(
+  const uses = Array.from({ length: 400 }, (_, at) => `<tondo-use component="Tag" label="Row ${at}"></tondo-use>`).join(
     '',
   )
 
@@ -278,7 +278,7 @@ describe('a browser save of a large frame of components', () => {
 
   /** A frame with its map, as a page read leaves one (server/store.ts `takeStoredHtml`). */
   function screen(body = uses) {
-    createComponentFromHtml(canvasId, { name: 'Tag', html: '<b class="tag" data-doop-prop="label">New</b>' }, agent)
+    createComponentFromHtml(canvasId, { name: 'Tag', html: '<b class="tag" data-tondo-prop="label">New</b>' }, agent)
     const frame = actions.createFrame(canvasId, { name: 'Screen', html: doc(`<p>before</p>${body}`) }, user)!
     keepFrameMap(frame, restingMap(frame.html, store.getComponents(canvasId)).map)
     expect(frame.html.length).toBeGreaterThan(32 * 1024)
@@ -295,12 +295,12 @@ describe('a browser save of a large frame of components', () => {
     for (const [from, to] of [
       ['<p>before</p>', '<p>after</p>'],
       ['>Row 7<', '>Row seven<'],
-      ['<p>after</p>', '<p>after</p><doop-use component="Tag" label="Added"></doop-use>'],
+      ['<p>after</p>', '<p>after</p><tondo-use component="Tag" label="Added"></tondo-use>'],
     ] as const) {
       const html = frame.html.replace(from, () => to)
       const whole = prepareFrameHtml(store.getCanvas(canvasId)!, frame.id, html, user.name, frame.html).html
       await save(frame, html)
-      if (!to.includes('doop-use')) expect(frame.html).toBe(whole)
+      if (!to.includes('tondo-use')) expect(frame.html).toBe(whole)
       expect(sourceOf(frame)).toBe(resting(frame))
     }
     expect(frame.html).toMatch(/<p>after<\/p><b class="tag"[^>]*>Added<\/b>/)
@@ -321,7 +321,7 @@ describe('a browser save of a large frame of components', () => {
     const frame = screen()
     const run = vi.spyOn(Piscina.prototype, 'run')
     /* a component's main moves in */
-    const main = `<i data-doop-component="${store.getComponents(canvasId)[0]!.id}">Main</i>`
+    const main = `<i data-tondo-component="${store.getComponents(canvasId)[0]!.id}">Main</i>`
     await save(frame, frame.html.replace('<p>before</p>', `<p>before</p>${main}`))
     /* once to learn whether that main still stands where it was, and once with the answer */
     expect(run).toHaveBeenCalledTimes(2)
@@ -384,10 +384,10 @@ describe('a browser save of a large frame of components', () => {
 
   it('reads to an agent by the name a component has now', () => {
     const frame = screen()
-    expect(compactFrameHtml(frame)).toContain('<doop-use component="Tag"')
+    expect(compactFrameHtml(frame)).toContain('<tondo-use component="Tag"')
     const [def] = store.getComponents(canvasId)
     store.saveComponent(canvasId, { ...def!, name: 'Badge' })
-    expect(compactFrameHtml(frame)).toContain('<doop-use component="Badge"')
+    expect(compactFrameHtml(frame)).toContain('<tondo-use component="Badge"')
     expect(compactFrameHtml(frame)).not.toContain('component="Tag"')
     expect(instancesIn(frame)[0]).toMatchObject({ component: 'Badge' })
   })
@@ -455,17 +455,17 @@ describe('whole documents from agents and imports', () => {
 
   it('counts a few references by the document they stand for', async () => {
     createComponentFromHtml(canvasId, { name: 'Block', html: `<div>${filler}</div>` }, user)
-    createComponentFromHtml(canvasId, { name: 'Group', html: '<i><doop-use component="Block"></doop-use></i>' }, user)
-    await create(doc('<doop-use component="Missing"></doop-use>'))
+    createComponentFromHtml(canvasId, { name: 'Group', html: '<i><tondo-use component="Block"></tondo-use></i>' }, user)
+    await create(doc('<tondo-use component="Missing"></tondo-use>'))
     expect(run).not.toHaveBeenCalled()
-    const made = (await create(doc('<doop-use component="Group"></doop-use>'))) as Frame
+    const made = (await create(doc('<tondo-use component="Group"></tondo-use>'))) as Frame
     expect(run).toHaveBeenCalledOnce()
     expect(made.html).toContain(filler)
   })
 
   it('refuses a component tag left open, and writes nothing', async () => {
     const frame = screen()
-    const open = large('<doop-use component="Tag">')
+    const open = large('<tondo-use component="Tag">')
     await expect(save(frame, open)).rejects.toBeInstanceOf(WriteRefusedError)
     await expect(create(open)).rejects.toBeInstanceOf(WriteRefusedError)
     expect(frame.html).toBe(large('<p>before</p>'))
@@ -555,7 +555,7 @@ describe('whole documents from agents and imports', () => {
   ])('leaves a main in its frame when another is sent the same document, its marker %s', async (_how, written) => {
     const def = blankComponent({ name: 'Badge', by: user.name, props: [] })
     store.saveComponent(canvasId, def)
-    const marked = (text: string) => large(`<b ${DOOP_ATTR.component}="${def.id}">${text}</b>`)
+    const marked = (text: string) => large(`<b ${TONDO_ATTR.component}="${def.id}">${text}</b>`)
     const home = screen()
     await save(home, marked('Badge'))
     const [saved] = store.getComponents(canvasId)
@@ -563,15 +563,15 @@ describe('whole documents from agents and imports', () => {
     const other = screen()
     await save(other, written(marked('Another')))
     expect(store.getComponents(canvasId)[0]).toMatchObject({ mainFrameId: home.id, rev: saved!.rev })
-    expect(other.html).not.toContain(`${DOOP_ATTR.component}=`)
-    expect(home.html).toContain(`${DOOP_ATTR.component}="${def.id}"`)
+    expect(other.html).not.toContain(`${TONDO_ATTR.component}=`)
+    expect(home.html).toContain(`${TONDO_ATTR.component}="${def.id}"`)
     /* a main brought in by an edit, one half of its marker in the frame already */
-    const half = screen(large(`<i>${DOOP_ATTR.component}="${def.id.slice(0, 4)}|</i>`))
+    const half = screen(large(`<i>${TONDO_ATTR.component}="${def.id.slice(0, 4)}|</i>`))
     await runCanvasWrite(canvasId, {
       type: 'edit-frame-html',
       frameId: half.id,
-      find: `<i>${DOOP_ATTR.component}="${def.id.slice(0, 4)}|</i>`,
-      replace: `<b ${DOOP_ATTR.component}="${def.id}">Third</b>`,
+      find: `<i>${TONDO_ATTR.component}="${def.id.slice(0, 4)}|</i>`,
+      replace: `<b ${TONDO_ATTR.component}="${def.id}">Third</b>`,
       actor: agent,
       inline: 'mcp',
     })
@@ -645,7 +645,7 @@ describe('large direct HTML edits', () => {
 
   it('charges worker parses, broadcasts on commit and rolls back with the request', async () => {
     const { component } = createComponentFromHtml(canvasId, { name: 'Chip', html: '<b>Chip</b>' }, user)
-    const frame = large(`<doop-use component="${component.id}"></doop-use>`)
+    const frame = large(`<tondo-use component="${component.id}"></tondo-use>`)
     const prior = frame.html
     const run = vi.spyOn(Piscina.prototype, 'run')
     try {
@@ -676,7 +676,7 @@ describe('large direct HTML edits', () => {
     const frame = large()
     actions.updateFrame(
       frame.id,
-      { html: frame.html.replace('<p>first</p>', `<p ${DOOP_ATTR.component}="${def.id}">first</p>`) },
+      { html: frame.html.replace('<p>first</p>', `<p ${TONDO_ATTR.component}="${def.id}">first</p>`) },
       user,
     )
     const revision = () => store.getComponents(canvasId).find((item) => item.id === def.id)!
@@ -1243,9 +1243,9 @@ describe('streams through the canvas write entry', () => {
     const def = blankComponent({ name: 'Pill', by: 'Tester', props: [] })
     store.saveComponent(canvasId, def)
     const main = actions.createFrame(canvasId, { name: 'Pill main', html: '' }, user)!
-    actions.updateFrame(main.id, { html: doc(`<div class="pill" ${DOOP_ATTR.component}="${def.id}">Old</div>`) }, user)
+    actions.updateFrame(main.id, { html: doc(`<div class="pill" ${TONDO_ATTR.component}="${def.id}">Old</div>`) }, user)
     const refusedFrame = actions.createFrame(canvasId, { name: 'Too heavy' }, agent)!
-    actions.appendFrameHtml(refusedFrame.id, doc(`<doop-use component="${def.id}"></doop-use>`), agent, {
+    actions.appendFrameHtml(refusedFrame.id, doc(`<tondo-use component="${def.id}"></tondo-use>`), agent, {
       start: true,
     })
     updateComponent(canvasId, def.id, { html: `<div class="pill">Fresh</div>` }, user)
@@ -1318,7 +1318,7 @@ describe('streams into large frames', () => {
   it('leaves what a stream taken on this thread leaves, and shows the room the same', async () => {
     const chunks = [
       `${opening}<style>p{color:var(--ink)}</style><p>One</p>${filler}`,
-      `<doop-use component="${badge}"></doop-use><doop-use component="Nobody"></doop-use><script>half(`,
+      `<tondo-use component="${badge}"></tondo-use><tondo-use component="Nobody"></tondo-use><script>half(`,
       ')</script><p>Two</p>',
       '</main></body></html>',
     ]
@@ -1340,7 +1340,7 @@ describe('streams into large frames', () => {
       /* ids and times are each stream's own */
       return JSON.stringify({ html: frame.html, by: frame.updatedBy, told, issues, open }, null, 1)
         .replaceAll(frame.id, 'FRAME')
-        .replace(/(data-doop-(?:id|part-key|key)=\\?")[\w-]+/g, '$1ID')
+        .replace(/(data-tondo-(?:id|part-key|key)=\\?")[\w-]+/g, '$1ID')
         .replace(/"(id|at|createdAt|updatedAt|startedAt|endedAt)": ("[^"]*"|\d+)/g, '"$1": 0')
     }
     const here = await outcome((frame, chunk, opts) => actions.appendFrameHtml(frame.id, chunk, agent, opts))
@@ -1358,10 +1358,10 @@ describe('streams into large frames', () => {
   it('refuses a last chunk that leaves a tag open, and takes it when it comes again', async () => {
     const frame = await streamed()
     const html = frame.html
-    await expect(append(frame, `<doop-use component="${badge}">`, { done: true })).rejects.toThrow(WriteRefusedError)
+    await expect(append(frame, `<tondo-use component="${badge}">`, { done: true })).rejects.toThrow(WriteRefusedError)
     expect(frame.html).toBe(html)
     expect(actions.isFrameMidStream(frame.id)).toBe(true)
-    await append(frame, `<doop-use component="${badge}"></doop-use></main></body></html>`, { done: true })
+    await append(frame, `<tondo-use component="${badge}"></tondo-use></main></body></html>`, { done: true })
     expect(frame.html).toContain('class="badge"')
     expect(actions.isFrameMidStream(frame.id)).toBe(false)
   })
@@ -1376,7 +1376,7 @@ describe('streams into large frames', () => {
   })
 
   it('takes a step again when a component changed while the worker had it', async () => {
-    const frame = await streamed(`<doop-use component="${badge}"></doop-use>`)
+    const frame = await streamed(`<tondo-use component="${badge}"></tondo-use>`)
     meanwhile(() => updateComponent(canvasId, badge, { html: '<b class="badge">Fresh</b>' }, user))
     await append(frame, '<p>end</p></main></body></html>', { done: true })
     expect(run).toHaveBeenCalledTimes(2)
@@ -1406,11 +1406,11 @@ describe('streams into large frames', () => {
   it('carries a main written in the stream to its other instances', async () => {
     const other = actions.createFrame(
       canvasId,
-      { name: 'Other', html: doc(`<doop-use component="${badge}"></doop-use>`) },
+      { name: 'Other', html: doc(`<tondo-use component="${badge}"></tondo-use>`) },
       user,
     )!
     const main = store.getFrame(store.getComponents(canvasId)[0]!.mainFrameId!)!
-    await append(main, `${opening}<b class="badge" ${DOOP_ATTR.component}="${badge}">Streamed</b>${filler}`, {
+    await append(main, `${opening}<b class="badge" ${TONDO_ATTR.component}="${badge}">Streamed</b>${filler}`, {
       start: true,
     })
     await append(main, '</main></body></html>', { done: true })
@@ -1419,7 +1419,7 @@ describe('streams into large frames', () => {
   })
 
   it('settles one nobody sends to any more, and lets a chunk that comes meanwhile wait for it', async () => {
-    const frame = await streamed(`<doop-use component="${badge}"></doop-use><script>half(`)
+    const frame = await streamed(`<tondo-use component="${badge}"></tondo-use><script>half(`)
     updateComponent(canvasId, badge, { html: '<b class="badge">Fresh</b>' }, user)
     run.mockClear()
     sent = []
@@ -1448,9 +1448,9 @@ describe('settling idle streams', () => {
     const def = blankComponent({ name, by: 'Tester', props: [] })
     store.saveComponent(canvasId, def)
     const main = actions.createFrame(canvasId, { name: `${name} main`, html: '' }, user)!
-    actions.updateFrame(main.id, { html: doc(`<div class="pill" ${DOOP_ATTR.component}="${def.id}">Old</div>`) }, user)
+    actions.updateFrame(main.id, { html: doc(`<div class="pill" ${TONDO_ATTR.component}="${def.id}">Old</div>`) }, user)
     const frame = actions.createFrame(canvasId, { name: `${name} page` }, agent)!
-    actions.appendFrameHtml(frame.id, doc(`<doop-use component="${def.id}"></doop-use>`), agent, { start: true })
+    actions.appendFrameHtml(frame.id, doc(`<tondo-use component="${def.id}"></tondo-use>`), agent, { start: true })
     updateComponent(canvasId, def.id, { html: `<div class="pill">Fresh</div>` }, user)
     return frame
   }
@@ -1599,7 +1599,7 @@ describe('design tokens through the canvas write entry', () => {
       canvasId,
       {
         name: 'Large',
-        html: doc(`<p data-doop-theme="dark" style="color:var(--color-ink)">old</p>${'x'.repeat(40_000)}`),
+        html: doc(`<p data-tondo-theme="dark" style="color:var(--color-ink)">old</p>${'x'.repeat(40_000)}`),
       },
       user,
     )!
@@ -1650,10 +1650,10 @@ describe('design tokens through the canvas write entry', () => {
     )
     actions.setTokens(canvasId, [{ name: ink.name, themes: { dark: '#eee' } }], user)
     await rename
-    expect(frame.html).toContain('data-doop-theme="night"')
+    expect(frame.html).toContain('data-tondo-theme="night"')
     expect(store.getTokens(canvasId)[0]?.themes).toEqual({ night: '#eee' })
     request.rollback()
-    expect(frame.html).toContain('data-doop-theme="dark"')
+    expect(frame.html).toContain('data-tondo-theme="dark"')
     expect(store.getTokens(canvasId)[0]?.themes).toEqual({ dark: '#eee' })
   })
 
@@ -1896,7 +1896,7 @@ describe('component definitions through the canvas write entry', () => {
       type: 'create-components',
       entries: [
         { name: 'Badge', html: '<b class="badge">New</b>' },
-        { name: 'Card', html: '<div class="card"><doop-use component="Nowhere"></doop-use></div>' },
+        { name: 'Card', html: '<div class="card"><tondo-use component="Nowhere"></tondo-use></div>' },
       ],
       actor: user,
     })
@@ -2045,7 +2045,7 @@ describe('instances through the canvas write entry', () => {
       actor: user,
     })
     expect(placed.instanceId).not.toBe('')
-    expect(placed.frame.html).toContain('data-doop-instance=')
+    expect(placed.frame.html).toContain('data-tondo-instance=')
     const changed = await runCanvasWrite(canvasId, {
       type: 'change-instances',
       frameId: page.id,
@@ -2237,7 +2237,7 @@ describe('the background queue through the canvas write entry', () => {
     await propagation.whenIdle()
     restore()
     logged.mockRestore()
-    const kept = pages.filter((page) => holdsChip(page.id, 'data-doop-instance='))
+    const kept = pages.filter((page) => holdsChip(page.id, 'data-tondo-instance='))
     expect(kept).toHaveLength(1)
     expect(updatedFrames()).not.toContain(kept[0]!.id)
     expect(updatedFrames()).toHaveLength(2)
@@ -2330,7 +2330,7 @@ describe('the background queue through the canvas write entry', () => {
     request.rollback()
     await propagation.whenIdle()
     expect(propagation.pendingFrames(canvasId)).toBe(0)
-    for (const page of pages) expect(holdsChip(page.id, 'data-doop-instance=')).toBe(true)
+    for (const page of pages) expect(holdsChip(page.id, 'data-tondo-instance=')).toBe(true)
     expect(sent).toEqual([])
   })
 })

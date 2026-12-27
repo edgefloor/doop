@@ -140,7 +140,7 @@ export function installWheelRelay(): void {
       apply(preventDefault, ev, [])
       const mode = apply(readDeltaMode, ev, []) as number
       postToEditor({
-        type: 'doop:proto-wheel',
+        type: 'tondo:proto-wheel',
         deltaX: wheelPx(dx, mode, innerWidth),
         deltaY: wheelPx(dy, mode, innerHeight),
       })

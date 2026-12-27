@@ -1,8 +1,8 @@
 /* `node scripts/bench-canvas/capture.ts --canvas=<id> --base=<origin>`, with an agent key
-   (Settings → Agent keys) in DOOP_AGENT_KEY: copies a real canvas into the bench's fixtures, read only, over MCP.
+   (Settings → Agent keys) in TONDO_AGENT_KEY: copies a real canvas into the bench's fixtures, read only, over MCP.
 
    Every frame is read with its components written out (get_frame expand_components), so the copy renders as
-   the original without its components or tokens. The blocks Doop manages (tokens, fonts, web fonts) become plain
+   the original without its components or tokens. The blocks Tondo manages (tokens, fonts, web fonts) become plain
    ones, so the bench's server keeps them as they are. Every image, font and stylesheet a frame loads is
    downloaded into the fixture's assets/ and named `{{assets}}/<file>`, which the seed points at the bench's
    asset server: no run touches the network. Links people would click (<a href>) are left alone. */
@@ -15,12 +15,12 @@ const { values: args } = parseArgs({
   options: {
     canvas: { type: 'string' },
     base: { type: 'string' },
-    out: { type: 'string', default: path.join(import.meta.dirname, 'fixtures', 'doop-site') },
+    out: { type: 'string', default: path.join(import.meta.dirname, 'fixtures', 'tondo-site') },
   },
 })
 if (!args.canvas?.trim() || !args.base?.trim()) throw new Error('Specify --canvas=<id> and --base=<origin>')
-const key = process.env.DOOP_AGENT_KEY
-if (!key) throw new Error('DOOP_AGENT_KEY is not set: an agent key from Settings → Agent keys')
+const key = process.env.TONDO_AGENT_KEY
+if (!key) throw new Error('TONDO_AGENT_KEY is not set: an agent key from Settings → Agent keys')
 
 /** Google Fonts answers with woff2 only to a browser it recognises. */
 const BROWSER_UA =
@@ -136,11 +136,11 @@ async function rewrite(text: string, base?: URL): Promise<string> {
   return out
 }
 
-/** Doop's managed blocks as plain ones: the copy keeps what the original rendered. The copy has no components, so
+/** Tondo's managed blocks as plain ones: the copy keeps what the original rendered. The copy has no components, so
  *  the server would drop their stylesheets, links and scripts if they kept their marks. */
 function unmanaged(html: string): string {
   return html.replace(
-    /(<(?:style|link|script)\b[^>]*?)\s+data-doop-(?:tokens|fonts|webfonts|component-css|component-head|component-source)(?:="[^"]*")?/g,
+    /(<(?:style|link|script)\b[^>]*?)\s+data-tondo-(?:tokens|fonts|webfonts|component-css|component-head|component-source)(?:="[^"]*")?/g,
     '$1',
   )
 }

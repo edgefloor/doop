@@ -56,7 +56,7 @@ export const automations: Catalog['automations'] = {
   exampleNightlyPolishBlurb: '视觉打磨角色每天傍晚自动整理间距与对齐。',
 
   /* agent roles' one-liners */
-  roleBlurbDoop: '全能设计师——负责把设计做出来',
+  roleBlurbTondo: '全能设计师——负责把设计做出来',
   roleBlurbUx: '流程、信息层级、状态与交互引导',
   roleBlurbCopy: '标题、微文案、标签与行动号召',
   roleBlurbBrand: '配色、字体、Logo 与品牌语调',
@@ -210,7 +210,7 @@ export const automations: Catalog['automations'] = {
   linearConnectFailed: '无法连接 Linear。',
   linearKeyReplaced: '已更换 Linear 密钥。',
   linearConnected: '已连接 Linear。',
-  doopAgentIn: 'Tondo Agent · {workspace}',
+  tondoAgentIn: 'Tondo Agent · {workspace}',
   linearAccount: 'Linear 账号',
   linearPitch: '将工单委派给 Tondo 设计 Agent',
   automaticPickup: '自动接手设计任务',

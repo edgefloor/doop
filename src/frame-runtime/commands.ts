@@ -62,11 +62,11 @@ import {
 } from './styles'
 import { firstTextRun, formatLayers, formatText, runDecoration } from './text'
 import type { Rect } from './types'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 /** the document's look changed outside a render: the editor refreshes what it measured */
 function notifyFrameUpdated(): void {
-  postToEditor({ type: 'doop:frame-updated' })
+  postToEditor({ type: 'tondo:frame-updated' })
 }
 
 export function installFrameUpdates(): void {
@@ -140,13 +140,13 @@ function scrollToAnchor(id: string): void {
 function rename(selector: unknown, name: unknown, elementId: unknown): boolean {
   const namedEl = styleTarget(selector)
   if (namedEl) {
-    if (typeof name === 'string') namedEl.setAttribute(DOOP_ATTR.name, name)
-    else if (name === null) namedEl.removeAttribute(DOOP_ATTR.name)
+    if (typeof name === 'string') namedEl.setAttribute(TONDO_ATTR.name, name)
+    else if (name === null) namedEl.removeAttribute(TONDO_ATTR.name)
     /* the saved document stamps the element's id with its name; the live
        one follows, and a rolled-back stamp (null) comes off again */
-    if (typeof elementId === 'string' && !namedEl.hasAttribute(DOOP_ATTR.id))
-      namedEl.setAttribute(DOOP_ATTR.id, elementId)
-    else if (elementId === null) namedEl.removeAttribute(DOOP_ATTR.id)
+    if (typeof elementId === 'string' && !namedEl.hasAttribute(TONDO_ATTR.id))
+      namedEl.setAttribute(TONDO_ATTR.id, elementId)
+    else if (elementId === null) namedEl.removeAttribute(TONDO_ATTR.id)
   }
   return !!namedEl
 }
@@ -154,20 +154,20 @@ function rename(selector: unknown, name: unknown, elementId: unknown): boolean {
 // Mirror the Layers eye in the live document, including during text edits.
 function setVisibility(selector: unknown, hidden: unknown): boolean {
   const hideEl = styleTarget(selector)
-  if (hideEl && hideEl.hasAttribute(DOOP_ATTR.hidden) !== !!hidden) {
+  if (hideEl && hideEl.hasAttribute(TONDO_ATTR.hidden) !== !!hidden) {
     const hideStyle = hideEl.style
     if (hidden) {
       if (hideStyle.display) {
         const priority = hideStyle.getPropertyPriority('display')
-        hideEl.setAttribute(DOOP_ATTR.display, hideStyle.display + (priority ? ' !' + priority : ''))
+        hideEl.setAttribute(TONDO_ATTR.display, hideStyle.display + (priority ? ' !' + priority : ''))
       }
-      hideEl.setAttribute(DOOP_ATTR.hidden, 'true')
+      hideEl.setAttribute(TONDO_ATTR.hidden, 'true')
       hideStyle.setProperty('display', 'none', 'important')
       if (activeEl && hideEl.contains(activeEl)) deactivate()
     } else {
-      const prior = hideEl.getAttribute(DOOP_ATTR.display)
-      hideEl.removeAttribute(DOOP_ATTR.hidden)
-      hideEl.removeAttribute(DOOP_ATTR.display)
+      const prior = hideEl.getAttribute(TONDO_ATTR.display)
+      hideEl.removeAttribute(TONDO_ATTR.hidden)
+      hideEl.removeAttribute(TONDO_ATTR.display)
       if (prior) {
         const parts = prior.split(' !')
         hideStyle.setProperty('display', parts[0]!, parts[1] || '')
@@ -186,15 +186,15 @@ function setLock(selector: unknown, locked: unknown): boolean {
   const lockEl = styleTarget(selector)
   if (lockEl) {
     if (locked) {
-      lockEl.setAttribute(DOOP_ATTR.locked, 'true')
+      lockEl.setAttribute(TONDO_ATTR.locked, 'true')
       if (activeEl && lockEl.contains(activeEl)) deactivate()
-    } else lockEl.removeAttribute(DOOP_ATTR.locked)
+    } else lockEl.removeAttribute(TONDO_ATTR.locked)
   }
   return !!lockEl
 }
 
 /* where a stored selector is now: comment pins, the outlines of a pick */
-function locate(d: EditorMessageOf<'doop:locate'>): void {
+function locate(d: EditorMessageOf<'tondo:locate'>): void {
   let found: Rect | null = null
   /* undefined, not null, until the selector resolves: the reply's box keeps its old value */
   let target: Element | null | undefined
@@ -205,7 +205,7 @@ function locate(d: EditorMessageOf<'doop:locate'>): void {
     /* bad selector -> null */
   }
   const canSize = !!target && sizable(target)
-  answer('doop:locate-result', d.reqId, {
+  answer('tondo:locate-result', d.reqId, {
     selector: d.selector,
     rect: found,
     sizable: canSize,
@@ -230,7 +230,7 @@ type EditorReply = Parameters<typeof postToEditor>[0]
    while the overview was rendering. This estimates readiness, not paint
    completion. A newer request supersedes any outstanding sample. */
 let zoomSample = 0
-function zoomReady({ since, timeout, reqId }: EditorMessageOf<'doop:zoom-ready'>) {
+function zoomReady({ since, timeout, reqId }: EditorMessageOf<'tondo:zoom-ready'>) {
   cancelAnimationFrame(zoomSample)
   let fresh = 0
   function sample(time: number) {
@@ -238,27 +238,27 @@ function zoomReady({ since, timeout, reqId }: EditorMessageOf<'doop:zoom-ready'>
     if (performance.timeOrigin + now - since >= timeout) return
     fresh = time + performance.timeOrigin >= since && now - time < 45 ? fresh + 1 : 0
     if (fresh < 2) zoomSample = requestAnimationFrame(sample)
-    else answer('doop:zoom-ready-result', reqId, {})
+    else answer('tondo:zoom-ready-result', reqId, {})
   }
   zoomSample = requestAnimationFrame(sample)
 }
 
 /* The prototype's own messages are proto.ts's to hear, session replay's
    replay.ts's; everything else the editor sends is handled here. */
-type CommandType = Exclude<EditorMessage['type'], ProtoMessageType | 'doop:replay'>
+type CommandType = Exclude<EditorMessage['type'], ProtoMessageType | 'tondo:replay'>
 
 /* One handler per message the editor sends (protocol.ts): a message added
    there without a handler here is a type error. The fields are the editor's
    (frameBridge posts them typed); the checks some handlers make on them are
    the ones they always made. */
 const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) => void } = {
-  'doop:runtime-port': (_d, ev) => {
+  'tondo:runtime-port': (_d, ev) => {
     if (!runtimePort && ev.ports && ev.ports[0]) adoptRuntimePort(ev.ports[0])
   },
-  'doop:inspect': (d) => answer('doop:inspect-result', d.reqId, { info: inspect(d.selector) }),
+  'tondo:inspect': (d) => answer('tondo:inspect-result', d.reqId, { info: inspect(d.selector) }),
   /* one Design panel edit across every layer picked in this frame: begun,
      previewed and committed as one undo step, then read back per layer */
-  'doop:design-selection': (d) => {
+  'tondo:design-selection': (d) => {
     const selectors = d.targets.map((target) => target.selector)
     if (d.phase === 'begin' || d.phase === 'apply') beginPanelEdit(selectors)
     const edit = panelEditFor(selectors)
@@ -270,39 +270,39 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     }
     if (edit && (d.phase === 'apply' || d.phase === 'commit' || d.phase === 'cancel'))
       endStyleEdit(edit.selector, d.phase === 'cancel')
-    if (d.phase === 'begin' || d.phase === 'preview') return answer('doop:design-selection-result', d.reqId, {})
+    if (d.phase === 'begin' || d.phase === 'preview') return answer('tondo:design-selection-result', d.reqId, {})
     const layers = selectors.flatMap((selector) => {
       const info = !isLocked(styleTarget(selector)) && inspect(selector)
       return info ? [{ selector, info }] : []
     })
-    answer('doop:design-selection-result', d.reqId, { layers })
+    answer('tondo:design-selection-result', d.reqId, { layers })
   },
-  'doop:root-fill': (d) => answer('doop:root-fill-result', d.reqId, { fill: rootFill() }),
-  'doop:outlines': (d) => setOutlines(d.on === true),
-  'doop:hold': (d) => setHeld(d.on === true),
-  'doop:bleed': (d) => {
+  'tondo:root-fill': (d) => answer('tondo:root-fill-result', d.reqId, { fill: rootFill() }),
+  'tondo:outlines': (d) => setOutlines(d.on === true),
+  'tondo:hold': (d) => setHeld(d.on === true),
+  'tondo:bleed': (d) => {
     if (typeof d.px === 'number') setBleed(d.px)
   },
-  'doop:computed': (d) => {
+  'tondo:computed': (d) => {
     if (!Array.isArray(d.properties)) return
-    answer('doop:computed-result', d.reqId, {
+    answer('tondo:computed-result', d.reqId, {
       values: computedValues(d.selector, d.properties, d.fromTextRun === true),
     })
   },
-  'doop:settle': (d) => {
+  'tondo:settle': (d) => {
     flushStyleSave()
     // Undo must receive all pending saves before this acknowledgement.
     if (runtimePort) sendToEditor({ event: 'settled', reqId: d.reqId })
   },
-  'doop:part-preview': (d) => {
+  'tondo:part-preview': (d) => {
     const selectors = d.targets.map(({ selector }) => selector)
     if (d.phase === 'begin' || d.phase === 'apply') {
       if (!selectors.length || selectors.some((s) => !styleTarget(s) || isLocked(styleTarget(s))))
-        return answer('doop:part-preview-result', d.reqId, {})
+        return answer('tondo:part-preview-result', d.reqId, {})
       beginPanelEdit(selectors, true)
     }
     const edits = partPreview(selectors)
-    if (!edits) return answer('doop:part-preview-result', d.reqId, {})
+    if (!edits) return answer('tondo:part-preview-result', d.reqId, {})
     let valid = true
     if (d.phase === 'apply' || d.phase === 'preview') {
       for (const { selector, styles, geometry } of d.targets) {
@@ -321,46 +321,46 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
       : undefined
     if (!valid || d.phase === 'commit' || d.phase === 'cancel' || d.phase === 'apply')
       endStyleEdit(selectors.at(-1), true)
-    answer('doop:part-preview-result', d.reqId, { patches, info: inspect(selectors.at(-1)) })
+    answer('tondo:part-preview-result', d.reqId, { patches, info: inspect(selectors.at(-1)) })
   },
-  'doop:style-priority': (d) => {
+  'tondo:style-priority': (d) => {
     const el = styleTarget(d.selector)
-    const owner = el?.closest('[' + DOOP_ATTR.instance + ']')
+    const owner = el?.closest('[' + TONDO_ATTR.instance + ']')
     const important =
       el &&
       !isLocked(el) &&
-      (el === owner || el.getAttribute(DOOP_ATTR.part) === d.part) &&
-      owner?.getAttribute(DOOP_ATTR.id) === d.instanceId
+      (el === owner || el.getAttribute(TONDO_ATTR.part) === d.part) &&
+      owner?.getAttribute(TONDO_ATTR.id) === d.instanceId
         ? sheetOutranksInline(el, d.name, d.value)
         : null
-    answer('doop:style-priority-result', d.reqId, { important })
+    answer('tondo:style-priority-result', d.reqId, { important })
   },
-  'doop:style': (d) => {
+  'tondo:style': (d) => {
     if (!d.styles || typeof d.styles !== 'object') return
     const applied = applyStyle(d.selector, d.styles, d.uniformText === true)
-    answer('doop:style-result', d.reqId, { ok: applied, info: applied ? inspect(d.selector) : null })
+    answer('tondo:style-result', d.reqId, { ok: applied, info: applied ? inspect(d.selector) : null })
   },
-  'doop:replace-image': (d) => {
+  'tondo:replace-image': (d) => {
     const replaced = replaceImage(d.selector, d.image, d.url)
-    answer('doop:replace-image-result', d.reqId, { ok: replaced, info: replaced ? inspect(d.selector) : null })
+    answer('tondo:replace-image-result', d.reqId, { ok: replaced, info: replaced ? inspect(d.selector) : null })
   },
-  'doop:nudge': (d) => {
-    if (Array.isArray(d.selectors)) answer('doop:nudge-result', d.reqId, { ok: nudge(d.selectors, d.dx, d.dy) })
+  'tondo:nudge': (d) => {
+    if (Array.isArray(d.selectors)) answer('tondo:nudge-result', d.reqId, { ok: nudge(d.selectors, d.dx, d.dy) })
   },
-  'doop:geometry': (d) => {
+  'tondo:geometry': (d) => {
     const changed = editGeometry(d.selector, d.edit)
-    answer('doop:geometry-result', d.reqId, { ok: changed, info: changed ? inspect(d.selector) : null })
+    answer('tondo:geometry-result', d.reqId, { ok: changed, info: changed ? inspect(d.selector) : null })
   },
-  'doop:style-gesture': (d) => {
+  'tondo:style-gesture': (d) => {
     const changed =
       d.phase === 'begin'
         ? beginStyleEdit(d.selector, d.followers)
         : d.phase === 'commit' || d.phase === 'cancel'
           ? endStyleEdit(d.selector, d.phase === 'cancel')
           : false
-    answer('doop:style-gesture-result', d.reqId, { info: changed ? inspect(d.selector) : null })
+    answer('tondo:style-gesture-result', d.reqId, { info: changed ? inspect(d.selector) : null })
   },
-  'doop:html': (d) => {
+  'tondo:html': (d) => {
     if (typeof d.html !== 'string' || editing) return
     /* A document built from one of our own edits (a hosted font's link
        added to it on save) left before any edit made since: one whose save
@@ -369,32 +369,32 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
        older document. It is dropped; the newer edit's save comes back the
        same way, built from that one. */
     if (typeof d.basis === 'number' && (d.basis !== editsSent || styleSavePending())) {
-      if (d.reqId) answer('doop:html-result', d.reqId, { outdated: true })
+      if (d.reqId) answer('tondo:html-result', d.reqId, { outdated: true })
       return
     }
     render(d.html)
     notifyFrameUpdated()
     protoHtmlChanged()
-    if (d.reqId) answer('doop:html-result', d.reqId, {})
+    if (d.reqId) answer('tondo:html-result', d.reqId, {})
   },
-  'doop:text-format': (d) => {
+  'tondo:text-format': (d) => {
     if (Array.isArray(d.selectors))
-      answer('doop:text-format-result', d.reqId, { selectors: formatLayers(d.selectors, d.command) })
+      answer('tondo:text-format-result', d.reqId, { selectors: formatLayers(d.selectors, d.command) })
     else formatText(d.command)
   },
-  'doop:anchor': (d) => {
+  'tondo:anchor': (d) => {
     if (typeof d.id === 'string') scrollToAnchor(d.id)
   },
   /* a wheel over a cover the editor lays on the frame (the prototype
      player's comment mode): the document scrolls as if it had the wheel */
-  'doop:scroll-by': (d) => {
+  'tondo:scroll-by': (d) => {
     if (typeof d.dx !== 'number' || typeof d.dy !== 'number') return
     const scroller = document.scrollingElement || document.documentElement
     scroller.scrollBy(d.dx, d.dy)
-    answer('doop:scroll-by-result', d.reqId, {})
+    answer('tondo:scroll-by-result', d.reqId, {})
   },
-  'doop:cursor': (d) => setCanvasCursor(d.cursor),
-  'doop:edit': (d) => {
+  'tondo:cursor': (d) => setCanvasCursor(d.cursor),
+  'tondo:edit': (d) => {
     if (!d.on || typeof d.x !== 'number' || typeof d.y !== 'number') return setEdit(!!d.on, d.protectInstances)
     const target = document.elementFromPoint(viewX(d.x), viewX(d.y))
     const dblEl = editableText(target, !!d.protectInstances)
@@ -409,51 +409,54 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
       else selectAllIn(dblEl)
     }
   },
-  'doop:rename': (d) => answer('doop:rename-result', d.reqId, { ok: rename(d.selector, d.name, d.elementId) }),
-  'doop:visibility': (d) => answer('doop:visibility-result', d.reqId, { ok: setVisibility(d.selector, d.hidden) }),
-  'doop:lock': (d) => answer('doop:lock-result', d.reqId, { ok: setLock(d.selector, d.locked) }),
-  'doop:probe': (d) => answer('doop:probe-result', d.reqId, { hit: probe(d.x, d.y, d.grouped === true, d.selected) }),
-  'doop:link-hit': (d) => answer('doop:link-hit-result', d.reqId, { href: linkHrefAt(d.x, d.y) }),
-  'doop:enter-group': (d) => {
+  'tondo:rename': (d) => answer('tondo:rename-result', d.reqId, { ok: rename(d.selector, d.name, d.elementId) }),
+  'tondo:visibility': (d) => answer('tondo:visibility-result', d.reqId, { ok: setVisibility(d.selector, d.hidden) }),
+  'tondo:lock': (d) => answer('tondo:lock-result', d.reqId, { ok: setLock(d.selector, d.locked) }),
+  'tondo:probe': (d) => answer('tondo:probe-result', d.reqId, { hit: probe(d.x, d.y, d.grouped === true, d.selected) }),
+  'tondo:link-hit': (d) => answer('tondo:link-hit-result', d.reqId, { href: linkHrefAt(d.x, d.y) }),
+  'tondo:enter-group': (d) => {
     /* a double-click: the layer one level into a picked group, or null
        when the point is on no picked group (the double-click edits instead) */
     const shallow = probeTarget(d.x, d.y, true, d.selected, false)
     const inner = probeTarget(d.x, d.y, true, d.selected, true)
-    answer('doop:enter-group-result', d.reqId, { hit: inner && inner !== shallow ? hitInfo(inner) : null })
+    answer('tondo:enter-group-result', d.reqId, { hit: inner && inner !== shallow ? hitInfo(inner) : null })
   },
-  'doop:context-hit': (d) => answer('doop:context-hit-result', d.reqId, { hit: contextHit(d.x, d.y, d.selected) }),
-  'doop:drawing-hit': (d) =>
-    answer('doop:drawing-hit-result', d.reqId, { hit: drawingHit(d.x, d.y, d.standalone, d.selected) }),
-  'doop:move-hit': (d) => answer('doop:move-hit-result', d.reqId, { hit: moveHit(d.x, d.y, d.selected) }),
+  'tondo:context-hit': (d) => answer('tondo:context-hit-result', d.reqId, { hit: contextHit(d.x, d.y, d.selected) }),
+  'tondo:drawing-hit': (d) =>
+    answer('tondo:drawing-hit-result', d.reqId, { hit: drawingHit(d.x, d.y, d.standalone, d.selected) }),
+  'tondo:move-hit': (d) => answer('tondo:move-hit-result', d.reqId, { hit: moveHit(d.x, d.y, d.selected) }),
   // where the body's absolute layers are placed from, for new drawings
-  'doop:placement-origin': (d) =>
-    answer('doop:placement-origin-result', d.reqId, { origin: placementOrigin(document.body) }),
-  'doop:layer-placement': (d) =>
-    answer('doop:layer-placement-result', d.reqId, { styles: layerPlacement(d.selector, d.target) }),
-  'doop:move-target': (d) =>
-    answer('doop:move-target-result', d.reqId, { result: moveTarget(d.selector, d.x, d.y, d.at) }),
-  'doop:path': (d) => answer('doop:path-result', d.reqId, { hit: pathInfo(d) }),
-  'doop:path-editing': (d) => {
+  'tondo:placement-origin': (d) =>
+    answer('tondo:placement-origin-result', d.reqId, { origin: placementOrigin(document.body) }),
+  'tondo:layer-placement': (d) =>
+    answer('tondo:layer-placement-result', d.reqId, { styles: layerPlacement(d.selector, d.target) }),
+  'tondo:move-target': (d) =>
+    answer('tondo:move-target-result', d.reqId, { result: moveTarget(d.selector, d.x, d.y, d.at) }),
+  'tondo:path': (d) => answer('tondo:path-result', d.reqId, { hit: pathInfo(d) }),
+  'tondo:path-editing': (d) => {
     setPathEditing(d.selector || null)
-    answer('doop:path-editing-result', d.reqId, {})
+    answer('tondo:path-editing-result', d.reqId, {})
   },
-  'doop:image-crop-target': (d) => answer('doop:image-crop-target-result', d.reqId, { hit: imageCropTarget(d) }),
-  'doop:crop-editing': (d) => {
+  'tondo:image-crop-target': (d) => answer('tondo:image-crop-target-result', d.reqId, { hit: imageCropTarget(d) }),
+  'tondo:crop-editing': (d) => {
     setCropEditing(d.selector || null, d.kind)
-    answer('doop:crop-editing-result', d.reqId, {})
+    answer('tondo:crop-editing-result', d.reqId, {})
   },
-  'doop:drawing-moving': (d) => {
+  'tondo:drawing-moving': (d) => {
     setMovingDrawing(d.selector || null)
-    answer('doop:drawing-moving-result', d.reqId, {})
+    answer('tondo:drawing-moving-result', d.reqId, {})
   },
-  'doop:hover': (d) =>
-    answer('doop:hover-result', d.reqId, { hit: d.text ? textHoverProbe(d.x, d.y) : hoverProbe(d.x, d.y, d.selected) }),
-  'doop:measure': (d) => answer('doop:measure-result', d.reqId, { measure: measure(d.selector, d.x, d.y, d.selected) }),
-  'doop:select': (d) => answer('doop:select-result', d.reqId, { hit: describe(d.selector) }),
-  'doop:snapshot': (d) => {
+  'tondo:hover': (d) =>
+    answer('tondo:hover-result', d.reqId, {
+      hit: d.text ? textHoverProbe(d.x, d.y) : hoverProbe(d.x, d.y, d.selected),
+    }),
+  'tondo:measure': (d) =>
+    answer('tondo:measure-result', d.reqId, { measure: measure(d.selector, d.x, d.y, d.selected) }),
+  'tondo:select': (d) => answer('tondo:select-result', d.reqId, { hit: describe(d.selector) }),
+  'tondo:snapshot': (d) => {
     /* the document as it stands, script-made elements included, for an
        export of what the person sees */
-    const reply = (html: string | null): void => answer('doop:snapshot-result', d.reqId, { html })
+    const reply = (html: string | null): void => answer('tondo:snapshot-result', d.reqId, { html })
     try {
       exportSnapshot().then(reply, () => {
         reply(null)
@@ -462,8 +465,8 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
       reply(null)
     }
   },
-  'doop:locate': locate,
-  'doop:zoom-ready': zoomReady,
+  'tondo:locate': locate,
+  'tondo:zoom-ready': zoomReady,
 }
 
 function handle(d: EditorMessage, ev: MessageEvent): void {

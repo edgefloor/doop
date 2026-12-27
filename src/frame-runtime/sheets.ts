@@ -1,5 +1,5 @@
 import { editing } from './textSelection'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 /* The runtime's own stylesheets. Each is adopted rather than a <style> tag:
    the morph would wipe a tag from <head>, and no save or export carries an
@@ -28,7 +28,7 @@ let stillHolds = 0
    sits under a shield that takes the pointer, but the browser can still
    show the cursor the document asks for (a link's hand, a design's
    cursor:pointer) instead of the canvas's. So the editor sends the cursor it
-   wants here (doop:cursor) and the document wears it; while text is edited
+   wants here (tondo:cursor) and the document wears it; while text is edited
    the document's own cursors apply. The prototype player never sends one,
    so a played design keeps its cursors. */
 export let vCursorSheet: CSSStyleSheet | null = null
@@ -39,7 +39,7 @@ export function installSheets(): void {
   try {
     vSheet = new CSSStyleSheet()
     vSheet.replaceSync(
-      `html,body{overscroll-behavior-x:none}html:root,html:root>body{scrollbar-width:none!important}html:root::-webkit-scrollbar,html:root>body::-webkit-scrollbar{display:none!important}[data-v-path-hidden],[data-v-crop-hidden]{visibility:hidden!important}[data-v-crop-bg-hidden]{background-image:none!important}svg[${DOOP_ATTR.drawing}="path"]{overflow:visible}`,
+      `html,body{overscroll-behavior-x:none}html:root,html:root>body{scrollbar-width:none!important}html:root::-webkit-scrollbar,html:root>body::-webkit-scrollbar{display:none!important}[data-v-path-hidden],[data-v-crop-hidden]{visibility:hidden!important}[data-v-crop-bg-hidden]{background-image:none!important}svg[${TONDO_ATTR.drawing}="path"]{overflow:visible}`,
     )
     document.adoptedStyleSheets = document.adoptedStyleSheets.concat(vSheet)
   } catch {
@@ -55,7 +55,7 @@ export function installSheets(): void {
   }
   try {
     stillSheet = new CSSStyleSheet()
-    stillSheet.replaceSync('@layer doop-still{*,*::before,*::after{transition:none!important}}')
+    stillSheet.replaceSync('@layer tondo-still{*,*::before,*::after{transition:none!important}}')
   } catch {
     /* transitions run during edits */
   }

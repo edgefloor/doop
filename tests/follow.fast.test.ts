@@ -91,7 +91,7 @@ const frame = (id: string, x = 0): Frame => ({
   ...{ id, canvasId: 'c', name: id, x, y: 0, width: 100, height: 80, html: '' },
   ...{ createdAt: 0, updatedAt: 0, updatedBy: 'Doop' },
 })
-const agent: Presence = { clientId: 'agent:Doop', name: 'Doop', color: '#456', kind: 'agent' }
+const agent: Presence = { clientId: 'agent:Tondo', name: 'Doop', color: '#456', kind: 'agent' }
 
 describe('following an agent', () => {
   function seed() {

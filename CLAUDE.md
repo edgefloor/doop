@@ -1,6 +1,6 @@
 @.context/INDEX.md
 
-https://github.com/edgefloor/doop
+https://github.com/edgefloor/tondo
 
 # Tondo
 
@@ -63,11 +63,11 @@ desktop/           - Tauri desktop app wrapper
 desktop/src-tauri/ - Rust side of the desktop app (system webview: Windows)
 desktop/src-tauri-chromium/ - the same Rust sources on Chromium (CEF): the macOS and Linux apps
 android/, ios/     - native mobile apps
-cli/               - the doop CLI (@doop-design/cli)
-vscode-extension/  - Doop for VS Code
-chrome-extension/  - Doop Capture, a Chrome extension
+cli/               - the tondo CLI (@edgefloor/tondo-cli)
+vscode-extension/  - Tondo for VS Code
+chrome-extension/  - Tondo Capture, a Chrome extension
 claude-extension/, chatgpt-plugin/, cursor-plugin/, .cursor-plugin/ - agent app packages
-public/            - static files served as-is, including the embeddable doop-sync.js
+public/            - static files served as-is, including the embeddable tondo-sync.js
 docs/              - longer guides
 release/           - store listing material (Chrome Web Store)
 .context/          - agent context docs, starting at .context/INDEX.md

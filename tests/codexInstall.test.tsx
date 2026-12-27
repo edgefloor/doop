@@ -21,7 +21,7 @@ const text = () => document.body.textContent ?? ''
 
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.stubGlobal('location', new URL('https://doop.design'))
+  vi.stubGlobal('location', new URL('https://tondo.example.org'))
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -37,16 +37,16 @@ async function mount() {
 }
 
 function native() {
-  vi.stubGlobal('__DOOP_DESKTOP__', '0.4.0')
-  vi.stubGlobal('__DOOP_CODEX_SETUP__', true)
+  vi.stubGlobal('__TONDO_DESKTOP__', '0.4.0')
+  vi.stubGlobal('__TONDO_CODEX_SETUP__', true)
   vi.stubGlobal('__TAURI__', { core: { invoke: mocks.invoke } })
 }
 
 it('shows the setup command directly on the web without a desktop distribution', async () => {
   await mount()
-  expect(document.querySelector('a[href^="doop:"]')).toBeNull()
+  expect(document.querySelector('a[href^="tondo:"]')).toBeNull()
   expect(text()).not.toContain('Open Tondo Desktop')
-  expect(text()).toContain('codex mcp add tondo --url https://doop.design/mcp')
+  expect(text()).toContain('codex mcp add tondo --url https://tondo.example.org/mcp')
   expect(text()).toContain('codex mcp login tondo')
   expect(document.querySelector('a[download]')).toBeNull()
   expect(mocks.invoke).not.toHaveBeenCalled()
@@ -73,10 +73,10 @@ it('waits for successful native setup before displaying configured, without clai
 
 it('shows a native config conflict and permits retry', async () => {
   native()
-  mocks.invoke.mockRejectedValueOnce('Codex already has a different doop connection.')
+  mocks.invoke.mockRejectedValueOnce('Codex already has a different tondo connection.')
   await mount()
   await act(async () => button('Add to Codex')!.click())
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('different doop connection')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('different tondo connection')
   expect(text()).not.toContain('Tondo is configured')
   mocks.invoke.mockResolvedValueOnce(undefined)
   await act(async () => button('Add to Codex')!.click())
@@ -85,11 +85,11 @@ it('shows a native config conflict and permits retry', async () => {
 })
 
 it('offers an update hint in older desktop shells instead of a broken command', async () => {
-  vi.stubGlobal('__DOOP_DESKTOP__', '0.3.0')
+  vi.stubGlobal('__TONDO_DESKTOP__', '0.3.0')
   await mount()
   expect(text()).toContain('Update Tondo Desktop')
   expect(button('Add to Codex')).toBeUndefined()
-  expect(document.querySelector('a[href^="doop:"]')).toBeNull()
+  expect(document.querySelector('a[href^="tondo:"]')).toBeNull()
   expect(mocks.invoke).not.toHaveBeenCalled()
 })
 
@@ -97,7 +97,9 @@ it('opens a matching handoff as a review screen and requires a click to write co
   native()
   vi.stubGlobal(
     'location',
-    new URL('https://doop.design/desktop/connect/codex?origin=https%3A%2F%2Fdoop.design&canvas=from-browser'),
+    new URL(
+      'https://tondo.example.org/desktop/connect/codex?origin=https%3A%2F%2Ftondo.example.org&canvas=from-browser',
+    ),
   )
   await act(async () => root.render(<DesktopCodexSetup />))
   expect(button('Add to Codex')).toBeDefined()
@@ -110,7 +112,10 @@ it('opens a matching handoff as a review screen and requires a click to write co
 
 it('rejects a different server handoff without offering an installation button', async () => {
   native()
-  vi.stubGlobal('location', new URL('https://doop.design/desktop/connect/codex?origin=http%3A%2F%2Flocalhost%3A4301'))
+  vi.stubGlobal(
+    'location',
+    new URL('https://tondo.example.org/desktop/connect/codex?origin=http%3A%2F%2Flocalhost%3A4301'),
+  )
   await act(async () => root.render(<DesktopCodexSetup />))
   expect(text()).toContain('Open the matching Tondo server')
   expect(button('Add to Codex')).toBeUndefined()

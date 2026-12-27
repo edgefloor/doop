@@ -5,7 +5,7 @@ import { Client, startServer, type Server } from './harness.ts'
 
 /* A canvas whose frames of components are more than the server keeps written out. Whoever is sent
    it whole, copies it, or renames a token in all of it, gets every frame, and no turn of the event loop writes out more than a
-   few of them: the harness makes that an error (DOOP_WRITE_OUT_GUARD, server/writeOutGuard.ts), so
+   few of them: the harness makes that an error (TONDO_WRITE_OUT_GUARD, server/writeOutGuard.ts), so
    a pass that does fails the join, the page, the copy or the rename here. */
 
 const FRAMES = 54
@@ -22,10 +22,10 @@ beforeAll(async () => {
   canvas = await (await owner.post('/api/canvases', { name: 'Large' })).json()
   const component = async (name: string, html: string) =>
     expect((await owner.post(`/api/canvases/${canvas.id}/components`, { name, html })).status).toBe(200)
-  await component('Tag', '<b class="tag"><i class="dot"></i><span data-doop-prop="label">New</span></b>')
-  await component('Cell', '<div class="cell"><p>Title</p><doop-use component="Tag" label="in cell"></doop-use></div>')
-  await component('Row', `<section>${'<doop-use component="Cell"></doop-use>'.repeat(8)}</section>`)
-  const rows = '<doop-use component="Row"></doop-use>'.repeat(190)
+  await component('Tag', '<b class="tag"><i class="dot"></i><span data-tondo-prop="label">New</span></b>')
+  await component('Cell', '<div class="cell"><p>Title</p><tondo-use component="Tag" label="in cell"></tondo-use></div>')
+  await component('Row', `<section>${'<tondo-use component="Cell"></tondo-use>'.repeat(8)}</section>`)
+  const rows = '<tondo-use component="Row"></tondo-use>'.repeat(190)
   const make = async (n: number) => {
     const html = `<!doctype html><html><head><style>p{color:var(--ink)}</style></head><body><p>frame ${n}</p>${rows}</body></html>`
     const made = await owner.post(`/api/canvases/${canvas.id}/frames`, { name: `Screen ${n}`, html })

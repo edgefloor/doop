@@ -12,13 +12,13 @@
 	<string>Apple Distribution</string>
 	<key>provisioningProfiles</key>
 	<dict>
-		<key>design.doop.ios</key>
-		<string>Doop App Store CI</string>
-		<key>design.doop.ios.activity</key>
-		<string>Doop Activity App Store CI</string>
+		<key>com.edgefloor.tondo.ios</key>
+		<string>Tondo App Store CI</string>
+		<key>com.edgefloor.tondo.ios.activity</key>
+		<string>Tondo Activity App Store CI</string>
 	</dict>
 	<key>teamID</key>
-	<string>N29YR8ZK97</string>
+	<string></string>
 	<key>uploadSymbols</key>
 	<true/>
 	<key>manageAppVersionAndBuildNumber</key>

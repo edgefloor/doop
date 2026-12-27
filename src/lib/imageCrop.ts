@@ -1,6 +1,6 @@
 /**
  * Resizing a pasted image. The image is a standalone canvas
- * element: a shell whose one layer is an `<img data-doop-drawing="image">`
+ * element: a shell whose one layer is an `<img data-tondo-drawing="image">`
  * placed by percentages of the shell.
  *
  * - A plain resize scales the whole image, its proportions locked: every
@@ -15,7 +15,7 @@
  * at the press, `resizedImage` gives its box for each move, and `imageHtml`
  * writes the result once, at the release.
  */
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 import { rotateVector } from '../../shared/frameRotation'
 import type { Frame } from '../../shared/types'
 import { movesHeight, movesWidth, type ResizeHandle } from './elementResize'
@@ -65,10 +65,10 @@ function serialize(doc: Document): string {
 
 /** The one image of a standalone image shell, or null for anything else. */
 function shellImage(doc: Document): HTMLImageElement | null {
-  if (!doc.body.hasAttribute(DOOP_ATTR.canvasElement)) return null
+  if (!doc.body.hasAttribute(TONDO_ATTR.canvasElement)) return null
   const layers = [...doc.body.children].filter((el) => !['STYLE', 'SCRIPT'].includes(el.tagName))
   const [only, ...rest] = layers
-  if (!only || rest.length || only.tagName !== 'IMG' || only.getAttribute(DOOP_ATTR.drawing) !== 'image') return null
+  if (!only || rest.length || only.tagName !== 'IMG' || only.getAttribute(TONDO_ATTR.drawing) !== 'image') return null
   return only as HTMLImageElement
 }
 

@@ -6,7 +6,7 @@ import { packMap } from '../shared/frameMap.ts'
 import { blankComponent } from '../shared/framePipeline.ts'
 import { restingHtml } from '../shared/frameRest.ts'
 import { wakingHtml } from '../shared/frameWake.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import type { Frame } from '../shared/types.ts'
 import { priorState } from '../server/actions/versions.ts'
 import {
@@ -62,7 +62,7 @@ function large(id: string): Frame {
     y: 0,
     width: 10,
     height: 10,
-    html: `<div ${DOOP_ATTR.instance}="chip">${id}${'x'.repeat(35000)}</div>`,
+    html: `<div ${TONDO_ATTR.instance}="chip">${id}${'x'.repeat(35000)}</div>`,
     createdAt: 1,
     updatedAt: 1,
     updatedBy: 'Ada',
@@ -135,12 +135,12 @@ describe('a large frame edited again', () => {
   const def = {
     ...blankComponent(() => 'cbutton002', { name: 'Button', by: 'Ada', now: 1 }),
     rev: 1,
-    template: '<button data-doop-part="root" data-doop-prop="label">Buy</button>',
+    template: '<button data-tondo-part="root" data-tondo-prop="label">Buy</button>',
     props: [{ name: 'label', type: 'text' as const }],
   }
   const buttons = Array.from(
     { length: 400 },
-    (_, at) => `<doop-use component="cbutton002" id="b${String(at).padStart(5, '0')}" label="Row ${at}"></doop-use>`,
+    (_, at) => `<tondo-use component="cbutton002" id="b${String(at).padStart(5, '0')}" label="Row ${at}"></tondo-use>`,
   ).join('')
   const source = `<main><p>Before</p>${buttons}</main>`
 
@@ -241,7 +241,7 @@ describe('a large frame edited again', () => {
     {
       where: 'choices',
       change: {
-        template: def.template.replace('>Buy', '><img data-doop-part="pic" data-doop-prop="pic">'),
+        template: def.template.replace('>Buy', '><img data-tondo-part="pic" data-tondo-prop="pic">'),
         props: [{ name: 'pic', type: 'enum' as const, options: ['/a/pic123.png'], default: '/a/pic123.png' }],
       },
     },
@@ -422,7 +422,7 @@ it('stores a small frame compactly after an edit that used all of its budget', a
   const def = {
     ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
     rev: 1,
-    template: '<button data-doop-part="root" data-doop-prop="label">Buy</button>',
+    template: '<button data-tondo-part="root" data-tondo-prop="label">Buy</button>',
     props: [{ name: 'label', type: 'text' as const }],
   }
   restFramesThrough(() => [def])
@@ -430,7 +430,7 @@ it('stores a small frame compactly after an edit that used all of its budget', a
   await settleWrites(() => undefined)
   insert.mockClear()
   try {
-    const source = '<main><doop-use component="cbutton001" id="abc123" label="Old"></doop-use></main>'
+    const source = '<main><tondo-use component="cbutton001" id="abc123" label="Old"></tondo-use></main>'
     const frame = { ...large('small'), html: wakingHtml(source, [def], 'small') }
     const edit = beginOperation('PATCH /api/frames/:id', frame.canvasId)
     edit.parsedBytes = 96 * 1024 * 1024

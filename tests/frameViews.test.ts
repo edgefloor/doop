@@ -50,11 +50,11 @@ it('limits the serialized UTF-8 response and always advances beyond oversized fr
 describe('a frame whose map says what it is stored as', () => {
   const def = {
     ...blankComponent(() => 'cbadge0000', { name: 'Badge', by: 'Ada', now: 1 }),
-    template: `<div data-doop-part="root">${'badge '.repeat(400)}</div>`,
+    template: `<div data-tondo-part="root">${'badge '.repeat(400)}</div>`,
     rev: 1,
   }
   const uses = (count: number) =>
-    Array.from({ length: count }, (_, at) => `<doop-use component="cbadge0000" id="b${10000 + at}"></doop-use>`).join(
+    Array.from({ length: count }, (_, at) => `<tondo-use component="cbadge0000" id="b${10000 + at}"></tondo-use>`).join(
       '',
     )
   const resources = { tokens: [], themes: [], components: [def] }
@@ -103,7 +103,7 @@ describe('a frame whose map says what it is stored as', () => {
   })
 })
 
-it.each(['<main>plain</main>', '<main><b data-doop-instance="old">Old</b><i>beside</i></main>'])(
+it.each(['<main>plain</main>', '<main><b data-tondo-instance="old">Old</b><i>beside</i></main>'])(
   'uses exact expansion for ordinary and mixed documents while retaining fallback boundaries: %s',
   (html) => {
     const frame = { id: 'f', canvasId: 'c', html, updatedAt: 2, rendered: 3 } as Frame

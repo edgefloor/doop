@@ -31,7 +31,7 @@ const { RetryLaterError } = await import('../server/retryLater.ts')
 
 const user: Actor = { name: 'Ada', kind: 'user', color: '#2743ee' }
 const FILLER = 'plain text '.repeat(3500)
-const LARGE = `<!doctype html><html><head></head><body><p data-doop-id="para01">Text</p>${FILLER}<doop-use component="Badge" id="inst01"></doop-use><doop-use component="Badge" id="inst02" label="Two"></doop-use></body></html>`
+const LARGE = `<!doctype html><html><head></head><body><p data-tondo-id="para01">Text</p>${FILLER}<tondo-use component="Badge" id="inst01"></tondo-use><tondo-use component="Badge" id="inst02" label="Two"></tondo-use></body></html>`
 const ids = { seed: 'the-same-each-time' }
 let run: MockInstance<typeof Piscina.prototype.run>
 let sent: ServerMessage[]
@@ -45,7 +45,7 @@ beforeEach(() => {
     (_room, message) => void sent.push(message),
     () => {},
   )
-  const html = '<b class="badge"><span data-doop-prop="label">New</span></b>'
+  const html = '<b class="badge"><span data-tondo-prop="label">New</span></b>'
   badge = createComponentFromHtml(canvasId, { name: 'Badge', html }, user).component.id
   run = vi.spyOn(Piscina.prototype, 'run')
 })
@@ -119,7 +119,7 @@ it('works a change out again over what changed while the worker had it', async (
     updateComponent(
       canvasId,
       badge,
-      { html: '<b class="badge">Fresh <span data-doop-prop="label">New</span></b>' },
+      { html: '<b class="badge">Fresh <span data-tondo-prop="label">New</span></b>' },
       user,
     )
     actions.updateFrame(frame.id, { html: frame.html.replace('>Text<', '>Edited<') }, user)

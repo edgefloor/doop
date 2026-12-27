@@ -14,7 +14,7 @@ import type { StopReason, TurnBlock, TurnRequest, TurnResult } from './openaiAge
 import type { CustomTokenParam } from '../shared/customProvider.ts'
 
 /**
- * Runs one Doop Agent turn against an OpenAI-compatible Chat Completions
+ * Runs one Orbit turn against an OpenAI-compatible Chat Completions
  * endpoint, speaking the Anthropic message shape the agent loop is written
  * in. This is the transport behind the wide-roster providers:
  *
@@ -27,7 +27,7 @@ import type { CustomTokenParam } from '../shared/customProvider.ts'
  *
  * The built-in providers' URLs are fixed constants: a configurable base URL
  * would be a server-side fetch target, i.e. an SSRF into whatever network
- * Doop runs on. The one exception is a custom provider, whose URL a person
+ * Tondo runs on. The one exception is a custom provider, whose URL a person
  * typed; its config carries server/customProviderFetch.ts as its `fetch`,
  * which only reaches public addresses unless the operator allows more.
  *
@@ -78,7 +78,7 @@ export interface ChatCompletionsConfig {
   /** Mistral replays native content chunks, including signed thinking. */
   nativeContent?: boolean
   /** sent as `reasoning_effort` when set — Mistral's wire values map straight
-   *  over from Doop's effort ids (low/medium/high/xhigh, plus none/max) */
+   *  over from Tondo's effort ids (low/medium/high/xhigh, plus none/max) */
   reasoningEffort?: string
   /** the field the output budget goes in; `max_tokens` when unset */
   tokenParam?: CustomTokenParam

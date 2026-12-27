@@ -257,7 +257,7 @@ export function mountCanvasRoutes(app: express.Express): void {
       if (durable && durable.revision !== revision())
         page.views = page.views.map(({ frameId }) => ({ frameId, kind: 'unavailable' }))
     }
-    const retry = renderer === 'server' && mode === 'source' ? req.get('X-Doop-Render-Fallback') : undefined
+    const retry = renderer === 'server' && mode === 'source' ? req.get('X-Tondo-Render-Fallback') : undefined
     if (!durable || durable.revision === revision()) reportViewResults(canvas.id, page.views, retry)
     res.set('Cache-Control', 'private, no-store').json(page)
   })

@@ -1,14 +1,14 @@
 import recorderUrl from 'posthog-js/dist/recorder.js?url'
 import type record from 'posthog-js/dist/recorder'
 import type { serializedNodeWithId } from 'posthog-js/dist/rrweb-types'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 import { postToFrame } from './frameBridge'
 
 type Recorder = typeof record
 type Options = NonNullable<Parameters<Recorder>[0]>
 
 /** Every sandboxed design document: canvas frames and prototype player screens. */
-const FRAME_ATTRIBUTES = [DOOP_ATTR.frame, DOOP_ATTR.protoFrame] as const
+const FRAME_ATTRIBUTES = [TONDO_ATTR.frame, TONDO_ATTR.protoFrame] as const
 const FRAME_SELECTOR = FRAME_ATTRIBUTES.map((name) => `iframe[${name}]`).join(', ')
 const isFrameElement = (element: unknown): element is HTMLIFrameElement =>
   element instanceof HTMLIFrameElement && element.matches(FRAME_SELECTOR)
@@ -39,10 +39,10 @@ export function installFrameReplay(
   const frames = () => document.querySelectorAll<HTMLIFrameElement>(FRAME_SELECTOR)
   function send(frame: HTMLIFrameElement, snapshot = false) {
     postToFrame(frame.contentWindow, {
-      type: 'doop:replay',
+      type: 'tondo:replay',
       /* a parked frame (useParkedFrames) is out of sight in the replay as on the canvas: it records nothing, so its
          live changes cost nothing, and records itself afresh once it is back */
-      options: frame.closest(`[${DOOP_ATTR.park}]`) ? null : options,
+      options: frame.closest(`[${TONDO_ATTR.park}]`) ? null : options,
       generation,
       snapshot,
       url: new URL(recorderUrl, location.href).href,
@@ -54,7 +54,7 @@ export function installFrameReplay(
   /* every frame's ready signal, canvas and player alike: its own listener,
      where frameBridge's subscriptions each hear one window */
   window.addEventListener('message', (event) => {
-    if (event.data?.type !== 'doop:frame-ready') return
+    if (event.data?.type !== 'tondo:frame-ready') return
     const frame = Array.from(frames()).find((frame) => frame.contentWindow === event.source)
     if (frame) send(frame)
   })

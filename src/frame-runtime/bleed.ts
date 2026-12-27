@@ -1,14 +1,14 @@
 import { postToEditor } from './channel'
 import type { Rect } from './types'
 import { requestAnimationFrame } from './timers'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 /* A standalone element (a shape on the canvas, no frame around it) is the
    whole document, and an iframe paints nothing past its edge, so a stroke
    wider than the path's box was cut off. As in Figma the box stays the
    path's geometry and the stroke spills past it: the editor makes the
    iframe that many px larger on every side (asked for with
-   doop:bleed-want, set with doop:bleed) and the body sits inset by it.
+   tondo:bleed-want, set with tondo:bleed) and the body sits inset by it.
    Everything this runtime says or hears stays in the frame's own design
    px; only the browser's viewport APIs see the margin, through these. */
 
@@ -38,7 +38,7 @@ export function setBleed(px: number): void {
   if (!bleedSheet) return
   bleedSheet.replaceSync(
     bleed
-      ? `html:root{overflow:hidden!important}html:root>body[${DOOP_ATTR.canvasElement}]{position:fixed!important;` +
+      ? `html:root{overflow:hidden!important}html:root>body[${TONDO_ATTR.canvasElement}]{position:fixed!important;` +
           'inset:' +
           bleed +
           'px!important;width:auto!important;height:auto!important;margin:0!important}'
@@ -57,12 +57,12 @@ const BLEED_MAX = 1024
 
 function neededBleed(): number {
   const body = document.body
-  if (!body || !body.hasAttribute(DOOP_ATTR.canvasElement)) return 0
+  if (!body || !body.hasAttribute(TONDO_ATTR.canvasElement)) return 0
   const width = frameWidth()
   const height = frameHeight()
   let need = 0
   for (const shape of body.querySelectorAll<SVGGraphicsElement>('path,rect,circle,ellipse,line,polyline,polygon')) {
-    if (shape.closest(`defs,clipPath,mask,symbol,pattern,marker,[${DOOP_ATTR.defs}]`)) continue
+    if (shape.closest(`defs,clipPath,mask,symbol,pattern,marker,[${TONDO_ATTR.defs}]`)) continue
     const cs = getComputedStyle(shape)
     if (cs.stroke === 'none' || cs.display === 'none') continue
     /* a circle of the stroke's width, through the shape's transform: how
@@ -91,7 +91,7 @@ function checkBleed(): void {
     const want = neededBleed()
     if (want === bleedWanted) return
     bleedWanted = want
-    postToEditor({ type: 'doop:bleed-want', px: want })
+    postToEditor({ type: 'tondo:bleed-want', px: want })
   })
 }
 

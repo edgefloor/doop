@@ -37,7 +37,7 @@ const reported = new Set<string>()
 /** Called with the HTML of every frame written out on this thread because something read it
  *  (server/frameHtml.ts). Many in one turn of the event loop is a pass that should have had them
  *  written out ahead (server/writeOut.ts): nobody else is served until it is through. It is logged
- *  once per place that does it, or with DOOP_WRITE_OUT_GUARD=throw (the test harness) refused. */
+ *  once per place that does it, or with TONDO_WRITE_OUT_GUARD=throw (the test harness) refused. */
 export function noteWriteOut(html: string, operation: string | undefined): string {
   noteFrameWork('written out', html.length, operation)
   if (!turn) {
@@ -66,7 +66,7 @@ export function noteFrameWork(done: 'parsed' | 'written out', chars: number, ope
 }
 
 function report(error: Error) {
-  if (env.DOOP_WRITE_OUT_GUARD === 'throw') throw error
+  if (env.TONDO_WRITE_OUT_GUARD === 'throw') throw error
   /* the calls that led here, without how Node came to run them: that differs from turn to turn */
   const [, ...calls] = (error.stack ?? '').split('\n').filter((line) => !/ at async | \(node:/.test(line))
   const where = calls.join('\n')

@@ -113,7 +113,7 @@ describe('a roster with custom agents', () => {
   })
 
   it('unlinks a custom mention in an agent’s own words', () => {
-    expect(withoutMentions('asked @seo and @doop', roster)).toBe('asked seo and doop')
+    expect(withoutMentions('asked @seo and @orbit', roster)).toBe('asked seo and orbit')
   })
 
   it('keeps a custom handle on an automation step for the canvas to judge', () => {

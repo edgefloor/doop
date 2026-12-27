@@ -1,6 +1,6 @@
 //! Pages imported from a website: their images resolve against the page's own `<base href>`, and
 //! content that fades in with an entry animation shows through the page's reduced-motion fallback.
-use doopblitz::*;
+use tondoblitz::*;
 use std::ffi::CString;
 use std::io::{BufRead, BufReader, Cursor, Write};
 use std::net::TcpListener;
@@ -17,7 +17,7 @@ fn png(rgb: [u8; 3]) -> Vec<u8> {
 }
 
 /// A local stand-in for both servers: `/site/` is the imported website, where the image is
-/// red; `/doop/` is the Doop server, which (like the real one) answers a path it does not
+/// red; `/tondo/` is the Tondo server, which (like the real one) answers a path it does not
 /// know with its own HTML page, and here has a blue image so a wrong resolution shows.
 fn serve() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -46,8 +46,8 @@ fn serve() -> u16 {
             }
             let (kind, body) = match path {
                 "/site/actors/swatch.png" | "/site/actors/swatch.png?signature=test" => ("image/png", red.clone()),
-                "/doop/actors/swatch.png" => ("image/png", blue.clone()),
-                _ => ("text/html", b"<!doctype html><title>Doop</title>".to_vec()),
+                "/tondo/actors/swatch.png" => ("image/png", blue.clone()),
+                _ => ("text/html", b"<!doctype html><title>Tondo</title>".to_vec()),
             };
             let head = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -63,7 +63,7 @@ fn serve() -> u16 {
 fn pixel_after_loading(html: &str, base_url: &str, x: usize, y: usize) -> [u8; 3] {
     let html = CString::new(html).unwrap();
     let base = CString::new(base_url).unwrap();
-    let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 100, 100, 1.0);
+    let doc = tondoblitz_doc_new(html.as_ptr(), base.as_ptr(), 100, 100, 1.0);
     loaded_pixel_and_free(doc, x, y)
 }
 
@@ -71,17 +71,17 @@ fn loaded_pixel_and_free(doc: *mut Doc, x: usize, y: usize) -> [u8; 3] {
     let deadline = Instant::now() + Duration::from_secs(10);
     let (mut w, mut h, mut len) = (0, 0, 0);
     loop {
-        doopblitz_buffer_free(doopblitz_doc_render(doc, &mut w, &mut h, &mut len), len);
-        if !doopblitz_doc_loading(doc) || Instant::now() > deadline {
+        tondoblitz_buffer_free(tondoblitz_doc_render(doc, &mut w, &mut h, &mut len), len);
+        if !tondoblitz_doc_loading(doc) || Instant::now() > deadline {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     // A fetch can land between the paint and the check; paint once more to take it in.
-    let buf = doopblitz_doc_render(doc, &mut w, &mut h, &mut len);
+    let buf = tondoblitz_doc_render(doc, &mut w, &mut h, &mut len);
     let pixels = unsafe { std::slice::from_raw_parts(buf, len) }.to_vec();
-    doopblitz_buffer_free(buf, len);
-    doopblitz_doc_free(doc);
+    tondoblitz_buffer_free(buf, len);
+    tondoblitz_doc_free(doc);
     let i = (y * w as usize + x) * 4;
     [pixels[i], pixels[i + 1], pixels[i + 2]]
 }
@@ -96,14 +96,14 @@ fn swatch_page(head: &str) -> String {
 #[test]
 fn images_resolve_against_the_pages_own_base() {
     let port = serve();
-    let doop = format!("http://127.0.0.1:{port}/doop/");
+    let tondo = format!("http://127.0.0.1:{port}/tondo/");
     let site = format!("http://127.0.0.1:{port}/site/");
-    assert_eq!(pixel_after_loading(&swatch_page(&format!("<base href='{site}'>")), &doop, 50, 50), RED);
+    assert_eq!(pixel_after_loading(&swatch_page(&format!("<base href='{site}'>")), &tondo, 50, 50), RED);
     // A relative href resolves against the server URL first.
-    assert_eq!(pixel_after_loading(&swatch_page("<base href='../site/'>"), &doop, 50, 50), RED);
+    assert_eq!(pixel_after_loading(&swatch_page("<base href='../site/'>"), &tondo, 50, 50), RED);
     // No base, or one that is not http(s): the server URL stays the base.
-    assert_eq!(pixel_after_loading(&swatch_page(""), &doop, 50, 50), BLUE);
-    assert_eq!(pixel_after_loading(&swatch_page("<base href='javascript:void(0)'>"), &doop, 50, 50), BLUE);
+    assert_eq!(pixel_after_loading(&swatch_page(""), &tondo, 50, 50), BLUE);
+    assert_eq!(pixel_after_loading(&swatch_page("<base href='javascript:void(0)'>"), &tondo, 50, 50), BLUE);
     // Resources requested after the parse (a CSS background, fetched once styles resolve) go
     // to the same base, with or without a `<base>`.
     let background = |head: &str| {
@@ -112,8 +112,8 @@ fn images_resolve_against_the_pages_own_base() {
              background:url(actors/swatch.png) 0 0/100% 100%}}</style></head><body style='margin:0'><div></div>"
         )
     };
-    assert_eq!(pixel_after_loading(&background(&format!("<base href='{site}'>")), &doop, 50, 50), RED);
-    assert_eq!(pixel_after_loading(&background(""), &doop, 50, 50), BLUE);
+    assert_eq!(pixel_after_loading(&background(&format!("<base href='{site}'>")), &tondo, 50, 50), RED);
+    assert_eq!(pixel_after_loading(&background(""), &tondo, 50, 50), BLUE);
 }
 
 /// One black 100×100 box with `css` applied to `.a`, painted at time 0.
@@ -123,13 +123,13 @@ fn box_at_time_zero(css: &str) -> u8 {
          <body style='margin:0'><div class=a style='width:100px;height:100px;background:#000'></div>"
     );
     let html = CString::new(html).unwrap();
-    let base = CString::new("https://doop.design/").unwrap();
-    let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 100, 100, 1.0);
+    let base = CString::new("https://localhost/").unwrap();
+    let doc = tondoblitz_doc_new(html.as_ptr(), base.as_ptr(), 100, 100, 1.0);
     let (mut w, mut h, mut len) = (0, 0, 0);
-    let buf = doopblitz_doc_render_at(doc, 0.0, &mut w, &mut h, &mut len);
+    let buf = tondoblitz_doc_render_at(doc, 0.0, &mut w, &mut h, &mut len);
     let value = unsafe { std::slice::from_raw_parts(buf, len) }[(50 * w as usize + 50) * 4];
-    doopblitz_buffer_free(buf, len);
-    doopblitz_doc_free(doc);
+    tondoblitz_buffer_free(buf, len);
+    tondoblitz_doc_free(doc);
     value
 }
 
@@ -160,8 +160,8 @@ fn pasted_image_fills_its_frame_after_a_storage_redirect() {
     let html = format!(
         r#"<!doctype html>
 <html style="width: 100%; height: 100%; margin: 0px;"><head></head>
-<body data-doop-canvas-element="true" style="width: 100%; height: 100%; margin: 0px;">
-<img data-doop-drawing="image" data-name="Photo" src="{base}a/photo.png" alt="Photo"
+<body data-tondo-canvas-element="true" style="width: 100%; height: 100%; margin: 0px;">
+<img data-tondo-drawing="image" data-name="Photo" src="{base}a/photo.png" alt="Photo"
 style="position:absolute;left:0;top:0;width:100%;height:100%;box-sizing:border-box;margin:0;display:block;object-fit:contain;">
 </body></html>"#
     );
@@ -171,10 +171,10 @@ style="position:absolute;left:0;top:0;width:100%;height:100%;box-sizing:border-b
 #[test]
 fn updated_frame_paints_a_redirected_background_image() {
     let base = CString::new(format!("http://127.0.0.1:{}/", serve())).unwrap();
-    let doc = doopblitz_doc_new(c"<body>".as_ptr(), base.as_ptr(), 100, 100, 1.0);
+    let doc = tondoblitz_doc_new(c"<body>".as_ptr(), base.as_ptr(), 100, 100, 1.0);
     let (mut w, mut h, mut len) = (0, 0, 0);
-    doopblitz_buffer_free(doopblitz_doc_render(doc, &mut w, &mut h, &mut len), len);
+    tondoblitz_buffer_free(tondoblitz_doc_render(doc, &mut w, &mut h, &mut len), len);
     let updated = c"<base href='/site/'><body style='margin:0'><div style='width:100px;height:100px;background:url(/a/photo.png)'></div>";
-    doopblitz_doc_set_html(doc, updated.as_ptr());
+    tondoblitz_doc_set_html(doc, updated.as_ptr());
     assert_eq!(loaded_pixel_and_free(doc, 50, 50), RED);
 }

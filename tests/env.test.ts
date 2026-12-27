@@ -30,11 +30,11 @@ describe('server/env.ts', () => {
     stubEnv('MCP_UPLOADS_PER_MIN', '2')
     stubEnv('WEBHOOK_ALLOW_PRIVATE_URLS', '1')
     stubEnv('TRUSTED_ORIGINS', ' https://a.example, https://b.example ,')
-    stubEnv('BETTER_AUTH_URL', 'https://doop.example/')
+    stubEnv('BETTER_AUTH_URL', 'https://tondo.example/')
     expect(env.MCP_UPLOADS_PER_MIN).toBe(2)
     expect(env.WEBHOOK_ALLOW_PRIVATE_URLS).toBe(true)
     expect(env.TRUSTED_ORIGINS).toEqual(['https://a.example', 'https://b.example'])
-    expect(env.BETTER_AUTH_URL).toBe('https://doop.example')
+    expect(env.BETTER_AUTH_URL).toBe('https://tondo.example')
   })
 
   it('treats a blank value as unset and applies the default', () => {
@@ -53,9 +53,9 @@ describe('server/env.ts', () => {
     stubEnv('MCP_UPLOADS_PER_MIN', undefined)
     expect(() => stubEnv('SMTP_SECURE', 'maybe')).toThrow(/SMTP_SECURE: Invalid bool/)
     stubEnv('SMTP_SECURE', undefined)
-    expect(() => stubEnv('BETTER_AUTH_URL', 'doop.example')).toThrow(/BETTER_AUTH_URL: Invalid URL/)
+    expect(() => stubEnv('BETTER_AUTH_URL', 'tondo.example')).toThrow(/BETTER_AUTH_URL: Invalid URL/)
     stubEnv('BETTER_AUTH_URL', undefined)
-    expect(() => stubEnv('DOOP_AGENT_PROVIDER', 'openai')).toThrow(/DOOP_AGENT_PROVIDER/)
+    expect(() => stubEnv('TONDO_AGENT_PROVIDER', 'openai')).toThrow(/TONDO_AGENT_PROVIDER/)
   })
 
   it('refuses a stall log threshold that comes after the exit threshold', () => {
@@ -95,7 +95,7 @@ describe('server/env.ts', () => {
     expect(() => reloadEnv()).toThrow(/BETTER_AUTH_SECRET: missing[\s\S]*BETTER_AUTH_URL: missing/)
 
     vi.stubEnv('BETTER_AUTH_SECRET', 'a-real-secret')
-    vi.stubEnv('BETTER_AUTH_URL', 'https://doop.example')
+    vi.stubEnv('BETTER_AUTH_URL', 'https://tondo.example')
     reloadEnv()
     expect(env.isProduction).toBe(true)
   })

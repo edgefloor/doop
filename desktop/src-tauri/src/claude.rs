@@ -271,12 +271,12 @@ struct ShellView {
     path: Option<OsString>,
 }
 
-const SHELL_BEGIN: &str = "__DOOP_SHELL_BEGIN__";
-const SHELL_PATH: &str = "__DOOP_SHELL_PATH__";
+const SHELL_BEGIN: &str = "__TONDO_SHELL_BEGIN__";
+const SHELL_PATH: &str = "__TONDO_SHELL_PATH__";
 /// Start-up files print what they like (a motd, a prompt theme's warning), so
 /// the answer comes after a marker and only that part is read.
 const SHELL_PROBE: &str =
-    "printf '\\n__DOOP_SHELL_BEGIN__\\n'; command -v claude; printf '\\n__DOOP_SHELL_PATH__%s\\n' \"$PATH\"";
+    "printf '\\n__TONDO_SHELL_BEGIN__\\n'; command -v claude; printf '\\n__TONDO_SHELL_PATH__%s\\n' \"$PATH\"";
 const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
 
 static SHELL_VIEW: Mutex<Option<ShellView>> = Mutex::new(None);
@@ -336,7 +336,7 @@ fn unique_name(prefix: &str, extension: &str) -> String {
 /// start-up file that leaves a background process holding stdout would
 /// otherwise keep the read open past the timeout.
 fn probe_shell(shell: &Path, timeout: Duration) -> ShellView {
-    let file = std::env::temp_dir().join(unique_name("doop-shell", "txt"));
+    let file = std::env::temp_dir().join(unique_name("tondo-shell", "txt"));
     let Ok(out) = create_private(&file) else {
         return ShellView::default();
     };
@@ -522,7 +522,7 @@ fn supported_claude(app: &AppHandle) -> Result<Claude, String> {
         return Ok(claude);
     }
     let found = claude.version.map(version_text).unwrap_or_else(|| "an unknown version".into());
-    Err(format!("Claude Code {found} at {} is older than the {MIN_CLAUDE_VERSION_TEXT} Doop needs. Run `claude update`, then Refresh.", claude.path.display()))
+    Err(format!("Claude Code {found} at {} is older than the {MIN_CLAUDE_VERSION_TEXT} Tondo needs. Run `claude update`, then Refresh.", claude.path.display()))
 }
 
 /// Piped, stdin-less, under the login shell's PATH when known and (on
@@ -664,7 +664,7 @@ const LOGIN_SETTINGS: [&str; 5] = ["apiKeyHelper", "awsAuthRefresh", "awsCredent
 /// the default login, the login entries of the person's user settings. Those
 /// processes load no settings file themselves (`--setting-sources ""`), so
 /// the rest of the person's setup (hooks, plugins, permissions, CLAUDE.md)
-/// stays out of Doop's runs; a managed (company) policy applies regardless.
+/// stays out of Tondo's runs; a managed (company) policy applies regardless.
 /// Only string values pass, since a settings value Claude Code rejects would
 /// cost the whole file, `disableAllHooks` included.
 fn run_settings(login: Login, user: Option<&Value>) -> Value {
@@ -713,7 +713,7 @@ fn gateway(login: Login, settings: &Value) -> bool {
 fn write_settings(path: &Path, settings: &Value) -> Result<(), String> {
     create_private(path)
         .and_then(|mut file| file.write_all(settings.to_string().as_bytes()))
-        .map_err(|e| format!("Could not write Claude Code's settings for Doop: {e}"))
+        .map_err(|e| format!("Could not write Claude Code's settings for Tondo: {e}"))
 }
 
 const STATUS_SETTINGS: &str = "status-settings";
@@ -939,7 +939,7 @@ pub async fn claude_choose_cli(app: AppHandle) -> Result<bool, String> {
             return Err(format!("{} did not answer as Claude Code. Choose the claude executable.", path.display()));
         };
         if !supported(Some(version)) {
-            return Err(format!("Claude Code {} at {} is older than the {MIN_CLAUDE_VERSION_TEXT} Doop needs. Run `claude update`, or choose another.", version_text(version), path.display()));
+            return Err(format!("Claude Code {} at {} is older than the {MIN_CLAUDE_VERSION_TEXT} Tondo needs. Run `claude update`, or choose another.", version_text(version), path.display()));
         }
         let path = path.to_str().ok_or("Choose a Claude Code whose path is valid UTF-8.")?;
         write_chosen(&chosen_file(&app)?, path).map_err(|e| e.to_string())?;
@@ -962,8 +962,8 @@ pub async fn claude_connect(app: AppHandle, user_id: String, enabled: bool) -> R
         if user_id.is_empty() || user_id.len() > 256 { return Err("Invalid account".into()); }
         let mut users = enabled_users(&app)?;
         if enabled && !users.contains(&user_id) {
-            let accepted = rfd::MessageDialog::new().set_title("Use local Claude for Doop?")
-                .set_description("Doop will run your installed Claude CLI on this computer for this Doop account's canvas tasks, signed in the way your Claude Code is: your Claude subscription and its usage limits, or an API key, gateway or cloud provider, which bills its own account. Only Doop canvas tools are enabled. Tasks run while this desktop app is open.")
+            let accepted = rfd::MessageDialog::new().set_title("Use local Claude for Tondo?")
+                .set_description("Tondo will run your installed Claude CLI on this computer for this Tondo account's canvas tasks, signed in the way your Claude Code is: your Claude subscription and its usage limits, or an API key, gateway or cloud provider, which bills its own account. Only Tondo canvas tools are enabled. Tasks run while this desktop app is open.")
                 .set_buttons(rfd::MessageButtons::OkCancel).show();
             if accepted != rfd::MessageDialogResult::Ok { return Err("Connection cancelled".into()); }
             // The first connection on this computer agreed to the dialog above, so it
@@ -1152,7 +1152,7 @@ fn run_cli(app: &AppHandle, job: &Value, cancel: Arc<AtomicBool>) -> Result<Valu
             options.mode(0o600);
         }
         // Server URL is compiled into the app; a web page cannot choose an arbitrary target.
-        let mcp = json!({"mcpServers":{"doop":{"type":"http", "url":format!("{}/local-agent/mcp/{}", crate::base_url(), id), "headers":{"Authorization":format!("Bearer {}", token)}}}});
+        let mcp = json!({"mcpServers":{"tondo":{"type":"http", "url":format!("{}/local-agent/mcp/{}", crate::base_url(), id), "headers":{"Authorization":format!("Bearer {}", token)}}}});
         options
             .open(&config)
             .map_err(|e| e.to_string())?
@@ -1186,7 +1186,7 @@ fn run_cli(app: &AppHandle, job: &Value, cancel: Arc<AtomicBool>) -> Result<Valu
                 "--tools",
                 "",
                 "--allowedTools",
-                "mcp__doop__*",
+                "mcp__tondo__*",
                 "--permission-mode",
                 "dontAsk",
                 "--disable-slash-commands",
@@ -1316,7 +1316,7 @@ mod tests {
     #[test]
     fn installer_does_not_execute_a_failed_download() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("doop-installer-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tondo-installer-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let curl = dir.join("curl");
         // Write a partial payload, then simulate a failed download. It must never run.
@@ -1497,7 +1497,7 @@ mod tests {
     #[test]
     fn finds_winget_and_npm_installs_behind_their_shims() {
         let root =
-            std::env::temp_dir().join(format!("doop-windows-installs-{}", std::process::id()));
+            std::env::temp_dir().join(format!("tondo-windows-installs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let file = |path: &Path, text: &str| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1564,7 +1564,7 @@ mod tests {
 
     #[test]
     fn a_pick_is_saved_whole_and_a_broken_one_is_no_pick() {
-        let dir = std::env::temp_dir().join(format!("doop-chosen-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tondo-chosen-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("cli.json");
         assert_eq!(read_chosen(&file), None);
@@ -1578,7 +1578,7 @@ mod tests {
 
     #[test]
     fn the_subscription_only_switch_is_off_only_when_saved_off_or_never_needed() {
-        let dir = std::env::temp_dir().join(format!("doop-login-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tondo-login-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("login.json");
         // a computer that never connected starts on the default
@@ -1625,7 +1625,7 @@ mod tests {
 
     #[test]
     fn settling_the_switch_never_writes_over_a_saved_choice() {
-        let dir = std::env::temp_dir().join(format!("doop-settle-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tondo-settle-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("login.json");
         settle_login_at(&file, Login::Own).unwrap();
@@ -1639,7 +1639,7 @@ mod tests {
 
     #[test]
     fn a_job_folder_a_crash_left_behind_is_removed_and_nothing_else() {
-        let dir = std::env::temp_dir().join(format!("doop-jobs-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tondo-jobs-test-{}", std::process::id()));
         let abandoned = dir.join("0123abcd-0000-4000-8000-0123456789ab");
         let with_more = dir.join("4567cdef-0000-4000-8000-0123456789ab");
         let not_a_job = dir.join("not-a-job");
@@ -1680,7 +1680,7 @@ mod tests {
 
     #[test]
     fn a_status_settings_file_left_behind_is_swept_and_a_fresh_one_kept() {
-        let dir = std::env::temp_dir().join(format!("doop-sweep-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tondo-sweep-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let old = dir.join(unique_name(STATUS_SETTINGS, "json"));
         let fresh = dir.join(unique_name(STATUS_SETTINGS, "json"));
@@ -1731,7 +1731,7 @@ mod tests {
     #[test]
     fn settings_are_written_for_this_user_only_and_never_over_a_file() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("doop-settings-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tondo-settings-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join(unique_name("status-settings", "json"));
         write_settings(&file, &json!({"env": {"ANTHROPIC_API_KEY": "sk-test"}})).unwrap();
@@ -1745,7 +1745,7 @@ mod tests {
     #[test]
     fn the_probe_file_is_never_one_already_there() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("doop-private-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tondo-private-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("victim");
         std::fs::write(&target, "keep").unwrap();
@@ -1776,7 +1776,7 @@ mod tests {
     #[test]
     fn asks_the_login_shell_and_runs_npm_installs_under_its_path() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("doop-shell-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tondo-shell-test-{}", std::process::id()));
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let script = |path: &Path, body: &str| {
@@ -1784,8 +1784,8 @@ mod tests {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
         // An npm install: a script whose interpreter only the shell's PATH has.
-        script(&bin.join("doop-test-node"), "#!/bin/sh\necho '2.1.300 (Claude Code)'\n");
-        script(&bin.join("claude"), "#!/usr/bin/env doop-test-node\n");
+        script(&bin.join("tondo-test-node"), "#!/bin/sh\necho '2.1.300 (Claude Code)'\n");
+        script(&bin.join("claude"), "#!/usr/bin/env tondo-test-node\n");
         // A shell whose start-up prints noise and extends PATH, as nvm does; its args are -l -i -c PROBE.
         let shell = dir.join("shell");
         script(&shell, &format!("#!/bin/sh\nprintf 'Last login: today'\nPATH='{}':$PATH\nexport PATH\neval \"$4\"\n", bin.display()));

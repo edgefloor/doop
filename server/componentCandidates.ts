@@ -1,5 +1,5 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import type { Frame } from '../shared/types.ts'
 import { attrOf, isElement, kidsOf, measureTree } from './componentEngine.ts'
 import { parse } from './workBudget.ts'
@@ -47,7 +47,7 @@ function collectShapes(frames: readonly CandidateFrame[]): {
     const stack: Tree.ChildNode[] = [...doc.childNodes]
     for (let node = stack.pop(); node; node = stack.pop()) {
       if (!isElement(node)) continue
-      if (attrOf(node, DOOP_ATTR.instance) !== undefined || attrOf(node, DOOP_ATTR.component) !== undefined) continue
+      if (attrOf(node, TONDO_ATTR.instance) !== undefined || attrOf(node, TONDO_ATTR.component) !== undefined) continue
       if (node.tagName === 'svg' || node.tagName === 'head' || node.tagName === 'style' || node.tagName === 'script')
         continue
       pushAll(stack, node.childNodes)

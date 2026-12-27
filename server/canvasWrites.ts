@@ -289,7 +289,7 @@ export type SetTokensCommand = ServerTokenCommand<'set-tokens'>
 
 /** The canvas's token themes and their order, after renaming those in `renames`
  *  (actions.setTokenThemes). A theme rename also rewrites the frames that name it
- *  (`data-doop-theme`), as an annotation. Both as sent: the host checks them, and refuses a bad
+ *  (`data-tondo-theme`), as an annotation. Both as sent: the host checks them, and refuses a bad
  *  list by rejecting with `TokenThemesError`, nothing written. Answers the themes and the
  *  tokens as this write left them. */
 export type SetTokenThemesCommand = ServerTokenCommand<'set-token-themes'>
@@ -453,7 +453,7 @@ export type EditFrameHtmlResult =
   | UnbalancedRefusal
   | InlineRefusal
 
-/** An edit that would leave `<doop-use>` or `<template>` tags unpaired: refused, nothing
+/** An edit that would leave `<tondo-use>` or `<template>` tags unpaired: refused, nothing
  *  written, with what to do instead (componentActions.unbalancedEdit). */
 export type UnbalancedRefusal = { ok: false; unbalanced: Unbalanced }
 
@@ -965,7 +965,7 @@ function checkComponentFiles(canvasId: string, command: CanvasWrite) {
 function checkCommand(canvasId: string, command: CanvasWrite) {
   checkComponentFiles(canvasId, command)
   if (command.type === 'change-instances') {
-    if (!env.isProduction && env.DOOP_TEST_HOOKS && env.DOOP_TEST_COMPONENT_CUTOVER)
+    if (!env.isProduction && env.TONDO_TEST_HOOKS && env.TONDO_TEST_COMPONENT_CUTOVER)
       throw new ComponentError('Use a guarded component command. Read the frame and inspect its instances again.')
     if (command.changes.some((change) => change?.overrides !== undefined))
       throw new ComponentError(

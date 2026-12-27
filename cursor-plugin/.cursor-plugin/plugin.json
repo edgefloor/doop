@@ -6,8 +6,8 @@
   "author": {
     "name": "Tondo"
   },
-  "homepage": "https://github.com/edgefloor/doop",
-  "repository": "https://github.com/edgefloor/doop",
+  "homepage": "https://github.com/edgefloor/tondo",
+  "repository": "https://github.com/edgefloor/tondo",
   "license": "AGPL-3.0-only",
   "keywords": ["design", "canvas", "html", "multiplayer", "mcp"],
   "logo": "assets/logo.png",

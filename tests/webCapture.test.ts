@@ -11,7 +11,7 @@ import { frameCenterPosition, stageViewportSize } from '../src/lib/framePlacemen
 import { CAPTURE_PREFIX, parseWebCapture, pasteWebCapture } from '../src/lib/webCapture'
 const payload = (html: string, width = 800) =>
   CAPTURE_PREFIX + JSON.stringify({ name: 'Example', html, width, height: 600 })
-describe('Doop capture clipboard', () => {
+describe('Tondo capture clipboard', () => {
   it('preserves editable styled content and dimensions', () => {
     const capture = parseWebCapture(payload('<main style="color:red"><h1>Hello</h1></main>'))
     expect(capture.width).toBe(800)
@@ -67,14 +67,14 @@ describe('capture import', () => {
   it('stores the large stylesheet separately and admits only the uploaded sheet in the frame policy', async () => {
     const css = 'p{color:red}\n'.repeat(240_000)
     const capture =
-      'DOOP_CAPTURE_V2\n' +
+      'TONDO_CAPTURE_V2\n' +
       JSON.stringify({ html: '<p>Hello</p>', stylesheet: css, name: 'Large', width: 800, height: 600 })
     vi.mocked(useStore.getState).mockReturnValue({
       selectMany: vi.fn(),
       viewport: { x: 0, y: 0, zoom: 1 },
     } as unknown as ReturnType<typeof useStore.getState>)
     vi.mocked(api.uploadAsset).mockResolvedValue({
-      url: 'https://doop.test/a/abc.css',
+      url: 'https://tondo.test/a/abc.css',
       mime: 'text/css',
       size: css.length,
     })
@@ -84,15 +84,15 @@ describe('capture import', () => {
     expect(await blob.text()).toBe(css)
     const frame = vi.mocked(api.createFrame).mock.lastCall![1]
     expect(frame.html!.length).toBeLessThan(1000)
-    expect(frame.html).toContain('<link rel="stylesheet" href="https://doop.test/a/abc.css">')
-    expect(frame.html).toContain("style-src 'unsafe-inline' https://doop.test/a/abc.css;")
+    expect(frame.html).toContain('<link rel="stylesheet" href="https://tondo.test/a/abc.css">')
+    expect(frame.html).toContain("style-src 'unsafe-inline' https://tondo.test/a/abc.css;")
     expect(frame).not.toHaveProperty('stylesheet')
   })
   it('does not create a partially styled frame if the asset upload fails', async () => {
     vi.mocked(api.createFrame).mockClear()
     vi.mocked(api.uploadAsset).mockRejectedValueOnce(new Error('Upload failed'))
     const text =
-      'DOOP_CAPTURE_V2\n' +
+      'TONDO_CAPTURE_V2\n' +
       JSON.stringify({
         html: '<p>Hello</p>',
         stylesheet: 'p{color:red}',

@@ -7,7 +7,7 @@ import { applyCursor } from './sheets'
 import { normalizeTextParagraph, paragraphStyleDiff, prepareText } from './paragraphs'
 import { activeEl, editing, forgetTextRange, postTextState, setActiveElement, setEditing } from './textSelection'
 import { clearTimeout, setTimeout } from './timers'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 /* Inline text editing. The parent flips edit mode on. Instead of designMode
    (which makes the whole document a caret trap), we hit-test: hovering a
@@ -72,7 +72,7 @@ function activeInfo(): HitInfo | null {
 }
 
 function postActive(): void {
-  postToEditor({ type: 'doop:active', hit: activeInfo() })
+  postToEditor({ type: 'tondo:active', hit: activeInfo() })
   postTextState()
 }
 
@@ -128,7 +128,7 @@ function hasRangeIn(el: Element): boolean {
 }
 
 /** how many edited documents this runtime has sent: the editor names the one
- *  a document it sends back was built from (see doop:html in commands.ts) */
+ *  a document it sends back was built from (see tondo:html in commands.ts) */
 export let editsSent = 0
 
 /** the document goes to the editor's save path; discrete marks one undo step */
@@ -143,7 +143,7 @@ export function postEdited(discrete?: boolean): void {
 }
 
 let protectInstances = false
-const instance = '[' + DOOP_ATTR.instance + ']'
+const instance = '[' + TONDO_ATTR.instance + ']'
 
 // Text editing can move to another block without leaving the iframe.
 // A blocked target (undefined) must refuse entry, even when its own
@@ -185,7 +185,7 @@ export function setEdit(on: boolean, protect = false): void {
 /** edit mode ended from inside the frame: the editor hears it as Escape */
 export function endEditFromFrame(): void {
   setEdit(false)
-  postToEditor({ type: 'doop:edit-esc' })
+  postToEditor({ type: 'tondo:edit-esc' })
 }
 
 export function installEdit(): void {
@@ -245,7 +245,7 @@ export function installEdit(): void {
   document.addEventListener('input', () => {
     if (!editing || !activeEl) return
     editedInSession = true
-    activeEl.setAttribute(DOOP_ATTR.text, '')
+    activeEl.setAttribute(TONDO_ATTR.text, '')
     postTextState()
     if (editTimer) clearTimeout(editTimer)
     editTimer = setTimeout(postEdited, 400)
@@ -258,7 +258,7 @@ export function installEdit(): void {
       ev.preventDefault()
       ev.stopPropagation()
       endEditFromFrame()
-      postToEditor({ type: 'doop:context-menu', x: ev.clientX - bleed, y: ev.clientY - bleed })
+      postToEditor({ type: 'tondo:context-menu', x: ev.clientX - bleed, y: ev.clientY - bleed })
     },
     true,
   )

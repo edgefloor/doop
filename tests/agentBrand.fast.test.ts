@@ -18,20 +18,20 @@ describe('agentBrandOf', () => {
     ['copilot-cli', 'github'],
     ['kimi-code', 'kimi'],
     ['Visual Studio Code', 'microsoft'],
-    ['grok-shell-doop', 'grok'],
+    ['grok-shell-tondo', 'grok'],
     ['Grok rail', 'grok'],
     ['opencode', 'opencode'],
     ['pi', 'pi'],
-    ['pi-mcp-doop', 'pi'],
+    ['pi-mcp-tondo', 'pi'],
     ['vibe', 'mistral'],
-    ['Mistral Vibe (doop)', 'mistral'],
+    ['Mistral Vibe (tondo)', 'mistral'],
     ['mistral-vibe', 'mistral'],
     ['chat.mistral.ai', 'mistral'],
   ] as const)('reads %s as %s', (client, brand) => {
     expect(agentBrandOf(client)).toBe(brand)
   })
 
-  it.each(['mcp', 'rmcp', 'api-client', 'pipeline', 'ngrok', 'Bau', 'Doop', '', 'vibecoder', 'providence'])(
+  it.each(['mcp', 'rmcp', 'api-client', 'pipeline', 'ngrok', 'Bau', 'Tondo', '', 'vibecoder', 'providence'])(
     'places %s nowhere',
     (client) => {
       expect(agentBrandOf(client)).toBeUndefined()

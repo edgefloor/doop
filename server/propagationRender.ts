@@ -1,6 +1,6 @@
 import { slotsOf } from '../shared/componentEngine.ts'
 import { type ComponentDef, markRenderRev } from '../shared/components.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { withCanvasSupplies, type CanvasSupplies } from '../shared/frameCommands.ts'
 import { sameSource, storedForm } from '../shared/frameCompose.ts'
 import { restingMap, wakingMap } from '../shared/frameLift.ts'
@@ -42,8 +42,8 @@ export type FinishedRender =
   | { kind: 'unchanged'; icons?: string; map?: undefined }
   | { kind: 'rerender' | 'write'; html: string; icons?: string; map?: FrameMap }
 
-const SLOT_TAGS = new RegExp(`<[^<>]* ${DOOP_ATTR.slot}="([^"]*)"[^<>]*>`, 'g')
-const PART_KEY = new RegExp(` ${DOOP_ATTR.part}="([^"]*)"`)
+const SLOT_TAGS = new RegExp(`<[^<>]* ${TONDO_ATTR.slot}="([^"]*)"[^<>]*>`, 'g')
+const PART_KEY = new RegExp(` ${TONDO_ATTR.part}="([^"]*)"`)
 
 /* every slot of the instances in a document, as `<part key> <name>` */
 function slotsIn(html: string): Set<string> {
@@ -68,9 +68,9 @@ export function finishRender(
   priorSource?: string,
 ): FinishedRender {
   const composed = withCanvasSupplies(prepared, supplies)
-  const html = storedForm(composed, defs, env.DOOP_LEAN_FRAME_STORAGE)
+  const html = storedForm(composed, defs, env.TONDO_LEAN_FRAME_STORAGE)
   const icons = composed.includes('/icons/iconify/') ? composed : undefined
-  if (sameSource(html, prior, defs, env.DOOP_LEAN_FRAME_STORAGE)) return { kind: 'unchanged', icons }
+  if (sameSource(html, prior, defs, env.TONDO_LEAN_FRAME_STORAGE)) return { kind: 'unchanged', icons }
   /* When the comparison runs out of budget, keep the ordinary write. */
   try {
     const { source, map } = restingMap(html, defs)
@@ -124,7 +124,7 @@ export function inFrameSnapshot<T>(
       return undefined
     },
     iconOrigin: supplies.iconOrigin,
-    leanFrames: env.DOOP_LEAN_FRAME_STORAGE,
+    leanFrames: env.TONDO_LEAN_FRAME_STORAGE,
     compactFrames: true,
     saveComponent(def) {
       const index = defs.findIndex((other) => other.id === def.id)
@@ -179,7 +179,7 @@ export function renderSource(snapshot: FrameWriteStore, input: RenderInput): Fin
     /* what is stored stays and the HTML is not as long: it shows something else, and the HTML
        before it need not be written out to tell */
     const differs = kind === 'rerender' && html.length !== held.length
-    if (!differs && sameSource(html, priorHtml(input), defs, env.DOOP_LEAN_FRAME_STORAGE))
+    if (!differs && sameSource(html, priorHtml(input), defs, env.TONDO_LEAN_FRAME_STORAGE))
       return { kind: 'unchanged', icons }
     return { kind, html, icons, map: next }
   } catch (error) {

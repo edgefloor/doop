@@ -7,13 +7,13 @@ import { wakingHtml } from '../shared/frameWake.ts'
 const def = {
   ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
   rev: 1,
-  template: '<button data-doop-part="root" data-doop-prop="label">Buy</button>',
+  template: '<button data-tondo-part="root" data-tondo-prop="label">Buy</button>',
   props: [{ name: 'label', type: 'text' as const }],
 }
-const ref = '<doop-use component="cbutton001" id="abc123"></doop-use>'
+const ref = '<tondo-use component="cbutton001" id="abc123"></tondo-use>'
 const old = wakingHtml(ref, [def], 'view')
-const prefix = '<!-- preserve 🦀 -->\n<a  href="#end">Go</a><script>let x = "data-doop-instance"</script>'
-const suffix = '<img id="end" src="/a/abc.png" data-doop-id="def456">'
+const prefix = '<!-- preserve 🦀 -->\n<a  href="#end">Go</a><script>let x = "data-tondo-instance"</script>'
+const suffix = '<img id="end" src="/a/abc.png" data-tondo-id="def456">'
 const plan = (html: string) => planComponentConversion('view', html, [def])
 
 it('retains authored source and proves the converted document is a fixed point', () => {
@@ -40,13 +40,13 @@ it('reserves the first anchor and allocates stable distinct ids without consumin
 
 it('reports visible orphan detachment with links and media preserved, and refuses hidden assignments', () => {
   const orphan =
-    '<a data-doop-id="xyz123" data-doop-instance="lost" data-doop-rev="1" href="/account">My link' + suffix + '</a>'
+    '<a data-tondo-id="xyz123" data-tondo-instance="lost" data-tondo-rev="1" href="/account">My link' + suffix + '</a>'
   const result = plan(orphan)
   if (result.kind !== 'convert') throw new Error(JSON.stringify(result))
   expect(result.detached).toEqual([{ instanceId: 'xyz123', componentId: 'lost' }])
-  expect(result.source).toBe(orphan.replace('data-doop-instance="lost"', '').replace('data-doop-rev="1"', ''))
+  expect(result.source).toBe(orphan.replace('data-tondo-instance="lost"', '').replace('data-tondo-rev="1"', ''))
   expect(plan(result.source).kind).toBe('unchanged')
-  expect(plan(orphan.replace('href=', 'data-doop-props="{}" href='))).toEqual({
+  expect(plan(orphan.replace('href=', 'data-tondo-props="{}" href='))).toEqual({
     kind: 'repair',
     reason: 'unresolved-definition',
   })
@@ -57,8 +57,8 @@ it('withholds the entire candidate on missing targets, duplicate anchors, hidden
     old + ref.replace('cbutton001', 'cmissing'),
     ref + suffix.replace('def456', 'abc123'),
     old.replace('Buy', 'Changed <img src="custom.png">'),
-    '<div data-doop-lost-use="kept">Missing</div>',
-    ref.replace('</doop-use>', '<p>Keep me</p></doop-use>'),
+    '<div data-tondo-lost-use="kept">Missing</div>',
+    ref.replace('</tondo-use>', '<p>Keep me</p></tondo-use>'),
   ]) {
     const result = plan(unsafe)
     expect(result, unsafe).toMatchObject({ kind: 'repair' })
@@ -72,15 +72,16 @@ it('preserves keyed nested children and refuses an incomplete or unanchored refe
     id: 'cpanel0001',
     name: 'Panel',
     props: [],
-    template: '<div data-doop-part="root"><doop-use component="cbutton001" data-doop-part="child"></doop-use></div>',
+    template:
+      '<div data-tondo-part="root"><tondo-use component="cbutton001" data-tondo-part="child"></tondo-use></div>',
   }
   const defs = [panel, def]
   const use = ref.replace(def.id, panel.id)
   const visible = wakingHtml(use, defs, 'nested')
-  expect(visible.match(/data-doop-id/g)).toHaveLength(2)
+  expect(visible.match(/data-tondo-id/g)).toHaveLength(2)
   expect(planComponentConversion('nested', visible, defs)).toMatchObject({ kind: 'convert', source: use })
   expect(planComponentConversion('nested', use, defs)).toMatchObject({ kind: 'unchanged' })
-  expect(plan(ref.replace('</doop-use>', ''))).toEqual({ kind: 'repair', reason: 'incomplete-reference' })
+  expect(plan(ref.replace('</tondo-use>', ''))).toEqual({ kind: 'repair', reason: 'incomplete-reference' })
   expect(plan(ref.replace('abc123', 'bad-id'))).toEqual({ kind: 'repair', reason: 'invalid-anchor' })
 })
 
@@ -90,7 +91,7 @@ it('leaves inert templates and duplicate-looking text in comments and scripts un
     ref +
     ' --><script>const example = \u0060' +
     ref +
-    '\u0060</script><template><i data-doop-instance="gone">keep</i></template>'
+    '\u0060</script><template><i data-tondo-instance="gone">keep</i></template>'
   expect(plan(html)).toMatchObject({ kind: 'unchanged', source: html })
 })
 
@@ -102,10 +103,10 @@ it('leaves the caller ID stream untouched even for a rejected embedded reference
     id: 'cwrapper01',
     name: 'Wrapper',
     props: [],
-    template: '<section data-doop-part="root"><div data-doop-part="content">A</div></section>',
+    template: '<section data-tondo-part="root"><div data-tondo-part="content">A</div></section>',
   }
   const overrides = escapeAttr(JSON.stringify({ content: { html: ref.replace(' id="abc123"', '') } }))
-  const page = '<doop-use component="cwrapper01" id="def456" overrides="' + overrides + '"></doop-use>'
+  const page = '<tondo-use component="cwrapper01" id="def456" overrides="' + overrides + '"></tondo-use>'
   const actual = withIdStream('test', () => {
     expect(planComponentConversion('frame', page, [def, wrapper]).kind).toBe('repair')
     return newElementId()
@@ -114,9 +115,9 @@ it('leaves the caller ID stream untouched even for a rejected embedded reference
 })
 
 it('withholds an orphan whose marker may be required by a stylesheet or script', () => {
-  const copy = '<p data-doop-instance="gone" data-doop-id="abc123">Keep me</p>'
+  const copy = '<p data-tondo-instance="gone" data-tondo-id="abc123">Keep me</p>'
   for (const resource of [
-    '<style>[data-doop-instance="gone"]{color:red}</style>',
+    '<style>[data-tondo-instance="gone"]{color:red}</style>',
     '<link rel="stylesheet" href="/theme.css">',
     '<script src="theme.js"></script>',
   ]) {
@@ -133,10 +134,10 @@ it('reuses a lossless expansion for editing without repairing identities or disc
     old + old,
     old + suffix.replace('def456', 'abc123'),
     old.replace('abc123', 'missing-id'),
-    old.replace(' data-doop-id="abc123"', ''),
+    old.replace(' data-tondo-id="abc123"', ''),
     old.replace('Buy', 'Changed <img src="custom.png">'),
     old.replace('cbutton001', 'missing'),
-    old + '<div data-doop-lost-use="hidden">Missing</div>',
+    old + '<div data-tondo-lost-use="hidden">Missing</div>',
   ])
     expect(expand(invalid), invalid).toBeNull()
 })

@@ -1,4 +1,4 @@
-// doop desktop shell: a single webview over the hosted app. The window is
+// tondo desktop shell: a single webview over the hosted app. The window is
 // built in code (not tauri.conf.json) because the navigation handler below
 // needs the app handle. It opens on /auth, not /: someone launching the
 // installed app never wants the marketing landing page — /auth shows the
@@ -27,7 +27,7 @@
 // Sign-in with Google / Microsoft / SSO cannot happen in the webview —
 // identity providers refuse embedded browsers — so the page opens the
 // provider in the system browser and the finished sign-in comes back as a
-// doop://auth?token=… link (src/lib/desktopAuth.ts). The deep-link plugin
+// tondo://auth?token=… link (src/lib/desktopAuth.ts). The deep-link plugin
 // registers the scheme (tauri.conf.json) and forwards each URL to the page
 // as a `deep-link://new-url` event; the shell only brings its window to the
 // front so the person sees the result of the click.
@@ -86,7 +86,7 @@ type ShellRuntime = tauri::Wry;
 #[cfg(chromium)]
 type ShellRuntime = tauri::DynRuntime;
 
-/// Bring the (only) window forward: after a doop:// link, or when a second
+/// Bring the (only) window forward: after a tondo:// link, or when a second
 /// instance was launched to deliver one.
 fn focus_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -98,12 +98,12 @@ fn focus_main_window(app: &AppHandle) {
 /// The hosted app this shell wraps unless the person picks another server
 /// (src/server.rs). Self-hosters can also build a shell that opens their own
 /// instance by default:
-///   DOOP_APP_URL=https://doop.example.com npm run build
+///   TONDO_APP_URL=https://tondo.example.com npm run build
 /// (When overriding, also put the origin in capabilities/default.json or the
 /// page cannot reach the shell's IPC — external links then open in-window.)
-const APP_URL: &str = match option_env!("DOOP_APP_URL") {
+const APP_URL: &str = match option_env!("TONDO_APP_URL") {
     Some(url) => url,
-    None => "https://doop.design",
+    None => "http://localhost:4400",
 };
 
 /// The server this launch opens (src/server.rs), without a trailing slash.
@@ -275,28 +275,28 @@ impl MenuEntries {
 /// under Caches, which cache cleaners and low-disk purges empty; debug builds
 /// keep their own, since they encrypt cookies with a mock keychain a release
 /// build cannot read (and the reverse). A debug build opens Chrome's remote
-/// debugging on the port named by DOOP_CEF_DEBUG_PORT (chrome://inspect, or a
+/// debugging on the port named by TONDO_CEF_DEBUG_PORT (chrome://inspect, or a
 /// CDP client), which is how the frames' renderer processes are inspected;
 /// release builds never listen.
 ///
-/// On macOS the cookie key lives in a keychain item of Doop's own. Chromium's
+/// On macOS the cookie key lives in a keychain item of Tondo's own. Chromium's
 /// default item, "Chromium Safe Storage", is shared by every unbranded
 /// Chromium build: reading it asks the user for access to other apps' key,
-/// and denying that leaves Doop without a key, signed out on every restart.
+/// and denying that leaves Tondo without a key, signed out on every restart.
 #[cfg(chromium)]
 fn chromium_runtime() -> tauri_runtime_cef::Cef {
     let mut cef = tauri_runtime_cef::Cef::default().persist_session_cookies(true);
     #[cfg(target_os = "macos")]
     {
         cef = cef.with_settings(|settings| {
-            settings.keychain_service_name = "doop Safe Storage".into();
-            settings.keychain_account_name = "doop".into();
+            settings.keychain_service_name = "tondo Safe Storage".into();
+            settings.keychain_account_name = "tondo".into();
         });
     }
     if let Some(profile) = chromium_profile_dir() {
         cef = cef.root_cache_path(profile);
     }
-    let port = std::env::var("DOOP_CEF_DEBUG_PORT")
+    let port = std::env::var("TONDO_CEF_DEBUG_PORT")
         .ok()
         .and_then(|port| port.parse().ok())
         .filter(|_| cfg!(debug_assertions));
@@ -314,7 +314,7 @@ fn chromium_runtime() -> tauri_runtime_cef::Cef {
 /// identifier in step with both tauri.conf.json files.
 #[cfg(chromium)]
 fn chromium_profile_dir() -> Option<PathBuf> {
-    const IDENTIFIER: &str = "design.doop.desktop";
+    const IDENTIFIER: &str = "com.edgefloor.tondo.desktop";
     let profile = if cfg!(debug_assertions) {
         "cef-dev"
     } else {
@@ -370,8 +370,12 @@ fn main() {
             focus_main_window(app)
         }))
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_updater::Builder::new().build());
+        .plugin(tauri_plugin_deep_link::init());
+    let builder = if updates::updates_enabled() {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
+    };
     #[cfg(target_os = "macos")]
     let builder = builder.menu(build_menu).on_menu_event(|app, event| {
         if event.id() == CLOSE_TAB {
@@ -403,7 +407,7 @@ fn main() {
             let _ = (window, event);
         })
         .setup(|app| {
-            // macOS registers doop:// from the bundle's Info.plist, so it
+            // macOS registers tondo:// from the bundle's Info.plist, so it
             // only works installed; Windows and Linux can register at
             // runtime, which also makes `tauri dev` receive links. On Linux
             // the plugin runs the host's xdg-mime and update-desktop-database,
@@ -414,7 +418,7 @@ fn main() {
             app.deep_link().register_all()?;
             #[cfg(target_os = "linux")]
             if let Err(error) = app.deep_link().register_all() {
-                eprintln!("Registering doop:// links failed: {error}");
+                eprintln!("Registering tondo:// links failed: {error}");
             }
             #[cfg(target_os = "linux")]
             appimage::integrate(app.handle());
@@ -459,7 +463,7 @@ fn main() {
             // (traffic-light inset arrived with the overlay title bar, 0.1.2)
             // and the platform tells it which window framing it lives under.
             let desktop_marker = format!(
-                "window.__DOOP_DESKTOP__ = '{}'; window.__DOOP_DESKTOP_PLATFORM__ = '{}'; window.__DOOP_CLAUDE_CLI__ = true; window.__DOOP_CLAUDE_INSTALL__ = true; window.__DOOP_CLAUDE_CHOOSE__ = true; window.__DOOP_CLAUDE_LOGIN__ = true; window.__DOOP_CLAUDE_EXTENSION__ = {}; window.__DOOP_CODEX_SETUP__ = true; window.__DOOP_VIBE_SETUP__ = true; window.__DOOP_VIEW_MENU__ = true; window.__DOOP_APP_MENU__ = {}; window.__DOOP_MENU_KEYS__ = {}; window.__DOOP_LOCAL_FONTS__ = true; window.__DOOP_UPDATE_CARD__ = true; window.__DOOP_SERVER_CHOOSE__ = true; window.__DOOP_OPEN_EXTERNAL__ = true; window.__DOOP_CLI_AGENTS__ = {};",
+                "window.__TONDO_DESKTOP__ = '{}'; window.__TONDO_DESKTOP_PLATFORM__ = '{}'; window.__TONDO_CLAUDE_CLI__ = true; window.__TONDO_CLAUDE_INSTALL__ = true; window.__TONDO_CLAUDE_CHOOSE__ = true; window.__TONDO_CLAUDE_LOGIN__ = true; window.__TONDO_CLAUDE_EXTENSION__ = {}; window.__TONDO_CODEX_SETUP__ = true; window.__TONDO_VIBE_SETUP__ = true; window.__TONDO_VIEW_MENU__ = true; window.__TONDO_APP_MENU__ = {}; window.__TONDO_MENU_KEYS__ = {}; window.__TONDO_LOCAL_FONTS__ = true; window.__TONDO_UPDATE_CARD__ = true; window.__TONDO_SERVER_CHOOSE__ = true; window.__TONDO_OPEN_EXTERNAL__ = true; window.__TONDO_CLI_AGENTS__ = {};",
                 app.package_info().version,
                 std::env::consts::OS,
                 cfg!(any(target_os = "macos", target_os = "windows")),
@@ -560,7 +564,7 @@ fn main() {
                             }
                         }
                     })
-                    .title("doop")
+                    .title("tondo")
                     .visible(!migrating)
                     .inner_size(1440.0, 900.0)
                     .min_inner_size(900.0, 600.0)
@@ -605,7 +609,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to start doop")
+        .expect("failed to start tondo")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 claude::shutdown(&app.state::<claude::ClaudeState>());

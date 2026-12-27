@@ -1,5 +1,5 @@
 import CoreGraphics
-import DoopCore
+import TondoCore
 
 enum FrameSnappingChecks {
     static func run() {

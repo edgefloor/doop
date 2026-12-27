@@ -1,10 +1,10 @@
 /* A recording proxy in front of the app's MCP endpoints, so every agent's tool calls are counted the same way
    whatever its CLI prints. An agent is pointed at http://127.0.0.1:<port>/<run>/mcp (or /<run>/local-agent/mcp/<job>
-   for the Doop Agent); the request goes on to the app unchanged and each tools/call is kept with its run: the tool,
+   for the Orbit); the request goes on to the app unchanged and each tools/call is kept with its run: the tool,
    its arguments, whether it failed, and whether it wrote a copy out.
 
-   A write "writes a copy out" when it sends a component copy as markup rather than as <doop-use>: any argument holding
-   a data-doop-instance marker, or an edit_frame_html whose old_str is not in the frame's short form but is in its
+   A write "writes a copy out" when it sends a component copy as markup rather than as <tondo-use>: any argument holding
+   a data-tondo-instance marker, or an edit_frame_html whose old_str is not in the frame's short form but is in its
    written-out one (the edit lands inside a copy). */
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -18,9 +18,9 @@ export interface Call {
   writtenOut: boolean
 }
 
-const MARKER = /data-doop-instance\s*=/
+const MARKER = /data-tondo-instance\s*=/
 const NOT_OK = /^\s*\{\s*"ok"\s*:\s*false/
-/** The tools that write markup into a frame or a component, MCP's and the Doop Agent's: the marker anywhere else (a
+/** The tools that write markup into a frame or a component, MCP's and the Orbit's: the marker anywhere else (a
  *  search, a report quoting it) writes nothing. */
 const WRITES = new Set([
   'create_frame',

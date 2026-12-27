@@ -9,8 +9,8 @@ import { agentName, type ToolContext } from '../context.ts'
 export function registerReportingTools(server: McpServer, ctx: ToolContext): void {
   const { ownerId, clientName, canvasFor, noCanvas } = ctx
 
-  /* report_issue and share_feedback: both go to the Doop team, never to the canvas */
-  const tellDoopTeam = async (
+  /* report_issue and share_feedback: both go to the Tondo team, never to the canvas */
+  const tellTondoTeam = async (
     kind: AgentFeedbackKind,
     input: { category: AgentFeedbackCategory; message: string; tool?: string; canvas_id?: string; agent_name?: string },
   ) => {
@@ -46,7 +46,7 @@ export function registerReportingTools(server: McpServer, ctx: ToolContext): voi
         ...teamMessageFields,
       },
     },
-    (input) => tellDoopTeam('issue', input),
+    (input) => tellTondoTeam('issue', input),
   )
 
   server.registerTool(
@@ -61,6 +61,6 @@ export function registerReportingTools(server: McpServer, ctx: ToolContext): voi
         ...teamMessageFields,
       },
     },
-    (input) => tellDoopTeam('feedback', input),
+    (input) => tellTondoTeam('feedback', input),
   )
 }

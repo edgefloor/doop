@@ -9,7 +9,7 @@ import safeParse from 'postcss-safe-parser'
 import selectorParser, { type Node as SelectorNode } from 'postcss-selector-parser'
 import { parseHtml as parse } from './componentEngine.ts'
 import { elementIs } from './parse5Select.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 import { pushAll } from './pushAll.ts'
 
 /**
@@ -421,7 +421,7 @@ function joinCompounds(pieces: { compound: string; combinator: string }[]): stri
  * there, and they are cut, when its ancestors meet them (matched by css-select, values and all;
  * `>` asks it of the main's parent). When they do not (`.login__card h2` for a main outside any
  * card) the rule is someone else's: null. A theme condition that does not hold now, wherever
- * it sits (`html.dark .bar`, `.shell [data-doop-theme="dark"] .bar`), stays as the rule's
+ * it sits (`html.dark .bar`, `.shell [data-tondo-theme="dark"] .bar`), stays as the rule's
  * condition when the rest holds; the rest is cut: the prefix returned. A sibling (`+`, `~`) is
  * not checked, as it never was.
  */
@@ -455,7 +455,7 @@ function keptAncestors(
 
 /* a theme is a state the document or a part of it switches into: what the main shows now is
    one of its themes, so a condition on another one is kept, not tested */
-const THEME_ATTRIBUTE = new RegExp(`\\[\\s*${DOOP_ATTR.theme}\\b(?:[^\\]"']|"[^"]*"|'[^']*')*\\]`, 'gi')
+const THEME_ATTRIBUTE = new RegExp(`\\[\\s*${TONDO_ATTR.theme}\\b(?:[^\\]"']|"[^"]*"|'[^']*')*\\]`, 'gi')
 const DOCUMENT_ROOT = /^(?::root|html|body)(?![\w-])/i
 
 function withoutTheme(compound: string): string {
@@ -516,7 +516,7 @@ function tokensOf(root: Element, isNested: (el: Element) => boolean): Omit<Subtr
   return { own, nested }
 }
 
-const isInstanceRoot = (el: Element) => el.attrs.some((attr) => attr.name === DOOP_ATTR.instance)
+const isInstanceRoot = (el: Element) => el.attrs.some((attr) => attr.name === TONDO_ATTR.instance)
 
 function mainTokens(root: Element, variantAttrs: string[]): SubtreeTokens {
   const tokens = tokensOf(root, isInstanceRoot)
@@ -573,15 +573,15 @@ export function unmatchedSelectors(sheet: string, root: Element, variantAttrs: s
   return [...new Set(unmatched)]
 }
 
-/** The CSS written for each component whose main is in this frame: its `data-doop-component-source`
+/** The CSS written for each component whose main is in this frame: its `data-tondo-component-source`
  *  block, by component id. */
 export function componentSourceCss(html: string): Map<string, string> {
   const sources = new Map<string, string[]>()
   /* most frames hold no main made from css: no second parse for them */
-  if (!html.includes(DOOP_ATTR.componentSource)) return new Map()
+  if (!html.includes(TONDO_ATTR.componentSource)) return new Map()
   walkElements(parse(html), (el) => {
     if (el.tagName !== 'style') return
-    const id = el.attrs.find((attr) => attr.name === DOOP_ATTR.componentSource)?.value
+    const id = el.attrs.find((attr) => attr.name === TONDO_ATTR.componentSource)?.value
     const text = el.childNodes[0]
     if (id) sources.set(id, [...(sources.get(id) ?? []), text && 'value' in text ? text.value : ''])
   })
@@ -604,11 +604,11 @@ function cssVarsIn(text: string): string[] {
    and reading them back would freeze a token's value into a component and bump it on the next save */
 /* a component's source block is that component's own CSS (`componentSourceCss`), not the page's */
 const MANAGED_STYLE_ATTRS = new Set<string>([
-  DOOP_ATTR.componentCss,
-  DOOP_ATTR.detachedCss,
-  DOOP_ATTR.tokens,
-  DOOP_ATTR.fonts,
-  DOOP_ATTR.componentSource,
+  TONDO_ATTR.componentCss,
+  TONDO_ATTR.detachedCss,
+  TONDO_ATTR.tokens,
+  TONDO_ATTR.fonts,
+  TONDO_ATTR.componentSource,
 ])
 
 /** Everything in a frame's own stylesheets (never another component's copy, nor a managed block). */
@@ -631,7 +631,7 @@ export function frameHeadTags(html: string): string[] {
   const doc = parse(html)
   const tags: string[] = []
   walkElements(doc, (el) => {
-    if (el.attrs.some((attr) => attr.name === DOOP_ATTR.componentHead || attr.name === DOOP_ATTR.webfonts)) return
+    if (el.attrs.some((attr) => attr.name === TONDO_ATTR.componentHead || attr.name === TONDO_ATTR.webfonts)) return
     const attrOf = (name: string) => el.attrs.find((attr) => attr.name === name)?.value
     if (el.tagName === 'link' && attrOf('rel')?.toLowerCase() === 'stylesheet' && attrOf('href'))
       tags.push(serializeOuter(el))
@@ -650,7 +650,7 @@ export interface ExtractedCss {
 /** `variantAttrs` are attributes instances wear and the main need not: `data-<enum prop>` on the root.
  *  `sheet` is the frame's own CSS (`frameStylesheets`, no component's source block in it): its rules are
  *  taken when their selectors name something in the main. `own` is the CSS written for this component
- *  (its `data-doop-component-source` block): every rule of it is the component's, whatever it names. */
+ *  (its `data-tondo-component-source` block): every rule of it is the component's, whatever it names. */
 export function extractComponentCss(
   sheet: string,
   root: Element,
@@ -658,7 +658,7 @@ export function extractComponentCss(
   variantAttrs: string[] = [],
   own?: string,
 ): ExtractedCss {
-  const scope = `[${DOOP_ATTR.instance}="${componentId}"]`
+  const scope = `[${TONDO_ATTR.instance}="${componentId}"]`
   const tokens = mainTokens(root, variantAttrs)
   const pageNodes = parseCss(sheet)
   const ownNodes = own === undefined ? [] : parseCss(own)

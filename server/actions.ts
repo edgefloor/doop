@@ -83,7 +83,7 @@ export {
   waitingOutsideCards,
   outsideCardOf,
   takeOutsideRepoCards,
-  handRepoCardsToDoop,
+  handRepoCardsToTondo,
   takeQueuedCardsFor,
   advanceCard,
   completeCard,

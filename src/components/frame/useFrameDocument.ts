@@ -132,7 +132,7 @@ export function useFrameDocument({
     const request = ++htmlRequest.current
     noteFrameDocument(frame.id, null)
     let cancelled = false
-    void requestFrame(frame.id, 'doop:html', { html: composed, basis }).then((reply) => {
+    void requestFrame(frame.id, 'tondo:html', { html: composed, basis }).then((reply) => {
       /* outdated: the runtime has edited since; that edit's save comes back instead */
       if (!reply || reply.outdated) return
       /* the runtime shows documents in the order they were posted: a crop

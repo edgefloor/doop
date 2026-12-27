@@ -2,13 +2,13 @@ import { build } from 'esbuild'
 import { mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
-/* The Storybook CLI (cli/doop-storybook.ts) as one file Doop serves at /cli/doop-storybook.mjs,
+/* The Storybook CLI (cli/tondo-storybook.ts) as one file Tondo serves at /cli/tondo-storybook.mjs,
    for a Storybook only the developer's machine reaches. Spec: .context/specs/storybook-import.md. */
 const out = new URL('../public/cli/', import.meta.url)
 await mkdir(out, { recursive: true })
 await build({
-  entryPoints: [fileURLToPath(new URL('../cli/doop-storybook.ts', import.meta.url))],
-  outfile: fileURLToPath(new URL('doop-storybook.mjs', out)),
+  entryPoints: [fileURLToPath(new URL('../cli/tondo-storybook.ts', import.meta.url))],
+  outfile: fileURLToPath(new URL('tondo-storybook.mjs', out)),
   bundle: true,
   platform: 'node',
   format: 'esm',

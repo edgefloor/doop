@@ -28,7 +28,7 @@ it.skipIf(!findBrowserPath())(
       '<div class="tag">Tag</div>',
       '.tag{background:var(--ink,red);width:300px;height:50px}',
     )
-    const parent = await create('Outer', '<section><doop-use component="Tag"></doop-use></section>')
+    const parent = await create('Outer', '<section><tondo-use component="Tag"></tondo-use></section>')
     const url = base + '/components/' + parent + '/preview'
     const card = async () => {
       const response = await owner.get(url + '?thumbnail=1')

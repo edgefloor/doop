@@ -29,7 +29,7 @@ vi.mock('../server/db/index.ts', () => ({
 const button = {
   ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
   rev: 1,
-  template: '<button data-doop-part="root" data-doop-prop="label">Buy</button>',
+  template: '<button data-tondo-part="root" data-tondo-prop="label">Buy</button>',
   props: [{ name: 'label', type: 'text' as const }],
 }
 const card = {
@@ -37,25 +37,25 @@ const card = {
   rev: 2,
   slots: [{ name: 'body', suggested: [] }],
   template:
-    '<div data-doop-part="root"><i data-doop-slot="body" data-doop-part="body"></i><doop-use component="cbutton001" data-doop-part="buy"></doop-use><doop-use component="cgroup0001" data-doop-part="group"></doop-use></div>',
+    '<div data-tondo-part="root"><i data-tondo-slot="body" data-tondo-part="body"></i><tondo-use component="cbutton001" data-tondo-part="buy"></tondo-use><tondo-use component="cgroup0001" data-tondo-part="group"></tondo-use></div>',
 }
 const link = {
   ...button,
   id: 'clink00001',
   rev: 3,
   name: 'Link',
-  template: '<a data-doop-part="root" data-doop-prop="label">Follow</a>',
+  template: '<a data-tondo-part="root" data-tondo-prop="label">Follow</a>',
 }
 const group = {
   ...button,
   id: 'cgroup0001',
   name: 'Group',
   props: [],
-  template: '<div data-doop-part="root"><doop-use component="cbutton001" data-doop-part="action"></doop-use></div>',
+  template: '<div data-tondo-part="root"><tondo-use component="cbutton001" data-tondo-part="action"></tondo-use></div>',
 }
 const components = [button, card, link, group]
-const use = '<doop-use component="cbutton001" id="abc123"></doop-use>'
-const pin = use.replace('></doop-use>', ' label="Buy"></doop-use>')
+const use = '<tondo-use component="cbutton001" id="abc123"></tondo-use>'
+const pin = use.replace('></tondo-use>', ' label="Buy"></tondo-use>')
 const heading = '<h1 class="title">Changed by Bob</h1>'
 const ids = { canvasId: 'canvas', frameId: 'frame' }
 const frame = {
@@ -130,7 +130,7 @@ async function serverFixture() {
 }
 
 function actorFixture() {
-  const dir = mkdtempSync(join(tmpdir(), 'doop-property-'))
+  const dir = mkdtempSync(join(tmpdir(), 'tondo-property-'))
   const file = join(dir, 'actor.sqlite')
   let db = actorDatabase(file)
   insertFrameRow(db, frame)
@@ -270,7 +270,10 @@ for (const owner of ['server', 'actor'] as const) {
         targetRequestId: prefix + target,
       })
       const styled = (style: object) =>
-        pin.replace('></doop-use>', ' overrides="' + escapeAttr(JSON.stringify({ root: { style } })) + '"></doop-use>')
+        pin.replace(
+          '></tondo-use>',
+          ' overrides="' + escapeAttr(JSON.stringify({ root: { style } })) + '"></tondo-use>',
+        )
       try {
         if (historical) {
           await store.replace(styled({ color: 'red' }), 2)
@@ -317,7 +320,7 @@ for (const owner of ['server', 'actor'] as const) {
       const markup = (action: object) =>
         use
           .replace(button.id, group.id)
-          .replace('></doop-use>', ' overrides="' + escapeAttr(JSON.stringify({ action })) + '"></doop-use>')
+          .replace('></tondo-use>', ' overrides="' + escapeAttr(JSON.stringify({ action })) + '"></tondo-use>')
       const before = markup({ use: { parts: { root: { style: { color: 'red' } } }, props: { label: '' } } })
       const after = markup({ swap: link.id, use: {} })
       const swap = {
@@ -390,8 +393,8 @@ for (const owner of ['server', 'actor'] as const) {
       }
       const defaultUse = use.replace(button.id, group.id)
       const original = defaultUse.replace(
-        '></doop-use>',
-        ' overrides="' + escapeAttr(JSON.stringify(parts)) + '"></doop-use>',
+        '></tondo-use>',
+        ' overrides="' + escapeAttr(JSON.stringify(parts)) + '"></tondo-use>',
       )
       const reset = {
         ...ids,
@@ -438,7 +441,7 @@ for (const owner of ['server', 'actor'] as const) {
       const prefix = owner + ':' + Date.now() + ':'
       const expectedPart = { style: { color: 'red' } }
       const raw = escapeAttr(JSON.stringify({ root: expectedPart }))
-      const styled = pin.replace('></doop-use>', ` overrides="${raw}"></doop-use>`)
+      const styled = pin.replace('></tondo-use>', ` overrides="${raw}"></tondo-use>`)
       const reset = {
         ...ids,
         type: 'reset-component-part',
@@ -497,7 +500,7 @@ for (const owner of ['server', 'actor'] as const) {
       const slot = `<template slot="body"><b>My content</b>${slotted ? inner : ''}</template>`
       const outer = use
         .replace(button.id, card.id)
-        .replace('></doop-use>', (child === link ? ` overrides="${swap}"` : '') + '>' + slot + '</doop-use>')
+        .replace('></tondo-use>', (child === link ? ` overrides="${swap}"` : '') + '>' + slot + '</tondo-use>')
       const middle = {
         instanceId: nestedInstanceId('abc123', 'group'),
         componentId: group.id,
@@ -541,7 +544,7 @@ for (const owner of ['server', 'actor'] as const) {
         expect(source).toContain('Order')
         if (child === link) expect(source).toContain(link.id)
         if (slotted)
-          expect(source).toBe(outer.replace(inner, inner.replace('></doop-use>', ' label="Order"></doop-use>')))
+          expect(source).toBe(outer.replace(inner, inner.replace('></tondo-use>', ' label="Order"></tondo-use>')))
         else expect(source).toContain(slot)
         const newer = (html: string) => heading + html.replace('My content', 'New content')
         await store.replace(newer(source), 4)
@@ -621,7 +624,7 @@ for (const owner of ['server', 'actor'] as const) {
       const store = owner === 'actor' ? actorFixture() : await serverFixture()
       const prefix = owner + ':' + Date.now() + ':'
       const before = use.replace(button.id, card.id)
-      const after = before.replace('></doop-use>', '>' + slotFill('body', 'body', 'New &amp; linked') + '</doop-use>')
+      const after = before.replace('></tondo-use>', '>' + slotFill('body', 'body', 'New &amp; linked') + '</tondo-use>')
       const set = {
         ...ids,
         type: 'set-component-slot-text',
@@ -670,7 +673,7 @@ for (const owner of ['server', 'actor'] as const) {
       const store = owner === 'actor' ? actorFixture() : await serverFixture()
       const prefix = owner + ':' + Date.now() + ':'
       const panel = use.replace(button.id, card.id).replace('abc123', 'def456')
-      const filled = panel.replace('></doop-use>', '>' + slotFill('body', 'body', 'Hello') + '</doop-use>')
+      const filled = panel.replace('></tondo-use>', '>' + slotFill('body', 'body', 'Hello') + '</tondo-use>')
       const label = {
         type: 'set-component-property',
         componentId: button.id,
@@ -757,7 +760,7 @@ for (const owner of ['server', 'actor'] as const) {
       try {
         expect(await store.send(detach)).toEqual({ kind: 'committed', version: 2, changed: true })
         const plain = (await store.current()).html
-        expect(plain).toContain('data-doop-detached-from="cbutton001.1"')
+        expect(plain).toContain('data-tondo-detached-from="cbutton001.1"')
         expect(plain).toContain('>Buy</button>')
         await store.reopen()
         expect(await store.send(detach)).toEqual({ kind: 'repeated', version: 2, changed: true })
@@ -789,8 +792,8 @@ for (const owner of ['server', 'actor'] as const) {
       const prefix = owner + ':' + Date.now() + ':'
       const base = use.replace(button.id, card.id)
       const rich = base.replace(
-        '></doop-use>',
-        '><template slot="body"><b>Keep</b>' + pin.replace('abc123', 'def456') + '</template></doop-use>',
+        '></tondo-use>',
+        '><template slot="body"><b>Keep</b>' + pin.replace('abc123', 'def456') + '</template></tondo-use>',
       )
       const reset = {
         ...ids,

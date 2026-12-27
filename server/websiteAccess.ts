@@ -1,6 +1,6 @@
 import { TimeoutError, type HTTPResponse, type Page } from 'puppeteer-core'
 
-/** A site refused, challenged, or never completed a visit from Doop's
+/** A site refused, challenged, or never completed a visit from Tondo's
  * automated browser. Different callers need different recovery instructions:
  * connected agents may have their own browser, while resident agents do not. */
 export class WebsiteCaptureUnavailableError extends Error {

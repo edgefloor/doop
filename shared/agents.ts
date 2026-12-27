@@ -5,7 +5,7 @@ export interface AgentRole {
   id: string
   /** the identity this agent works under — presence, tasks, @mentions */
   name: string
-  /** the crew color from doop.design's team section — tints the role's mark */
+  /** the crew color from tondo.example.org's team section — tints the role's mark */
   color: string
   /** one line for the picker */
   blurb: string
@@ -30,10 +30,14 @@ export interface AgentRole {
  *  takes one, so an agent defined in one workspace never answers in another. */
 export type Roster = readonly AgentRole[]
 
+// Persisted queue identity. Changing this would orphan work and collide with custom @orbit handles.
+export const DEFAULT_ROLE_ID = 'doop'
+export const DEFAULT_ROLE_NAME = 'Doop'
+
 export const AGENT_ROLES: AgentRole[] = [
   {
-    id: 'doop',
-    name: 'Doop',
+    id: DEFAULT_ROLE_ID,
+    name: DEFAULT_ROLE_NAME,
     color: '#E8432E',
     blurb: 'Generalist designer — makes the thing',
     brief:
@@ -90,9 +94,6 @@ export const AGENT_ROLES: AgentRole[] = [
   },
 ]
 
-export const DEFAULT_ROLE_ID = 'doop'
-export const DEFAULT_ROLE_NAME = 'Doop'
-
 /** Queue records use the original actor name and role id. Present the public name to people and models. */
 export function agentDisplayName(name: string): string {
   return name === DEFAULT_ROLE_NAME ? 'Orbit' : name
@@ -141,7 +142,7 @@ export function normalizePipeline(ids: unknown, roster: Roster): string[] {
   return out.length > 0 ? out.slice(0, roster.length) : [DEFAULT_ROLE_ID]
 }
 
-/** Every spelling that addresses a role in a comment: @doop, @UXLead, @ux…
+/** Every spelling that addresses a role in a comment: @orbit, @UXLead, @ux…
  *  A custom agent answers to its handle alone. */
 export function mentionsFor(role: AgentRole): string[] {
   if (role.custom) return [role.id]

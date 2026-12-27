@@ -49,7 +49,7 @@ import {
 import { currentPageCanvas } from '../lib/pages'
 import { pickedSelectors, useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 interface Preview {
   rect: DrawingRect
@@ -114,7 +114,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
   function hideDrawing(owner: object, selector: string) {
     if (ended.current.has(owner)) return
     hiddenBy.current = owner
-    void requestFrame(frame.id, 'doop:drawing-moving', { selector })
+    void requestFrame(frame.id, 'tondo:drawing-moving', { selector })
   }
   function endPreview(owner: object) {
     ended.current.add(owner)
@@ -122,7 +122,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     setMovingOwner((current) => (current === owner ? null : current))
     if (hiddenBy.current !== owner) return
     hiddenBy.current = null
-    void requestFrame(frame.id, 'doop:drawing-moving', { selector: null })
+    void requestFrame(frame.id, 'tondo:drawing-moving', { selector: null })
   }
 
   function start(
@@ -301,7 +301,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
         if (show && !drawingShown && hiddenBy.current === owner) {
           drawingShown = true
           hiddenBy.current = null
-          void requestFrame(frame.id, 'doop:drawing-moving', { selector: null })
+          void requestFrame(frame.id, 'tondo:drawing-moving', { selector: null })
         } else if (!show && drawingShown && !closed) {
           drawingShown = false
           hideDrawing(owner, hit.selector)
@@ -431,7 +431,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       setPreview((current) => (current?.owner === owner ? null : current))
       if (hiddenBy.current !== owner) return
       hiddenBy.current = null
-      void requestFrame(frame.id, 'doop:drawing-moving', { selector: null })
+      void requestFrame(frame.id, 'tondo:drawing-moving', { selector: null })
     }
     /* where the pressed layer may go: a layout drop (a new place in the
        flow) is for one layer alone, so several picked layers always move
@@ -948,8 +948,8 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       if (ready && !(await ready.then(() => true).catch(captureLoadFailed))) return undefined
       if (!(await frameShows(frame.id, frame.html))) return undefined
       /* a copy is made of a layer, a drawing included, by the layer move */
-      return frame.html.includes(DOOP_ATTR.drawing) && !duplicating
-        ? requestFrame(frame.id, 'doop:drawing-hit', {
+      return frame.html.includes(TONDO_ATTR.drawing) && !duplicating
+        ? requestFrame(frame.id, 'tondo:drawing-hit', {
             ...frameDesignPoint(origin, frame),
             standalone,
             selected: pickedHere.length > 1 ? pickedHere : selected,
@@ -963,7 +963,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       // second hit test tells us whether the drawing moves as a layer.
       const drawing = reply?.hit ?? null
       const askMoveHit = () =>
-        requestFrame(frame.id, 'doop:move-hit', {
+        requestFrame(frame.id, 'tondo:move-hit', {
           ...frameDesignPoint(origin, frame),
           selected: pickedHere.length > 1 ? pickedHere : selected,
         })

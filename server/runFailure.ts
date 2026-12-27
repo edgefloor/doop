@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../shared/agents.ts'
 /** How much of a provider's or the CLI's error a card shows. */
 const MAX_DETAIL = 400
 
@@ -60,7 +61,8 @@ function messageIn(value: unknown, depth: number): string | undefined {
 /** The card's reason for a run that crashed: what went wrong in the
  *  connection's own words when we have them, else the generic retry line. */
 export function crashReason(agent: string, source: string, detail: string | undefined): string {
+  const name = agentDisplayName(agent)
   const said = detail ? failureDetail(detail) : ''
-  if (!said) return `${agent} hit a snag before finishing. Retry when you are ready.`
-  return `${agent} could not finish. ${source} said: “${said}” Retry when you are ready.`
+  if (!said) return `${name} hit a snag before finishing. Retry when you are ready.`
+  return `${name} could not finish. ${source} said: “${said}” Retry when you are ready.`
 }

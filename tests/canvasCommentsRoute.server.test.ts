@@ -78,7 +78,12 @@ describe('POST /api/canvases/:id/comments', () => {
   })
 
   it('meters an @mention like an element comment', async () => {
-    const res = await owner.post(`/api/canvases/${canvasId}/comments`, { pageId, x: 0, y: 0, text: '@doop add a hero' })
+    const res = await owner.post(`/api/canvases/${canvasId}/comments`, {
+      pageId,
+      x: 0,
+      y: 0,
+      text: '@orbit add a hero',
+    })
     expect(res.status).toBe(403)
     expect(await res.json()).toMatchObject({ error: 'resident_limit' })
   })
@@ -135,7 +140,7 @@ describe('POST /api/frames/:id/comments on the frame as a whole', () => {
     expect(reply.elementId).toBeUndefined()
   })
 
-  it('stamps the element with a data-doop-id, keeps sign-off, and drops the point', async () => {
+  it('stamps the element with a data-tondo-id, keeps sign-off, and drops the point', async () => {
     const frame = await (
       await owner.post(`/api/canvases/${canvasId}/frames`, {
         name: 'Other',
@@ -162,7 +167,7 @@ describe('POST /api/frames/:id/comments on the frame as a whole', () => {
     expect(comment.elementId).toMatch(/^[a-z0-9]{6}$/)
     expect(comment).toMatchObject({ x: 5, y: 5, elementOrigin: { x: 0, y: 0 } })
     const stamped = await frameNow(frame.id)
-    expect(stamped.html).toBe(`<p data-doop-id="${comment.elementId}">Hi</p>`)
+    expect(stamped.html).toBe(`<p data-tondo-id="${comment.elementId}">Hi</p>`)
     /* an annotation, not a design change: the reviewer's sign-off stands */
     expect(stamped.approval?.status).toBe('ready_for_dev')
     /* the same element again carries the same id; no second stamp */
@@ -244,11 +249,11 @@ describe('POST /api/frames/:id/element-id', () => {
     expect(res.status).toBe(200)
     expect(elementId).toMatch(/^[a-z0-9]{6}$/)
     const again = await (
-      await owner.post(`/api/frames/${frame.id}/element-id`, { selector: `[data-doop-id="${elementId}"]` })
+      await owner.post(`/api/frames/${frame.id}/element-id`, { selector: `[data-tondo-id="${elementId}"]` })
     ).json()
     expect(again.elementId).toBe(elementId)
     const html = (await frameNow(frame.id)).html
-    expect(html).toBe(`<main><h1>Title</h1><p data-doop-id="${elementId}">Body</p></main>`)
+    expect(html).toBe(`<main><h1>Title</h1><p data-tondo-id="${elementId}">Body</p></main>`)
     expect((await owner.post(`/api/frames/${frame.id}/element-id`, { selector: '' })).status).toBe(400)
     /* the live excerpt, when sent, has to describe the saved element at that path */
     const drifted = await owner.post(`/api/frames/${frame.id}/element-id`, {
@@ -340,7 +345,7 @@ describe('PATCH /api/comments/:id/anchor', () => {
     expect(moved.elementId).toMatch(/^[a-z0-9]{6}$/)
     expect(moved).toMatchObject({ x: 1, y: 2, elementOrigin: { x: 0, y: 0 } })
     expect(moved.pageId).toBeUndefined()
-    expect((await frameNow(frame.id)).html).toContain(`<button data-doop-id="${moved.elementId}">Go</button>`)
+    expect((await frameNow(frame.id)).html).toContain(`<button data-tondo-id="${moved.elementId}">Go</button>`)
     /* a later reply inherits the new anchor */
     const later = await (await owner.post(`/api/comments/${root.id}/replies`, { text: 'Still here' })).json()
     expect(later).toMatchObject({
@@ -393,7 +398,7 @@ describe('PATCH /api/comments/:id', () => {
     expect((await owner.patch(path, { text: '@Owner 99px' })).status).toBe(403)
     expect((await stranger.patch(path, { text: '@Owner 99px' })).status).toBe(403)
     expect((await author.patch(path, { text: '  ' })).status).toBe(400)
-    for (const text of ['42px', '@Author 42px', '@Owner @doop 42px', '@Owner @@designer', '@Owner @Owner']) {
+    for (const text of ['42px', '@Author 42px', '@Owner @orbit 42px', '@Owner @@designer', '@Owner @Owner']) {
       expect(await (await author.patch(path, { text })).json()).toMatchObject({ error: 'mentions_changed' })
     }
     const room = await listen(owner)
@@ -451,15 +456,15 @@ it('retains the element placement and edits across a server restart', async () =
 
 describe('@mentioning a person', () => {
   it("reads a member's name as theirs, not as an agent's that it starts with", async () => {
-    const fan = await new Client(server).signUp('fan@test.dev', 'Doop Fan')
+    const fan = await new Client(server).signUp('fan@test.dev', 'Tondo Fan')
     expect((await owner.post(`/api/canvases/${canvasId}/members`, { email: 'fan@test.dev' })).status).toBe(200)
     /* with no resident tasks left, an agent mention would be refused */
-    const res = await owner.post(`/api/canvases/${canvasId}/comments`, { pageId, x: 1, y: 1, text: '@Doop Fan hi' })
+    const res = await owner.post(`/api/canvases/${canvasId}/comments`, { pageId, x: 1, y: 1, text: '@Tondo Fan hi' })
     const comment = await res.json()
     expect(res.status, JSON.stringify(comment)).toBe(200)
     expect(comment.forAgent).toBeUndefined()
     const people = await (await fan.get(`/api/canvases/${canvasId}/people`)).json()
-    expect(people.map((p: { name: string }) => p.name)).toEqual(['Owner', 'Doop Fan'])
+    expect(people.map((p: { name: string }) => p.name)).toEqual(['Owner', 'Tondo Fan'])
   })
 })
 

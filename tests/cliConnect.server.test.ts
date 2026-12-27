@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { Client, startServer, type Server } from './harness.ts'
 
-/* The doop CLI's browser sign-in (server/cliConnect.ts) against the real server: the signed-in
+/* The tondo CLI's browser sign-in (server/cliConnect.ts) against the real server: the signed-in
    approval, and the one-time trade of the code and its verifier for an agent key. */
 
 let server: Server
@@ -82,7 +82,7 @@ describe('cli connect', () => {
   })
 })
 
-/* `doop login --device` (RFC 8628): the CLI starts a sign-in with no credential, the person
+/* `tondo login --device` (RFC 8628): the CLI starts a sign-in with no credential, the person
    types its user code on the page and approves, and the CLI's poll is answered with a key. */
 describe('cli device sign-in', () => {
   interface Grant {

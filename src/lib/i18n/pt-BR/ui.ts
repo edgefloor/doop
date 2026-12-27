@@ -4,7 +4,7 @@ export const ui: Catalog['ui'] = {
   confirm: 'Confirmar',
   copyCode: 'copiar',
   showSidebar: 'Mostrar barra lateral',
-  doopHome: 'Início do Tondo',
+  tondoHome: 'Início do Tondo',
   setUpManually: 'Configurar manualmente',
   selectedOf: '{count} de {total} selecionados',
   errorTitle: 'Não foi possível mostrar isto',

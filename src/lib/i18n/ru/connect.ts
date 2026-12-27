@@ -123,5 +123,5 @@ export const connect: Catalog['connect'] = {
   vibeSetupTitle: 'Откройте нужный сервер Tondo',
   vibeSetupBody:
     'Ссылка неполная или ведёт на другой сервер Tondo. Откройте «Подключить ИИ» в приложении этого сервера или настройте Vibe вручную в браузере.',
-  backToDoop: 'Вернуться в Tondo',
+  backToTondo: 'Вернуться в Tondo',
 }

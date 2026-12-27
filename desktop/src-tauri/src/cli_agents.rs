@@ -1,16 +1,16 @@
-//! Coding-agent CLIs the shell runs Doop's canvas tasks on over the Agent
+//! Coding-agent CLIs the shell runs Tondo's canvas tasks on over the Agent
 //! Client Protocol (src/acp.rs): today OpenCode. Claude Code is not one of
 //! them; it has its own transport (src/claude.rs).
 //!
 //! Like the Claude Plan, a CLI agent runs as the person set it up: with their
-//! providers and logins, which never leave this computer, and never see Doop's
-//! server. What it may do for a Doop task is cut down to Doop's canvas tools
+//! providers and logins, which never leave this computer, and never see Tondo's
+//! server. What it may do for a Tondo task is cut down to Tondo's canvas tools
 //! by a configuration this file writes per run (see `prepare_opencode_v2`); the
 //! ACP client lends it no file system or terminal either.
 //!
 //! Adding an agent is an `Agent` entry: where its CLI installs, the oldest
 //! version whose lock-down was checked, how it lists its models, and the
-//! command and configuration that start it as an ACP agent with only Doop's
+//! command and configuration that start it as an ACP agent with only Tondo's
 //! tools.
 use crate::{
     acp::{self, Cancel},
@@ -31,9 +31,9 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
-/// The name Doop's MCP server has in a session, and so the prefix the agent
-/// gives its tools (`doop_get_canvas`).
-const MCP_NAME: &str = "doop";
+/// The name Tondo's MCP server has in a session, and so the prefix the agent
+/// gives its tools (`tondo_get_canvas`).
+const MCP_NAME: &str = "tondo";
 const RUN_LIMIT: Duration = Duration::from_secs(30 * 60);
 const IDLE_LIMIT: Duration = Duration::from_secs(5 * 60);
 /// A request the agent retries with a growing wait; this many failures with
@@ -69,7 +69,7 @@ struct TaskConfig<'a> {
 }
 
 /// Keep the command and tool restrictions together. Each major has its own
-/// first version checked to offer only Doop's tools. Never guess for a new major.
+/// first version checked to offer only Tondo's tools. Never guess for a new major.
 struct Release {
     min_version: claude::Version,
     models_args: &'static [&'static str],
@@ -99,7 +99,7 @@ const AGENTS: &[Agent] = &[Agent {
             models_args: &["models", "--standalone"],
             acp_args: &["acp", "--print-logs", "--log-level", "error"],
             prepare: prepare_opencode_v2,
-            required_mode: Some("doop-canvas"),
+            required_mode: Some("tondo-canvas"),
         },
     ],
     // the install script's folder, then where bun and the usual user-local installs link it
@@ -136,26 +136,26 @@ fn opencode_version(line: &str) -> Option<claude::Version> {
     parts.next().is_none().then_some(parsed)
 }
 
-/// OpenCode 1.x configuration for one Doop task, loaded on top of the person's
+/// OpenCode 1.x configuration for one Tondo task, loaded on top of the person's
 /// own (their providers and logins are what the run is for). The task runs as
-/// an agent of its own whose prompt is Doop's and whose permissions deny every
-/// tool but the ones of the MCP server named `doop`: OpenCode leaves a denied
-/// tool out of what it offers the model, so the model is shown Doop's tools
+/// an agent of its own whose prompt is Tondo's and whose permissions deny every
+/// tool but the ones of the MCP server named `tondo`: OpenCode leaves a denied
+/// tool out of what it offers the model, so the model is shown Tondo's tools
 /// alone, whatever the person's configuration allows or connects. Checked
 /// against 1.19.6 with a personal configuration that allowed everything and
 /// had an MCP server of its own. The person's own rules file
 /// (`~/.config/opencode/AGENTS.md`) is still read, as part of their setup.
 fn opencode_v1_config(system: &str, model: Option<&str>) -> Value {
-    let permission = json!({"*": "deny", "doop_*": "allow"});
+    let permission = json!({"*": "deny", "tondo_*": "allow"});
     let mut config = json!({
         "$schema": "https://opencode.ai/config.json",
         "share": "disabled",
         "autoupdate": false,
         "permission": permission,
-        "default_agent": "doop-canvas",
-        "agent": {"doop-canvas": {
+        "default_agent": "tondo-canvas",
+        "agent": {"tondo-canvas": {
             "mode": "primary",
-            "description": "A Doop canvas task",
+            "description": "A Tondo canvas task",
             "prompt": system,
             "permission": permission,
         }},
@@ -189,7 +189,7 @@ fn prepare_opencode_v2(cmd: &mut Command, dir: &Path, task: Option<TaskConfig>) 
             {"action": "mcp.use", "resource": "*", "effect": "deny"},
             {"action": "mcp.use", "resource": MCP_NAME, "effect": "allow"},
             {"action": "tool.use", "resource": "*", "effect": "deny"},
-            {"action": "tool.use", "resource": "doop_*:*", "effect": "allow"},
+            {"action": "tool.use", "resource": "tondo_*:*", "effect": "allow"},
         ],
     });
     write_private(&dir.join("opencode.json"), policy.to_string().as_bytes())?;
@@ -207,7 +207,7 @@ fn prepare_opencode_v2(cmd: &mut Command, dir: &Path, task: Option<TaskConfig>) 
 
     let permissions = json!([
         {"action": "*", "resource": "*", "effect": "deny"},
-        {"action": "doop_*", "resource": "*", "effect": "allow"},
+        {"action": "tondo_*", "resource": "*", "effect": "allow"},
     ]);
     let mut config = json!({
         "share": "disabled",
@@ -216,17 +216,17 @@ fn prepare_opencode_v2(cmd: &mut Command, dir: &Path, task: Option<TaskConfig>) 
         // Reserve this name until ACP supplies the server for this run.
         "mcp": {"servers": {MCP_NAME: {"type": "local", "command": [], "disabled": true}}},
         "permissions": permissions,
-        "default_agent": "doop-canvas",
-        "agents": {"doop-canvas": {
+        "default_agent": "tondo-canvas",
+        "agents": {"tondo-canvas": {
             "mode": "primary",
-            "description": "A Doop canvas task",
+            "description": "A Tondo canvas task",
             "permissions": permissions,
         }},
     });
     if let Some(task) = task {
         // Keep long prompts out of the environment and out of config substitution.
         write_private(&dir.join("system.txt"), task.system.as_bytes())?;
-        config["agents"]["doop-canvas"]["system"] = json!("{file:system.txt}");
+        config["agents"]["tondo-canvas"]["system"] = json!("{file:system.txt}");
         if let Some(model) = task.model {
             config["model"] = json!(model);
         }
@@ -405,13 +405,13 @@ fn supported_cli(agent: &Agent) -> Result<Cli, String> {
         return Ok(cli);
     }
     let Some(found) = cli.version.map(claude::version_text) else {
-        return Err(format!("Doop could not read the version of {} at {}. Check `{} --version`, then refresh.", agent.name, cli.path.display(), agent.binary));
+        return Err(format!("Tondo could not read the version of {} at {}. Check `{} --version`, then refresh.", agent.name, cli.path.display(), agent.binary));
     };
     let Some(min) = minimum(agent, cli.version) else {
-        return Err(format!("This Doop desktop app does not support {} {found}. Check for a Doop update.", agent.name));
+        return Err(format!("This Tondo desktop app does not support {} {found}. Check for a Tondo update.", agent.name));
     };
     Err(format!(
-        "{} {found} at {} is older than the {} Doop needs. Run `{}`, then refresh.",
+        "{} {found} at {} is older than the {} Tondo needs. Run `{}`, then refresh.",
         agent.name,
         cli.path.display(),
         claude::version_text(min),
@@ -464,7 +464,7 @@ fn directory(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Which Doop accounts agreed, on this computer, to each agent running their tasks.
+/// Which Tondo accounts agreed, on this computer, to each agent running their tasks.
 type Connections = BTreeMap<String, BTreeSet<String>>;
 
 fn read_connections(file: &Path) -> Connections {
@@ -549,9 +549,9 @@ pub async fn cli_agent_connect(app: AppHandle, user_id: String, agent: String, e
         if enabled && !users.contains(&user_id) {
             supported_cli(agent)?;
             let accepted = rfd::MessageDialog::new()
-                .set_title(format!("Use {} for Doop?", agent.name))
+                .set_title(format!("Use {} for Tondo?", agent.name))
                 .set_description(format!(
-                    "Doop will run the {name} installed on this computer for this Doop account's canvas tasks, with the model providers and logins {name} is set up with; whatever they cost is billed by them. Only Doop's canvas tools are enabled: {name} is given no access to your files or terminal. Tasks run while this desktop app is open, and appear in {name}'s session list.",
+                    "Tondo will run the {name} installed on this computer for this Tondo account's canvas tasks, with the model providers and logins {name} is set up with; whatever they cost is billed by them. Only Tondo's canvas tools are enabled: {name} is given no access to your files or terminal. Tasks run while this desktop app is open, and appear in {name}'s session list.",
                     name = agent.name
                 ))
                 .set_buttons(rfd::MessageButtons::OkCancel)
@@ -707,7 +707,7 @@ mod tests {
         let v2 = supported_release(agent, parse("opencode v2.5.1")).unwrap();
         assert_eq!(v2.acp_args, ["acp", "--print-logs", "--log-level", "error"]);
         assert_eq!(v2.models_args, ["models", "--standalone"]);
-        assert_eq!(v2.required_mode, Some("doop-canvas"));
+        assert_eq!(v2.required_mode, Some("tondo-canvas"));
         assert!(supported_release(agent, parse("opencode v2.5.0")).is_some());
     }
 
@@ -723,17 +723,17 @@ mod tests {
         let config: Value = serde_json::from_str(env("OPENCODE_CONFIG_CONTENT").to_str().unwrap()).unwrap();
         let rules = json!([
             {"action": "*", "resource": "*", "effect": "deny"},
-            {"action": "doop_*", "resource": "*", "effect": "allow"}
+            {"action": "tondo_*", "resource": "*", "effect": "allow"}
         ]);
         assert_eq!(config["permissions"], rules);
-        assert_eq!(config["default_agent"], "doop-canvas");
-        assert_eq!(config["agents"]["doop-canvas"]["permissions"], rules);
-        assert_eq!(config["agents"]["doop-canvas"]["system"], "{file:system.txt}");
+        assert_eq!(config["default_agent"], "tondo-canvas");
+        assert_eq!(config["agents"]["tondo-canvas"]["permissions"], rules);
+        assert_eq!(config["agents"]["tondo-canvas"]["system"], "{file:system.txt}");
         assert_eq!(std::fs::read_to_string(dir.path().join("system.txt")).unwrap(), system);
         assert_eq!(config["model"], "stub/design");
         assert_eq!(config["share"], "disabled");
         assert_eq!(config["automations"], false);
-        assert_eq!(config["mcp"]["servers"]["doop"]["disabled"], true);
+        assert_eq!(config["mcp"]["servers"]["tondo"]["disabled"], true);
         let early: Value = serde_json::from_slice(&std::fs::read(dir.path().join("opencode.json")).unwrap()).unwrap();
         let policies = early["policies"].as_array().unwrap();
         for action in ["plugin.use", "skill.use", "mcp.use", "tool.use"] {
@@ -743,14 +743,14 @@ mod tests {
     }
 
     #[test]
-    fn the_run_configuration_gives_the_model_doops_tools_and_no_others() {
-        let config = opencode_v1_config("You design on a Doop canvas.", Some("anthropic/claude-sonnet-5"));
-        let rules = json!({"*": "deny", "doop_*": "allow"});
+    fn the_run_configuration_gives_the_model_tondos_tools_and_no_others() {
+        let config = opencode_v1_config("You design on a Tondo canvas.", Some("anthropic/claude-sonnet-5"));
+        let rules = json!({"*": "deny", "tondo_*": "allow"});
         assert_eq!(config["permission"], rules);
-        assert_eq!(config["default_agent"], "doop-canvas");
-        assert_eq!(config["agent"]["doop-canvas"]["permission"], rules);
-        assert_eq!(config["agent"]["doop-canvas"]["prompt"], "You design on a Doop canvas.");
-        assert_eq!(config["agent"]["doop-canvas"]["mode"], "primary");
+        assert_eq!(config["default_agent"], "tondo-canvas");
+        assert_eq!(config["agent"]["tondo-canvas"]["permission"], rules);
+        assert_eq!(config["agent"]["tondo-canvas"]["prompt"], "You design on a Tondo canvas.");
+        assert_eq!(config["agent"]["tondo-canvas"]["mode"], "primary");
         assert_eq!(config["model"], "anthropic/claude-sonnet-5");
         assert_eq!(config["share"], "disabled");
         // the CLI's own default model is left to its configuration
@@ -820,7 +820,9 @@ mod tests {
         let shell_path = std::env::join_paths([&empty, &on_path, &installer]).unwrap();
         let found = candidates(opencode(), Some(&home), Some(&shell_path), None, None);
         // the installer's folder first, and the copy of it on PATH only once
-        assert_eq!(found, [installer.join(name), on_path.join(name)]);
+        // The developer may also have an installation in a system bin directory.
+        let local: Vec<_> = found.iter().filter(|p| p.starts_with(root.path())).cloned().collect();
+        assert_eq!(local, [installer.join(name), on_path.join(name)]);
         assert!(candidates(opencode(), Some(&empty), None, None, None).iter().all(|path| !path.starts_with(root.path())));
     }
 
@@ -866,39 +868,39 @@ mod tests {
         assert!(attempt(job(&"a".repeat(64), "default")).unwrap_err().starts_with("Could not start OpenCode"));
     }
 
-    /// The real thing: `OPENCODE_BIN=/path/to/opencode DOOP_E2E_MCP=http://127.0.0.1:port/mcp
-    /// DOOP_E2E_TOKEN=<64 hex> cargo test real_opencode -- --ignored --nocapture`, against an MCP
-    /// server that takes that bearer token. Set DOOP_E2E_EXPECT_ERROR for a provider failure.
+    /// The real thing: `OPENCODE_BIN=/path/to/opencode TONDO_E2E_MCP=http://127.0.0.1:port/mcp
+    /// TONDO_E2E_TOKEN=<64 hex> cargo test real_opencode -- --ignored --nocapture`, against an MCP
+    /// server that takes that bearer token. Set TONDO_E2E_EXPECT_ERROR for a provider failure.
     #[test]
     #[ignore]
-    fn real_opencode_runs_a_task_with_only_doops_tools() {
+    fn real_opencode_runs_a_task_with_only_tondos_tools() {
         let path = PathBuf::from(std::env::var("OPENCODE_BIN").expect("OPENCODE_BIN"));
         let version = version_of(opencode(), &path, None);
         let cli = Cli { path, version, env_path: None };
         let release = supported_release(opencode(), version).expect("supported OpenCode CLI");
         let models = models_of(opencode(), &cli, release);
         println!("OpenCode {version:?}, {} models", models.len());
-        if let Ok(model) = std::env::var("DOOP_E2E_MODEL") {
+        if let Ok(model) = std::env::var("TONDO_E2E_MODEL") {
             assert!(model == "default" || models.contains(&model), "Missing model {model}");
         }
         let dir = tempfile::tempdir().unwrap();
         let job = json!({
             "id": "x", "agent": "opencode",
-            "token": std::env::var("DOOP_E2E_TOKEN").expect("DOOP_E2E_TOKEN"),
-            "model": std::env::var("DOOP_E2E_MODEL").unwrap_or_else(|_| "default".into()),
-            "prompt": std::env::var("DOOP_E2E_PROMPT").unwrap_or_else(|_| "Save a note that says hello.".into()),
-            "system": "You are the Doop design agent. Use the doop tools.",
+            "token": std::env::var("TONDO_E2E_TOKEN").expect("TONDO_E2E_TOKEN"),
+            "model": std::env::var("TONDO_E2E_MODEL").unwrap_or_else(|_| "default".into()),
+            "prompt": std::env::var("TONDO_E2E_PROMPT").unwrap_or_else(|_| "Save a note that says hello.".into()),
+            "system": "You are the Tondo design agent. Use the tondo tools.",
         });
-        let server = std::env::var("DOOP_E2E_MCP").expect("DOOP_E2E_MCP");
+        let server = std::env::var("TONDO_E2E_MCP").expect("TONDO_E2E_MCP");
         let mut said = String::new();
         let outcome = run(opencode(), &cli, &dir.path().join("job"), &server, &job, &AtomicBool::new(false), |text| said.push_str(text)).unwrap();
         println!("OUTCOME {outcome:?}\nSAID {said}");
-        if let Ok(error) = std::env::var("DOOP_E2E_EXPECT_ERROR") {
+        if let Ok(error) = std::env::var("TONDO_E2E_EXPECT_ERROR") {
             assert!(!outcome.success);
             assert_eq!(outcome.text, error);
         } else {
             assert!(outcome.success);
-            if let Ok(expected) = std::env::var("DOOP_E2E_EXPECT") {
+            if let Ok(expected) = std::env::var("TONDO_E2E_EXPECT") {
                 assert_eq!(outcome.text, expected);
             }
         }

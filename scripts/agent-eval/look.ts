@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
 import type { Page } from 'puppeteer-core'
-import { DOOP_ATTR } from '../../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../../shared/tondoAttrs.ts'
 import type { FrameState } from './canvas.ts'
 
 interface Appearance {
@@ -46,8 +46,8 @@ export function lookIn(newPage: () => Promise<Page>): Look {
             el.style.setProperty('opacity', '0', 'important')
             return [{ id: el.getAttribute(idAttr), x, y, width, height }]
           }),
-        DOOP_ATTR.instance,
-        DOOP_ATTR.id,
+        TONDO_ATTR.instance,
+        TONDO_ATTR.id,
         componentId,
       )
       const { data: behind } = await snapshot()

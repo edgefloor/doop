@@ -10,11 +10,11 @@ runs:
   steps:
     - uses: actions/cache@v6
       with:
-        path: ~/.cache/doop-chrome
+        path: ~/.cache/tondo-chrome
         key: chrome-${{ runner.os }}-${{ hashFiles('.chrome-version') }}
     - shell: bash
       run: |
-        ./node_modules/.bin/browsers install "chrome@$(cat .chrome-version)" --path ~/.cache/doop-chrome > "$RUNNER_TEMP/chrome-install"
+        ./node_modules/.bin/browsers install "chrome@$(cat .chrome-version)" --path ~/.cache/tondo-chrome > "$RUNNER_TEMP/chrome-install"
         path=$(awk '{ print $2 }' "$RUNNER_TEMP/chrome-install")
         "$path" --version
         echo "CHROME_PATH=$path" >> "$GITHUB_ENV"

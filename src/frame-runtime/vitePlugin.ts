@@ -8,7 +8,7 @@ import { normalizePath, type Plugin } from 'vite'
  * as a string (`import FRAME_RUNTIME from 'virtual:frame-runtime'`), which
  * `FRAME_BOOTSTRAP` inlines into every frame's `srcdoc`. A frame is a
  * sandboxed iframe without `allow-same-origin`, so the script stays inline:
- * loaded from Doop's origin it would need its own CSP, caching and desktop
+ * loaded from Tondo's origin it would need its own CSP, caching and desktop
  * shell rules.
  *
  * esbuild bundles `main.ts` and everything it imports into one IIFE: every
@@ -82,7 +82,7 @@ export function frameRuntime(): Plugin {
     return built
   }
   return {
-    name: 'doop:frame-runtime',
+    name: 'tondo:frame-runtime',
     /* Vite's own notion of production: NODE_ENV=production, which `vite
        build` sets unless the environment already has a NODE_ENV (a --mode
        does not change it). So `vite build`, the browser-test fixture build

@@ -81,7 +81,7 @@ export const auth: Catalog['auth'] = {
   desktopSignedIn: 'Você entrou.',
   desktopHandoffFailed: 'Não foi possível passar o acesso para o app do Tondo. Volte ao app e tente de novo.',
   desktopSendingBack: 'Levando você de volta ao app do Tondo… Você pode fechar esta aba depois.',
-  openDoop: 'Abrir o Tondo',
+  openTondo: 'Abrir o Tondo',
   desktopConnectTitle: 'De volta ao app do Tondo.',
   desktopConnectBody: 'O Tondo conclui a conexão no app, para a conta conectada lá. Você pode fechar esta aba depois.',
   desktopConnectFailed: 'Não foi possível passar a conexão para o app do Tondo. Volte ao app e tente de novo.',

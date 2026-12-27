@@ -38,7 +38,7 @@ import {
   type PartOverride,
 } from './components.ts'
 import { isElementId, newElementId, randomId, randomBytes } from './elementId.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 import { withoutSlotKeys } from './slotKeys.ts'
 import { pushAll } from './pushAll.ts'
 
@@ -92,7 +92,7 @@ export const hostParsers = { parse: parseHtml, parseFragment: parseHtmlFragment 
  *   diffing it against what the instance's own revision would have rendered,
  *   so a save from a client holding an older main is merged, not mistaken for
  *   overrides
- * - compact / expand: full markup ↔ `<doop-use>`
+ * - compact / expand: full markup ↔ `<tondo-use>`
  */
 
 type Element = Tree.Element
@@ -108,7 +108,7 @@ export interface EngineContext {
   /** a component as it was at a revision, when that revision is still kept */
   atRev(id: string, rev: number): Revision | undefined
   issues: ComponentIssue[]
-  /** Reading stored HTML back (server/frameRest.ts): what stands where a `<doop-use>`
+  /** Reading stored HTML back (server/frameRest.ts): what stands where a `<tondo-use>`
    *  cannot be rendered, in place of leaving it out. With it set, a reference is never
    *  dropped: a deleted component still renders (the frame was stored before the
    *  delete), and one that cannot render at all, or holds a component that cannot,
@@ -170,7 +170,10 @@ function restoreSource(source: string): string {
   const binary = atob(whole.replaceAll('-', '+').replaceAll('_', '/'))
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return decoder.decode(bytes)
+  // The markup migration cannot see inside a missing component's base64 source.
+  const use = decoder.decode(bytes)
+  if (!/^<doop-use\b/i.test(use)) return use
+  return use.replace(/<(\/?)doop-use\b/gi, '<$1tondo-use').replace(/\bdata-doop-/gi, 'data-tondo-')
 }
 
 const LOST_USE_STYLE =
@@ -179,13 +182,13 @@ const LOST_USE_STYLE =
 export function lostUsePlaceholder(use: string, name: string): string {
   const source = keepSource(use)
   const label = name.replace(/[&<>]/g, ' ')
-  return `<div ${DOOP_ATTR.lostUse}="${source}" style="${LOST_USE_STYLE}">Missing component: ${label}</div>`
+  return `<div ${TONDO_ATTR.lostUse}="${source}" style="${LOST_USE_STYLE}">Missing component: ${label}</div>`
 }
 
 /* wherever the attribute stands among the others: an editor may add its own (an element id) */
-const LOST_USE = new RegExp(`<div\\b[^>]*?\\s${DOOP_ATTR.lostUse}="([A-Za-z0-9_-]*)"[^>]*>[^<]*</div>`, 'g')
+const LOST_USE = new RegExp(`<div\\b[^>]*?\\s${TONDO_ATTR.lostUse}="([A-Za-z0-9_-]*)"[^>]*>[^<]*</div>`, 'g')
 
-/** The component a `<doop-use>`'s source text names. */
+/** The component a `<tondo-use>`'s source text names. */
 function useRef(use: string): string {
   return /\bcomponent\s*=\s*["']([^"']*)["']/i.exec(use)?.[1] ?? ''
 }
@@ -193,7 +196,7 @@ function useRef(use: string): string {
 /** Placeholders turned back into the references they keep; `wanted` picks which (by the
  *  component each names), all of them without it. */
 export function reviveLostUses(html: string, wanted?: (ref: string, use: string) => boolean): string {
-  if (!html.includes(DOOP_ATTR.lostUse)) return html
+  if (!html.includes(TONDO_ATTR.lostUse)) return html
   return html.replace(LOST_USE, (placeholder, source: string) => {
     const use = restoreSource(source)
     return !wanted || wanted(useRef(use), use) ? use : placeholder
@@ -249,7 +252,7 @@ function setChildrenFromHtml(el: Element, markup: string) {
 /* A template is parsed once and kept: rendering an instance clones the kept tree, and
    reading one (its part keys, its bindings) looks at it without changing it. A page of
    thousands of instances of a few components then costs a few parses, not thousands,
-   which is what makes expanding stored `<doop-use>` references on every page load
+   which is what makes expanding stored `<tondo-use>` references on every page load
    affordable (server/frameRest.ts). Bounded by count and by the markup held. */
 const MAX_KEPT_TEMPLATES = 1000
 const MAX_KEPT_TEMPLATE_CHARS = 16_000_000
@@ -470,9 +473,9 @@ function propValue(def: Revision, overrides: InstanceOverrides, name: string): s
 }
 
 function applyBindings(el: Element, def: Revision, overrides: InstanceOverrides) {
-  const raw = attrOf(el, DOOP_ATTR.prop)
+  const raw = attrOf(el, TONDO_ATTR.prop)
   if (raw === undefined) return
-  setAttr(el, DOOP_ATTR.prop, null)
+  setAttr(el, TONDO_ATTR.prop, null)
   for (const { target, prop } of parseBindings(raw, el.tagName)) {
     const value = overrides.props?.[prop]
     if (value === undefined) continue
@@ -512,13 +515,13 @@ function renderNode(el: Element, def: Revision, overrides: InstanceOverrides, op
       kept.push(child)
       continue
     }
-    const key = attrOf(child, DOOP_ATTR.part)
+    const key = attrOf(child, TONDO_ATTR.part)
     const part = key ? overrides.parts?.[key] : undefined
-    const condition = attrOf(child, DOOP_ATTR.if)
+    const condition = attrOf(child, TONDO_ATTR.if)
     if (condition !== undefined) {
       const parsed = parseCondition(condition)
       if (parsed && !conditionHolds(parsed, propValue(def, overrides, parsed.prop))) continue
-      setAttr(child, DOOP_ATTR.if, null)
+      setAttr(child, TONDO_ATTR.if, null)
     }
     if (part?.hidden) continue
     if (child.tagName === USE_TAG) {
@@ -547,9 +550,9 @@ function renderPart(
   options: RenderOptions,
 ) {
   applyBindings(el, def, overrides)
-  setAttr(el, DOOP_ATTR.slotSuggest, null)
+  setAttr(el, TONDO_ATTR.slotSuggest, null)
   if (part) applyPartOverride(el, part)
-  const isSlot = attrOf(el, DOOP_ATTR.slot) !== undefined
+  const isSlot = attrOf(el, TONDO_ATTR.slot) !== undefined
   const content = (html: string) => expandOverride(html, options.ctx, options.depth)
   if (part?.html !== undefined) {
     setChildrenFromHtml(el, options.shallow ? part.html : content(part.html))
@@ -600,15 +603,15 @@ function renderUseElement(
       state.parts = parts
     }
   }
-  const id = attrOf(use, DOOP_ATTR.id) ?? nestedIdOf(options, outerKey)
+  const id = attrOf(use, TONDO_ATTR.id) ?? nestedIdOf(options, outerKey)
   const rendered = renderInstance(nested, nested, state, id, options)
   if (!rendered && options.ctx.lost)
     throw new UnrenderableUse(nested.name, 'a component its template is built from renders nothing')
-  if (rendered && outerKey) setAttr(rendered, DOOP_ATTR.part, outerKey)
+  if (rendered && outerKey) setAttr(rendered, TONDO_ATTR.part, outerKey)
   if (rendered && inherited) {
     // Preserve equal-valued pins. Even an empty list distinguishes a local
     // assignment from an older replacement when the parent changes later.
-    setAttr(rendered, DOOP_ATTR.inherited, stableJson(inherited.sort()))
+    setAttr(rendered, TONDO_ATTR.inherited, stableJson(inherited.sort()))
   }
   return rendered
 }
@@ -623,19 +626,19 @@ function nestedIdOf(options: RenderOptions, outerKey: string | undefined): strin
 }
 
 function markRoot(root: Element, def: Revision, instanceId: string, overrides: InstanceOverrides) {
-  setAttr(root, DOOP_ATTR.instance, def.id)
+  setAttr(root, TONDO_ATTR.instance, def.id)
   /* where its markup last changed: a revision of the component's rules alone leaves it */
-  setAttr(root, DOOP_ATTR.rev, String(renderRevOf(def)))
-  setAttr(root, DOOP_ATTR.id, instanceId)
+  setAttr(root, TONDO_ATTR.rev, String(renderRevOf(def)))
+  setAttr(root, TONDO_ATTR.id, instanceId)
   for (const prop of def.props) {
     if (prop.type !== 'enum') continue
     const value = propValue(def, overrides, prop.name)
     if (value !== undefined) setAttr(root, `data-${prop.name}`, value)
   }
   const props = overrides.props ?? {}
-  setAttr(root, DOOP_ATTR.props, Object.keys(props).length ? stableJson(props) : null)
+  setAttr(root, TONDO_ATTR.props, Object.keys(props).length ? stableJson(props) : null)
   const persisted = persistedParts(overrides.parts)
-  setAttr(root, DOOP_ATTR.overrides, Object.keys(persisted).length ? stableJson(persisted) : null)
+  setAttr(root, TONDO_ATTR.overrides, Object.keys(persisted).length ? stableJson(persisted) : null)
 }
 
 /** Slot content and nested state live in the DOM below the instance; repeating them in the marker would double it. */
@@ -695,7 +698,7 @@ export function renderInstance(
     keyless: { count: 0 },
   }
   const state = foldNestedParts(overrides, revision, options.ctx)
-  const key = attrOf(root, DOOP_ATTR.part)
+  const key = attrOf(root, TONDO_ATTR.part)
   renderPart(root, revision, state, key ? state.parts?.[key] : undefined, inner)
   markRoot(root, revision, id, state)
   return root
@@ -707,7 +710,7 @@ export function renderInstance(
 
 const hasRootKinds = (part: PartOverride) => !!part.attrs || !!part.style || part.tag !== undefined
 
-/** The component a template's `<doop-use>` part renders (its swap, if the instance has one), and
+/** The component a template's `<tondo-use>` part renders (its swap, if the instance has one), and
  *  the key of that component's root: where an override of the part as an element lands. */
 function nestedTarget(
   use: Element,
@@ -717,7 +720,7 @@ function nestedTarget(
   const def = part.swap ? ctx.find(part.swap) : ctx.find(attrOf(use, 'component') ?? '')
   if (!def) return undefined
   const root = templateRootShared(def.template)
-  return { def, rootKey: root ? attrOf(root, DOOP_ATTR.part) : undefined }
+  return { def, rootKey: root ? attrOf(root, TONDO_ATTR.part) : undefined }
 }
 
 /** Normalize a new structural assignment with the same rules as opening
@@ -730,7 +733,7 @@ export function normalizedAssignments(overrides: InstanceOverrides, def: Revisio
 /**
  * A part that is a nested instance is rendered as that instance's root element, so an `attrs`,
  * `style` or `tag` override on it is an override of that root, the same as the attribute written on
- * the template's `<doop-use>`: it is moved into the nested instance's own state (`use`), merged over
+ * the template's `<tondo-use>`: it is moved into the nested instance's own state (`use`), merged over
  * what that state already sets on its root, attribute by attribute. From there it reaches the
  * rendered markup and the nested marker, every later read keeps it, and it follows the nested
  * component through a change to its main, as any override of that root does. A root with no key
@@ -796,15 +799,15 @@ export function nestedPartRefusal(
 /* ------------------------------------------------------------------ */
 
 function readMarker(el: Element): InstanceState | undefined {
-  const componentId = attrOf(el, DOOP_ATTR.instance)
+  const componentId = attrOf(el, TONDO_ATTR.instance)
   if (!componentId) return undefined
-  const props = asStringRecord(JSON_OBJECT(attrOf(el, DOOP_ATTR.props)))
-  const parts = asPartRecord(JSON_OBJECT(attrOf(el, DOOP_ATTR.overrides)))
-  const id = attrOf(el, DOOP_ATTR.id)
+  const props = asStringRecord(JSON_OBJECT(attrOf(el, TONDO_ATTR.props)))
+  const parts = asPartRecord(JSON_OBJECT(attrOf(el, TONDO_ATTR.overrides)))
+  const id = attrOf(el, TONDO_ATTR.id)
   return {
     instanceId: isElementId(id) ? id : newElementId(),
     componentId,
-    rev: Number(attrOf(el, DOOP_ATTR.rev)) || 0,
+    rev: Number(attrOf(el, TONDO_ATTR.rev)) || 0,
     overrides: clean({ props, parts }),
   }
 }
@@ -816,7 +819,7 @@ function clean(overrides: InstanceOverrides): InstanceOverrides {
   return out
 }
 
-/** The compact markup of a node list: instances collapse to `<doop-use>`, the rest serializes as it stands. */
+/** The compact markup of a node list: instances collapse to `<tondo-use>`, the rest serializes as it stands. */
 function compactChildren(el: ParentNode, ctx: EngineContext): string {
   const clone = fragmentIn(serialize(el), isElement(el) ? el.tagName : undefined)
   compactInTree(clone, ctx)
@@ -826,7 +829,7 @@ function compactChildren(el: ParentNode, ctx: EngineContext): string {
 function compactInTree(node: ParentNode, ctx: EngineContext, onUse?: (child: Element, use: Element) => void) {
   node.childNodes = node.childNodes.map((child) => {
     if (!isElement(child)) return child
-    if (attrOf(child, DOOP_ATTR.instance)) {
+    if (attrOf(child, TONDO_ATTR.instance)) {
       const use = useElementFor(child, ctx, node, false)
       if (isElement(use)) onUse?.(child, use)
       return use
@@ -874,7 +877,7 @@ export function partsOfShared(template: string): Map<string, PartInfo> {
 /** A template's slots in order, each by its part key and its name. */
 export function slotsOf(template: string): [key: string, name: string][] {
   return [...partsOfShared(template)].flatMap(([key, { el, isSlot }]) =>
-    isSlot ? [[key, attrOf(el, DOOP_ATTR.slot) ?? '']] : [],
+    isSlot ? [[key, attrOf(el, TONDO_ATTR.slot) ?? '']] : [],
   )
 }
 
@@ -883,16 +886,16 @@ function partsBelow(root: Element | undefined): Map<string, PartInfo> {
   if (!root) return parts
   const stack: Element[] = [root]
   for (let el = stack.pop(); el; el = stack.pop()) {
-    const key = attrOf(el, DOOP_ATTR.part)
+    const key = attrOf(el, TONDO_ATTR.part)
     if (key) {
       const info: PartInfo = {
         el,
         attrProps: new Map(),
         styleProps: new Map(),
-        isSlot: attrOf(el, DOOP_ATTR.slot) !== undefined,
+        isSlot: attrOf(el, TONDO_ATTR.slot) !== undefined,
         isUse: el.tagName === USE_TAG,
       }
-      for (const { target, prop } of parseBindings(attrOf(el, DOOP_ATTR.prop) ?? '', el.tagName)) {
+      for (const { target, prop } of parseBindings(attrOf(el, TONDO_ATTR.prop) ?? '', el.tagName)) {
         if (target === null) info.textProp = prop
         else if (target.startsWith('style.')) info.styleProps.set(target.slice('style.'.length), prop)
         else if (target.startsWith('--')) info.styleProps.set(target, prop)
@@ -914,7 +917,7 @@ function cloneContent(el: Element): Tree.DocumentFragment {
 
 /** Read an instance's whole state from its markup: the marker's props and overrides,
  *  plus slot content and nested instances found in place. Nothing is diffed here, except that a
- *  nested instance matching the template's own `<doop-use>` is no override. */
+ *  nested instance matching the template's own `<tondo-use>` is no override. */
 export function readInstance(el: Element, def: Revision | undefined, ctx: EngineContext): InstanceState | undefined {
   const state = readMarker(el)
   if (!state) return undefined
@@ -922,15 +925,15 @@ export function readInstance(el: Element, def: Revision | undefined, ctx: Engine
   const parts = partsOfShared(def.template)
   const merged: Record<string, PartOverride> = { ...state.overrides.parts }
   /* by the template's key: a nested root wears the outer component's on it */
-  const rootKey = attrOf(templateRootShared(def.template) ?? el, DOOP_ATTR.part)
+  const rootKey = attrOf(templateRootShared(def.template) ?? el, TONDO_ATTR.part)
   const readSlot = (key: string, slot: Element, fallback: Element) => {
     /* copied, never written out and parsed again: a slot holds the slots nested in it, so a parse
        here is one more parse of the same markup for every level of nesting */
     const clone = cloneContent(slot)
     const inherited = new Map<Element, string>()
     compactInTree(clone, ctx, (child, use) => {
-      const part = attrOf(child, DOOP_ATTR.part)
-      if (part && attrOf(child, DOOP_ATTR.id) === nestedInstanceId(state.instanceId, part)) inherited.set(use, part)
+      const part = attrOf(child, TONDO_ATTR.part)
+      if (part && attrOf(child, TONDO_ATTR.id) === nestedInstanceId(state.instanceId, part)) inherited.set(use, part)
     })
     const inner = serialize(clone)
     // Compare generated children in template form. Explicit fills keep
@@ -938,7 +941,7 @@ export function readInstance(el: Element, def: Revision | undefined, ctx: Engine
     if (inherited.size) {
       for (const [use, part] of inherited) {
         const id = use.attrs.find((a) => a.name === 'id')
-        if (id) Object.assign(id, { name: DOOP_ATTR.part, value: part })
+        if (id) Object.assign(id, { name: TONDO_ATTR.part, value: part })
       }
       if (serialize(clone) === serialize(fallback)) return
     }
@@ -951,13 +954,13 @@ export function readInstance(el: Element, def: Revision | undefined, ctx: Engine
   }
   const stack = elementKids(el)
   for (let child = stack.pop(); child; child = stack.pop()) {
-    const key = attrOf(child, DOOP_ATTR.part)
+    const key = attrOf(child, TONDO_ATTR.part)
     const info = key ? parts.get(key) : undefined
-    if (key && info?.isUse && attrOf(child, DOOP_ATTR.instance)) {
-      const nestedDef = ctx.atRev(attrOf(child, DOOP_ATTR.instance)!, Number(attrOf(child, DOOP_ATTR.rev)) || 0)
+    if (key && info?.isUse && attrOf(child, TONDO_ATTR.instance)) {
+      const nestedDef = ctx.atRev(attrOf(child, TONDO_ATTR.instance)!, Number(attrOf(child, TONDO_ATTR.rev)) || 0)
       const nested = readInstance(child, nestedDef, ctx)
       if (nested) {
-        /* the template's own <doop-use> is the main's value, not this instance's override:
+        /* the template's own <tondo-use> is the main's value, not this instance's override:
            recorded, it would pin every instance and the main's next change would stop here */
         const { use: _template, swap: _swap, inheritProps: _inheritProps, ...rest } = merged[key] ?? {}
         const swap = swappedFrom(info.el, nested, ctx)
@@ -968,7 +971,7 @@ export function readInstance(el: Element, def: Revision | undefined, ctx: Engine
       }
       continue
     }
-    if (attrOf(child, DOOP_ATTR.instance)) continue
+    if (attrOf(child, TONDO_ATTR.instance)) continue
     if (key && info?.isSlot) {
       readSlot(key, child, info.el)
       continue
@@ -983,12 +986,12 @@ export function readInstance(el: Element, def: Revision | undefined, ctx: Engine
 /* ------------------------------------------------------------------ */
 
 const INTERNAL_ATTRS = new Set<string>([
-  DOOP_ATTR.instance,
-  DOOP_ATTR.rev,
-  DOOP_ATTR.props,
-  DOOP_ATTR.inherited,
-  DOOP_ATTR.overrides,
-  DOOP_ATTR.part,
+  TONDO_ATTR.instance,
+  TONDO_ATTR.rev,
+  TONDO_ATTR.props,
+  TONDO_ATTR.inherited,
+  TONDO_ATTR.overrides,
+  TONDO_ATTR.part,
 ])
 
 const isTracked = (name: string) => !INTERNAL_ATTRS.has(name) && !name.startsWith('data-v-')
@@ -1023,7 +1026,7 @@ function diffAttrs(
   const names = new Set([...base.attrs, ...incoming.attrs].map((attr) => attr.name))
   for (const name of names) {
     if (!isTracked(name) || name === 'style') continue
-    if (isRoot && name === DOOP_ATTR.id) continue
+    if (isRoot && name === TONDO_ATTR.id) continue
     const before = attrOf(base, name)
     const after = attrOf(incoming, name)
     if (before === after) continue
@@ -1042,7 +1045,7 @@ function canonicalInner(el: Element): string {
   const strip = (node: ParentNode) => {
     for (const child of node.childNodes) {
       if (!isElement(child)) continue
-      setAttr(child, DOOP_ATTR.part, null)
+      setAttr(child, TONDO_ATTR.part, null)
       strip(child)
     }
   }
@@ -1100,8 +1103,8 @@ function diffPart(
     return
   }
 
-  const baseKeys = baseKids.map((kid) => attrOf(kid, DOOP_ATTR.part))
-  const incomingKeys = incomingKids.map((kid) => attrOf(kid, DOOP_ATTR.part))
+  const baseKeys = baseKids.map((kid) => attrOf(kid, TONDO_ATTR.part))
+  const incomingKeys = incomingKids.map((kid) => attrOf(kid, TONDO_ATTR.part))
   const baseSet = new Set(baseKeys)
   const keysKnown = incomingKeys.every((kidKey) => kidKey && baseSet.has(kidKey))
   let order = 0
@@ -1120,9 +1123,9 @@ function diffPart(
   }
   mergeInto(state, key, into)
   for (const baseKid of baseKids) {
-    const kidKey = attrOf(baseKid, DOOP_ATTR.part)
+    const kidKey = attrOf(baseKid, TONDO_ATTR.part)
     if (!kidKey) continue
-    const match = incomingKids.find((kid) => attrOf(kid, DOOP_ATTR.part) === kidKey)
+    const match = incomingKids.find((kid) => attrOf(kid, TONDO_ATTR.part) === kidKey)
     if (!match) {
       mergeInto(state, kidKey, { hidden: true })
       continue
@@ -1147,7 +1150,7 @@ function diffNested(
   const reconciled = reconcileInstance(
     incoming,
     ctx,
-    attrOf(incoming, DOOP_ATTR.inherited) === undefined ? undefined : use,
+    attrOf(incoming, TONDO_ATTR.inherited) === undefined ? undefined : use,
   )
   if (!reconciled) return
   const swap = swappedFrom(use, reconciled, ctx)
@@ -1164,7 +1167,7 @@ function nestedAssignment(
   swap: string | undefined,
   ctx: EngineContext,
 ) {
-  const raw = attrOf(el, DOOP_ATTR.inherited)
+  const raw = attrOf(el, TONDO_ATTR.inherited)
   if (!swap && raw !== undefined) {
     const names = inheritedNames(raw)
     if (names) {
@@ -1194,7 +1197,7 @@ function nestedAssignment(
   if (swap || !isTemplateUse(use, nested, ctx)) return { use: nested.overrides }
 }
 
-/** Whether a nested instance is exactly what the template's own `<doop-use>` renders. */
+/** Whether a nested instance is exactly what the template's own `<tondo-use>` renders. */
 function isTemplateUse(use: Element, nested: InstanceState, ctx: EngineContext): boolean {
   const def = ctx.find(nested.componentId)
   const defaults = def ? overridesFromUseAttrs(use, def, ctx) : {}
@@ -1223,7 +1226,7 @@ function comparableOverrides(overrides: InstanceOverrides): InstanceOverrides {
 }
 
 /** The component a nested instance was swapped to, when it is not the one the template's
- *  `<doop-use>` names (by id or name, as a reference resolves). */
+ *  `<tondo-use>` names (by id or name, as a reference resolves). */
 function swappedFrom(use: Element, nested: InstanceState, ctx: EngineContext): string | undefined {
   const template = ctx.find(attrOf(use, 'component') ?? '')
   if (!template || template.id === nested.componentId) return undefined
@@ -1356,12 +1359,12 @@ export function reconcileInstance(el: Element, ctx: EngineContext, parentUse?: E
     ...(read.overrides.props ? { props: { ...read.overrides.props } } : {}),
     ...(read.overrides.parts ? { parts: { ...read.overrides.parts } } : {}),
   }
-  const rootKey = attrOf(base, DOOP_ATTR.part)
+  const rootKey = attrOf(base, TONDO_ATTR.part)
   /* a nested root carries the outer component's key on it */
-  const templateKey = attrOf(templateRootShared(revision.template)!, DOOP_ATTR.part)
+  const templateKey = attrOf(templateRootShared(revision.template)!, TONDO_ATTR.part)
   if (rootKey || templateKey) {
     const key = templateKey ?? rootKey!
-    setAttr(base, DOOP_ATTR.part, key)
+    setAttr(base, TONDO_ATTR.part, key)
     diffPart(base, el, key, parts, revision, true, state, ctx)
   }
   return { ...read, overrides: pruneOverrides(state, parts, revision, marker.overrides.props, parentUse) }
@@ -1379,7 +1382,7 @@ function attrText(name: string, value: string): string {
   return ` ${name}="${escapeAttr(value)}"`
 }
 
-/** The `<doop-use>` tag for an instance element, children and all. `reconcile` reads the state
+/** The `<tondo-use>` tag for an instance element, children and all. `reconcile` reads the state
  *  an edit to the markup implies, not only what the marker says: what a main's template needs,
  *  so a change inside a nested instance of the main lands in the same write. */
 function useTagFor(
@@ -1396,10 +1399,10 @@ function useTagFor(
   const revision = ctx.atRev(marker.componentId, marker.rev) ?? def
   const state = (reconcile ? reconcileInstance(el, ctx) : undefined) ?? readInstance(el, revision, ctx) ?? marker
   const ref = byId ? marker.componentId : (def?.name ?? marker.componentId)
-  return useMarkup(ref, state, revision, inTemplate ? attrOf(el, DOOP_ATTR.part) : undefined, withId)
+  return useMarkup(ref, state, revision, inTemplate ? attrOf(el, TONDO_ATTR.part) : undefined, withId)
 }
 
-/** The `<doop-use>` tag of an instance in this state. Named by its component's id it is a stored
+/** The `<tondo-use>` tag of an instance in this state. Named by its component's id it is a stored
  *  one, and says which slot each content is in by the slot's part key too. Named by the component's
  *  name it is for people and agents, who write a slot's name: no key is in it, at any depth. */
 export function useMarkup(
@@ -1417,13 +1420,13 @@ export function useMarkup(
     const { slot, ...others } = override
     if (slot !== undefined) {
       const el = slotParts.get(key)?.el
-      const slotName = (el && attrOf(el, DOOP_ATTR.slot)) ?? key
+      const slotName = (el && attrOf(el, TONDO_ATTR.slot)) ?? key
       slotChildren.push(slotFill(slotName, key, slot))
     }
     if (Object.keys(others).length) rest[key] = others
   }
   let tag = `<${USE_TAG}${attrText('component', name)}`
-  if (part) tag += attrText(DOOP_ATTR.part, part)
+  if (part) tag += attrText(TONDO_ATTR.part, part)
   if ((!part || withId) && isElementId(state.instanceId)) tag += attrText('id', state.instanceId)
   for (const [prop, value] of Object.entries(state.overrides.props ?? {}).sort(([a], [b]) => a.localeCompare(b)))
     tag += attrText(prop, value)
@@ -1432,27 +1435,27 @@ export function useMarkup(
   return name === state.componentId ? markup : withoutSlotKeys(markup)
 }
 
-/** The content of one slot in a `<doop-use>`: `key` for a stored one. */
+/** The content of one slot in a `<tondo-use>`: `key` for a stored one. */
 export function slotFill(name: string, key: string | undefined, content: string): string {
-  return `<template${attrText('slot', name)}${key ? attrText(DOOP_ATTR.slotKey, key) : ''}>${content}</template>`
+  return `<template${attrText('slot', name)}${key ? attrText(TONDO_ATTR.slotKey, key) : ''}>${content}</template>`
 }
 
-/* Attributes that mean something on a template's own element and nothing on a `<doop-use>`: the
+/* Attributes that mean something on a template's own element and nothing on a `<tondo-use>`: the
    nested instance is written out in the main, so one of these would only ride along as an
    attribute override on its root. Each says what to write instead. */
 const TEMPLATE_ONLY_ATTRS: Record<string, string> = {
-  [DOOP_ATTR.prop]:
-    'a component cannot pass its props on to a component inside it. Give that one fixed values (label="…"), or put an element with data-doop-slot there and let each instance supply its own <doop-use>',
-  [DOOP_ATTR.if]: 'put it on an element wrapped around the <doop-use>',
-  [DOOP_ATTR.slot]: 'put it on an element wrapped around the <doop-use>, which is then the slot’s default content',
-  [DOOP_ATTR.slotSuggest]: 'it belongs on the element that carries data-doop-slot',
+  [TONDO_ATTR.prop]:
+    'a component cannot pass its props on to a component inside it. Give that one fixed values (label="…"), or put an element with data-tondo-slot there and let each instance supply its own <tondo-use>',
+  [TONDO_ATTR.if]: 'put it on an element wrapped around the <tondo-use>',
+  [TONDO_ATTR.slot]: 'put it on an element wrapped around the <tondo-use>, which is then the slot’s default content',
+  [TONDO_ATTR.slotSuggest]: 'it belongs on the element that carries data-tondo-slot',
 }
 
-/** Build an instance's state from a `<doop-use>`'s attributes, reporting what does not fit: its
+/** Build an instance's state from a `<tondo-use>`'s attributes, reporting what does not fit: its
  *  overrides (`overridesFromUseAttrs`), and its id, the one it names or a new one. */
 export function stateFromUseAttrs(use: Element, def: Revision, ctx: EngineContext): InstanceState {
   const overrides = overridesFromUseAttrs(use, def, ctx)
-  const rawId = attrOf(use, 'id') ?? attrOf(use, DOOP_ATTR.id)
+  const rawId = attrOf(use, 'id') ?? attrOf(use, TONDO_ATTR.id)
   return {
     instanceId: isElementId(rawId) ? rawId : newElementId(),
     componentId: def.id,
@@ -1461,7 +1464,7 @@ export function stateFromUseAttrs(use: Element, def: Revision, ctx: EngineContex
   }
 }
 
-/** An instance's overrides from a `<doop-use>`'s attributes, reporting what does not fit. Mints
+/** An instance's overrides from a `<tondo-use>`'s attributes, reporting what does not fit. Mints
  *  nothing: a caller that only needs the overrides (a nested instance, whose id is derived from
  *  its owner's) must not draw an id from the command's id stream (shared/elementId.ts
  *  `withIdStream`), or every id the command mints after it would move along. */
@@ -1469,7 +1472,7 @@ function overridesFromUseAttrs(use: Element, def: Revision, ctx: EngineContext):
   const props: Record<string, string> = {}
   let parts: Record<string, PartOverride> = {}
   const root = templateRootShared(def.template)
-  const rootKey = root ? attrOf(root, DOOP_ATTR.part) : undefined
+  const rootKey = root ? attrOf(root, TONDO_ATTR.part) : undefined
   const addRoot = (patch: PartOverride) => {
     if (!rootKey) return
     const existing = parts[rootKey] ?? {}
@@ -1481,7 +1484,7 @@ function overridesFromUseAttrs(use: Element, def: Revision, ctx: EngineContext):
   }
   for (const attr of use.attrs) {
     const name = attr.name
-    if (name === 'component' || name === 'id' || name === DOOP_ATTR.part || name === DOOP_ATTR.id) continue
+    if (name === 'component' || name === 'id' || name === TONDO_ATTR.part || name === TONDO_ATTR.id) continue
     const instead = TEMPLATE_ONLY_ATTRS[name]
     if (instead) {
       ctx.issues.push({
@@ -1553,7 +1556,7 @@ function assignSlots(use: Element, def: Revision, parts: Record<string, PartOver
     if (isElement(child)) {
       const slotName = attrOf(child, 'slot')
       if (slotName !== undefined) {
-        const key = slotOf(slotName, attrOf(child, DOOP_ATTR.slotKey))
+        const key = slotOf(slotName, attrOf(child, TONDO_ATTR.slotKey))
         if (key === undefined) continue
         const content = child.tagName === 'template' ? serialize(child) : serializeOuterWithoutSlot(child)
         const existing = parts[key]?.slot
@@ -1577,7 +1580,7 @@ function serializeOuterWithoutSlot(el: Element): string {
 }
 
 /* ------------------------------------------------------------------ */
-/* Expanding `<doop-use>` at string level: a parser would foster-parent */
+/* Expanding `<tondo-use>` at string level: a parser would foster-parent */
 /* one out of a <table>, and the rest of the document stays byte-exact. */
 /* ------------------------------------------------------------------ */
 
@@ -1605,8 +1608,8 @@ interface UseSpan {
 
 /**
  * Is a position inside a tag, that is, in an attribute's value? An instance's marker keeps
- * rewritten children as markup in a JSON attribute (`data-doop-overrides`, an `html`
- * override), and that markup may hold a `<doop-use>` of its own: text of the attribute, not
+ * rewritten children as markup in a JSON attribute (`data-tondo-overrides`, an `html`
+ * override), and that markup may hold a `<tondo-use>` of its own: text of the attribute, not
  * an element of the document. Expanded where it stands it would break the attribute apart.
  * Answers for positions asked in rising order, walking the document's tags once.
  */
@@ -1640,8 +1643,8 @@ function tagWalker(html: string, opaque: [number, number][]): (at: number) => bo
   }
 }
 
-/** The next `tag` (`<doop-use` or `</doop-use`) from `from` that is one: followed by the end of
- *  its name (not `<doop-user-chip>`), and outside a script, style, textarea, title or comment. */
+/** The next `tag` (`<tondo-use` or `</tondo-use`) from `from` that is one: followed by the end of
+ *  its name (not `<tondo-user-chip>`), and outside a script, style, textarea, title or comment. */
 function nextTag(html: string, tag: string, from: number, opaque: [number, number][]): number {
   let at = indexOfAscii(html, tag, from)
   while (at !== -1) {
@@ -1653,7 +1656,7 @@ function nextTag(html: string, tag: string, from: number, opaque: [number, numbe
   return -1
 }
 
-/** The next complete `<doop-use>` from `from`. `lenient` (a whole write, nothing more to come)
+/** The next complete `<tondo-use>` from `from`. `lenient` (a whole write, nothing more to come)
  *  takes an open tag whose end never came as empty, so the ones after it still expand. */
 function nextUse(
   html: string,
@@ -1706,7 +1709,7 @@ function componentRefIn(openTag: string): string {
   return match?.[1] ?? match?.[2] ?? match?.[3] ?? ''
 }
 
-/** What a whole write does with a `<doop-use>` it leaves open: places it with no slot content. */
+/** What a whole write does with a `<tondo-use>` it leaves open: places it with no slot content. */
 function unclosedIssue(ref: string): ComponentIssue {
   return {
     code: 'unclosed_use',
@@ -1715,7 +1718,7 @@ function unclosedIssue(ref: string): ComponentIssue {
   }
 }
 
-/** The `<doop-use>` a whole write cannot read to its end (a quote never closed): the reader stops
+/** The `<tondo-use>` a whole write cannot read to its end (a quote never closed): the reader stops
  *  there, so it and everything after it stay as written. */
 function stuckUse(html: string, from: number, opaque: [number, number][]): string | undefined {
   /* one written in another tag's attribute is text of it, as nextUse has it. A walker of its own:
@@ -1745,7 +1748,7 @@ export function matchesUseRanges(html: string, ranges: ReadonlyMap<number, numbe
   return count === ranges.size
 }
 
-/** The component of each `<doop-use>` a whole write of this markup would leave open, in document
+/** The component of each `<tondo-use>` a whole write of this markup would leave open, in document
  *  order: what `expandUses` reports as `unclosed_use`, for markup that is parsed rather than
  *  expanded (a component's template). A tag nested in an open one counts towards its parent. */
 export function unclosedUses(html: string): string[] {
@@ -1766,10 +1769,10 @@ export function unclosedUses(html: string): string[] {
   return stuck === undefined ? refs : [...refs, stuck]
 }
 
-/** Every complete `<doop-use>` in the HTML, written out in full. One still missing
+/** Every complete `<tondo-use>` in the HTML, written out in full. One still missing
  *  its end (mid-stream) stays as it is until a later pass; on a whole write (`final`)
  *  nothing more is coming, so it is taken as empty and reported. */
-/** Every outermost `<doop-use>` as a placeholder that keeps its source text, nothing parsed
+/** Every outermost `<tondo-use>` as a placeholder that keeps its source text, nothing parsed
  *  and nothing rendered: what a frame is read as when rendering it failed. */
 export function placeholdUses(html: string): string {
   if (indexOfAscii(html, `<${USE_TAG}`) === -1) return html
@@ -1789,7 +1792,7 @@ export function placeholdUses(html: string): string {
 export const BALANCED_TAGS = [USE_TAG, 'template'] as const
 export type BalancedTag = (typeof BALANCED_TAGS)[number]
 
-const BALANCED_TAG = /<(\/?)(doop-use|template)(?=[\s/>]|$)/gi
+const BALANCED_TAG = /<(\/?)(tondo-use|template)(?=[\s/>]|$)/gi
 
 /** How a piece of HTML leaves one of the `BALANCED_TAGS`: `net`, how many more it opens than
  *  it closes; `low`, the most it has closed beyond what it opened at any point (0 or less). */
@@ -1802,7 +1805,7 @@ export interface TagCount {
  * How a piece of HTML opens and closes each `BALANCED_TAGS` tag, read the way `expandUses`
  * reads a document: tags inside a script, style, textarea, title or comment, and text inside
  * another tag's attribute (an instance's override JSON), are not tags. A self-closing
- * `<doop-use/>` is complete; a `<template/>` opens one, as the HTML parser has it.
+ * `<tondo-use/>` is complete; a `<template/>` opens one, as the HTML parser has it.
  */
 export function tagBalance(html: string): Record<BalancedTag, TagCount> {
   const balance: Record<BalancedTag, TagCount> = { [USE_TAG]: { net: 0, low: 0 }, template: { net: 0, low: 0 } }
@@ -1868,7 +1871,7 @@ export function expandUses(
 }
 
 /** Slot or override content, which is whole by the time it renders (a closed use's slot, an
- *  overrides string), mid-stream too: a <doop-use> it leaves open is placed empty, never left for
+ *  overrides string), mid-stream too: a <tondo-use> it leaves open is placed empty, never left for
  *  the parser to close, and its issue says no later chunk can close it (`inOverride`). */
 function expandOverride(html: string, ctx: EngineContext, depth: number | undefined): string {
   const from = ctx.issues.length
@@ -1896,7 +1899,7 @@ function expandOne(html: string, span: UseSpan, ctx: EngineContext, stack: strin
   /* a deleted component takes no new use. One a template already holds (it wears its part
      key) is not new: a component built from a deleted one keeps rendering as it did. Nor is
      one read back from storage: its frame was stored before the delete */
-  if (isDeleted(def) && attrOf(use, DOOP_ATTR.part) === undefined && !ctx.lost) {
+  if (isDeleted(def) && attrOf(use, TONDO_ATTR.part) === undefined && !ctx.lost) {
     ctx.issues.push({
       code: 'deleted_component',
       message: `“${def.name}” was deleted from this canvas, so it was not placed. Restore it (restore_component) to use it again, or use another component.`,
@@ -1916,7 +1919,7 @@ function expandOne(html: string, span: UseSpan, ctx: EngineContext, stack: strin
      with it. One that names none gets no key from the component it renders: that is the
      component's own root key, the same for every use of it, so a second keyless use in a main
      took the key of the first. The main gives it one of its own */
-  setAttr(root, DOOP_ATTR.part, attrOf(use, DOOP_ATTR.part) ?? null)
+  setAttr(root, TONDO_ATTR.part, attrOf(use, TONDO_ATTR.part) ?? null)
   return serializeOuter(root)
 }
 
@@ -1969,15 +1972,21 @@ export function innermost(found: Located[]): Located[] {
 
 /** An instance as plain markup. It keeps a marker of its own, for the stylesheet below to hold on to. */
 export function detachedMarkup(el: Element, def: Pick<ComponentDef, 'id' | 'rev'> | undefined): string {
-  for (const name of [DOOP_ATTR.instance, DOOP_ATTR.rev, DOOP_ATTR.props, DOOP_ATTR.inherited, DOOP_ATTR.overrides])
+  for (const name of [
+    TONDO_ATTR.instance,
+    TONDO_ATTR.rev,
+    TONDO_ATTR.props,
+    TONDO_ATTR.inherited,
+    TONDO_ATTR.overrides,
+  ])
     setAttr(el, name, null)
-  if (def) setAttr(el, DOOP_ATTR.detachedFrom, detachedKey(def))
+  if (def) setAttr(el, TONDO_ATTR.detachedFrom, detachedKey(def))
   const stack: Element[] = [el]
   for (let node = stack.pop(); node; node = stack.pop()) {
-    setAttr(node, DOOP_ATTR.part, null)
+    setAttr(node, TONDO_ATTR.part, null)
     pushAll(
       stack,
-      elementKids(node).filter((kid) => !attrOf(kid, DOOP_ATTR.instance)),
+      elementKids(node).filter((kid) => !attrOf(kid, TONDO_ATTR.instance)),
     )
   }
   return serializeOuter(el)
@@ -1993,11 +2002,11 @@ export function withDetachedCss(html: string, def: Pick<ComponentDef, 'id' | 're
   const own = def.head.filter((tag) => !html.includes(tag))
   if (own.length) html = insertIntoHead(html, own.join('\n'))
   const key = detachedKey(def)
-  if (!def.css.trim() || html.includes(`${DOOP_ATTR.detachedCss}="${key}"`)) return html
+  if (!def.css.trim() || html.includes(`${TONDO_ATTR.detachedCss}="${key}"`)) return html
   const css = def.css
-    .replaceAll(`[${DOOP_ATTR.instance}="${def.id}"]`, `[${DOOP_ATTR.detachedFrom}="${key}"]`)
+    .replaceAll(`[${TONDO_ATTR.instance}="${def.id}"]`, `[${TONDO_ATTR.detachedFrom}="${key}"]`)
     .replaceAll(`__${def.id}`, `__${def.id}-${def.rev}`)
-  return insertIntoHead(html, `<style ${DOOP_ATTR.detachedCss}="${key}">\n${css}\n</style>`)
+  return insertIntoHead(html, `<style ${TONDO_ATTR.detachedCss}="${key}">\n${css}\n</style>`)
 }
 
 /** The document with these ranges replaced, in one pass. The ranges do not overlap. */
@@ -2037,25 +2046,31 @@ export function instanceEdits(
   {
     keepUnknown = false,
     uniqueIds = false,
-    instances = findMarked(html, DOOP_ATTR.instance),
+    instances = findMarked(html, TONDO_ATTR.instance),
     taken = new Set(),
   }: PrepareInstances & { instances?: Located[]; taken?: ReadonlySet<string> } = {},
 ): { start: number; end: number; text: string }[] {
   const edits: { start: number; end: number; text: string }[] = []
   // Only a write can allocate IDs. Keep the first occurrence as the anchor for existing
   // comments. Reserve later IDs too, so allocating a new one cannot steal another anchor.
-  const reserved = uniqueIds ? new Set([...taken, ...instances.map(({ el }) => attrOf(el, DOOP_ATTR.id))]) : undefined
+  const reserved = uniqueIds ? new Set([...taken, ...instances.map(({ el }) => attrOf(el, TONDO_ATTR.id))]) : undefined
   const seen = new Set(taken)
   for (const found of instances) {
-    const original = attrOf(found.el, DOOP_ATTR.id)
+    const original = attrOf(found.el, TONDO_ATTR.id)
     const duplicate = reserved && original && seen.has(original)
     if (reserved && original) seen.add(original)
-    const id = attrOf(found.el, DOOP_ATTR.instance) ?? ''
+    const id = attrOf(found.el, TONDO_ATTR.instance) ?? ''
     const def = ctx.find(id)
     if (!def) {
       if (keepUnknown) continue
       /* its component was deleted, or this came from another canvas: plain markup */
-      for (const name of [DOOP_ATTR.instance, DOOP_ATTR.rev, DOOP_ATTR.props, DOOP_ATTR.inherited, DOOP_ATTR.overrides])
+      for (const name of [
+        TONDO_ATTR.instance,
+        TONDO_ATTR.rev,
+        TONDO_ATTR.props,
+        TONDO_ATTR.inherited,
+        TONDO_ATTR.overrides,
+      ])
         setAttr(found.el, name, null)
       edits.push({ start: found.start, end: found.end, text: serializeOuter(found.el) })
       continue
@@ -2085,28 +2100,28 @@ export function instanceEdits(
     }
     if (!rendered) continue
     /* the key it has is its place in what holds it (a main), not the component's own root key */
-    setAttr(rendered, DOOP_ATTR.part, attrOf(found.el, DOOP_ATTR.part) ?? null)
+    setAttr(rendered, TONDO_ATTR.part, attrOf(found.el, TONDO_ATTR.part) ?? null)
     const after = serializeOuter(rendered)
     if (after !== before) edits.push({ start: found.start, end: found.end, text: after })
   }
   return edits
 }
 
-/** Short form of a whole document: instances as `<doop-use>`, their CSS copies gone.
+/** Short form of a whole document: instances as `<tondo-use>`, their CSS copies gone.
  *  What agents read: a screen of 40 buttons costs 40 lines rather than 40 subtrees. */
 export function compactDocument(html: string, ctx: EngineContext): string {
-  if (!html.includes(DOOP_ATTR.instance) && !html.includes(DOOP_ATTR.componentCss)) return html
+  if (!html.includes(TONDO_ATTR.instance) && !html.includes(TONDO_ATTR.componentCss)) return html
   return stripComponentHead(splice(html, compactEdits(html, ctx)), hollowIds(html, ctx))
 }
 
 /** Each instance `compactDocument` puts in short form, and that form. */
 export function compactEdits(html: string, ctx: EngineContext): (Located & { text: string })[] {
-  if (!html.includes(DOOP_ATTR.instance)) return []
-  /* an instance of a deleted component stays written out: as <doop-use> it would be a new
+  if (!html.includes(TONDO_ATTR.instance)) return []
+  /* an instance of a deleted component stays written out: as <tondo-use> it would be a new
      use of it when the frame is written back, and those are refused. One of a hollow
-     component too, with its stylesheet: written back as <doop-use> it would render nothing */
+     component too, with its stylesheet: written back as <tondo-use> it would render nothing */
   const instances = findInstancesEverywhere(html).filter(
-    (found) => !isDeleted(ctx.find(attrOf(found.el, DOOP_ATTR.instance) ?? '')) && !holdsHollow(found.el, ctx),
+    (found) => !isDeleted(ctx.find(attrOf(found.el, TONDO_ATTR.instance) ?? '')) && !holdsHollow(found.el, ctx),
   )
   /* one inside a main keeps the key the main gave it (its place there, which the main's
      instances' overrides name) and its element id (what comments and links name): saved back
@@ -2119,21 +2134,21 @@ export function compactEdits(html: string, ctx: EngineContext): (Located & { tex
 
 /** Outermost instances, also those below a main: the main itself is not an instance. */
 function findInstancesEverywhere(html: string): Located[] {
-  return findMarked(html, DOOP_ATTR.instance)
+  return findMarked(html, TONDO_ATTR.instance)
 }
 
 function insideMain(el: Element): boolean {
   for (let node = el.parentNode; node && isElement(node); node = node.parentNode)
-    if (attrOf(node, DOOP_ATTR.component) !== undefined) return true
+    if (attrOf(node, TONDO_ATTR.component) !== undefined) return true
   return false
 }
 
 /** Is this instance, or one nested anywhere inside it, of a hollow component? Rendered again
- *  (or read back as <doop-use>) it would lose that instance, so it is left as written. */
+ *  (or read back as <tondo-use>) it would lose that instance, so it is left as written. */
 export function holdsHollow(el: Element, ctx: EngineContext): boolean {
   const stack: Element[] = [el]
   for (let node = stack.pop(); node; node = stack.pop()) {
-    const id = attrOf(node, DOOP_ATTR.instance)
+    const id = attrOf(node, TONDO_ATTR.instance)
     if (id !== undefined && isHollow(ctx.find(id))) return true
     pushAll(stack, elementKids(node))
   }
@@ -2173,13 +2188,13 @@ export function stampParts(root: Element): boolean {
   const taken = new Set<string>()
   let changed = false
   const visit = (el: Element) => {
-    const key = attrOf(el, DOOP_ATTR.part)
+    const key = attrOf(el, TONDO_ATTR.part)
     if (!key || taken.has(key)) {
-      setAttr(el, DOOP_ATTR.part, newPartKey(taken))
+      setAttr(el, TONDO_ATTR.part, newPartKey(taken))
       changed = true
     } else taken.add(key)
     /* a nested instance is one part of this template; its insides are its own */
-    if (attrOf(el, DOOP_ATTR.instance)) return
+    if (attrOf(el, TONDO_ATTR.instance)) return
     for (const child of elementKids(el)) visit(child)
   }
   visit(root)
@@ -2191,9 +2206,9 @@ export function stampParts(root: Element): boolean {
 export function templateFromMain(main: Element, ctx: EngineContext): string {
   const clone = elementKids(rootFragment(serializeOuter(main)))[0]
   if (!clone) return ''
-  setAttr(clone, DOOP_ATTR.component, null)
+  setAttr(clone, TONDO_ATTR.component, null)
   const walk = (node: Element) => {
-    setAttr(node, DOOP_ATTR.id, null)
+    setAttr(node, TONDO_ATTR.id, null)
     compactKeepingParts(node, ctx)
     for (const child of elementKids(node)) if (child.tagName !== USE_TAG) walk(child)
   }
@@ -2204,7 +2219,7 @@ export function templateFromMain(main: Element, ctx: EngineContext): string {
 /* reconciled: an edit inside a nested instance of the main is part of this write's template */
 function compactKeepingParts(node: Element, ctx: EngineContext) {
   node.childNodes = node.childNodes.map((child) =>
-    isElement(child) && attrOf(child, DOOP_ATTR.instance) ? useElementFor(child, ctx, node, true, true) : child,
+    isElement(child) && attrOf(child, TONDO_ATTR.instance) ? useElementFor(child, ctx, node, true, true) : child,
   )
 }
 
@@ -2215,7 +2230,7 @@ export function alignParts(next: Element, previous: Element | undefined) {
   const elements = templateElements(next)
   const written = new Set<string>()
   for (const el of elements) {
-    const key = attrOf(el, DOOP_ATTR.part)
+    const key = attrOf(el, TONDO_ATTR.part)
     if (key) written.add(key)
   }
   const slots = uniqueSlots(elements)
@@ -2230,23 +2245,23 @@ export function alignParts(next: Element, previous: Element | undefined) {
 }
 
 function isNestedInstance(el: Element) {
-  return el.tagName === USE_TAG || !!attrOf(el, DOOP_ATTR.instance)
+  return el.tagName === USE_TAG || !!attrOf(el, TONDO_ATTR.instance)
 }
 
 function uniqueSlots(elements: Element[]) {
   const slots = new Map<string, Element | undefined>()
   for (const el of elements) {
-    const name = attrOf(el, DOOP_ATTR.slot)
+    const name = attrOf(el, TONDO_ATTR.slot)
     if (name && !isNestedInstance(el)) slots.set(name, slots.has(name) ? undefined : el)
   }
   return slots
 }
 
 function carryPartKey(next: Element, previous: Element, written: Set<string>) {
-  if (attrOf(next, DOOP_ATTR.part)) return
-  const key = attrOf(previous, DOOP_ATTR.part)
+  if (attrOf(next, TONDO_ATTR.part)) return
+  const key = attrOf(previous, TONDO_ATTR.part)
   if (!key || written.has(key)) return
-  setAttr(next, DOOP_ATTR.part, key)
+  setAttr(next, TONDO_ATTR.part, key)
   written.add(key)
 }
 
@@ -2264,16 +2279,16 @@ function alignWith(next: Element, previous: Element | undefined, written: Set<st
   const oldKids = elementKids(previous)
   const oldByKey = new Map<string, Element>()
   for (const kid of oldKids) {
-    const key = attrOf(kid, DOOP_ATTR.part)
+    const key = attrOf(kid, TONDO_ATTR.part)
     if (key) oldByKey.set(key, kid)
   }
   const free = oldKids.filter((kid) => {
-    const key = attrOf(kid, DOOP_ATTR.part)
+    const key = attrOf(kid, TONDO_ATTR.part)
     return !key || !written.has(key)
   })
   const seenOfTag = new Map<string, number>()
   for (const kid of elementKids(next)) {
-    const key = attrOf(kid, DOOP_ATTR.part)
+    const key = attrOf(kid, TONDO_ATTR.part)
     if (key) {
       alignWith(kid, oldByKey.get(key), written)
       continue
@@ -2295,46 +2310,46 @@ export function templateElements(root: Element): Element[] {
   return order
 }
 
-/** The props a template's `data-doop-prop` bindings fill, in template order. */
+/** The props a template's `data-tondo-prop` bindings fill, in template order. */
 export function boundProps(root: Element | undefined): string[] {
   if (!root) return []
   const names = templateElements(root).flatMap((el) =>
-    el.tagName === USE_TAG ? [] : parseBindings(attrOf(el, DOOP_ATTR.prop) ?? '', el.tagName).map(({ prop }) => prop),
+    el.tagName === USE_TAG ? [] : parseBindings(attrOf(el, TONDO_ATTR.prop) ?? '', el.tagName).map(({ prop }) => prop),
   )
   return [...new Set(names)]
 }
 
 /**
  * Carry the old bindings onto a rewritten template, after `alignParts`: an element that took an old
- * element's key and says nothing about props gets that element's `data-doop-prop` back. An agent
+ * element's key and says nothing about props gets that element's `data-tondo-prop` back. An agent
  * resending a main with a part added drops a binding create inferred (it never saw it written) and
  * every instance's value for it with it. A binding is carried only when `keeps` wants its prop, the
  * new markup binds that prop nowhere, and, for the text, the element still holds no elements, which
- * the text would replace. `data-doop-prop=""` says to bind nothing there. Returns the props carried.
+ * the text would replace. `data-tondo-prop=""` says to bind nothing there. Returns the props carried.
  */
 export function carryBindings(next: Element, previous: Element | undefined, keeps: (prop: string) => boolean) {
   if (!previous) return []
   const old = new Map<string, Element>()
   for (const el of templateElements(previous)) {
-    const key = attrOf(el, DOOP_ATTR.part)
-    if (key && el.tagName !== USE_TAG && attrOf(el, DOOP_ATTR.prop)) old.set(key, el)
+    const key = attrOf(el, TONDO_ATTR.part)
+    if (key && el.tagName !== USE_TAG && attrOf(el, TONDO_ATTR.prop)) old.set(key, el)
   }
   /* the props the new markup binds itself; a prop carried here is not one, so a second element the
      old main bound it on (a label as text and as an aria-label) gets its binding back too */
   const bound = new Set(boundProps(next))
   const carried = new Set<string>()
   for (const el of templateElements(next)) {
-    const key = attrOf(el, DOOP_ATTR.part)
+    const key = attrOf(el, TONDO_ATTR.part)
     const was = key ? old.get(key) : undefined
-    if (!was || was.tagName !== el.tagName || el.tagName === USE_TAG || attrOf(el, DOOP_ATTR.prop) !== undefined)
+    if (!was || was.tagName !== el.tagName || el.tagName === USE_TAG || attrOf(el, TONDO_ATTR.prop) !== undefined)
       continue
-    const kept = parseBindings(attrOf(was, DOOP_ATTR.prop) ?? '', el.tagName).filter(
+    const kept = parseBindings(attrOf(was, TONDO_ATTR.prop) ?? '', el.tagName).filter(
       ({ target, prop }) => !bound.has(prop) && keeps(prop) && (target !== null || elementKids(el).length === 0),
     )
     if (!kept.length) continue
     setAttr(
       el,
-      DOOP_ATTR.prop,
+      TONDO_ATTR.prop,
       kept.map(({ target, prop }) => (target === null ? prop : `${target}:${prop}`)).join(','),
     )
     for (const { prop } of kept) carried.add(prop)
@@ -2366,7 +2381,7 @@ export function derivePropsAndSlots(
     pushAll(stack, elementKids(el).reverse())
   }
   for (const el of order) {
-    for (const { target, prop } of parseBindings(attrOf(el, DOOP_ATTR.prop) ?? '', el.tagName)) {
+    for (const { target, prop } of parseBindings(attrOf(el, TONDO_ATTR.prop) ?? '', el.tagName)) {
       if (props.has(prop)) continue
       const known = declaredOf(declared, prop)
       const type = target === 'src' ? 'image' : target === 'href' ? 'link' : 'text'
@@ -2378,7 +2393,7 @@ export function derivePropsAndSlots(
         ...descriptionOf(known),
       })
     }
-    const condition = parseCondition(attrOf(el, DOOP_ATTR.if) ?? '')
+    const condition = parseCondition(attrOf(el, TONDO_ATTR.if) ?? '')
     if (condition && isPropName(condition.prop) && !props.has(condition.prop)) {
       const known = declaredOf(declared, condition.prop)
       props.set(condition.prop, {
@@ -2389,11 +2404,11 @@ export function derivePropsAndSlots(
         ...descriptionOf(known),
       })
     }
-    const slot = attrOf(el, DOOP_ATTR.slot)
+    const slot = attrOf(el, TONDO_ATTR.slot)
     if (slot !== undefined) {
       slots.push({
         name: slot || 'default',
-        suggested: (attrOf(el, DOOP_ATTR.slotSuggest) ?? '')
+        suggested: (attrOf(el, TONDO_ATTR.slotSuggest) ?? '')
           .split(',')
           .map((name) => name.trim())
           .filter(Boolean),
@@ -2467,13 +2482,14 @@ export function inferBindings(root: Element, limit = 12): string[] {
   const order: Element[] = []
   for (let el = stack.pop(); el; el = stack.pop()) {
     if (el.tagName === 'style' || el.tagName === 'script' || el.tagName === 'svg') continue
-    /* a nested component, written out or still `<doop-use>`: its content is its own */
-    if (attrOf(el, DOOP_ATTR.instance) || el.tagName === USE_TAG) continue
+    /* a nested component, written out or still `<tondo-use>`: its content is its own */
+    if (attrOf(el, TONDO_ATTR.instance) || el.tagName === USE_TAG) continue
     order.push(el)
     pushAll(stack, elementKids(el).reverse())
   }
   for (const el of order) {
-    if (count >= limit || attrOf(el, DOOP_ATTR.prop) !== undefined || attrOf(el, DOOP_ATTR.slot) !== undefined) continue
+    if (count >= limit || attrOf(el, TONDO_ATTR.prop) !== undefined || attrOf(el, TONDO_ATTR.slot) !== undefined)
+      continue
     const bindings: string[] = []
     const own = ownPropName(el)
     if (el.tagName === 'img' && attrOf(el, 'src')) bindings.push(`src:${take(own ?? 'image')}`)
@@ -2481,7 +2497,7 @@ export function inferBindings(root: Element, limit = 12): string[] {
     if (el.tagName === 'a' && attrOf(el, 'href')) bindings.push(`href:${take(own ? `${own}-link` : 'link')}`)
     if (elementKids(el).length === 0 && directText(el)) bindings.push(take(own ?? roleName(el, root)))
     if (bindings.length) {
-      setAttr(el, DOOP_ATTR.prop, bindings.join(','))
+      setAttr(el, TONDO_ATTR.prop, bindings.join(','))
       count += bindings.length
     }
   }

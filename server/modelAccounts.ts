@@ -36,7 +36,7 @@ import { ModelConfigurationError, effortFor, modelFor } from './openaiAgent.ts'
 
 /**
  * "Bring your own model": a user connects their ChatGPT subscription (or an
- * OpenAI API key) so the Doop Agent keeps working once their free tasks are
+ * OpenAI API key) so the Orbit keeps working once their free tasks are
  * spent. One row per user and provider kind, so several can be connected at
  * once; each can be switched off without losing its credential, and
  * `agentDefaults.ts` says which one runs work nobody picked a connection for.
@@ -47,10 +47,10 @@ import { ModelConfigurationError, effortFor, modelFor } from './openaiAgent.ts'
  * registers no redirect URI for a hosted app, so the browser flow can only
  * redirect to a loopback URL — which gives three ways in, cheapest first:
  *
- *  - Doop and the browser on the same machine (local dev, self-host, desktop):
+ *  - Tondo and the browser on the same machine (local dev, self-host, desktop):
  *    we listen on 127.0.0.1:1455 ourselves and catch the redirect. Nothing to
  *    copy, and no account setting to turn on.
- *  - Doop hosted elsewhere: the device flow (`codex login --device-auth`),
+ *  - Tondo hosted elsewhere: the device flow (`codex login --device-auth`),
  *    which has no redirect at all — the user types a short code at
  *    auth.openai.com and this process polls until they approve. Needs "device
  *    code authorization" enabled on their ChatGPT account.
@@ -76,7 +76,7 @@ const REDIRECT_URI = env.CHATGPT_OAUTH_REDIRECT_URI
    fetch — an ordinary product User-Agent passes where no header at all does */
 const AUTH_USER_AGENT = env.CHATGPT_AUTH_USER_AGENT
 
-/** The providers Doop knows by name. */
+/** The providers Tondo knows by name. */
 export type BuiltinAccountKind =
   | 'chatgpt'
   | 'openai-key'
@@ -294,12 +294,12 @@ export function statusOf(account: ModelAccount): AccountStatus {
   }
 }
 
-const DEFAULT_OPENROUTER = env.DOOP_AGENT_OPENROUTER_MODEL
-const DEFAULT_GEMINI = env.DOOP_AGENT_GEMINI_MODEL
-const DEFAULT_DEEPSEEK = env.DOOP_AGENT_DEEPSEEK_MODEL
-const DEFAULT_KIMI = env.DOOP_AGENT_KIMI_MODEL
-const DEFAULT_KIMI_CODE = env.DOOP_AGENT_KIMI_CODE_MODEL
-const DEFAULT_MISTRAL = env.DOOP_AGENT_MISTRAL_MODEL
+const DEFAULT_OPENROUTER = env.TONDO_AGENT_OPENROUTER_MODEL
+const DEFAULT_GEMINI = env.TONDO_AGENT_GEMINI_MODEL
+const DEFAULT_DEEPSEEK = env.TONDO_AGENT_DEEPSEEK_MODEL
+const DEFAULT_KIMI = env.TONDO_AGENT_KIMI_MODEL
+const DEFAULT_KIMI_CODE = env.TONDO_AGENT_KIMI_CODE_MODEL
+const DEFAULT_MISTRAL = env.TONDO_AGENT_MISTRAL_MODEL
 
 /* the kinds whose menu is a hand-checked roster and nothing else: the roster's
    vision flags are all the run-time check knows about their models */
@@ -835,19 +835,19 @@ async function exchangeAndSave(
 }
 
 /* ---------------------------------------------------------------- */
-/* Device code: the flow that works when Doop is hosted elsewhere   */
+/* Device code: the flow that works when Tondo is hosted elsewhere   */
 /* ---------------------------------------------------------------- */
 
 /**
  * OAuth device authorization, the same one `codex login --device-auth` uses.
- * No redirect URI is involved, so it works identically whether Doop runs on
+ * No redirect URI is involved, so it works identically whether Tondo runs on
  * the user's machine or on a server: we get a short code, they type it at
  * auth.openai.com, and this process polls until they approve.
  *
  * Requires "device code authorization" to be on in the user's ChatGPT
  * security settings (workspace members need an admin to allow it) — the one
  * bit of setup the loopback flow avoids, which is why that stays the default
- * when Doop and the browser share a machine.
+ * when Tondo and the browser share a machine.
  */
 
 const DEVICE_VERIFICATION_URL = env.CHATGPT_DEVICE_URL ?? `${ISSUER}/codex/device`

@@ -10,11 +10,11 @@ import { changelogSection, DESCRIPTION_LIMIT, discordMessage } from '../scripts/
 
 const run = promisify(execFile)
 const SCRIPT = path.resolve(import.meta.dirname, '../scripts/discord-release.ts')
-const RELEASE_URL = 'https://github.com/doop-design/doop/releases/tag/v0.16.0'
+const RELEASE_URL = 'https://github.com/edgefloor/tondo/releases/tag/v0.16.0'
 
 const CHANGELOG = `# Changelog
 
-## [0.16.0](https://github.com/doop-design/doop/compare/v0.15.0...v0.16.0) (2026-11-27)
+## [0.16.0](https://github.com/edgefloor/tondo/compare/v0.15.0...v0.16.0) (2026-11-27)
 
 
 ### Features
@@ -27,7 +27,7 @@ const CHANGELOG = `# Changelog
 
 * **canvas:** races from the [#261](https://github.com/doop-design/doop/issues/261) review ([#263](https://github.com/doop-design/doop/issues/263)) ([9319a7c](https://github.com/doop-design/doop/commit/9319a7c))
 
-## [0.15.0](https://github.com/doop-design/doop/compare/v0.14.0...v0.15.0) (2026-11-16)
+## [0.15.0](https://github.com/edgefloor/tondo/compare/v0.14.0...v0.15.0) (2026-11-16)
 
 
 ### Features
@@ -66,7 +66,7 @@ describe('changelogSection', () => {
 describe('discordMessage', () => {
   it('is one embed linked to the release, its sections as headings over bullets', () => {
     const message = discordMessage({
-      title: 'Doop v0.16.0',
+      title: 'Tondo v0.16.0',
       url: RELEASE_URL,
       sections: changelogSection(CHANGELOG, '0.16.0'),
     })
@@ -74,7 +74,7 @@ describe('discordMessage', () => {
       allowed_mentions: { parse: [] },
       embeds: [
         {
-          title: 'Doop v0.16.0',
+          title: 'Tondo v0.16.0',
           url: RELEASE_URL,
           color: 0x0177d3,
           description:
@@ -86,8 +86,8 @@ describe('discordMessage', () => {
   })
 
   it('is the title and link alone when the release has no notes', () => {
-    const [embed] = discordMessage({ title: 'Doop v0.16.0', url: RELEASE_URL, sections: [] }).embeds
-    expect(embed).toEqual({ title: 'Doop v0.16.0', url: RELEASE_URL, color: 0x0177d3 })
+    const [embed] = discordMessage({ title: 'Tondo v0.16.0', url: RELEASE_URL, sections: [] }).embeds
+    expect(embed).toEqual({ title: 'Tondo v0.16.0', url: RELEASE_URL, color: 0x0177d3 })
   })
 
   it('keeps whole entries within Discord’s limit and counts the ones left out', () => {
@@ -98,7 +98,7 @@ describe('discordMessage', () => {
       { heading: 'Bug Fixes', entries: entries('fix') },
     ]
     const description =
-      discordMessage({ title: 'Doop v0.16.0', url: RELEASE_URL, sections }).embeds[0]?.description ?? ''
+      discordMessage({ title: 'Tondo v0.16.0', url: RELEASE_URL, sections }).embeds[0]?.description ?? ''
 
     expect(description.length).toBeLessThanOrEqual(DESCRIPTION_LIMIT)
     const shown = description.split('\n').filter((line) => line.startsWith('- '))
@@ -118,7 +118,7 @@ describe('discordMessage', () => {
       { heading: 'Bug Fixes', entries: [long] },
     ]
     const description =
-      discordMessage({ title: 'Doop v0.16.0', url: RELEASE_URL, sections }).embeds[0]?.description ?? ''
+      discordMessage({ title: 'Tondo v0.16.0', url: RELEASE_URL, sections }).embeds[0]?.description ?? ''
     expect(description).toBe(`**Features**\n- ${long}\n\n…and 1 more in the [release notes](${RELEASE_URL}).`)
   })
 })
@@ -129,7 +129,7 @@ describe('the script', () => {
   const args = [
     SCRIPT,
     '--title',
-    'Doop v0.16.0',
+    'Tondo v0.16.0',
     '--url',
     RELEASE_URL,
     '--changelog',
@@ -154,12 +154,12 @@ describe('the script', () => {
       const env = { ...process.env, DISCORD_RELEASE_WEBHOOK_URL: `http://127.0.0.1:${port}/webhook` }
       const { stdout } = await run(process.execPath, args, { env })
 
-      expect(stdout).toContain('Posted "Doop v0.16.0" to Discord')
+      expect(stdout).toContain('Posted "Tondo v0.16.0" to Discord')
       expect(received).toHaveLength(1)
       expect(received[0]?.method).toBe('POST')
       expect(received[0]?.type).toBe('application/json')
       expect(JSON.parse(received[0]?.body ?? '')).toEqual(
-        discordMessage({ title: 'Doop v0.16.0', url: RELEASE_URL, sections: changelogSection(CHANGELOG, '0.16.0') }),
+        discordMessage({ title: 'Tondo v0.16.0', url: RELEASE_URL, sections: changelogSection(CHANGELOG, '0.16.0') }),
       )
     } finally {
       server.close()
@@ -184,6 +184,6 @@ describe('the script', () => {
     const env = { ...process.env, DISCORD_RELEASE_WEBHOOK_URL: '' }
     const { stdout } = await run(process.execPath, args, { env })
     expect(stdout).toContain('DISCORD_RELEASE_WEBHOOK_URL is not set, so nothing is posted')
-    expect(stdout).toContain('"title": "Doop v0.16.0"')
+    expect(stdout).toContain('"title": "Tondo v0.16.0"')
   })
 })

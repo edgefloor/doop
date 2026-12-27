@@ -17,7 +17,7 @@ function repoCardsPrompt(canvasId: string, origin: string): string {
   return `On my Tondo canvas ${origin}/c/${canvasId} (canvas_id ${canvasId}), take the queued GitHub import cards with take_repo_cards and build each one.`
 }
 
-/** Where a repo import with no Doop Agent stands: nobody to run it yet, or
+/** Where a repo import with no Orbit stands: nobody to run it yet, or
  *  cards waiting for the person's own agent. */
 export type RepoGuideState = { stage: 'connect' } | { stage: 'agent'; cardIds: string[]; client?: string }
 
@@ -36,8 +36,8 @@ const LAUNCH_ICONS: Record<AgentLaunchKind, AppIconBrand> = {
 const CONNECT_POLL_MS = 4000
 
 /**
- * A GitHub import for someone with no Doop Agent plan, in two stages:
- * choose who builds it (a plan, so Doop does, or an agent of their own),
+ * A GitHub import for someone with no Orbit plan, in two stages:
+ * choose who builds it (a plan, so Tondo does, or an agent of their own),
  * then open that agent with the prompt filled in and watch it take the
  * cards. Connecting an agent from the first stage queues the import for it
  * without leaving the window.

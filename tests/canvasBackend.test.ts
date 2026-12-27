@@ -43,7 +43,7 @@ beforeEach(() => {
 
 const button = {
   ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
-  template: '<button data-doop-part="root">Buy</button>',
+  template: '<button data-tondo-part="root">Buy</button>',
 }
 const ink = { name: 'ink', type: 'color' as const, value: '#111111', order: 0, updatedAt: 1, updatedBy: 'Ada' }
 

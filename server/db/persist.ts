@@ -894,7 +894,7 @@ export function saveTask(canvasId: string, task: AgentTask) {
           failureReason: row.failureReason,
           pipeline: row.pipeline,
           stage: row.stage,
-          /* a repo card handed from the person's own agent to the Doop Agent changes it */
+          /* a repo card handed from the person's own agent to the Orbit changes it */
           payload: row.payload,
           frameIds: row.frameIds,
           reply: row.reply,
@@ -1491,7 +1491,7 @@ export async function flush(getFrame: (id: string) => Frame | undefined): Promis
 }
 
 /** The writes this module has waiting, landed: the last part of `flush`, and for tests
- *  (`POST /test/settle-writes`, behind DOOP_TEST_HOOKS) a way to read stored state or restart the
+ *  (`POST /test/settle-writes`, behind TONDO_TEST_HOOKS) a way to read stored state or restart the
  *  server without sleeping past FRAME_DEBOUNCE_MS. A debounced frame row is written now instead of
  *  when its timer fires; then queued version and component writes, every background write
  *  (`swallow`) and the writes callers await (`awaited`) are awaited, again while one leaves another behind. On its own it leaves the server as it runs: a failed component write keeps its retry

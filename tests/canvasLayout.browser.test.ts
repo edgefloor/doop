@@ -78,7 +78,7 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     const page = await pages.open()
     await resize(page, 760, 'mouse')
     await openCanvasPage(page, [board])
-    const saved = () => page.evaluate(() => localStorage.getItem('doop:layers-open'))
+    const saved = () => page.evaluate(() => localStorage.getItem('tondo:layers-open'))
     expect(await page.$(LAYERS)).toBeNull()
 
     await page.click(LAYERS_BUTTON)

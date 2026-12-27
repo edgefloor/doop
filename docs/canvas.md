@@ -158,7 +158,9 @@ Interactions are plain attributes on the element in the frame HTML, so they sync
 export with the frame, and agents write them with the same tools they design with:
 
 ```html
-<button data-doop-on="click" data-doop-action="navigate:<frameId>" data-doop-transition="push-left">Book stay</button>
+<button data-tondo-on="click" data-tondo-action="navigate:<frameId>" data-tondo-transition="push-left">
+  Book stay
+</button>
 ```
 
 Agents check their wiring with `get_prototype`, which flags links to missing frames, and set
@@ -182,8 +184,8 @@ normalized (`/orders/8231` → `/orders/:id`) so each screen maps to one
 frame; captures are serialized from the CSSOM (so styled-components/emotion output survives), and
 same-origin webfonts and small images are inlined as data: URIs — fonts require CORS inside the
 sandboxed frame, and intranet URLs would never render for viewers outside the network. Scripts are
-stripped client- and server-side, input values are always dropped, and anything marked `data-doop-mask`
-is redacted before upload (`data-doop-sync-ignore` excludes an element entirely). The key is the whole
+stripped client- and server-side, input values are always dropped, and anything marked `data-tondo-mask`
+is redacted before upload (`data-tondo-sync-ignore` excludes an element entirely). The key is the whole
 credential: it can only write frames to its one canvas, so revoking it under Import → Live app cuts the
 app off instantly. Endpoint: `POST /ingest/<key>` (CORS-open, no cookies).
 

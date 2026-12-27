@@ -41,7 +41,7 @@ export function writeStoreFor(canvasId: string): FrameWriteStore {
     saveComponent: (def) => store.saveComponent(canvasId, def),
     iconOrigin: env.BETTER_AUTH_URL,
     get leanFrames() {
-      return env.DOOP_LEAN_FRAME_STORAGE
+      return env.TONDO_LEAN_FRAME_STORAGE
     },
     compactFrames: true,
     missingComponent: (ref, adoption, issues) => fromLibrary(canvasId, ref, adoption, issues),

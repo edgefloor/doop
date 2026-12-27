@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { parse, parseFragment, serialize } from 'parse5'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Actor, Canvas, Frame } from '../shared/types.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { comparableMarkup, sameMarkup } from '../shared/attrAngles.ts'
 import type { ComponentDef } from '../shared/components.ts'
 
@@ -67,11 +67,11 @@ const doc = (body: string) => `<!doctype html>\n<html><head><style></style></hea
 /* attribute values of the kinds frames really hold: Tailwind child selectors and arbitrary
    variants in `class`, a comparison in an expression, JSON */
 const BUTTON =
-  '<button class="btn [&>svg]:size-4" data-rule=\'{"if":"a>b","then":"<i>"}\'><span data-doop-prop="label">Buy</span><svg viewBox="0 0 1 1"></svg></button>'
+  '<button class="btn [&>svg]:size-4" data-rule=\'{"if":"a>b","then":"<i>"}\'><span data-tondo-prop="label">Buy</span><svg viewBox="0 0 1 1"></svg></button>'
 const CARD =
-  '<div class="card group-data-[state=open]>p:block"><h2 data-doop-prop="title">Title</h2><div class="body [&>p]:m-0" data-doop-slot="body"><p>Default</p></div><doop-use component="Button" label="Inside"></doop-use></div>'
+  '<div class="card group-data-[state=open]>p:block"><h2 data-tondo-prop="title">Title</h2><div class="body [&>p]:m-0" data-tondo-slot="body"><p>Default</p></div><tondo-use component="Button" label="Inside"></tondo-use></div>'
 const PAGE =
-  '<main class="[&>section]:p-4" x-show="n > 1"><doop-use component="Button" label="One"></doop-use><doop-use component="Card" title="T"><p class="[&>b]:font-bold">Mine <b>x</b></p></doop-use></main>'
+  '<main class="[&>section]:p-4" x-show="n > 1"><tondo-use component="Button" label="One"></tondo-use><tondo-use component="Card" title="T"><p class="[&>b]:font-bold">Mine <b>x</b></p></tondo-use></main>'
 
 function setup() {
   const canvas = store.createCanvas('serializer forms', 'kevin')
@@ -159,7 +159,7 @@ describe('a canvas parse5 8.0.1 wrote', () => {
     expect(JSON.stringify(KEPT)).not.toContain('&amp;gt;svg')
     /* markup kept in an attribute, 8.0's way: a reference that is text, and a slot two levels down */
     expect(KEPT.frames.find((kept) => kept.name === 'Over')!.html).toMatch(
-      new RegExp(`${DOOP_ATTR.overrides}="[^"]*<doop-use component=`),
+      new RegExp(`${TONDO_ATTR.overrides}="[^"]*<tondo-use component=`),
     )
     expect(KEPT.components.find((kept) => kept.name === 'Rack')!.template).toContain('[&amp;amp;>b]:font-bold')
   })
@@ -185,7 +185,7 @@ describe('a canvas parse5 8.0.1 wrote', () => {
       const sent = serialize(parse(kept.html))
       expect(sent, kept.name).not.toBe(kept.html)
       actions.updateFrame(id, { html: sent }, human)
-      expect(count(html(id), `${DOOP_ATTR.overrides}=`), kept.name).toBe(count(kept.html, `${DOOP_ATTR.overrides}=`))
+      expect(count(html(id), `${TONDO_ATTR.overrides}=`), kept.name).toBe(count(kept.html, `${TONDO_ATTR.overrides}=`))
       expect(sameMarkup(atRest(canvas.id, html(id)), atRest(canvas.id, sent)), kept.name).toBe(true)
     }
     expect(revs(canvas.id)).toEqual(before)
@@ -196,12 +196,12 @@ describe('a canvas parse5 8.0.1 wrote', () => {
     for (const { kept, id } of frames) {
       const stored = atRest(canvas.id, kept.html)
       expect(sameMarkup(stored, kept.rest), kept.name).toBe(true)
-      expect(count(stored, '<doop-use'), kept.name).toBe(count(kept.rest, '<doop-use'))
+      expect(count(stored, '<tondo-use'), kept.name).toBe(count(kept.rest, '<tondo-use'))
       const back = awake(canvas.id, kept.rest)
       /* as elements: outside an instance a frame is its author's text (a bare `&`), which the
          row keeps and a rendered instance does not */
       expect(sameMarkup(dom(back), dom(kept.html)), kept.name).toBe(true)
-      expect(count(back, `${DOOP_ATTR.overrides}=`), kept.name).toBe(count(kept.html, `${DOOP_ATTR.overrides}=`))
+      expect(count(back, `${TONDO_ATTR.overrides}=`), kept.name).toBe(count(kept.html, `${TONDO_ATTR.overrides}=`))
       /* what was read is what a write of it holds, and rests as the same row */
       expect(written(canvas, id, back), kept.name).toBe(back)
       expect(atRest(canvas.id, back), kept.name).toBe(stored)
@@ -210,7 +210,7 @@ describe('a canvas parse5 8.0.1 wrote', () => {
     /* an instance whose component keeps a slot's markup two levels down is still a bare reference */
     const racks = frames.find((each) => each.kept.name === 'Racks')!
     expect(atRest(canvas.id, racks.kept.html)).toBe(racks.kept.rest)
-    expect(racks.kept.rest).toMatch(/<doop-use component="[a-z0-9]+" id="[a-z0-9]+"><\/doop-use>\n<\/body>/)
+    expect(racks.kept.rest).toMatch(/<tondo-use component="[a-z0-9]+" id="[a-z0-9]+"><\/tondo-use>\n<\/body>/)
   })
 
   it('edits it by text copied from it, > in an attribute included', () => {
@@ -228,8 +228,8 @@ describe('a canvas parse5 8.0.1 wrote', () => {
     }
     expect(html(page.id)).toContain('<main class="[&>section]:p-8">')
     expect(html(page.id)).toContain('Yours <b>x</b>')
-    expect(html(page.id)).not.toContain(DOOP_ATTR.overrides)
-    expect(count(atRest(canvas.id, html(page.id)), DOOP_ATTR.instance)).toBe(0)
+    expect(html(page.id)).not.toContain(TONDO_ATTR.overrides)
+    expect(count(atRest(canvas.id, html(page.id)), TONDO_ATTR.instance)).toBe(0)
   })
 })
 
@@ -264,7 +264,7 @@ describe('markup stored before parse5 8.1', () => {
     expect(written(canvas, page.id, now)).toBe(now)
     actions.updateFrame(page.id, { html: now }, human)
     expect(html(page.id)).toBe(now)
-    expect(html(page.id)).not.toContain(DOOP_ATTR.overrides)
+    expect(html(page.id)).not.toContain(TONDO_ATTR.overrides)
     expect(revs(canvas.id)).toEqual(before)
   })
 
@@ -273,7 +273,7 @@ describe('markup stored before parse5 8.1', () => {
     const page = frame(PAGE)
     const now = html(page.id)
     const stored = atRest(canvas.id, now)
-    expect(stored).not.toContain(DOOP_ATTR.instance)
+    expect(stored).not.toContain(TONDO_ATTR.instance)
     /* slot content is markup inside the reference: 8.0 wrote it its own way */
     expect(stored).toContain('<p class="[&amp;&gt;b]:font-bold">Mine <b>x</b></p>')
     const storedThen = comparableMarkup(stored)
@@ -286,7 +286,7 @@ describe('markup stored before parse5 8.1', () => {
     expect(awake(canvas.id, html(page.id))).toBe(html(page.id))
     /* a row of references from then: the same frame, rendered from the old templates */
     expect(awake(canvas.id, storedThen)).toBe(now)
-    expect(awake(canvas.id, storedThen)).not.toContain(DOOP_ATTR.overrides)
+    expect(awake(canvas.id, storedThen)).not.toContain(TONDO_ATTR.overrides)
     expect(atRest(canvas.id, awake(canvas.id, storedThen))).toBe(stored)
   })
 
@@ -318,18 +318,18 @@ describe('markup stored before parse5 8.1', () => {
   it('reads a nested instance’s slot, kept in a template as 8.0 wrote it, as the template’s own', () => {
     const { canvas, frame } = setup()
     /* Shelf holds a Card; Rack holds a Shelf, and in Rack's main that Card's slot is filled:
-       Rack's template keeps the content as JSON on its <doop-use>, markup and all */
+       Rack's template keeps the content as JSON on its <tondo-use>, markup and all */
     createComponentFromHtml(
       canvas.id,
       {
         name: 'Shelf',
-        html: '<section class="shelf"><doop-use component="Card" title="On shelf"></doop-use></section>',
+        html: '<section class="shelf"><tondo-use component="Card" title="On shelf"></tondo-use></section>',
       },
       human,
     )
     createComponentFromHtml(
       canvas.id,
-      { name: 'Rack', html: '<div class="rack"><doop-use component="Shelf"></doop-use></div>' },
+      { name: 'Rack', html: '<div class="rack"><tondo-use component="Shelf"></tondo-use></div>' },
       human,
     )
     const rackMain = store.getFrame(def(canvas.id, 'Rack').mainFrameId!)!
@@ -341,11 +341,11 @@ describe('markup stored before parse5 8.1', () => {
     const rack = def(canvas.id, 'Rack')
     expect(rack.template).toMatch(/overrides="[^"]*&quot;slot&quot;[^"]*\[&amp;amp;&amp;gt;b\]:font-bold/)
 
-    const page = frame('<doop-use component="Rack"></doop-use>')
+    const page = frame('<tondo-use component="Rack"></tondo-use>')
     const now = html(page.id)
     expect(now).toContain('<p class="[&amp;&gt;b]:font-bold">Filled <b>in</b></p>')
     const stored = atRest(canvas.id, now)
-    expect(stored).toMatch(new RegExp(`<doop-use component="${rack.id}" id="[a-z0-9]+"></doop-use>`))
+    expect(stored).toMatch(new RegExp(`<tondo-use component="${rack.id}" id="[a-z0-9]+"></tondo-use>`))
     const before = revs(canvas.id)
     asStoredBefore(canvas)
     expect(def(canvas.id, 'Rack').template).toMatch(/overrides="[^"]*&quot;slot&quot;[^"]*\[&amp;amp;>b\]:font-bold/)
@@ -356,8 +356,8 @@ describe('markup stored before parse5 8.1', () => {
       expect(atRest(canvas.id, source)).toBe(stored)
     }
     actions.updateFrame(page.id, { html: now.replace('</body>', '<p>beside</p></body>') }, human)
-    expect(html(page.id)).not.toContain(DOOP_ATTR.overrides)
-    expect(atRest(canvas.id, html(page.id))).toContain(stored.match(/<doop-use[^>]*><\/doop-use>/)![0])
+    expect(html(page.id)).not.toContain(TONDO_ATTR.overrides)
+    expect(atRest(canvas.id, html(page.id))).toContain(stored.match(/<tondo-use[^>]*><\/tondo-use>/)![0])
     /* nor does Rack's own main, written again, become a revision */
     actions.updateFrame(rackMain.id, { html: html(rackMain.id).replace('</body>', '<p>note</p></body>') }, human)
     expect(revs(canvas.id)).toEqual(before)
@@ -387,7 +387,7 @@ describe('edit_frame_html over both forms', () => {
     asStoredBefore(canvas)
     const after = edited(page.id, '<main class="[&>section]:p-4" x-show="n > 1">', '<main class="[&>section]:p-8">')
     expect(after).toContain('<main class="[&>section]:p-8">')
-    expect(after).not.toContain(DOOP_ATTR.overrides)
+    expect(after).not.toContain(TONDO_ATTR.overrides)
   })
 
   it('finds it where the frame holds &gt;: a frame a browser saved, or serialized since the text was read', () => {
@@ -421,9 +421,9 @@ describe('edit_frame_html over both forms', () => {
     const after = edited(page.id, find, '<p class="[&amp;>b]:font-bold">Yours <b>x</b></p>')
     expect(after).toContain('<p class="[&amp;&gt;b]:font-bold">Yours <b>x</b></p>')
     /* still an instance of Card, its slot filled */
-    expect(after).not.toContain(DOOP_ATTR.overrides)
-    expect(atRest(canvas.id, after as string)).not.toContain(DOOP_ATTR.instance)
-    expect(atRest(canvas.id, after as string)).toContain('Yours <b>x</b></p></template></doop-use>')
+    expect(after).not.toContain(TONDO_ATTR.overrides)
+    expect(atRest(canvas.id, after as string)).not.toContain(TONDO_ATTR.instance)
+    expect(atRest(canvas.id, after as string)).toContain('Yours <b>x</b></p></template></tondo-use>')
   })
 
   it('finds it in a frame still held as 8.0 wrote it, and leaves the instance linked', () => {
@@ -432,15 +432,15 @@ describe('edit_frame_html over both forms', () => {
     asStoredBefore(canvas)
     const after = edited(page.id, 'class="[&amp;>b]:font-bold">Mine', 'class="[&amp;>b]:font-bold">Yours')
     expect(after).toContain('<p class="[&amp;>b]:font-bold">Yours <b>x</b></p>')
-    expect(after).not.toContain(DOOP_ATTR.overrides)
+    expect(after).not.toContain(TONDO_ATTR.overrides)
     expect(compactFrameHtml(store.getFrame(page.id)!)).toContain('<p class="[&amp;&gt;b]:font-bold">Yours <b>x</b></p>')
-    expect(atRest(canvas.id, after as string)).not.toContain(DOOP_ATTR.instance)
+    expect(atRest(canvas.id, after as string)).not.toContain(TONDO_ATTR.instance)
   })
 
   it('still says when the text stands in more than one place, or nowhere', () => {
     const { frame } = setup()
     const page = frame(
-      '<i class="a [&amp;&gt;b]:p-1">one</i><i class="b [&amp;&gt;b]:p-1">two</i><doop-use component="Button"></doop-use>',
+      '<i class="a [&amp;&gt;b]:p-1">one</i><i class="b [&amp;&gt;b]:p-1">two</i><tondo-use component="Button"></tondo-use>',
     )
     expect(edited(page.id, '[&amp;>b]:p-1', 'p-1')).toEqual({ problem: 'ambiguous', count: 2 })
     expect(edited(page.id, '[&amp;>nav]:p-1', 'p-1')).toEqual({ problem: 'not_found' })

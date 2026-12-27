@@ -45,7 +45,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
   const SETTINGS = {
     CANVAS_ACTORS_SIGNUP_CAP: '3',
     ADMIN_EMAILS: 'ada@example.com',
-    DOOP_TEST_COMPONENT_CUTOVER: 'true',
+    TONDO_TEST_COMPONENT_CUTOVER: 'true',
   }
 
   beforeAll(async () => {
@@ -93,16 +93,16 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     const child = await json<Frame>(
       ada.post(path + '/frames', {
         name: 'Copy',
-        html: '<main><doop-use component="Pill"></doop-use></main>',
+        html: '<main><tondo-use component="Pill"></tondo-use></main>',
       }),
     )
     const stored = async () => (await actorSnapshot(own.id)).frames.find((f) => f.id === child.id)!
     const before = await stored()
-    expect(before.html).toContain('<doop-use')
+    expect(before.html).toContain('<tondo-use')
     await cold(own.id)
     const read = async () => (await json<Canvas>(ada.get(path))).frames
     const loaded = await read()
-    const main = loaded.find((f) => f.html.includes('data-doop-component='))!
+    const main = loaded.find((f) => f.html.includes('data-tondo-component='))!
     const view = async () =>
       (
         await json<{ views: { source?: string; rendered: number }[] }>(
@@ -217,14 +217,14 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     expect(await actor.pendingPropertyVersion(created.id)).toBeNull()
     // Only the parent label and the two resets changed the source. Actors file each changed request once.
     const cutSource = (await actor.frames([detachable.id]))[0]!.html
-    expect(cutSource).toContain('data-doop-detached-from=')
+    expect(cutSource).toContain('data-tondo-detached-from=')
     expect(cutSource).toContain('>Keep this</b>')
     expect(cutSource).toContain('title="mine"')
     expect(cutSource).toContain('<em>Still here</em>')
     expect(cutSource).toContain('>My note</b>')
     expect(cutSource).toContain('label="Still linked"')
     const resetSource = (await actor.frames([resettable.id]))[0]!.html
-    expect(resetSource).toContain('<doop-use component=')
+    expect(resetSource).toContain('<tondo-use component=')
     expect(resetSource).not.toContain('overrides=')
     expect(resetSource).not.toContain('label="Before"')
     expect(resetSource).not.toContain('My note')
@@ -244,7 +244,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     }
     const filed = await uses()
     /* this one has no overrides left: what it places is what its text names */
-    const named = [...resetSource.matchAll(/<doop-use component="([^"]+)"/g)].map((match) => match[1]!)
+    const named = [...resetSource.matchAll(/<tondo-use component="([^"]+)"/g)].map((match) => match[1]!)
     expect(named).toHaveLength(1)
     expect(filed).toMatchObject({ [resettable.id]: { placed: { [named[0]!]: 1 } } })
     const socket = await actorSocket(ada, own.id, resettable.id)
@@ -259,11 +259,11 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
   it('edits an actor instance stored written out and reopens the compact result', async () => {
     const original = await json<Canvas>(ada.post('/api/canvases', { name: 'Written out' }))
     const from = '/api/canvases/' + original.id
-    await json(ada.post(from + '/components', { name: 'Badge', html: '<b data-doop-prop="label">Hi</b>' }))
+    await json(ada.post(from + '/components', { name: 'Badge', html: '<b data-tondo-prop="label">Hi</b>' }))
     await json<Frame>(
       ada.post(from + '/frames', {
         name: 'Badge copy',
-        html: '<main><doop-use component="Badge" label="Old"></doop-use><!-- keep --></main>',
+        html: '<main><tondo-use component="Badge" label="Old"></tondo-use><!-- keep --></main>',
       }),
     )
     /* a copy's frames are stored written out until each is next written */
@@ -274,8 +274,8 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     const actor = actors.CanvasActor.get(canvas.id)
     const stored = async () => (await actor.frames([page.id]))[0]!
     const before = await stored()
-    expect(before.html).toContain('data-doop-instance=')
-    const instanceId = /data-doop-id="([a-z0-9]{6})"/.exec(before.html)![1]
+    expect(before.html).toContain('data-tondo-instance=')
+    const instanceId = /data-tondo-id="([a-z0-9]{6})"/.exec(before.html)![1]
     await cold(canvas.id)
     const def = (await json<Canvas>(ada.get(path))).components!.find((d) => d.name === 'Badge')!
     expect((await stored()).html).toBe(before.html)
@@ -310,12 +310,12 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     const own = await json<Canvas>(ada.post('/api/canvases', { name: 'Direct properties' }))
     expect(own.frameStore).toBe('actor')
     await json(
-      ada.post(`/api/canvases/${own.id}/components`, { name: 'Badge', html: '<b data-doop-prop="label">Hi</b>' }),
+      ada.post(`/api/canvases/${own.id}/components`, { name: 'Badge', html: '<b data-tondo-prop="label">Hi</b>' }),
     )
     const page = await json<Frame>(
       ada.post(`/api/canvases/${own.id}/frames`, {
         name: 'Badge copy',
-        html: '<main><doop-use component="Badge" label="Old"></doop-use><p  id="other">Old</p></main>',
+        html: '<main><tondo-use component="Badge" label="Old"></tondo-use><p  id="other">Old</p></main>',
       }),
     )
     const sibling = '<main>' + 'x '.repeat(5000) + '</main>'
@@ -423,7 +423,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
       ada.post(`/api/frames/${frameId}/comments`, { selector: 'body > h1', text: 'Bigger', x: 1, y: 1 }),
     )
     expect(comment.elementId).toBeTruthy()
-    await until(async () => (await inActor()).includes(`data-doop-id="${comment.elementId}"`))
+    await until(async () => (await inActor()).includes(`data-tondo-id="${comment.elementId}"`))
   })
 
   it('takes in an edit a browser writes straight to the actor', async () => {
@@ -606,7 +606,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     /* read as a client that does not compose, the token's value is there */
     await until(async () => {
       const html = await rendered()
-      return !!html?.includes('data-doop-tokens') && html.includes('branded')
+      return !!html?.includes('data-tondo-tokens') && html.includes('branded')
     })
     expect(await inActor()).toBe(source)
 
@@ -620,13 +620,13 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     /* a browser on an older bundle still writes the blocks it was sent: the server
        takes the edit in and puts the source back */
     const composed =
-      '<html><head><style data-doop-tokens>:root{--brand:#ff0000}</style></head>' +
+      '<html><head><style data-tondo-tokens>:root{--brand:#ff0000}</style></head>' +
       '<body><p style="color: var(--brand)">from an old tab</p></body></html>'
     await socket.edit(styled.id, { html: composed })
     socket.close()
     await until(async () => {
       const html = await inActor()
-      return !!html?.includes('from an old tab') && !html.includes('data-doop-tokens')
+      return !!html?.includes('from an old tab') && !html.includes('data-tondo-tokens')
     })
   })
 
@@ -634,29 +634,29 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     /* compact frame storage (server/frameRest.ts): the actor holds a frame as a row does */
     const made = await ada.post(`/api/canvases/${canvas.id}/components`, {
       name: 'Badge',
-      html: '<span class="badge"><b data-doop-prop="label">Hi</b></span>',
+      html: '<span class="badge"><b data-tondo-prop="label">Hi</b></span>',
     })
     expect(made.status).toBe(200)
     const page = await json<Frame>(
       ada.post(`/api/canvases/${canvas.id}/frames`, {
         name: 'Uses a badge',
-        html: '<main><doop-use component="Badge" label="New"></doop-use></main>',
+        html: '<main><tondo-use component="Badge" label="New"></tondo-use></main>',
       }),
     )
     /* in memory and on the wire: written out, as ever */
-    expect(page.html).toContain('data-doop-instance')
+    expect(page.html).toContain('data-tondo-instance')
     expect(page.html).toContain('>New</b>')
     const inActor = async () => (await actorSnapshot()).frames.find((f) => f.id === page.id)
     const inMemory = async () =>
       (await json<Canvas>(ada.get(`/api/canvases/${canvas.id}`))).frames.find((f) => f.id === page.id)!
-    await until(async () => !!(await inActor())?.html.includes('<doop-use'))
+    await until(async () => !!(await inActor())?.html.includes('<tondo-use'))
     const before = (await inActor())!
-    expect(before.html).not.toContain('data-doop-instance')
+    expect(before.html).not.toContain('data-tondo-instance')
     expect(before.html).toContain('label="New"')
 
     /* the main changes: the frame follows in memory, and nothing is written to the actor */
     const frames = (await json<Canvas>(ada.get(`/api/canvases/${canvas.id}`))).frames
-    const main = frames.find((f) => f.html.includes('data-doop-component='))!
+    const main = frames.find((f) => f.html.includes('data-tondo-component='))!
     await json(ada.patch(`/api/frames/${main.id}`, { html: main.html.replace('class="badge"', 'class="badge fresh"') }))
     await until(async () => (await inMemory()).html.includes('badge fresh'))
     await new Promise((resolve) => setTimeout(resolve, 300))
@@ -668,10 +668,12 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     /* more new than old, so design history files the document it replaced */
     const typed = (await inMemory()).html.replace('<main>', `<main>${'<p>typed in the browser</p>'.repeat(60)}`)
     const committed = await socket.edit(page.id, { html: typed })
-    expect(committed.html).toContain('data-doop-instance')
+    expect(committed.html).toContain('data-tondo-instance')
     await until(async () => {
       const held = (await inActor())!.html
-      return held.includes('typed in the browser') && held.includes('<doop-use') && !held.includes('data-doop-instance')
+      return (
+        held.includes('typed in the browser') && held.includes('<tondo-use') && !held.includes('data-tondo-instance')
+      )
     })
     expect((await inMemory()).html).toContain('typed in the browser')
     expect((await inMemory()).html).toContain('badge fresh')
@@ -681,16 +683,16 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     await until(async () => (await json<FrameVersionInfo[]>(ada.get(`/api/frames/${page.id}/versions`))).length > 0)
     const stored = await rows<{ html: string }>(`select html from frame_versions where frame_id = '${page.id}'`)
     expect(stored.length).toBeGreaterThan(0)
-    for (const { html } of stored) expect(html).not.toContain('data-doop-instance')
+    for (const { html } of stored) expect(html).not.toContain('data-tondo-instance')
 
     /* out of memory, the frame is read from the actor and rendered from its component */
     await cold(canvas.id)
     const reread = await inMemory()
-    expect(reread.html).toContain('data-doop-instance')
+    expect(reread.html).toContain('data-tondo-instance')
     expect(reread.html).toContain('badge fresh')
     expect(reread.html).toContain('>New</b>')
     expect(reread.html).toContain('typed in the browser')
-    expect(reread.html).not.toContain('<doop-use')
+    expect(reread.html).not.toContain('<tondo-use')
   })
 
   it('keeps sign-off when a browser saves an approved frame unchanged', async () => {
@@ -699,11 +701,11 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     const page = await json<Frame>(
       ada.post(`/api/canvases/${canvas.id}/frames`, {
         name: 'Approved badge',
-        html: '<main><doop-use component="Badge" label="Signed off"></doop-use></main>',
+        html: '<main><tondo-use component="Badge" label="Signed off"></tondo-use></main>',
       }),
     )
     const inActor = async () => (await actorSnapshot()).frames.find((f) => f.id === page.id)
-    await until(async () => !!(await inActor())?.html.includes('<doop-use'))
+    await until(async () => !!(await inActor())?.html.includes('<tondo-use'))
     const read = async () =>
       (await json<Canvas>(ada.get(`/api/canvases/${canvas.id}`))).frames.find((f) => f.id === page.id)!
     const approved = await ada.put(`/api/frames/${page.id}/approval`, {
@@ -717,7 +719,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     await socket.edit(page.id, { html: (await read()).html })
     await until(async () => {
       const held = (await inActor())!
-      return held.html.includes('<doop-use') && held.approval?.status === 'ready_for_dev'
+      return held.html.includes('<tondo-use') && held.approval?.status === 'ready_for_dev'
     })
     expect((await read()).approval?.status).toBe('ready_for_dev')
     socket.close()
@@ -798,7 +800,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     await json(
       ada.post(`/api/canvases/${canvas.id}/components`, {
         name: 'Pill',
-        html: '<span class="pill"><b data-doop-prop="label">Hi</b></span>',
+        html: '<span class="pill"><b data-tondo-prop="label">Hi</b></span>',
       }),
     )
 
@@ -826,13 +828,13 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     expect(after.tokenThemes).toEqual(['dark'])
     /* a frame the actor holds as references is rendered from those components */
     const reread = after.frames.find((f) => f.id === page.id)!
-    expect(reread.html).toContain('data-doop-instance')
+    expect(reread.html).toContain('data-tondo-instance')
     expect(reread.html).toContain('badge fresh')
     expect(reread.html).toContain('>New</b>')
-    expect(reread.html).not.toContain('<doop-use')
+    expect(reread.html).not.toContain('<tondo-use')
 
     /* what changes now is written to the actor alone: a component's main, a token, a deleted component */
-    const main = after.frames.find((f) => f.html.includes('class="badge fresh" data-doop-component='))!
+    const main = after.frames.find((f) => f.html.includes('class="badge fresh" data-tondo-component='))!
     await json(ada.patch(`/api/frames/${main.id}`, { html: main.html.replace('badge fresh', 'badge fresher') }))
     await json(ada.put(`/api/canvases/${canvas.id}/tokens/${encodeURIComponent('--color-ink')}`, { value: '#222222' }))
     const pill = after.components!.find((def) => def.name === 'Pill')!
@@ -869,7 +871,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
       const page = await json<Frame>(
         ada.post(`/api/canvases/${canvas.id}/frames`, {
           name: 'Uses a swatch',
-          html: '<body style="margin:0"><doop-use component="Swatch"></doop-use></body>',
+          html: '<body style="margin:0"><tondo-use component="Swatch"></tondo-use></body>',
           width: 200,
           height: 100,
         }),
@@ -877,7 +879,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
       /* the frame refers to the definition only once the actor has confirmed it holds it */
       await until(async () => {
         const held = (await actorSnapshot()).frames.find((f) => f.id === page.id)
-        return !!held?.html.includes('<doop-use') && !held.html.includes('data-doop-instance')
+        return !!held?.html.includes('<tondo-use') && !held.html.includes('data-tondo-instance')
       })
       await until(() => contentAgrees(canvas.id))
       await cold(canvas.id)
@@ -909,10 +911,10 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     const hero = await json<Frame>(
       ada.post(`/api/canvases/${consumer.id}/frames`, {
         name: 'Hero',
-        html: '<main><doop-use component="Button"></doop-use></main>',
+        html: '<main><tondo-use component="Button"></tondo-use></main>',
       }),
     )
-    expect(hero.html).toContain('data-doop-instance')
+    expect(hero.html).toContain('data-tondo-instance')
     /* a newer publication, so the consumer has an update waiting */
     await json(ada.patch(`/api/canvases/${library.id}/components/Button`, { find: 'Start', replace: 'Begin' }))
     await json(ada.post(`/api/canvases/${library.id}/library/publish`, {}))
@@ -1031,7 +1033,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
       y: 0,
       width: 100,
       height: 100,
-      html: '<doop-use component="c-button" id="abc123"></doop-use>',
+      html: '<tondo-use component="c-button" id="abc123"></tondo-use>',
       createdAt: 1,
       updatedAt: 1,
       updatedBy: 'Ada',
@@ -1277,7 +1279,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     const card = await json<Frame>(
       ada.post(`/api/canvases/${left.id}/frames`, {
         name: 'Card',
-        html: '<main><doop-use component="Tag"></doop-use></main>',
+        html: '<main><tondo-use component="Tag"></tondo-use></main>',
       }),
     )
     /* one opened and left alone leaves memory whole */
@@ -1460,7 +1462,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     const read = await json<Canvas>(ada.get(`/api/canvases/${paged.id}`))
     const html = read.frames.find((f) => f.id === onOther.id)?.html
     expect(html).toContain('o, typed after the drop')
-    expect(html).toContain('data-doop-tokens')
+    expect(html).toContain('data-tondo-tokens')
     socket.close()
     room.close()
   }, 60_000)

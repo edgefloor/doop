@@ -131,7 +131,7 @@ export interface RepoImportInput {
   repo: string
   screens: RepoScreenRef[]
   designSystem: boolean
-  /** queue for the requester's own MCP agent, not the Doop Agent */
+  /** queue for the requester's own MCP agent, not the Orbit */
   outside?: boolean
 }
 
@@ -285,10 +285,10 @@ function takeOutsideRepoCardsNow(
   return [...held, ...claimed]
 }
 
-/** `userId` connected a Doop Agent plan and imported again: the cards they
- *  queued that still wait for their own agent go to the Doop Agent instead.
+/** `userId` connected a Orbit plan and imported again: the cards they
+ *  queued that still wait for their own agent go to the Orbit instead.
  *  Cards an agent already holds, and other people's, stay. Returns how many moved. */
-function handRepoCardsToDoopNow(canvasId: string, connectionId: string, userId: string): number {
+function handRepoCardsToTondoNow(canvasId: string, connectionId: string, userId: string): number {
   const moved = waitingOutsideCardsNow(canvasId, userId).filter((c) => c.payload?.connectionId === connectionId)
   for (const c of moved) {
     const { outside: _outside, ...payload } = c.payload!
@@ -444,7 +444,7 @@ export const addRepoCards = onTasks(addRepoCardsNow)
 export const waitingOutsideCards = onTasks(waitingOutsideCardsNow)
 export const outsideCardOf = onTasks(outsideCardOfNow)
 export const takeOutsideRepoCards = onTasks(takeOutsideRepoCardsNow)
-export const handRepoCardsToDoop = onTasks(handRepoCardsToDoopNow)
+export const handRepoCardsToTondo = onTasks(handRepoCardsToTondoNow)
 export const takeQueuedCardsFor = onTasks(takeQueuedCardsForNow)
 export const advanceCard = onTasks(advanceCardNow)
 export const completeCard = onTasks(completeCardNow)

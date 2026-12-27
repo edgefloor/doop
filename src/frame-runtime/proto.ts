@@ -1,5 +1,5 @@
 import { designRect } from './bleed'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 import { elementIdSelector, isElementId } from '../../shared/elementId'
 import {
   opensOverlay,
@@ -18,15 +18,15 @@ import type { EditorMessage, EditorMessageOf } from './protocol'
 import { cancelAnimationFrame, clearTimeout, requestAnimationFrame, setTimeout } from './timers'
 
 /* Prototype triggers. Inert until the parent turns prototype mode on with
-   `doop:proto`: the canvas never does, so a click while editing still only
-   selects. Once on, a trigger posts `doop:proto-action` with the parsed
+   `tondo:proto`: the canvas never does, so a click while editing still only
+   selects. Once on, a trigger posts `tondo:proto-action` with the parsed
    interaction and the player does the navigation; only scroll-to runs here.
    The parser is shared/prototype.ts's own: one definition of what an
    interaction attribute means, on both sides of the sandbox. */
 
 /** what the editor sends the prototype runtime (commands.ts hears the rest) */
 export type ProtoMessageType = EditorMessageOf<
-  'doop:proto' | 'doop:proto-hotspots' | 'doop:proto-key' | 'doop:proto-scan' | 'doop:proto-track-anchor'
+  'tondo:proto' | 'tondo:proto-hotspots' | 'tondo:proto-key' | 'tondo:proto-scan' | 'tondo:proto-track-anchor'
 >['type']
 
 interface ProtoHit {
@@ -87,15 +87,15 @@ function protoFire(interaction: Interaction, el: Element, press?: boolean): void
   let anchorId: number | undefined
   if (opensOverlay(interaction.action) && interaction.overlay?.position === 'anchor') {
     anchorId = anchors.get(el)?.id ?? ++nextAnchorId
-    const elementId = el.getAttribute(DOOP_ATTR.id)
+    const elementId = el.getAttribute(TONDO_ATTR.id)
     const selector = isElementId(elementId) ? elementIdSelector(elementId) : el.id ? `#${CSS.escape(el.id)}` : null
     anchors.set(el, { id: anchorId, selector, htmlRevision: protoHtmlRevision })
     lastAnchor = el
   }
-  postToEditor({ type: 'doop:proto-action', interaction, press: !!press, rect: designRect(el), anchorId })
+  postToEditor({ type: 'tondo:proto-action', interaction, press: !!press, rect: designRect(el), anchorId })
 }
 
-function trackAnchor(message: EditorMessageOf<'doop:proto-track-anchor'>): void {
+function trackAnchor(message: EditorMessageOf<'tondo:proto-track-anchor'>): void {
   if (anchorFrame !== undefined) cancelAnimationFrame(anchorFrame)
   anchorFrame = undefined
   if (message.anchorId === null) return
@@ -122,7 +122,7 @@ function trackAnchor(message: EditorMessageOf<'doop:proto-track-anchor'>): void 
     if (el && protoShown(el)) {
       const rect = designRect(el)
       if (!previous || rect.x !== previous.x || rect.y !== previous.y) {
-        postToEditor({ type: 'doop:proto-anchor', overlayKey, rect })
+        postToEditor({ type: 'tondo:proto-anchor', overlayKey, rect })
         previous = rect
       }
     }
@@ -142,9 +142,9 @@ function protoEnsureSheet(): void {
     /* the color comes from the animation alone: an !important outline-color
        outranks every animation, which would leave a hard ring that never fades */
     protoSheet.replaceSync(
-      '@keyframes doop-proto-flash{0%{outline-color:rgba(1,119,211,.9)}100%{outline-color:rgba(1,119,211,0)}}' +
+      '@keyframes tondo-proto-flash{0%{outline-color:rgba(1,119,211,.9)}100%{outline-color:rgba(1,119,211,0)}}' +
         '[data-v-proto-flash]{outline-style:solid!important;outline-width:2px!important;outline-offset:1px!important;' +
-        'animation:doop-proto-flash .9s ease-out forwards!important}',
+        'animation:tondo-proto-flash .9s ease-out forwards!important}',
     )
     document.adoptedStyleSheets = document.adoptedStyleSheets.concat(protoSheet)
   } catch {
@@ -255,7 +255,7 @@ function protoNative(target: EventTarget | null): boolean {
 function protoRelease(): void {
   if (!protoActive() && !protoPressing) return
   protoPressing = false
-  postToEditor({ type: 'doop:proto-release' })
+  postToEditor({ type: 'tondo:proto-release' })
 }
 
 /* A hidden element is left out, as Figma draws nothing for a hidden layer:
@@ -346,7 +346,7 @@ export function installProto(): void {
      handles is not also an "exit the player". Escape is left to that relay,
      which lets the design's own scripts prevent it first; the player then
      closes an open overlay and only then offers the key back through
-     doop:proto-key, wherever the focus is. */
+     tondo:proto-key, wherever the focus is. */
   document.addEventListener(
     'keydown',
     (ev) => {
@@ -361,20 +361,20 @@ export function installProto(): void {
     /* only the editor posts from the parent, and it posts EditorMessages */
     const d = ev.data as EditorMessage | null
     if (!d) return
-    if (d.type === 'doop:proto') {
+    if (d.type === 'tondo:proto') {
       setProto(!!d.on, d.hints !== false)
       /* answered once the switch has taken: a key the player lets through
          after this reply meets a runtime that is listening */
-      if (d.reqId) postToEditor({ type: 'doop:proto-result', reqId: d.reqId, on: protoOn })
+      if (d.reqId) postToEditor({ type: 'tondo:proto-result', reqId: d.reqId, on: protoOn })
     }
-    if (d.type === 'doop:proto-hotspots') protoFlash()
-    if (d.type === 'doop:proto-track-anchor') trackAnchor(d)
-    if (d.type === 'doop:proto-key') {
+    if (d.type === 'tondo:proto-hotspots') protoFlash()
+    if (d.type === 'tondo:proto-track-anchor') trackAnchor(d)
+    if (d.type === 'tondo:proto-key') {
       const handled = protoActive() && protoKey(d.key)
-      postToEditor({ type: 'doop:proto-key-result', reqId: d.reqId, handled })
+      postToEditor({ type: 'tondo:proto-key-result', reqId: d.reqId, handled })
     }
-    if (d.type === 'doop:proto-scan') {
-      postToEditor({ type: 'doop:proto-scan-result', reqId: d.reqId, items: protoScan() })
+    if (d.type === 'tondo:proto-scan') {
+      postToEditor({ type: 'tondo:proto-scan-result', reqId: d.reqId, items: protoScan() })
     }
   })
 }

@@ -58,7 +58,7 @@ import { resolveElement } from './elementIds.ts'
 import { InvalidCommandError, isRecord, type FrameFields, type NewFrameFields } from './frameCommands.ts'
 import { blankComponent, bumpRevision, contextFor, withinRevision, type FrameWriteStore } from './framePipeline.ts'
 import type { Frame } from './types.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 import { slotsAsEdited } from './slotKeys.ts'
 import { pushAll } from './pushAll.ts'
 
@@ -99,7 +99,7 @@ export interface ComponentUsage {
 }
 
 /* the leading space: an element's attribute, not a selector in a stylesheet */
-const INSTANCE_MARKER = ` ${DOOP_ATTR.instance}="`
+const INSTANCE_MARKER = ` ${TONDO_ATTR.instance}="`
 
 /** Instance markers in one document, counted per component id: a string scan, never a parse. */
 export function instanceCounts(html: string): Map<string, number> {
@@ -124,7 +124,7 @@ export interface ComponentCommandStore extends FrameWriteStore {
   /** the writer's name */
   readonly by: string
   /** the writer is an agent: a template or an instance's override markup that leaves a
-   *  `<doop-use>` open is refused (shared/writeRefusal.ts), not saved with a note */
+   *  `<tondo-use>` open is refused (shared/writeRefusal.ts), not saved with a note */
   readonly agent?: boolean
   /** a frame of this canvas (its fields), or undefined when the canvas has no such frame */
   frame(frameId: string): FrameFields | undefined
@@ -168,7 +168,7 @@ export interface ComponentCommandStore extends FrameWriteStore {
   /** is this component waiting to be carried to the canvas's frames? */
   propagationPending(componentId: string): boolean
   /** each frame catches up on its own next write instead (the server's
-   *  `DOOP_DEFER_COMPONENT_PROPAGATION`) */
+   *  `TONDO_DEFER_COMPONENT_PROPAGATION`) */
   readonly deferPropagation: boolean
   /** the room hears of this definition */
   broadcast(def: ComponentDef): void
@@ -238,18 +238,18 @@ function newFrame(store: ComponentCommandStore, input: NewFrameFields): Frame | 
 /* ---- where a component is used, read from the text frames keep ---- */
 
 /* a reference at rest, or one an agent wrote: the component it names */
-const USE_REFERENCE = /<doop-use\b[^>]*?\scomponent="([^"]*)"/gi
-/* a reference's overrides (`<doop-use … overrides="…">`). A written-out instance keeps its own in
-   data-doop-overrides, which this leaves out: the instance a swap there shows is written out
+const USE_REFERENCE = /<tondo-use\b[^>]*?\scomponent="([^"]*)"/gi
+/* a reference's overrides (`<tondo-use … overrides="…">`). A written-out instance keeps its own in
+   data-tondo-overrides, which this leaves out: the instance a swap there shows is written out
    beside it, carrying its own marker. */
 const USE_OVERRIDES = /(?<![\w-])overrides=(?:"([^"]*)"|'([^']*)')/g
 /* a nested instance swapped to another component (PartOverride `swap`), in overrides JSON as an
    attribute holds it or as it stands */
 const SWAP_REFERENCE = /(?:"|&quot;)swap(?:"|&quot;):(?:"|&quot;)([^"&]+)(?:"|&quot;)/g
 /* most overrides name no component, and are not read */
-const NAMES_COMPONENT = /swap|doop-use/i
+const NAMES_COMPONENT = /swap|tondo-use/i
 
-/** The components a frame's text refers to (`<doop-use component=…>`, and a nested instance a
+/** The components a frame's text refers to (`<tondo-use component=…>`, and a nested instance a
  *  reference swaps to another one), counted, by the id of the definition each resolves to
  *  (shared/components.ts `findComponent`).
  *  @public */
@@ -316,7 +316,7 @@ function eachPart(parts: InstanceOverrides['parts'] | null, visit: (part: PartOv
   }
 }
 
-const USE_OPENING = /<doop-use\b[^>]*/gi
+const USE_OPENING = /<tondo-use\b[^>]*/gi
 const COLOR_ATTRIBUTE = /\s[a-z][\w-]*="(#[0-9a-f]{3,8})"/gi
 const COLOR = /^#[0-9a-f]{3,8}$/i
 /* most overrides change words, and are not read */
@@ -368,8 +368,8 @@ function instanceTags(text: string): { id: string; part: string | undefined }[] 
   const found: { id: string; part: string | undefined }[] = []
   for (let at = text.indexOf(INSTANCE_MARKER); at !== -1; at = text.indexOf(INSTANCE_MARKER, at + 1)) {
     const attributes = tagAround(text, at)
-    const id = attributes?.get(DOOP_ATTR.instance)
-    if (id !== undefined) found.push({ id, part: attributes?.get(DOOP_ATTR.part) })
+    const id = attributes?.get(TONDO_ATTR.instance)
+    if (id !== undefined) found.push({ id, part: attributes?.get(TONDO_ATTR.part) })
   }
   return found
 }
@@ -507,7 +507,7 @@ export function validProps(props: unknown): ComponentProp[] {
       fail(`prop “${String(raw.name)}” has unknown type “${String(raw.type)}”`)
     if (!isPropName(raw.name))
       fail(
-        `prop name “${String(raw?.name)}” must be lowercase letters, digits and hyphens, and not one <doop-use> keeps for itself (component, id, class, style, overrides, slot, data-doop-*)`,
+        `prop name “${String(raw?.name)}” must be lowercase letters, digits and hyphens, and not one <tondo-use> keeps for itself (component, id, class, style, overrides, slot, data-tondo-*)`,
       )
     const type = raw.type ?? (raw.options?.length ? 'enum' : 'text')
     if (!PROP_TYPES.includes(type)) fail(`prop “${raw.name}” has unknown type “${String(type)}”`)
@@ -536,7 +536,7 @@ export interface CreateFromElement {
   props?: ComponentProp[]
   code?: ComponentCode
   frameId: string
-  /** a data-doop-id, or an element path */
+  /** a data-tondo-id, or an element path */
   element: string
   autoProps?: boolean
 }
@@ -576,13 +576,13 @@ export function checkCapacity(store: ComponentCommandStore) {
     fail(`a canvas holds at most ${MAX_COMPONENTS} components`)
 }
 
-/** An element named by its data-doop-id, whatever wrote it (Doop stamps six characters, an
+/** An element named by its data-tondo-id, whatever wrote it (Tondo stamps six characters, an
  *  agent may write "me3-tabbar"), else by an element path (`body > main > section:nth-of-type(2)`). */
 function findElement(doc: Tree.Document, element: string): Element | undefined {
   const stack: Tree.ChildNode[] = [...doc.childNodes]
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isElement(node)) continue
-    if (attrOf(node, DOOP_ATTR.id) === element) return node
+    if (attrOf(node, TONDO_ATTR.id) === element) return node
     pushAll(stack, node.childNodes)
   }
   return resolveElement(doc, element)
@@ -594,7 +594,7 @@ function withinInstance(el: Element): boolean {
     node && isElement(node as Element);
     node = (node as Element).parentNode
   ) {
-    if (attrOf(node as Element, DOOP_ATTR.instance) !== undefined) return true
+    if (attrOf(node as Element, TONDO_ATTR.instance) !== undefined) return true
   }
   return false
 }
@@ -606,11 +606,11 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
   const props = validProps(input.props)
   const frame = requireFrame(store, input.frameId)
   const located = locate(frame.html, input.element)
-  if (!located) fail(`no element “${input.element}” in frame ${frame.id} — use a data-doop-id from get_frame`)
+  if (!located) fail(`no element “${input.element}” in frame ${frame.id} — use a data-tondo-id from get_frame`)
   const { el } = located
   if (['html', 'head', 'body'].includes(el.tagName)) fail('pick an element inside the page, not the whole document')
-  if (attrOf(el, DOOP_ATTR.component)) fail('that element is already a component’s main')
-  if (attrOf(el, DOOP_ATTR.instance))
+  if (attrOf(el, TONDO_ATTR.component)) fail('that element is already a component’s main')
+  if (attrOf(el, TONDO_ATTR.instance))
     fail('that element is an instance — detach it first to make a new component from it')
   if (withinInstance(el)) fail('that element sits inside an instance — edit its main, or detach the instance first')
 
@@ -624,7 +624,7 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
   /* one unit: a write that fails leaves no main-less component holding the name */
   const inferred = store.unit(() => {
     store.saveComponent(def)
-    setAttr(el, DOOP_ATTR.component, def.id)
+    setAttr(el, TONDO_ATTR.component, def.id)
     stampParts(el)
     const bound = input.autoProps !== false && !hasBindings(el) ? inferBindings(el) : []
     const html = splice(frame.html, [{ start: located.start, end: located.end, text: serializeOuter(el) }])
@@ -638,9 +638,9 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
 const clip = (text: string | undefined) => text?.slice(0, MAX_COMPONENT_DESCRIPTION)
 
 function hasBindings(el: Element): boolean {
-  /* on a <doop-use> it binds nothing, so it is no sign the author named their props */
+  /* on a <tondo-use> it binds nothing, so it is no sign the author named their props */
   if (el.tagName === USE_TAG) return false
-  if (attrOf(el, DOOP_ATTR.prop) !== undefined) return true
+  if (attrOf(el, TONDO_ATTR.prop) !== undefined) return true
   return kidsOf(el).some(hasBindings)
 }
 
@@ -659,7 +659,7 @@ function mainFrameDoc(def: ComponentDef, root: string, rawCss: string): string {
 <html>
 <head>
 ${def.head.join('\n')}
-<style ${DOOP_ATTR.componentSource}="${def.id}">
+<style ${TONDO_ATTR.componentSource}="${def.id}">
 ${rawCss}
 </style>
 </head>
@@ -705,7 +705,7 @@ export function createFromHtml(store: ComponentCommandStore, input: CreateFromHt
   store.saveComponent(def)
   const root = singleRoot(input.html)
   const inferred = input.autoProps !== false && !hasBindings(root) ? inferBindings(root) : []
-  setAttr(root, DOOP_ATTR.component, def.id)
+  setAttr(root, TONDO_ATTR.component, def.id)
   writeNewMain(store, def, serializeOuter(root), input.css ?? '', input.width, input.height)
   const component = requireComponent(store, def.id)
   /* the component is made: a note that cannot be worked out within budget is left out */
@@ -719,7 +719,7 @@ export type CreatedEntry =
   | { ok: true; component: ComponentDef; inferred: string[] }
   | { ok: false; name: string; error: string }
 
-/** The components a new main names in a <doop-use> that resolved to nothing, by the name it gave. */
+/** The components a new main names in a <tondo-use> that resolved to nothing, by the name it gave. */
 function missingNested(store: ComponentCommandStore, def: ComponentDef): string[] {
   if (!def.mainFrameId) return []
   const refs = store
@@ -731,7 +731,7 @@ function missingNested(store: ComponentCommandStore, def: ComponentDef): string[
 
 /**
  * `create-components`: each entry its own unit, so a refused one leaves nothing behind and the
- * rest go on, as create_components always made them. A <doop-use> naming nothing renders as
+ * rest go on, as create_components always made them. A <tondo-use> naming nothing renders as
  * nothing: saved, the entry would lose that part for good, so it is refused (undone with its
  * unit) and can be sent again once that one exists. Anything but a `ComponentError` (the work
  * budget above all) rejects the whole command. `after` runs right after each entry is made,
@@ -772,7 +772,7 @@ export function createComponentsIn<T extends CreatedEntry>(
         const missing = missingNested(store, created.component)
         if (missing.length)
           fail(
-            `it nests ${missing.map((ref) => (ref ? `“${ref}”` : 'a <doop-use> that could not be read')).join(', ')}, which ${missing.length === 1 ? 'is' : 'are'} not a component on this canvas${refused.length ? ' (an entry this call refused, or one never made)' : ''}; nothing was made for it`,
+            `it nests ${missing.map((ref) => (ref ? `“${ref}”` : 'a <tondo-use> that could not be read')).join(', ')}, which ${missing.length === 1 ? 'is' : 'are'} not a component on this canvas${refused.length ? ' (an entry this call refused, or one never made)' : ''}; nothing was made for it`,
           )
         return created
       })
@@ -795,7 +795,7 @@ function reportUnmatchedCss(store: ComponentCommandStore, def: ComponentDef, css
   const main =
     html === undefined
       ? undefined
-      : findMarked(html, DOOP_ATTR.component).find((found) => attrOf(found.el, DOOP_ATTR.component) === def.id)
+      : findMarked(html, TONDO_ATTR.component).find((found) => attrOf(found.el, TONDO_ATTR.component) === def.id)
   if (!def.mainFrameId || !main) return
   const unread = unreadCss(css)
   if (unread) {
@@ -904,7 +904,7 @@ export function propagationOf(store: ComponentCommandStore, before: ComponentDef
 function alignedRoot(html: string, def: ComponentDef): Element {
   const root = singleRoot(html)
   alignParts(root, parseTemplateRoot(def.template))
-  setAttr(root, DOOP_ATTR.component, def.id)
+  setAttr(root, TONDO_ATTR.component, def.id)
   return root
 }
 
@@ -1008,7 +1008,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   }
 }
 
-/* the prop types a data-doop-prop fills; an enum lives on the root, a boolean in data-doop-if */
+/* the prop types a data-tondo-prop fills; an enum lives on the root, a boolean in data-tondo-if */
 const BOUND_TYPES = new Set<string>(['text', 'image', 'link'])
 
 const quotedList = (names: readonly string[]) => names.map((name) => `“${name}”`).join(', ')
@@ -1029,7 +1029,7 @@ function reportBindings(
   if (carried.length) {
     store.issue(def.mainFrameId, {
       code: 'binding_carried',
-      message: `the new markup for “${def.name}” left out the data-doop-prop of ${quotedList(carried)}: it was carried over from the old main to the element in the same place, so instances keep their values. get_component shows where it went; write data-doop-prop in the markup to say where a prop goes, or data-doop-prop="" on an element to bind nothing there.`,
+      message: `the new markup for “${def.name}” left out the data-tondo-prop of ${quotedList(carried)}: it was carried over from the old main to the element in the same place, so instances keep their values. get_component shows where it went; write data-tondo-prop in the markup to say where a prop goes, or data-tondo-prop="" on an element to bind nothing there.`,
     })
   }
   const kept = new Set(def.props.map((prop) => prop.name))
@@ -1041,7 +1041,7 @@ function reportBindings(
     : ''
   store.issue(def.mainFrameId, {
     code: 'prop_unbound',
-    message: `“${def.name}” has no ${one ? 'prop' : 'props'} ${quotedList(lost)} after this update: no element of its markup binds ${one ? 'it' : 'them'} with data-doop-prop (data-doop-if only shows or hides an element)${used}. Values instances set are kept and come back once bound again: put data-doop-prop="${lost[0]}" on the element that shows it and update_component again, or leave ${one ? 'it' : 'them'} out of props to drop ${one ? 'it' : 'them'} for good.`,
+    message: `“${def.name}” has no ${one ? 'prop' : 'props'} ${quotedList(lost)} after this update: no element of its markup binds ${one ? 'it' : 'them'} with data-tondo-prop (data-tondo-if only shows or hides an element)${used}. Values instances set are kept and come back once bound again: put data-tondo-prop="${lost[0]}" on the element that shows it and update_component again, or leave ${one ? 'it' : 'them'} out of props to drop ${one ? 'it' : 'them'} for good.`,
   })
 }
 
@@ -1060,7 +1060,7 @@ function writeMain(
   const located =
     frameHtml === undefined
       ? undefined
-      : findMarked(frameHtml, DOOP_ATTR.component).find((found) => attrOf(found.el, DOOP_ATTR.component) === def.id)
+      : findMarked(frameHtml, TONDO_ATTR.component).find((found) => attrOf(found.el, TONDO_ATTR.component) === def.id)
   if (frameHtml === undefined || !located || !def.mainFrameId) {
     writeNewMain(store, def, rendered, css ?? def.rawCss)
     return
@@ -1093,8 +1093,8 @@ function withHeadTags(html: string, previous: string[], next: string[]): string 
 }
 
 function withSourceCss(html: string, id: string, css: string): string {
-  const block = `<style ${DOOP_ATTR.componentSource}="${id}">\n${css}\n</style>`
-  const existing = firstBlock(html, 'style', new RegExp(`\\b${DOOP_ATTR.componentSource}="${id}"`, 'i'))
+  const block = `<style ${TONDO_ATTR.componentSource}="${id}">\n${css}\n</style>`
+  const existing = firstBlock(html, 'style', new RegExp(`\\b${TONDO_ATTR.componentSource}="${id}"`, 'i'))
   if (existing) return html.slice(0, existing.start) + block + html.slice(existing.end)
   return placeInHead(html, `${block}\n`, 'end')
 }
@@ -1221,7 +1221,7 @@ export interface InsertInput {
   frameId: string
   component: string
   props?: Record<string, string>
-  /** inside or beside this element (a data-doop-id or selector); the page body when unset */
+  /** inside or beside this element (a data-tondo-id or selector); the page body when unset */
   target?: string
   position?: InstancePosition
 }
@@ -1250,7 +1250,7 @@ export function insertInstanceIn(
 }
 
 function instanceIds(html: string): string[] {
-  return findMarked(html, DOOP_ATTR.instance).flatMap((found) => attrOf(found.el, DOOP_ATTR.id) ?? [])
+  return findMarked(html, TONDO_ATTR.instance).flatMap((found) => attrOf(found.el, TONDO_ATTR.id) ?? [])
 }
 
 function insertAt(html: string, markup: string, target: string | undefined, position: InstancePosition): string {
@@ -1258,7 +1258,7 @@ function insertAt(html: string, markup: string, target: string | undefined, posi
     const doc = parseHtml(html, { sourceCodeLocationInfo: true })
     const el = findElement(doc, target)
     const location = el?.sourceCodeLocation
-    if (!location) fail(`no element “${target}” in this frame — use a data-doop-id from get_frame`)
+    if (!location) fail(`no element “${target}” in this frame — use a data-tondo-id from get_frame`)
     if (position === 'before')
       return splice(html, [{ start: location.startOffset, end: location.startOffset, text: markup }])
     if (position === 'after')
@@ -1320,7 +1320,7 @@ function detachAllOf(html: string, def: ComponentDef): { html: string; count: nu
   let next = html
   let count = 0
   for (;;) {
-    const found = findAllMarked(next, DOOP_ATTR.instance).filter((el) => attrOf(el.el, DOOP_ATTR.instance) === def.id)
+    const found = findAllMarked(next, TONDO_ATTR.instance).filter((el) => attrOf(el.el, TONDO_ATTR.instance) === def.id)
     if (!found.length) return { html: count ? withDetachedCss(next, def) : next, count }
     const batch = innermost(found)
     count += batch.length
@@ -1361,23 +1361,25 @@ export function changeInstancesIn(
   }
   /* innermost first, a pass at a time: a change inside an instance is read back by the one around it */
   while (pending.size) {
-    const found = findAllMarked(html, DOOP_ATTR.instance).filter((el) => pending.has(attrOf(el.el, DOOP_ATTR.id) ?? ''))
+    const found = findAllMarked(html, TONDO_ATTR.instance).filter((el) =>
+      pending.has(attrOf(el.el, TONDO_ATTR.id) ?? ''),
+    )
     if (!found.length) break
     // A legacy row can contain two distinct instances with the same ID.
     const targets = new Set<string>()
     for (const { el } of found) {
-      const id = attrOf(el, DOOP_ATTR.id)!
+      const id = attrOf(el, TONDO_ATTR.id)!
       if (targets.has(id)) fail(`Multiple instances have ID “${id}”. Give each one a unique ID before editing.`)
       targets.add(id)
     }
     const edits: { start: number; end: number; text: string }[] = []
     const detached: ComponentDef[] = []
     for (const located of innermost(found)) {
-      const id = attrOf(located.el, DOOP_ATTR.id) ?? ''
+      const id = attrOf(located.el, TONDO_ATTR.id) ?? ''
       const change = pending.get(id)!
       pending.delete(id)
       seen.add(id)
-      const def = ctx.find(attrOf(located.el, DOOP_ATTR.instance)!)
+      const def = ctx.find(attrOf(located.el, TONDO_ATTR.instance)!)
       if (change.detach) {
         if (def) detached.push(def)
         edits.push({ start: located.start, end: located.end, text: detachedMarkup(located.el, def) })
@@ -1388,7 +1390,7 @@ export function changeInstancesIn(
         fail(
           `“${def.name}” was deleted, so this instance no longer follows anything and cannot take props or overrides. Restore the component (restore_component), or detach the instance and edit it as plain markup.`,
         )
-      const state = readInstance(located.el, ctx.atRev(def.id, Number(attrOf(located.el, DOOP_ATTR.rev))) ?? def, ctx)
+      const state = readInstance(located.el, ctx.atRev(def.id, Number(attrOf(located.el, TONDO_ATTR.rev))) ?? def, ctx)
       if (!state) continue
       validateProps(def, change.props)
       const refusal = nestedPartRefusal(def, change.overrides, ctx)
@@ -1396,8 +1398,8 @@ export function changeInstancesIn(
       const rendered = renderInstance(def, def, applyChange(state.overrides, change), id, { ctx, stack: [] })
       if (!rendered) continue
       /* below another instance, this root is that instance's part */
-      const part = attrOf(located.el, DOOP_ATTR.part)
-      if (part) setAttr(rendered, DOOP_ATTR.part, part)
+      const part = attrOf(located.el, TONDO_ATTR.part)
+      if (part) setAttr(rendered, TONDO_ATTR.part, part)
       edits.push({ start: located.start, end: located.end, text: serializeOuter(rendered) })
     }
     html = detached.reduce(withDetachedCss, splice(html, edits))

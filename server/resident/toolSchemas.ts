@@ -15,7 +15,7 @@ import { previewDescription, previewProps } from '../componentPreview.ts'
 import { LIST_PAGES_DESCRIPTION, PAGE_INSIGHTS_DESCRIPTION } from '../posthog/extension.ts'
 
 interface ResidentSchemaOptions<Key extends string> {
-  /** the Doop Agent's own wording, for a parameter its run gives another meaning (a page from its page list) */
+  /** the Orbit's own wording, for a parameter its run gives another meaning (a page from its page list) */
   describe?: Partial<Record<Key, string>>
   /** parameters optional over MCP that a run must pass */
   required?: Key[]
@@ -26,7 +26,7 @@ interface ResidentSchemaOptions<Key extends string> {
 }
 
 /**
- * A tool's parameters as the Doop Agent takes them: the one zod shape MCP registers (agentToolShapes.ts,
+ * A tool's parameters as the Orbit takes them: the one zod shape MCP registers (agentToolShapes.ts,
  * componentTools.ts), with the run's own options. Its model is shown them (`jsonSchemaOf`) and its calls are
  * checked against them (`checkedInput`), so the two surfaces cannot drift apart.
  */
@@ -62,7 +62,7 @@ const OTHER_CANVAS = z
     'Another canvas to read instead of this one, by id: one the person you work for can view, such as a canvas they point you at as the style to follow. Leave it out for this canvas.',
   )
 
-/** Each shared tool's parameters, with the Doop Agent's own wording where its run reads one differently. A shared
+/** Each shared tool's parameters, with the Orbit's own wording where its run reads one differently. A shared
  *  tool left out, or a name that is not one, fails the type check. */
 const SHARED_PARAMETERS = {
   set_status: residentParameters(TOOL_SHAPES.set_status),
@@ -156,7 +156,7 @@ const SHARED_PARAMETERS = {
   restore_frame_version: residentParameters(TOOL_SHAPES.restore_frame_version),
 } satisfies Record<SharedToolName, z.ZodObject>
 
-/* screenshot_component is the Doop Agent's preview of get_component_preview, which has no shared shape */
+/* screenshot_component is the Orbit's preview of get_component_preview, which has no shared shape */
 const SCREENSHOT_COMPONENT_PARAMETERS = residentParameters({ component: z.string(), props: previewProps })
 const NO_CHANGE_PARAMETERS = z.object({
   reason: z.enum(['question', 'review', 'discussion', 'stop', 'no_edits']),
@@ -228,7 +228,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'edit_frame_html',
     description:
-      "Exact find/replace in a frame's HTML — the change morphs into the live render. Use for small, targeted changes. old_str must occur exactly once. new_str must open and close as many <doop-use> and <template> tags as old_str does: an edit that leaves one unclosed is refused, so include the closing tags in the same edit or replace the whole instance.",
+      "Exact find/replace in a frame's HTML — the change morphs into the live render. Use for small, targeted changes. old_str must occur exactly once. new_str must open and close as many <tondo-use> and <template> tags as old_str does: an edit that leaves one unclosed is refused, so include the closing tags in the same edit or replace the whole instance.",
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.edit_frame_html),
   },
   {
@@ -409,7 +409,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'set_token_themes',
     description:
-      'Replace this canvas\'s token themes (light, dark, …) and their order. A frame switches theme with data-doop-theme="<theme>" on its <html> or on a subtree; a theme that leaves takes its values with it.',
+      'Replace this canvas\'s token themes (light, dark, …) and their order. A frame switches theme with data-tondo-theme="<theme>" on its <html> or on a subtree; a theme that leaves takes its values with it.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_token_themes),
   },
   {
@@ -439,7 +439,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'get_prototype',
     description:
-      'List the clickable-prototype wiring of this canvas: each page with its prototype_url and flow start frame, and every interaction (data-doop-on / data-doop-action attributes in frame HTML) with its trigger, action and target. Interactions whose target frame does not exist carry a problem; fix them with edit_frame_html. Call it after wiring a flow.',
+      'List the clickable-prototype wiring of this canvas: each page with its prototype_url and flow start frame, and every interaction (data-tondo-on / data-tondo-action attributes in frame HTML) with its trigger, action and target. Interactions whose target frame does not exist carry a problem; fix them with edit_frame_html. Call it after wiring a flow.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_prototype),
   },
   {
@@ -463,7 +463,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'export_layer',
     description:
-      "Export ONE element (layer) of a frame as a PNG or JPG: the frame rendered whole, cut to that element's box. Returns public URLs that re-render when the frame changes. Name the element by element_id (its data-doop-id) or, when it has none, by selector (any CSS selector; the first match is used).",
+      "Export ONE element (layer) of a frame as a PNG or JPG: the frame rendered whole, cut to that element's box. Returns public URLs that re-render when the frame changes. Name the element by element_id (its data-tondo-id) or, when it has none, by selector (any CSS selector; the first match is used).",
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.export_layer),
   },
   {

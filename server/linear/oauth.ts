@@ -85,7 +85,7 @@ export async function finishInstall(userId: string, state: string, code: string)
   })
   const identity = await linearQuery(
     `Bearer ${tokens.accessToken}`,
-    'query DoopAgentIdentity { viewer { id name } organization { id name } }',
+    'query TondoAgentIdentity { viewer { id name } organization { id name } }',
     {},
     z.object({
       viewer: z.object({ id: z.string(), name: z.string() }),

@@ -1,9 +1,9 @@
 [package]
-name = "doopblitz"
+name = "tondoblitz"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "C ABI around the Blitz HTML/CSS engine for the doop iOS canvas"
+description = "C ABI around the Blitz HTML/CSS engine for the tondo iOS canvas"
 
 [lib]
 crate-type = ["staticlib", "rlib"]

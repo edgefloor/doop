@@ -75,14 +75,14 @@ describe('failureDetail', () => {
 describe('crashReason', () => {
   it('falls back to the generic line without a detail', () => {
     expect(crashReason('Doop', 'Claude CLI', undefined)).toBe(
-      'Doop hit a snag before finishing. Retry when you are ready.',
+      'Orbit hit a snag before finishing. Retry when you are ready.',
     )
-    expect(crashReason('Doop', 'Claude CLI', '  ')).toBe('Doop hit a snag before finishing. Retry when you are ready.')
+    expect(crashReason('Doop', 'Claude CLI', '  ')).toBe('Orbit hit a snag before finishing. Retry when you are ready.')
   })
 
   it('quotes the connection', () => {
     expect(crashReason('Doop', 'Claude CLI (sonnet)', 'Not logged in')).toBe(
-      'Doop could not finish. Claude CLI (sonnet) said: “Not logged in” Retry when you are ready.',
+      'Orbit could not finish. Claude CLI (sonnet) said: “Not logged in” Retry when you are ready.',
     )
   })
 })
@@ -159,7 +159,7 @@ describe('a harness run that does not succeed', () => {
 
   it("shows the relay's own words as they are", async () => {
     const text = 'Desktop disconnected or local run timed out. Retry the task.'
-    const { card } = await runCard('c3', harness({ success: false, text, fromDoop: true }))
+    const { card } = await runCard('c3', harness({ success: false, text, fromTondo: true }))
     expect(card.failureReason).toBe(text)
   })
 

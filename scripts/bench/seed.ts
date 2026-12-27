@@ -1,5 +1,5 @@
 /* The bench's database: a synthetic data set, built once per scale and kept in the
-   temp directory (`doop-bench-seed-*`), so a run only copies it.
+   temp directory (`tondo-bench-seed-*`), so a run only copies it.
 
    Two steps. First a real server on an empty database: the bench account signs up, takes an agent
    key, and an agent builds the "model" canvas over MCP (tokens, 20 components, 60 frames that use
@@ -53,7 +53,7 @@ export async function ensureSeed(
 ): Promise<Seed> {
   const dir = path.join(
     tmpdir(),
-    `doop-bench-seed-v${SEED_VERSION}-${lastMigration()}-s${scale}-p${probes}-c${componentCopies}`,
+    `tondo-bench-seed-v${SEED_VERSION}-${lastMigration()}-s${scale}-p${probes}-c${componentCopies}`,
   )
   const manifest = path.join(dir, 'bench.json')
   if (fresh) rmSync(dir, { recursive: true, force: true })
@@ -124,10 +124,10 @@ async function buildModel(dir: string, compileCache: string): Promise<Model> {
       const canvasId = ((await (await user.post('/api/canvases', { name: canvas })).json()) as { id: string }).id
       return { userId, email, agentKey, canvasId }
     }
-    const model = await account('bench@doop.test', 'Bench User', 'Bench model')
+    const model = await account('bench@tondo.test', 'Bench User', 'Bench model')
     await designModel(server, model.agentKey, model.canvasId)
     /* an account of its own, so the bench account's lists (Home, its activity) stay as they were */
-    const components = await account('bench-components@doop.test', 'Bench Components', 'Bench components')
+    const components = await account('bench-components@tondo.test', 'Bench Components', 'Bench components')
     await buildComponentCanvas(server, components.agentKey, components.canvasId)
     await server.settleWrites()
     return { ...model, components }
@@ -230,7 +230,7 @@ function frameHtml(bytes: number, components: string[], seed: number): string {
   let length = head.length
   for (let i = 0; length < bytes; i++) {
     const use =
-      i % 3 === 0 ? `<doop-use component="${components[(seed + i) % components.length] ?? 'Button'}"></doop-use>` : ''
+      i % 3 === 0 ? `<tondo-use component="${components[(seed + i) % components.length] ?? 'Button'}"></tondo-use>` : ''
     const section = `<section class="s s-${i}"><h2>${words(6, seed + i)}</h2><p>${words(60, seed * 11 + i)}</p><ul>${[
       0, 1, 2,
     ]

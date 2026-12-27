@@ -35,7 +35,7 @@ export async function elementMoveTarget(
   y: number,
   at?: ElementInfo['rect'],
 ) {
-  const reply = await requestFrame(frameId, 'doop:move-target', { selector, x, y, at })
+  const reply = await requestFrame(frameId, 'tondo:move-target', { selector, x, y, at })
   return reply?.result
 }
 
@@ -46,7 +46,7 @@ export async function elementMoveTarget(
 export function bodyPlacementOrigin(frameId: string): PlacementOrigin | Promise<PlacementOrigin> {
   /* nothing to ask, and no turn of the event loop spent, without a live frame */
   if (!windows.has(frameId)) return FRAME_CORNER
-  return requestFrame(frameId, 'doop:placement-origin', {}).then((reply) => reply?.origin ?? FRAME_CORNER)
+  return requestFrame(frameId, 'tondo:placement-origin', {}).then((reply) => reply?.origin ?? FRAME_CORNER)
 }
 
 export interface PlacementOrigin {
@@ -60,7 +60,7 @@ const FRAME_CORNER: PlacementOrigin = { x: 0, y: 0, scale: { x: 1, y: 1 } }
  *  placement a canvas drag there would give it, or undefined to keep its
  *  styles as authored (and when the frame is not mounted). */
 export async function layerPlacement(frameId: string, selector: string, target: DropTarget) {
-  const reply = await requestFrame(frameId, 'doop:layer-placement', { selector, target })
+  const reply = await requestFrame(frameId, 'tondo:layer-placement', { selector, target })
   return reply?.styles ?? undefined
 }
 
@@ -181,11 +181,11 @@ export type GeometryEdit =
   | { kind: 'nudge'; dx: number; dy: number }
 
 export function nudgeElements(frameId: string, selectors: string[], dx: number, dy: number) {
-  return requestFrame(frameId, 'doop:nudge', { selectors, dx, dy })
+  return requestFrame(frameId, 'tondo:nudge', { selectors, dx, dy })
 }
 
 export function settleFrames() {
-  return Promise.all([...windows.keys()].map((frameId) => requestFrame(frameId, 'doop:settle', {})))
+  return Promise.all([...windows.keys()].map((frameId) => requestFrame(frameId, 'tondo:settle', {})))
 }
 
 export async function editElementGeometry(
@@ -193,10 +193,10 @@ export async function editElementGeometry(
   selector: string,
   edit: GeometryEdit,
 ): Promise<ElementInfo | null> {
-  return infoOf(await requestFrame(frameId, 'doop:geometry', { selector, edit }))
+  return infoOf(await requestFrame(frameId, 'tondo:geometry', { selector, edit }))
 }
 
-/* A request `doop:<name>` is answered by `doop:<name>-result` carrying the
+/* A request `tondo:<name>` is answered by `tondo:<name>-result` carrying the
    same reqId; src/frame-runtime/protocol.ts lists every request and reply. */
 interface PendingAsk {
   win: Window
@@ -207,7 +207,7 @@ interface PendingAsk {
 const REPLY_TIMEOUT_MS = 2000
 
 const windows = new Map<string, Window>()
-/* the frames whose document animates (doop:animates): the only ones a zoom
+/* the frames whose document animates (tondo:animates): the only ones a zoom
    holds. Heard whether or not the frame has registered yet. */
 const animating = new WeakSet<MessageEventSource>()
 /* ⌘Y outline mode, which a frame mounted later picks up when it registers */
@@ -248,14 +248,14 @@ function listen() {
   window.addEventListener('message', (ev: MessageEvent) => {
     const message = frameMessage(ev.data)
     if (!message) return
-    if (message.type === 'doop:animates') {
+    if (message.type === 'tondo:animates') {
       if (ev.source) animating.add(ev.source)
-    } else if (message.type === 'doop:frame-updated' || message.type === 'doop:text-selection') {
-      const listeners = message.type === 'doop:frame-updated' ? changeListeners : selectionListeners
+    } else if (message.type === 'tondo:frame-updated' || message.type === 'tondo:text-selection') {
+      const listeners = message.type === 'tondo:frame-updated' ? changeListeners : selectionListeners
       for (const [frameId, win] of windows) {
         if (ev.source === win) listeners.get(frameId)?.forEach((cb) => cb())
       }
-    } else if ('reqId' in message && typeof message.reqId === 'number' && message.type !== 'doop:settle-result') {
+    } else if ('reqId' in message && typeof message.reqId === 'number' && message.type !== 'tondo:settle-result') {
       finishRequest(ev.source, message.type, message.reqId, message)
     }
     if (!ev.source) return
@@ -267,12 +267,12 @@ function listen() {
 }
 
 /* A frame's window carries whatever its own scripts post, so what is not a
-   `doop:*` message is no runtime's. Past its name a message has the shape
+   `tondo:*` message is no runtime's. Past its name a message has the shape
    protocol.ts gives it: the runtime's word, as it always was. */
 function frameMessage(data: unknown): FrameMessage | null {
   if (typeof data !== 'object' || data === null) return null
   const type = (data as { type?: unknown }).type
-  return typeof type === 'string' && type.startsWith('doop:') ? (data as FrameMessage) : null
+  return typeof type === 'string' && type.startsWith('tondo:') ? (data as FrameMessage) : null
 }
 
 function finishRequest(source: MessageEventSource | null, type: string, reqId: number, reply: FrameMessage) {
@@ -284,7 +284,7 @@ function finishRequest(source: MessageEventSource | null, type: string, reqId: n
 
 /** Arrives on the same private port as the edits undo is waiting for. */
 export function finishFrameSettle(win: Window, reqId: number) {
-  finishRequest(win, 'doop:settle-result', reqId, { type: 'doop:settle-result', reqId })
+  finishRequest(win, 'tondo:settle-result', reqId, { type: 'tondo:settle-result', reqId })
 }
 
 /** Hear what the runtime in `from()`'s window posts: its events, and the
@@ -315,7 +315,7 @@ export function postToFrame(win: Window | null | undefined, message: EditorMessa
 
 export function registerFrameWindow(frameId: string, win: Window) {
   windows.set(frameId, win)
-  if (outlines) postToFrame(win, { type: 'doop:outlines', on: true })
+  if (outlines) postToFrame(win, { type: 'tondo:outlines', on: true })
   changeListeners.get(frameId)?.forEach((cb) => cb())
 }
 
@@ -440,7 +440,7 @@ export interface FrameSnapshot {
  *  render without what the runtime shows. */
 export async function snapshotFrame(frameId: string): Promise<FrameSnapshot | null> {
   if (!windows.has(frameId)) return null
-  const reply = await requestFrame(frameId, 'doop:snapshot', {}, SNAPSHOT_TIMEOUT_MS)
+  const reply = await requestFrame(frameId, 'tondo:snapshot', {}, SNAPSHOT_TIMEOUT_MS)
   return { html: typeof reply?.html === 'string' ? reply.html : null }
 }
 
@@ -465,13 +465,13 @@ export async function measureElement(
   at: { x: number; y: number },
   selected: string[],
 ): Promise<ElementMeasure | null> {
-  const reply = await requestFrame(frameId, 'doop:measure', { selector, x: at.x, y: at.y, selected })
+  const reply = await requestFrame(frameId, 'tondo:measure', { selector, x: at.x, y: at.y, selected })
   return reply?.measure ?? null
 }
 
 /** Computed properties of the element, or null when the selector no longer resolves. */
 export async function inspectElement(frameId: string, selector: string): Promise<ElementInfo | null> {
-  return infoOf(await requestFrame(frameId, 'doop:inspect', { selector }))
+  return infoOf(await requestFrame(frameId, 'tondo:inspect', { selector }))
 }
 
 export interface InspectedLayer {
@@ -488,7 +488,7 @@ export interface PickedLayerEdit {
 export type PanelEditPhase = 'read' | 'apply' | 'begin' | 'preview' | 'commit' | 'cancel'
 
 export async function editPickedLayers(frameId: string, targets: PickedLayerEdit[], phase: PanelEditPhase) {
-  const reply = await requestFrame(frameId, 'doop:design-selection', { targets, phase })
+  const reply = await requestFrame(frameId, 'tondo:design-selection', { targets, phase })
   return reply?.layers
 }
 
@@ -503,7 +503,7 @@ export async function styleElement(
   styles: StylePatch,
   { uniformText = false }: { uniformText?: boolean } = {},
 ): Promise<ElementInfo | null> {
-  return infoOf(await requestFrame(frameId, 'doop:style', { selector, styles, uniformText }))
+  return infoOf(await requestFrame(frameId, 'tondo:style', { selector, styles, uniformText }))
 }
 
 /** The frame's own fill, as Figma's frame Fill: the root element that paints
@@ -522,7 +522,7 @@ export interface FrameFill {
 
 /** Read the frame's fill, or null when the frame is not mounted. */
 export async function readFrameFill(frameId: string): Promise<FrameFill | null> {
-  const reply = await requestFrame(frameId, 'doop:root-fill', {})
+  const reply = await requestFrame(frameId, 'tondo:root-fill', {})
   return reply && typeof reply.fill === 'object' ? reply.fill : null
 }
 
@@ -534,7 +534,7 @@ export async function replaceElementImage(
   image: NonNullable<ElementInfo['image']>,
   url: string,
 ): Promise<boolean> {
-  const reply = await requestFrame(frameId, 'doop:replace-image', { selector, image, url })
+  const reply = await requestFrame(frameId, 'tondo:replace-image', { selector, image, url })
   return reply?.ok === true
 }
 
@@ -548,7 +548,7 @@ export interface ScannedHotspot {
 /** Every element of the live document that carries prototype interactions,
  *  including ones a script created; empty when the frame is not mounted. */
 export async function scanHotspots(frameId: string): Promise<ScannedHotspot[]> {
-  const reply = await requestFrame(frameId, 'doop:proto-scan', {})
+  const reply = await requestFrame(frameId, 'tondo:proto-scan', {})
   return Array.isArray(reply?.items) ? reply.items : []
 }
 
@@ -561,7 +561,7 @@ export async function styleGesture(
   phase: 'begin' | 'commit' | 'cancel',
   followers: string[] = [],
 ): Promise<ElementInfo | null> {
-  return infoOf(await requestFrame(frameId, 'doop:style-gesture', { selector, phase, followers }))
+  return infoOf(await requestFrame(frameId, 'tondo:style-gesture', { selector, phase, followers }))
 }
 
 /** Toggle a text format over whole layers, as ⌘B does with a text layer
@@ -572,7 +572,7 @@ export async function formatElementText(
   selectors: string[],
   command: TextFormatCommand,
 ): Promise<string[] | null> {
-  const reply = await requestFrame(frameId, 'doop:text-format', { selectors, command })
+  const reply = await requestFrame(frameId, 'tondo:text-format', { selectors, command })
   return Array.isArray(reply?.selectors) ? reply.selectors : null
 }
 
@@ -586,7 +586,7 @@ export async function computedStyles(
   properties: readonly string[],
   { fromTextRun = false }: { fromTextRun?: boolean } = {},
 ): Promise<Record<string, string> | null> {
-  const reply = await requestFrame(frameId, 'doop:computed', { selector, properties: [...properties], fromTextRun })
+  const reply = await requestFrame(frameId, 'tondo:computed', { selector, properties: [...properties], fromTextRun })
   return reply && reply.values && typeof reply.values === 'object' ? reply.values : null
 }
 
@@ -594,7 +594,7 @@ export async function computedStyles(
  *  Nothing is saved. */
 export function setOutlines(on: boolean) {
   outlines = on
-  for (const win of windows.values()) postToFrame(win, { type: 'doop:outlines', on })
+  for (const win of windows.values()) postToFrame(win, { type: 'tondo:outlines', on })
 }
 
 /* the frames told to hold their animations while the canvas zooms (setFramesHeld) */
@@ -609,10 +609,10 @@ export function setFramesHeld(on: boolean) {
     for (const win of windows.values()) {
       if (!animating.has(win) || heldWindows.has(win)) continue
       heldWindows.add(win)
-      postToFrame(win, { type: 'doop:hold', on: true })
+      postToFrame(win, { type: 'tondo:hold', on: true })
     }
     return
   }
-  for (const win of heldWindows) postToFrame(win, { type: 'doop:hold', on: false })
+  for (const win of heldWindows) postToFrame(win, { type: 'tondo:hold', on: false })
   heldWindows.clear()
 }

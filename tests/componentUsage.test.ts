@@ -44,7 +44,7 @@ import { catalog, componentDetail, usageOf } from '../server/componentActions.ts
 import { placementsOf } from '../server/componentPlacements.ts'
 import { onOperation } from '../server/workBudget.ts'
 import type { Actor, Canvas } from '../shared/types.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 const OWNER = 'owner-usage'
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
@@ -54,7 +54,7 @@ const framed = (id: string) => store.getFrame(id)!.html
 
 /** Usage as it was computed before the index: one split of every frame per component. */
 function oldUsageOf(canvas: Canvas, id: string) {
-  const marker = ` ${DOOP_ATTR.instance}="${id}"`
+  const marker = ` ${TONDO_ATTR.instance}="${id}"`
   const frames = canvas.frames.flatMap((frame) => {
     const instances = frame.html.split(marker).length - 1
     return instances
@@ -74,19 +74,20 @@ function fixture() {
     actions.updateFrame(frame.id, { html: doc(markup(def.id)) }, actor)
     return { def, frame }
   }
-  const button = make('Button', (id) => `<button class="btn" ${DOOP_ATTR.component}="${id}"><span>Buy</span></button>`)
-  const tag = make('Tag', (id) => `<span class="tag" ${DOOP_ATTR.component}="${id}">New</span>`)
+  const button = make('Button', (id) => `<button class="btn" ${TONDO_ATTR.component}="${id}"><span>Buy</span></button>`)
+  const tag = make('Tag', (id) => `<span class="tag" ${TONDO_ATTR.component}="${id}">New</span>`)
   const card = make(
     'Card',
-    (id) => `<div class="card" ${DOOP_ATTR.component}="${id}"><h2>T</h2><doop-use component="Button"></doop-use></div>`,
+    (id) =>
+      `<div class="card" ${TONDO_ATTR.component}="${id}"><h2>T</h2><tondo-use component="Button"></tondo-use></div>`,
   )
-  const row = make('Row', (id) => `<li class="row" ${DOOP_ATTR.component}="${id}"><span>Row</span></li>`)
-  const unused = make('Unused', (id) => `<i ${DOOP_ATTR.component}="${id}">x</i>`)
+  const row = make('Row', (id) => `<li class="row" ${TONDO_ATTR.component}="${id}"><span>Row</span></li>`)
+  const unused = make('Unused', (id) => `<i ${TONDO_ATTR.component}="${id}">x</i>`)
   const bodies = [
-    `<doop-use component="Button"></doop-use><doop-use component="Button"></doop-use>`,
-    `<doop-use component="Card"></doop-use><doop-use component="Tag"></doop-use>`,
-    `<ul><doop-use component="Row"></doop-use><doop-use component="Row"></doop-use><doop-use component="Row"></doop-use></ul>`,
-    `<p>no components, but the text data-doop-instance="${button.def.id}" in a paragraph</p>`,
+    `<tondo-use component="Button"></tondo-use><tondo-use component="Button"></tondo-use>`,
+    `<tondo-use component="Card"></tondo-use><tondo-use component="Tag"></tondo-use>`,
+    `<ul><tondo-use component="Row"></tondo-use><tondo-use component="Row"></tondo-use><tondo-use component="Row"></tondo-use></ul>`,
+    `<p>no components, but the text data-tondo-instance="${button.def.id}" in a paragraph</p>`,
     `<p>plain</p>`,
   ]
   const frames = Array.from({ length: 20 }, (_, index) => {
@@ -109,7 +110,7 @@ describe('component usage', () => {
     for (const def of canvas.components ?? []) expect(usageOf(canvas, def.id)).toEqual(oldUsageOf(canvas, def.id))
     expect(usageOf(canvas, 'nosuch')).toEqual({ instances: 0, frames: [] })
     /* and again after a write, a rename, an approval and a delete */
-    actions.updateFrame(frames[4]!.id, { html: doc(`<doop-use component="Tag"></doop-use>`) }, actor)
+    actions.updateFrame(frames[4]!.id, { html: doc(`<tondo-use component="Tag"></tondo-use>`) }, actor)
     actions.updateFrame(frames[0]!.id, { name: 'Renamed' }, actor)
     actions.setFrameApproval(frames[1]!.id, true, { id: 'u', name: 'Reviewer' })
     actions.deleteFrame(frames[2]!.id, actor)
@@ -128,7 +129,7 @@ describe('component usage', () => {
     expect(componentDetail(canvas, button.def).usage_by_frame).toEqual(placementsOf(canvas).get(button.def.id)!.frames)
     expect(placementsOf(canvas).get(tag.def.id)).toMatchObject({ instances: 4, inside: [] })
 
-    actions.updateFrame(frames[0]!.id, { html: doc(`<doop-use component="Tag"></doop-use>`), name: 'Renamed' }, actor)
+    actions.updateFrame(frames[0]!.id, { html: doc(`<tondo-use component="Tag"></tondo-use>`), name: 'Renamed' }, actor)
     actions.setFrameApproval(frames[10]!.id, true, { id: 'u', name: 'Reviewer' })
     actions.deleteFrame(frames[5]!.id, actor)
     const after = placementsOf(canvas)
@@ -162,7 +163,7 @@ describe('component usage', () => {
       expect(catalog(canvas)).toHaveLength(5)
       expect(read).toBe(canvas.frames.length)
 
-      actions.updateFrame(frames[4]!.id, { html: doc(`<doop-use component="Tag"></doop-use>`) }, actor)
+      actions.updateFrame(frames[4]!.id, { html: doc(`<tondo-use component="Tag"></tondo-use>`) }, actor)
       expect(await listed()).toEqual({ ...counts, Tag: 5 })
       expect(read).toBe(canvas.frames.length + 1)
     } finally {
@@ -177,7 +178,7 @@ describe('component usage', () => {
     await buildMcpServer('Owner', OWNER).connect(serverSide)
     const client = new Client({ name: 'usage-test', version: '0' })
     await client.connect(clientSide)
-    const using = frames.filter((frame) => framed(frame.id).includes(`data-doop-instance="${button.def.id}"`))
+    const using = frames.filter((frame) => framed(frame.id).includes(`data-tondo-instance="${button.def.id}"`))
     expect(using.length).toBeGreaterThan(0)
     /* each frame as it was when the call began: what parsing it would have handed the engine */
     const before = using.map((frame) => framed(frame.id))
@@ -251,12 +252,12 @@ describe('component dependencies', () => {
   it('follows names, swaps and transitive parents once even with a cyclic definition', () => {
     const { button, card, row, tag } = fixture()
     const defs = [
-      { ...button.def, template: '<doop-use component="Row"></doop-use>' },
-      { ...row.def, template: '<doop-use component="Card"></doop-use>' },
-      { ...card.def, template: '<doop-use component="Button"></doop-use>' },
+      { ...button.def, template: '<tondo-use component="Row"></tondo-use>' },
+      { ...row.def, template: '<tondo-use component="Card"></tondo-use>' },
+      { ...card.def, template: '<tondo-use component="Button"></tondo-use>' },
       {
         ...tag.def,
-        template: `<doop-use component="Other" overrides='{"root":{"swap":"${button.def.id}"}}'></doop-use>`,
+        template: `<tondo-use component="Other" overrides='{"root":{"swap":"${button.def.id}"}}'></tondo-use>`,
       },
     ]
     expect(componentsNesting(defs, button.def.id)).toEqual(new Set([row.def.id, card.def.id, tag.def.id]))

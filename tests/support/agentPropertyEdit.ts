@@ -2,16 +2,16 @@ import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { expect } from 'vitest'
 
-export const agentEmblem = { name: 'Emblem', html: '<strong data-doop-prop="label">Inner</strong>' }
+export const agentEmblem = { name: 'Emblem', html: '<strong data-tondo-prop="label">Inner</strong>' }
 
 export const agentSeal = {
   name: 'Seal',
   css: 'em { color: var(--seal-ink, black) }',
-  html: '<span><em data-doop-part="caption" data-doop-prop="label">Replacement</em><doop-use component="Emblem" data-doop-part="stamp"></doop-use></span>',
+  html: '<span><em data-tondo-part="caption" data-tondo-prop="label">Replacement</em><tondo-use component="Emblem" data-tondo-part="stamp"></tondo-use></span>',
 }
 
 export function agentUse(seal: string) {
-  return `<doop-use component="Controls" label="Before" overrides='{"hint":{"text":"Custom"},"mark":{"swap":"${seal}","use":{"parts":{"caption":{"style":{"color":"blue"}}}}},"title":{"style":{"color":"red"}}}'><template slot="note"><b>My note</b><doop-use component="Emblem"></doop-use><doop-use component="Emblem" label="Neighbor"></doop-use></template></doop-use>`
+  return `<tondo-use component="Controls" label="Before" overrides='{"hint":{"text":"Custom"},"mark":{"swap":"${seal}","use":{"parts":{"caption":{"style":{"color":"blue"}}}}},"title":{"style":{"color":"red"}}}'><template slot="note"><b>My note</b><tondo-use component="Emblem"></tondo-use><tondo-use component="Emblem" label="Neighbor"></tondo-use></template></tondo-use>`
 }
 
 export function legacyDetachSample(seal: string) {
@@ -26,7 +26,7 @@ export function legacyDetachSample(seal: string) {
 
 export const agentControls = {
   name: 'Controls',
-  html: '<a data-doop-prop="href:url" href="/old?x=1&amp;y=2"><b data-doop-part="title" data-doop-prop="label">Hi</b><span data-doop-part="hint">Hint</span><i data-doop-if="visible">Star</i><img data-doop-prop="art"><doop-use component="Emblem" label="Configured"></doop-use><doop-use data-doop-part="mark" component="Emblem"></doop-use><small data-doop-slot="note">Default</small><small data-doop-part="message" data-doop-slot="message">Hello</small></a>',
+  html: '<a data-tondo-prop="href:url" href="/old?x=1&amp;y=2"><b data-tondo-part="title" data-tondo-prop="label">Hi</b><span data-tondo-part="hint">Hint</span><i data-tondo-if="visible">Star</i><img data-tondo-prop="art"><tondo-use component="Emblem" label="Configured"></tondo-use><tondo-use data-tondo-part="mark" component="Emblem"></tondo-use><small data-tondo-slot="note">Default</small><small data-tondo-part="message" data-tondo-slot="message">Hello</small></a>',
   props: [{ name: 'tone', type: 'enum', options: ['solid', 'ghost'], default: 'solid' }],
 }
 

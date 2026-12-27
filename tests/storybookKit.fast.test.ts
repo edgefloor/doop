@@ -152,7 +152,7 @@ describe('building a component from captures', () => {
       ['size', 'enum', 'default|sm'],
       ['children', 'text', undefined],
     ])
-    expect(component.html).toContain('data-doop-prop="children"')
+    expect(component.html).toContain('data-tondo-prop="children"')
     expect(component.code).toMatchObject({ path: 'src/components/ui/button.tsx', name: 'Button' })
   })
 
@@ -169,11 +169,11 @@ describe('building a component from captures', () => {
     expect(component.css).toContain('.sb-root[data-size="sm"] { height: 2rem; }')
   })
 
-  it('keeps hover-only rules, drops the touch layout, and puts dark on Doop’s switch', () => {
+  it('keeps hover-only rules, drops the touch layout, and puts dark on Tondo’s switch', () => {
     expect(component.css).toContain(String.raw`.hover\:underline:hover { text-decoration-line: underline; }`)
     expect(component.css).not.toContain('display: block')
     expect(component.css).toContain(
-      String.raw`[data-doop-theme="dark"] .dark\:bg-input\/30 { background-color: var(--input); }`,
+      String.raw`[data-tondo-theme="dark"] .dark\:bg-input\/30 { background-color: var(--input); }`,
     )
   })
 
@@ -184,16 +184,16 @@ describe('building a component from captures', () => {
     ])
     expect(component.css).toMatch(/^:where\(\.sb-root\) \{ --ring-offset: 2px;/)
     expect(component.css).toContain('.sb-root { font-family: Inter, sans-serif; }')
-    expect(component.css).toContain('[data-doop-theme="dark"] :where(.sb-root) { --ring-offset: 3px; }')
+    expect(component.css).toContain('[data-tondo-theme="dark"] :where(.sb-root) { --ring-offset: 3px; }')
   })
 
-  it('is CSS Doop reads to the end and keeps whole', () => {
+  it('is CSS Tondo reads to the end and keeps whole', () => {
     expect(unreadCss(component.css)).toBeNull()
     const main = mainOf(component.html)
     expect(unmatchedSelectors(component.css, main, ['data-variant', 'data-size'])).toEqual([])
     const { rawCss } = extractComponentCss(component.css, main, 'cmp', ['data-variant', 'data-size'])
     expect(rawCss).toContain('width: 1rem')
-    expect(rawCss).toContain('[data-doop-theme="dark"]')
+    expect(rawCss).toContain('[data-tondo-theme="dark"]')
     expect(rawCss).toContain('[data-variant="outline"]')
   })
 
@@ -320,12 +320,12 @@ describe('the pieces', () => {
     expect(cssEscape(`[&_svg]:size-4`)).toBe(String.raw`\[\&_svg\]\:size-4`)
   })
 
-  it('moves every form of dark onto Doop’s theme switch', () => {
-    expect(darkSelector('.x:is(.dark *)')).toBe('[data-doop-theme="dark"] .x')
-    expect(darkSelector('.dark .x')).toBe('[data-doop-theme="dark"] .x')
-    expect(darkSelector('html.dark .x > .y')).toBe('[data-doop-theme="dark"] .x > .y')
-    expect(darkSelector('.x:where(.dark, .dark *)')).toBe('[data-doop-theme="dark"] .x')
-    expect(darkSelector('[data-theme="dark"] .x')).toBe('[data-doop-theme="dark"] .x')
+  it('moves every form of dark onto Tondo’s theme switch', () => {
+    expect(darkSelector('.x:is(.dark *)')).toBe('[data-tondo-theme="dark"] .x')
+    expect(darkSelector('.dark .x')).toBe('[data-tondo-theme="dark"] .x')
+    expect(darkSelector('html.dark .x > .y')).toBe('[data-tondo-theme="dark"] .x > .y')
+    expect(darkSelector('.x:where(.dark, .dark *)')).toBe('[data-tondo-theme="dark"] .x')
+    expect(darkSelector('[data-theme="dark"] .x')).toBe('[data-tondo-theme="dark"] .x')
     expect(darkSelector('.x')).toBe('.x')
   })
 
@@ -346,7 +346,7 @@ describe('the pieces', () => {
     expect(kitTokens([capture(), capture()])).toHaveLength(2)
   })
 
-  it('names props as <doop-use> attributes', () => {
+  it('names props as <tondo-use> attributes', () => {
     const taken = new Set<string>()
     expect(propName('buttonText', taken)).toBe('button-text')
     expect(propName('class', taken)).toBe('class-prop')

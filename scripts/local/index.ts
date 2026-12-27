@@ -6,9 +6,9 @@
      bun run local status
      bun run local down [name] [--all] [--delete]
 
-   Each app has a name (default: the checkout's branch) and lives at http://<name>.doop.localhost:<port>. Chrome
+   Each app has a name (default: the checkout's branch) and lives at http://<name>.tondo.localhost:<port>. Chrome
    resolves every *.localhost name to this machine and keeps cookies per name, so apps on other names never sign
-   each other out. Its database and uploads are its own, in ~/.doop-local/<name>/ (the server keeps them under
+   each other out. Its database and uploads are its own, in ~/.tondo-local/<name>/ (the server keeps them under
    its working directory), never the checkout's data/; `down` keeps them for the next `up`, `--fresh` starts over.
 
    Dev mode (the default) runs the checkout's server with --watch and Vite, as `bun run dev` does; --prod builds
@@ -27,8 +27,8 @@ import { parseArgs } from 'node:util'
 import { optionalLocalSettings } from '../../server/optionalEnv.ts'
 
 const PASSWORD = 'password12345'
-const DEFAULT_USER = 'dev@doop.test'
-const ROOT = path.join(homedir(), '.doop-local')
+const DEFAULT_USER = 'dev@tondo.test'
+const ROOT = path.join(homedir(), '.tondo-local')
 const SEEDS = path.join(import.meta.dirname, 'seeds')
 /* the web ports `up` picks from; the API takes the one 100 above (dev mode). 4300/4400 stay free for `bun run dev` */
 const FIRST_PORT = 4301
@@ -48,7 +48,7 @@ const SILENCED = [
   /* mail to real people (its presence would also require verifying every new account's email) */
   'SMTP_HOST',
   ...optionalLocalSettings,
-  /* a limit on who may sign up, which would refuse the local accounts (@doop.test) */
+  /* a limit on who may sign up, which would refuse the local accounts (@tondo.test) */
   'SIGNUP_EMAIL_DOMAINS',
   /* a storage bucket: uploads stay on disk, in the app's own folder */
   'BUCKET',
@@ -233,9 +233,9 @@ function start(command: string[], cwd: string, env: NodeJS.ProcessEnv, log: stri
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      '(Start-Process cmd.exe -ArgumentList $env:DOOP_LOCAL_ARGS -WorkingDirectory $env:DOOP_LOCAL_CWD -WindowStyle Hidden -PassThru).Id',
+      '(Start-Process cmd.exe -ArgumentList $env:TONDO_LOCAL_ARGS -WorkingDirectory $env:TONDO_LOCAL_CWD -WindowStyle Hidden -PassThru).Id',
     ],
-    { encoding: 'utf8', windowsHide: true, env: { ...env, DOOP_LOCAL_ARGS: line, DOOP_LOCAL_CWD: cwd } },
+    { encoding: 'utf8', windowsHide: true, env: { ...env, TONDO_LOCAL_ARGS: line, TONDO_LOCAL_CWD: cwd } },
   ).trim()
   if (!/^\d+$/.test(pid)) throw new Error(`could not start ${command.join(' ')}`)
   return Number(pid)
@@ -392,7 +392,7 @@ async function launch(checkout: string, name: string, values: UpValues): Promise
       name,
       checkout,
       mode: values.prod ? 'prod' : 'dev',
-      url: `http://${name}.doop.localhost:${ports.web}`,
+      url: `http://${name}.tondo.localhost:${ports.web}`,
       webPort: ports.web,
       apiPort: ports.api,
       pids: [],
@@ -415,7 +415,7 @@ async function launch(checkout: string, name: string, values: UpValues): Promise
     HOST: '127.0.0.1',
     /* dev mode's default key (DEV_SECRET_KEYS in server/env.ts) in both modes, whatever a .env says: credentials
        an account saved in one mode still open in the other, and production mode has no default */
-    SECRETS_ENCRYPTION_KEYS: `dev:${createHash('sha256').update('doop-dev-secrets-key-not-for-production').digest('base64')}`,
+    SECRETS_ENCRYPTION_KEYS: `dev:${createHash('sha256').update('tondo-dev-secrets-key-not-for-production').digest('base64')}`,
     /* the embedded database, under the server's working directory */
     DATABASE_URL: '',
   }
@@ -450,7 +450,7 @@ async function launch(checkout: string, name: string, values: UpValues): Promise
       const prodEnv = {
         ...env,
         NODE_ENV: 'production',
-        BETTER_AUTH_SECRET: 'doop-local-secret-not-for-production',
+        BETTER_AUTH_SECRET: 'tondo-local-secret-not-for-production',
         STALL_EXIT_MS: '0',
       }
       app.pids.push(start([process.execPath, dotenv, server], dir, prodEnv, path.join(dir, 'server.log')))

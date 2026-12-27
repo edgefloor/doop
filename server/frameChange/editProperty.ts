@@ -5,7 +5,7 @@ import {
   type PropertySnapshot,
   type StoredEdit,
 } from '../../shared/componentPropertyCommand.ts'
-import { DOOP_ATTR } from '../../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../../shared/tondoAttrs.ts'
 import { replaceReferences } from '../../shared/frameLift.ts'
 import type { FrameMap } from '../../shared/frameMap.ts'
 import { wakingHtml } from '../../shared/frameWake.ts'
@@ -63,8 +63,8 @@ export function editedView(html: string, patch: ReferencePatch): string | undefi
   if (!renders) return undefined
   const edits: { start: number; end: number; text: string }[] = []
   const found = new Set<string>()
-  for (const { el, start, end } of findMarked(html, DOOP_ATTR.instance)) {
-    const id = attrOf(el, DOOP_ATTR.id)
+  for (const { el, start, end } of findMarked(html, TONDO_ATTR.instance)) {
+    const id = attrOf(el, TONDO_ATTR.id)
     const change = id ? renders.get(id) : undefined
     if (!id || !change) continue
     if (found.has(id) || html.slice(start, end) !== change.shown) return undefined

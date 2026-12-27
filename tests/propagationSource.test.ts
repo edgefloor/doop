@@ -18,13 +18,13 @@ const NAMES = { Icon: 'cicon00001', Badge: 'cbadge0001', Card: 'ccard00001' } as
 type Name = keyof typeof NAMES
 const MAINS: Record<Name, string> = {
   Icon: '<svg class="icon" viewBox="0 0 24 24"><path d="M3 8h10"></path></svg>',
-  Badge: '<em class="badge"><b data-doop-prop="label">New</b></em>',
-  Card: '<article class="card" data-tone="plain"><h3 data-doop-prop="title">Title</h3><p class="copy">Copy <i>text</i></p><header data-doop-slot="top"><p>Top</p></header><div data-doop-slot="body"><p>Body</p></div><doop-use component="Badge" label="In"></doop-use><doop-use component="Icon"></doop-use></article>',
+  Badge: '<em class="badge"><b data-tondo-prop="label">New</b></em>',
+  Card: '<article class="card" data-tone="plain"><h3 data-tondo-prop="title">Title</h3><p class="copy">Copy <i>text</i></p><header data-tondo-slot="top"><p>Top</p></header><div data-tondo-slot="body"><p>Body</p></div><tondo-use component="Badge" label="In"></tondo-use><tondo-use component="Icon"></tondo-use></article>',
 }
-const PAGE = `<main><doop-use component="Card"></doop-use>
-  <doop-use component="Card" title="Mine"><template slot="top"><b>Own top</b></template><template slot="body"><p>Own body</p><doop-use component="Badge" label="Slot"></doop-use></template></doop-use>
-  <doop-use component="Card" title="Edited"></doop-use>
-  <doop-use component="Badge" label="Alone"></doop-use><doop-use component="Icon"></doop-use><p>text</p></main>`
+const PAGE = `<main><tondo-use component="Card"></tondo-use>
+  <tondo-use component="Card" title="Mine"><template slot="top"><b>Own top</b></template><template slot="body"><p>Own body</p><tondo-use component="Badge" label="Slot"></tondo-use></template></tondo-use>
+  <tondo-use component="Card" title="Edited"></tondo-use>
+  <tondo-use component="Badge" label="Alone"></tondo-use><tondo-use component="Icon"></tondo-use><p>text</p></main>`
 const supplies: CanvasSupplies = {
   tokens: [{ name: '--accent', value: '#0177d3', type: 'color', order: 0, updatedAt: 1, updatedBy: 'Ada' }],
   themes: [],
@@ -53,7 +53,7 @@ function page() {
   }
   for (const name of ['Icon', 'Badge', 'Card'] as const) {
     store.saveComponent(blankComponent(() => NAMES[name], { name, by: 'Ada', now: 1 }))
-    write(name, document(MAINS[name].replace(/^<(\w+)/, `<$1 data-doop-component="${NAMES[name]}"`)))
+    write(name, document(MAINS[name].replace(/^<(\w+)/, `<$1 data-tondo-component="${NAMES[name]}"`)))
   }
   const save = (html: string, prior = '') =>
     prepareFrameDocument(store, 'frame', html, 'Ada', prior, (composed) => withCanvasSupplies(composed, supplies)).html
@@ -111,7 +111,7 @@ const last = (tag: string) => (html: string) => {
   return html.replace(found, '').replace('</article>', `${found}</article>`)
 }
 const bodyOf = (html: string) => html.slice(html.indexOf('<body'))
-const visible = (html: string) => html.replace(/ data-doop-[\w-]+="[^"]*"/g, '')
+const visible = (html: string) => html.replace(/ data-tondo-[\w-]+="[^"]*"/g, '')
 
 describe('a component change rendered from the source of a frame', () => {
   it.each<[string, Name, (main: string) => string]>([
@@ -145,12 +145,12 @@ describe('a component change rendered from the source of a frame', () => {
   })
 
   it.each<[string, Name, (main: string) => string]>([
-    ['a slot renamed', 'Card', (html) => html.replace('data-doop-slot="top"', 'data-doop-slot="head"')],
+    ['a slot renamed', 'Card', (html) => html.replace('data-tondo-slot="top"', 'data-tondo-slot="head"')],
     ['a slot removed', 'Card', (html) => html.replace(element('header'), '')],
-    ['a slot unmarked', 'Card', (html) => html.replace(' data-doop-slot="body"', '')],
-    ['a prop removed', 'Card', (html) => html.replace(' data-doop-prop="title"', '')],
-    ['a prop renamed', 'Card', (html) => html.replace('data-doop-prop="title"', 'data-doop-prop="heading"')],
-    ['a prop of a nested component removed', 'Badge', (html) => html.replace(' data-doop-prop="label"', '')],
+    ['a slot unmarked', 'Card', (html) => html.replace(' data-tondo-slot="body"', '')],
+    ['a prop removed', 'Card', (html) => html.replace(' data-tondo-prop="title"', '')],
+    ['a prop renamed', 'Card', (html) => html.replace('data-tondo-prop="title"', 'data-tondo-prop="heading"')],
+    ['a prop of a nested component removed', 'Badge', (html) => html.replace(' data-tondo-prop="label"', '')],
   ])('is left to the whole pass where instances may assign what it drops: %s', (_what, name, by) => {
     const { whole, quick, unsent, direct } = rendered(name, by)
     expect(unsent).toEqual(whole)

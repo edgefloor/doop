@@ -12,10 +12,12 @@ describe.skipIf(!findBrowserPath())('design-sync stylesheet urls', () => {
     const page = await pages.open()
     const upload = page.waitForRequest((request) => request.url().includes('/ingest/') && request.method() === 'POST')
     await page.goto(fixtureUrl('syncCss.html'))
-    await page.waitForFunction(() => 'doopSync' in window && 'tondoSync' in window)
-    await page.evaluate(() => (window as unknown as { doopSync: { capture(): void } }).doopSync.capture())
+    await page.waitForFunction(() => 'tondoSync' in window)
+    await page.evaluate(() => (window as unknown as { tondoSync: { capture(): void } }).tondoSync.capture())
 
     const { html } = JSON.parse((await upload).postData()!) as { html: string }
+    expect(html).not.toContain('Private')
+    expect(html).toContain('Synced text')
     expect(html).toContain('url("data:font/woff2;base64,')
     expect(html).not.toContain('nunito-sans-bold-italic.woff2')
     expect(html).toContain(`url("${fixtureUrl('raster/blue.svg')}")`)

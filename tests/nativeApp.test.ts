@@ -11,7 +11,7 @@ import {
 } from '../src/lib/nativeApp'
 
 /**
- * The browser suggests Doop's native app for the device it runs on: the
+ * The browser suggests Tondo's native app for the device it runs on: the
  * desktop app on a computer, the App Store listing on an iPhone or iPad,
  * nothing where no app exists or inside the desktop app itself.
  */
@@ -31,7 +31,7 @@ const UA = {
 
 describe('nativeAppPlatform', () => {
   afterEach(() => {
-    delete (globalThis as { __DOOP_DESKTOP__?: unknown }).__DOOP_DESKTOP__
+    delete (globalThis as { __TONDO_DESKTOP__?: unknown }).__TONDO_DESKTOP__
   })
 
   it('names the desktop platform from the user agent', () => {
@@ -48,7 +48,7 @@ describe('nativeAppPlatform', () => {
   it('offers nothing on Android, ChromeOS or inside the desktop app', () => {
     expect(nativeAppPlatform({ userAgent: UA.android })).toBeNull()
     expect(nativeAppPlatform({ userAgent: UA.chromebook })).toBeNull()
-    ;(globalThis as { __DOOP_DESKTOP__?: unknown }).__DOOP_DESKTOP__ = '0.12.0'
+    ;(globalThis as { __TONDO_DESKTOP__?: unknown }).__TONDO_DESKTOP__ = '0.12.0'
     expect(nativeAppPlatform({ userAgent: UA.mac })).toBeNull()
   })
 
@@ -77,7 +77,7 @@ describe('dismissals', () => {
   })
 
   it('reads a corrupt record as nothing dismissed', () => {
-    localStorage.setItem('doop:native-app-promo', '{nope')
+    localStorage.setItem('tondo:native-app-promo', '{nope')
     expect(desktopCardDismissed()).toBe(false)
     expect(iosPromptSnoozed()).toBe(false)
   })

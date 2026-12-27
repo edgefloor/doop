@@ -85,10 +85,10 @@ describe('parseInline', () => {
   })
 
   it('reads italics and http links', () => {
-    expect(parseInline('*so* [doop](https://doop.design)')).toEqual([
+    expect(parseInline('*so* [tondo](https://tondo.example.org)')).toEqual([
       { kind: 'em', children: [{ kind: 'text', text: 'so' }] },
       { kind: 'text', text: ' ' },
-      { kind: 'link', href: 'https://doop.design', children: [{ kind: 'text', text: 'doop' }] },
+      { kind: 'link', href: 'https://tondo.example.org', children: [{ kind: 'text', text: 'tondo' }] },
     ])
   })
 })

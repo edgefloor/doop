@@ -14,15 +14,15 @@ import { IMAGE_ASPECTS, IMAGE_QUALITIES } from './imageGen.ts'
 import { insightsInput, pagesInput } from './posthog/insights.ts'
 
 /**
- * The parameters of every tool that MCP agents (server/mcp.ts) and the Doop Agent (server/resident.ts) both call,
+ * The parameters of every tool that MCP agents (server/mcp.ts) and the Orbit (server/resident.ts) both call,
  * defined once so the two cannot drift. MCP registers a shape with its call context around it (canvas_id,
- * agent_name); the Doop Agent sends the same shape as JSON Schema (`SHARED_PARAMETERS` in resident.ts), with its
+ * agent_name); the Orbit sends the same shape as JSON Schema (`SHARED_PARAMETERS` in resident.ts), with its
  * own wording only where a run gives a parameter another meaning (a page from its page list, not get_canvas).
  * Tool descriptions stay with each surface. The component tools keep their shapes beside their handlers
  * (componentTools.ts); tests/agentToolParity.test.ts holds both surfaces to these.
  */
 
-/** A tool's parameters by name: what MCP registers and the Doop Agent turns into an object schema. */
+/** A tool's parameters by name: what MCP registers and the Orbit turns into an object schema. */
 export type ToolShape = Record<string, z.ZodType>
 
 /** get_frame_screenshot also takes a scale. The resident picks its own. */
@@ -257,12 +257,12 @@ export const TOOL_SHAPES = {
   },
   export_layer: {
     frame_id: z.string(),
-    element_id: z.string().optional().describe("the element's data-doop-id; preferred, it survives edits"),
+    element_id: z.string().optional().describe("the element's data-tondo-id; preferred, it survives edits"),
     selector: z
       .string()
       .max(MAX_LAYER_SELECTOR_CHARS)
       .optional()
-      .describe('a CSS selector for an element without a data-doop-id, e.g. "#pricing .card:nth-of-type(2)"'),
+      .describe('a CSS selector for an element without a data-tondo-id, e.g. "#pricing .card:nth-of-type(2)"'),
     format: z.enum(['png', 'jpg']).optional().describe('default png'),
     quality: z.number().min(1).max(100).optional().describe('jpg only, default 90'),
     scale: exportScale(`pixel density, default ${DEFAULT_EXPORT_SCALE}`),

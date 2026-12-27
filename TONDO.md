@@ -1,6 +1,6 @@
 # Tondo hosted release
 
-Tondo is an independent web fork of [Doop](https://github.com/doop-design/doop). Orbit is the assistant in the editor. The fork uses the existing canvas, workspace and MCP implementations and adds an optional Whop membership layer. Both modes use the Tondo identity.
+Tondo is an independent fork of [Doop](https://github.com/doop-design/doop). Orbit is the assistant in the editor. The fork uses the existing canvas, workspace and MCP implementations and adds an optional Whop membership layer. Both modes use the Tondo identity.
 
 ## Pick the installation
 
@@ -39,4 +39,4 @@ The hosted tests run actual callbacks, cookies, database migrations, OAuth conse
 
 ## Modification notice
 
-On 2026-12-27 the Tondo fork changed the web identity, mobile layouts, account onboarding, enrollment and seat handling, canvas visibility, agent connections, asset delivery and build packaging. Retain the upstream copyright notices and [AGPL license](LICENSE). Publish the corresponding source of each release including build scripts and migrations, with secrets, databases, logs and user uploads excluded. The release archive does not include Git history.
+On 2026-12-27 the Tondo fork changed the web identity, mobile layouts, account onboarding, enrollment and seat handling, canvas visibility, agent connections, asset delivery, stored markup, API conventions, native clients and build packaging. See the [migration guide](docs/tondo-upgrade.md) for existing deployments. Retain the upstream copyright notices and [AGPL license](LICENSE). Publish the corresponding source of each release including build scripts and migrations, with secrets, databases, logs and user uploads excluded. The release archive does not include Git history.

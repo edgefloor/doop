@@ -1,5 +1,5 @@
 import type { ComponentDef } from '../shared/components.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { maxWorkerSourceChars } from '../shared/frameViews.ts'
 import { verifiedExpandedSource } from '../shared/componentConversion.ts'
 import { wakingHtml } from '../shared/frameWake.ts'
@@ -16,9 +16,9 @@ export default function verify({ canvasId, frameId, html, stored, defs }: Input)
     if (
       !source ||
       source.length > maxWorkerSourceChars ||
-      !source.includes('<doop-use ') ||
-      source.includes(DOOP_ATTR.instance) ||
-      source.includes(DOOP_ATTR.component) ||
+      !source.includes('<tondo-use ') ||
+      source.includes(TONDO_ATTR.instance) ||
+      source.includes(TONDO_ATTR.component) ||
       Buffer.byteLength(JSON.stringify(source)) + 128 >= Buffer.byteLength(html)
     )
       return

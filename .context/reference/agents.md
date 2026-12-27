@@ -7,9 +7,9 @@ page: [INDEX.md](INDEX.md).
 ## Roster and identity
 
 - Agent teams (`shared/customAgents.ts`, `server/customAgents.ts`, `server/customAgentRoutes.ts`,
-  `src/components/CustomAgents.tsx`): the Doop Agent roster each workspace (Workspace → Agents) and
-  each person (Settings → Doop Agent, for their personal canvases) has, the way font libraries split.
-  The six built-in roles of `shared/agents.ts` can be switched off (Doop excepted: unaddressed work
+  `src/components/CustomAgents.tsx`): the Orbit roster each workspace (Workspace → Agents) and
+  each person (Settings → Orbit, for their personal canvases) has, the way font libraries split.
+  The six built-in roles of `shared/agents.ts` can be switched off (Tondo excepted: unaddressed work
   goes to it) or edited (color, one-liner, instructions, reviewer flag; Reset undoes the edits and
   leaves on/off alone), stored per scope in `agent_overrides` with null for "as shipped". Custom
   agents are `AgentRole`s with `custom: true`: a fixed handle (its role id and its only @mention
@@ -25,7 +25,7 @@ page: [INDEX.md](INDEX.md).
   @mention there picks the card's pipeline), automation steps (the shared parser keeps the
   candidate ids, `narrowStepRoles` picks the canvas's first real one on save, and the step's canvas
   is checked again when it runs) and `get_canvas` (`customAgents`) read it. Work left for an agent
-  that is deleted or off goes to Doop. Routes: `/api/agents` and `/api/agents/builtin`
+  that is deleted or off goes to Tondo. Routes: `/api/agents` and `/api/agents/builtin`
   (`?workspace=`, members only). Tests: `customAgents.test.ts`, `customAgents.server.test.ts`.
 - Agent identity (`shared/agentIdentity.ts`): an outside agent is its account and its `agent_name`,
   not the name alone, so two people's "Claude" on a shared canvas are two agents with their own
@@ -42,7 +42,7 @@ page: [INDEX.md](INDEX.md).
   `agentIdentity.test.ts`, `agentIdentity.server.test.ts`, the shared-name cases in `locate.fast.test.ts`.
 - Skills (`.context/specs/skills.md`, `shared/skills.ts`, `server/skills.ts`, `server/skillRoutes.ts`,
   `src/components/Skills.tsx`): named instructions a workspace (Workspace → Agents) or a person
-  (Settings → Doop Agent, for their personal canvases) writes once, at most 50 per scope, in
+  (Settings → Orbit, for their personal canvases) writes once, at most 50 per scope, in
   `skills` (migration 0067, `scope` as in `custom_agents`, mirrored in memory). A handle
   (`brand-check`) is fixed once created. `/handle` in a request asks for one: `skillHandlesIn`
   finds a `/handle` that starts the text or follows whitespace or `(` and ends at whitespace or
@@ -70,7 +70,7 @@ page: [INDEX.md](INDEX.md).
   migration 0078) and shows on hover or focus of the agent's name, which wears a dotted underline when
   it has one. The line between
   Recent tasks and the chat drags, ↑/↓ on focus, double-click resets (`src/lib/agentsSplit.ts`,
-  per browser under `doop:agents-split`). Recent tasks scrolls itself, its Show all / Show less
+  per browser under `tondo:agents-split`). Recent tasks scrolls itself, its Show all / Show less
   toggle pinned to its bottom edge in every state, and collapsing scrolls it back to the top.
   Sending the same prompt again on the same canvas retries the sender's failed or stopped card
   at its current stage, just like Retry. An identical queued or running card stays put, with the
@@ -131,9 +131,9 @@ page: [INDEX.md](INDEX.md).
   and task resumption before inferring a task for design work. Tests: `sharedToolHandlers.test.ts`,
   `taskFrames.test.ts`.
 - GitHub import runners (`server/routes/github.ts` import route, `server/githubRecon.ts`, `shared/agentLaunch.ts`,
-  `src/components/RepoAgentGuide.tsx`): the route answers who builds the cards (`runner`): the Doop Agent on a
+  `src/components/RepoAgentGuide.tsx`): the route answers who builds the cards (`runner`): the Orbit on a
   model account; the Claude Plan, whose desktop session gets the cards with `read_repo_files` / `finish_repo_card`
-  harness tools (`runRepoCardsOnHarness`; it waits while the desktop is offline); or, with no Doop Agent but an MCP
+  harness tools (`runRepoCardsOnHarness`; it waits while the desktop is offline); or, with no Orbit but an MCP
   agent of their own, cards marked `payload.outside` that no resident claims and only that person's agent takes with MCP
   `take_repo_cards`, `read_repo_files`, `finish_repo_card` (a REPO IMPORT notice tells it; a delivery runs the
   inline-data rule of every agent write, and a card lands once however often it is delivered; the repo tree is kept
@@ -141,7 +141,7 @@ page: [INDEX.md](INDEX.md).
   window asks who should build it and re-imports once an agent connects. The window opens the person's agent with
   the prompt filled in (`agentLaunch`: Claude Code `claude-cli://`, Claude Desktop `claude://`, claude.ai and
   ChatGPT `?q=`, Cursor `cursor.com/link/prompt`; Codex a terminal command) and shows the cards' progress. Connecting
-  a plan and importing again hands waiting cards to the Doop Agent. Repo runs narrate presence only
+  a plan and importing again hands waiting cards to the Orbit. Repo runs narrate presence only
   (`narrateAgent`), so a failed card never leaves a finished-looking task; a card the person queued that fails while
   the canvas is open is a toast (`CardFailureNotices`), and repo cards nobody took yet show as waiting in Recent tasks. In a browser, Settings shows a Plan that is
   on as connected, with the desktop's online state from `/api/agent-runners`. A repo is connected by its GitHub link
@@ -152,7 +152,7 @@ page: [INDEX.md](INDEX.md).
 - Checked work (`server/changeChecks.ts`, its header has the rules): a resident run on a card must have
   looked at what it changed before it finishes. For a single standalone prompt asking only for an answer,
   review or pause, a non-reviewer can call `finish_without_changes` with its reply after reads, status updates or
-  reports to Doop. An attempted edit rules this out, even if it failed. Typing “stop” queues a
+  reports to Tondo. An attempted edit rules this out, even if it failed. Typing “stop” queues a
   prompt like any other. The Stop button stops the actual card. Tests: `residentChecks.test.ts`, `stopCard.test.ts`.
 - Shared tool shapes (`server/agentToolShapes.ts`): every tool both MCP agents and the resident call takes its
   parameters from one zod shape, there or beside its handler (`COMPONENT_TOOLS`). `server/mcp/tools/` registers it with
@@ -172,9 +172,9 @@ page: [INDEX.md](INDEX.md).
   `set_canvas_thumbnail`, tokens (`get_tokens`, `create_tokens`, `set_tokens`, `set_token_themes`), `set_guidelines`,
   `save_decision`, `resolve_comment` and `set_status`. The handler does the work and gives the answer, the same on both
   surfaces. Around it MCP checks the account's access to the canvas (the handler's `access`: view, comment or edit),
-  marks the agent present and adds the feedback waiting for it; the Doop Agent counts what the call delivered
+  marks the agent present and adds the feedback waiting for it; the Orbit counts what the call delivered
   (`arranged`, `tokenWrites`). Every other shared tool keeps a handler on each surface. For some the work differs: `reply_to_comment`
-  (MCP meters an @mention of the Doop Agent; a run hands the thread back), `set_frame_approval` (the connected
+  (MCP meters an @mention of the Orbit; a run hands the thread back), `set_frame_approval` (the connected
   account over MCP; the person who asked in a run, never an automation),
   `report_issue`/`share_feedback` (no canvas needed over MCP), the frame versions (`list_frame_versions`,
   `restore_frame_version`: MCP names a frame and checks its canvas; a run reaches its own canvas's frames, and a
@@ -191,12 +191,12 @@ page: [INDEX.md](INDEX.md).
   bounds zod 4 also checks. An MCP call is checked by the SDK and answers in zod 4's own words. A free-keyed object
   is `keyed` (`shared/schemaFields.ts`), whose JSON Schema leaves out zod 4's `propertyNames`; objects no longer
   carry `additionalProperties: false` (unknown parameters were always dropped, never refused).
-- The Doop Agent's `create_frame` and `set_frame_html` take a complete document of 80 to 12,000 characters after
+- The Orbit's `create_frame` and `set_frame_html` take a complete document of 80 to 12,000 characters after
   trimming (`server/resident/frameHtml.ts`). For a larger new design it first creates a small, visible version.
   With the returned ID or an existing frame's ID, `begin_frame_rewrite` starts a draft, `append_frame_rewrite`
   adds up to 12,000 characters per call (100,000 total), and only `commit_frame_rewrite` replaces the live design.
   External MCP agents can stream with `append_frame_html`. Tests: `agentToolParity.test.ts`, `residentPageTools.chrome.test.ts`.
-- Other canvases (`server/resident/toolAccess.ts`, `READS_ELSEWHERE`): a Doop Agent run writes only to its own canvas, but
+- Other canvases (`server/resident/toolAccess.ts`, `READS_ELSEWHERE`): a Orbit run writes only to its own canvas, but
   its reads can look at another one. `get_canvas` and `get_tokens` take an optional `canvas_id`
   (MCP names its canvas on every call; a run names one only to read elsewhere), and `screenshot_frame`,
   `inspect_frame` and `get_frame_html` take a frame on another canvas. The run reads with the access of the person
@@ -272,13 +272,13 @@ page: [INDEX.md](INDEX.md).
   result credits One Page Love and the authors with the entry's link (their terms). Tests:
   `inspiration.test.ts`.
 - Editor extension (`vscode-extension/`, `server/editorConnect.ts`, `shared/editorConnect.ts`,
-  `src/pages/EditorConnect.tsx`): Doop in VS Code and its forks, online only. The activity bar lists the account's
+  `src/pages/EditorConnect.tsx`): Tondo in VS Code and its forks, online only. The activity bar lists the account's
   canvases (MCP `list_canvases` with the extension's agent key), a canvas opens as a webview tab holding the live app
   in an iframe, the editor's own agent mode gets `/mcp` through `registerMcpServerDefinitionProvider`, and "Connect
-  Coding Agents…" writes the `doop` entry into Claude Code (its CLI, else `~/.claude.json`), Codex (only its own
+  Coding Agents…" writes the `tondo` entry into Claude Code (its CLI, else `~/.claude.json`), Codex (only its own
   table, every header spelling found, `vscode-extension/src/toml.ts`), Cursor, Gemini CLI and Windsurf configs.
   Sign-in: `/editor/connect` (signed in, confirm) answers a two-minute code over the editor's deep link
-  (`<scheme>://doop.doop/auth`, only known editor schemes and this extension's authority), and `POST
+  (`<scheme>://edgefloor.tondo/auth`, only known editor schemes and this extension's authority), and `POST
   /editor/exchange` trades it once for an agent key named after the editor, minted then, so an unfinished sign-in
   leaves no key. `/editor/whoami` checks a pasted key; `/editor/sign-out` deletes the key. The canvas view signs in
   with `POST /editor/embed-ticket` (Bearer key, one minute, single use) and `GET /editor/embed`, which only for an
@@ -301,34 +301,34 @@ page: [INDEX.md](INDEX.md).
   could not be done with components), `notes` (reuse advice) and the human `feedback` it claimed. Errors are
   `{ error: { code, message } }`: 401 `unauthorized`, 403 `forbidden`, 404 `not_found`, 409 `conflict` (with the
   frame as it is now), 422 `refused` (inline data), 400 `invalid` (a body that is not HTML, a bad `If-Match`),
-  413 `too_large`. The agent is its account plus the `Doop-Agent` header, the identity an MCP agent of that
+  413 `too_large`. The agent is its account plus the `Tondo-Agent` header, the identity an MCP agent of that
   name has. Tested in `tests/agentApi.server.test.ts`.
-- Doop CLI (`cli/doop.ts`, `cli/doop/`, built to `public/cli/doop.mjs` by `bun run build:cli` and served at
-  `/cli/doop.mjs`; the same bundle is the npm package `@doop-design/cli`, packed into `cli/dist` by
+- Tondo CLI (`cli/tondo.ts`, `cli/tondo/`, built to `public/cli/tondo.mjs` by `bun run build:cli` and served at
+  `/cli/tondo.mjs`; the same bundle is the npm package `@edgefloor/tondo-cli`, packed into `cli/dist` by
   `bun run pack:cli` with its own version in `cli/package.json`, released as in
-  [RELEASE.md](../RELEASE.md#doop-cli-npm)): Doop from a shell, for coding agents and scripts. Frame HTML goes over the agent API;
+  [RELEASE.md](../RELEASE.md#tondo-cli-npm)): Tondo from a shell, for coding agents and scripts. Frame HTML goes over the agent API;
   everything else is plain `tools/call` requests to `/mcp` (no session, no SDK), so it has the MCP tools'
   permissions, transactions and human feedback. One dependency-free file, with an agent key for both.
   - Arguments: one id in 64 starts with `-` and one in 4096 with `--` (ids are nanoids), so an argument is an
     option only when it is spelled like one (`--` and a lowercase name, or a single letter such as `-o`), and an
-    option's value is the next argument unless that is spelled like a long option: `doop link -Ab3…`,
-    `doop expand --Ab3…` and `--canvas -Ab3…` work as written. The short options are `-h`, `-v` and `-o`, each
+    option's value is the next argument unless that is spelled like a long option: `tondo link -Ab3…`,
+    `tondo expand --Ab3…` and `--canvas -Ab3…` work as written. The short options are `-h`, `-v` and `-o`, each
     on its own.
   - Browser sign-in (`shared/cliConnect.ts`, `server/cliConnect.ts`, `src/pages/CliConnect.tsx`,
-    `cli/doop/login.ts`): `doop login` with no key listens on a loopback port and opens `/cli/connect` with a
+    `cli/tondo/login.ts`): `tondo login` with no key listens on a loopback port and opens `/cli/connect` with a
     random `state`, the port, the machine's name and the hash of a secret verifier. The page, signed in, asks
     the person to confirm; `POST /api/cli/connect` answers a two-minute, single-use code as the loopback
     address to go to (`http://127.0.0.1:<port>/callback`, nothing else) or, with `--no-browser`, as the code
-    itself to paste. `POST /cli/exchange` trades the code and the verifier for an agent key named `doop CLI on
+    itself to paste. `POST /cli/exchange` trades the code and the verifier for an agent key named `tondo CLI on
     <machine>`, minted then (`answerWithKey` in `server/editorConnect.ts`, shared with the editor flow); a wrong
     verifier spends the code. The flow is the editor extension's with a
     verifier in place of a deep-link allow-list. The CLI trades the code before it
     answers the browser, so the tab says it worked only when it did. With `CI` set it refuses at once, and where
     it gets no loopback port it falls back to pasting. Signing in again replaces a minted key and deletes the
-    old one; `doop logout` deletes a key a
+    old one; `tondo logout` deletes a key a
     browser sign-in minted (`POST /cli/sign-out`, where a key can only delete itself) and only forgets one the
     person brought. `BROWSER=none` keeps the CLI from opening a browser.
-    `doop login --device` is RFC 8628's device grant, for a machine the person is not at (SSH, a container):
+    `tondo login --device` is RFC 8628's device grant, for a machine the person is not at (SSH, a container):
     `POST /cli/device/code` answers a secret device code and an eight-letter user code (consonants, `ABCD-EFGH`,
     ten minutes), the CLI prints the code and `/cli/device` (`src/pages/CliDevice.tsx`) and polls
     `POST /cli/device/token` every five seconds (`authorization_pending`, `slow_down`, `access_denied`,
@@ -343,19 +343,19 @@ page: [INDEX.md](INDEX.md).
     past the code's expiry) and 5xx answers, and refuses `--device` with a key or `--no-browser`. `/cli/device` resumes after a
     sign-up like the other connect pages (`interruptedTarget`). Codes are in memory like the others. better-auth's device-authorization plugin is not used: its
     token endpoint answers a session token for the whole account, which the CLI must never hold. Tests:
-    `cliConnect.fast.test.ts`, `cliConnect.server.test.ts`, and the whole flow in `doopCli.server.test.ts`.
-  - Sign-in: `doop login --key`, kept per server in `~/.config/doop/credentials.json` (0600), or `DOOP_API_KEY`.
+    `cliConnect.fast.test.ts`, `cliConnect.server.test.ts`, and the whole flow in `tondoCli.server.test.ts`.
+  - Sign-in: `tondo login --key`, kept per server in `~/.config/tondo/credentials.json` (0600), or `TONDO_API_KEY`.
     A saved key goes to the server it was saved for. A key from the environment or `--key` goes only to a
-    server its holder named (`--server`, `DOOP_SERVER`, else doop.design), never to one that only a
-    `.doop/config.json` or a `doop link` URL names (exit 4): a cloned repository must not collect it.
-    A linked directory uses its config's server, whichever one was signed in to last, and `doop login` signs in
+    server its holder named (`--server`, `TONDO_SERVER`, else `http://localhost:4400`), never to one that only a
+    `.tondo/config.json` or a `tondo link` URL names (exit 4): a cloned repository must not collect it.
+    A linked directory uses its config's server, whichever one was signed in to last, and `tondo login` signs in
     to a server its holder named (never the linked one unasked) and checks the key it was given. `agent_name` is
-    `--agent`, `DOOP_AGENT_NAME`, else the harness it runs under (Claude, Cursor, Gemini, Codex), else "Doop CLI".
-  - `doop link <id, name or URL>` writes `.doop/config.json` (canvas, server, the directory frames are
-    pulled to; meant to be committed; a `dir` or a tracked path that leaves the project is refused) and `.doop/.gitignore` for `state.json`,
+    `--agent`, `TONDO_AGENT_NAME`, else the harness it runs under (Claude, Cursor, Gemini, Codex), else "Tondo CLI".
+  - `tondo link <id, name or URL>` writes `.tondo/config.json` (canvas, server, the directory frames are
+    pulled to; meant to be committed; a `dir` or a tracked path that leaves the project is refused) and `.tondo/.gitignore` for `state.json`,
     `shots/` and `expanded/`.
   - Frames are files: `pull` writes a frame's HTML to `<dir>/<slug>.html`, `push` sends a changed file and
-    creates a frame from an untracked one. `.doop/state.json` holds, per file, the frame id, the sha256 of
+    creates a frame from an untracked one. `.tondo/state.json` holds, per file, the frame id, the sha256 of
     the HTML both sides last agreed on and the frame's version. A push carries that version, so the server
     refuses a stale file as it writes (exit 3) unless `--force`; a frame that moved on without its HTML
     changing (renamed, approved) is retried at its new version, and an element id stamped for a comment
@@ -374,40 +374,40 @@ page: [INDEX.md](INDEX.md).
     pushing. A component's main
     frame is not pulled as a frame, and a component that follows a
     workspace library is listed but not pulled. `screenshot` on a component file is `get_component_preview`.
-  - `doop expand` (and `pull --expand`) writes a frame as it renders (`get_frame` with `expand_components`)
-    to `.doop/expanded/`, marked as generated; `push` refuses any path under `.doop/`.
-  - `screenshot`, `export` and `call` write images and PDFs to disk and print the path (`.doop/shots/` for
+  - `tondo expand` (and `pull --expand`) writes a frame as it renders (`get_frame` with `expand_components`)
+    to `.tondo/expanded/`, marked as generated; `push` refuses any path under `.tondo/`.
+  - `screenshot`, `export` and `call` write images and PDFs to disk and print the path (`.tondo/shots/` for
     screenshots, named `.jpg` or `.png` after what the server sent: a frame is a JPEG, a component preview a PNG); `inspect` prints `problems` only, the full report under `--json`.
-  - `doop wait` polls `get_comments` and then `get_feedback` (which claims the requests, so nothing may fail
+  - `tondo wait` polls `get_comments` and then `get_feedback` (which claims the requests, so nothing may fail
     after it) every 5s and exits when a person leaves something, or with exit 6 after `--timeout` (30m unless
-    set, 0 for none). New comments are those after the mark in `.doop/comments-seen.json`, the newest one a
+    set, 0 for none). New comments are those after the mark in `.tondo/comments-seen.json`, the newest one a
     wait has seen on that canvas, so one left between two waits is reported by the second, and a directory
     linked to another canvas starts again. The mark has its own file so that a wait, which runs for minutes
-    beside `push`, never writes `state.json` and cannot undo what a push tracked; `.doop` files are written
+    beside `push`, never writes `state.json` and cannot undo what a push tracked; `.tondo` files are written
     through a temporary file and renamed.
   - `tokens pull` writes `get_tokens` in any of its formats; `tokens push` sends only what differs from the
     canvas (`create_tokens`, then `set_tokens`), deleting only with `--prune`. `asset upload` fills the
     one-time upload ticket for a local file.
   - `pull` and `push` refuse `--canvas` for another canvas than the linked one, and what the server said
     beside an earlier step (warnings, claimed feedback) is printed even when a later step fails.
-  - `doop call <tool> key=text… key:=json… key@=file…` runs any MCP tool with `canvas_id` and `agent_name` filled in, `doop tools`
-    lists them, and `doop guide` prints the CLI's own primer (`cli/doop/primer.ts`) ahead of the agent guide.
-    `doop init` writes a marked block into `AGENTS.md` and, in a repository set up for Claude or with
-    `--skill`, `.claude/skills/doop/SKILL.md`.
-  - `doop import jsx` converts static JSX without running it. `doop import paper` reads artboards and tokens
+  - `tondo call <tool> key=text… key:=json… key@=file…` runs any MCP tool with `canvas_id` and `agent_name` filled in, `tondo tools`
+    lists them, and `tondo guide` prints the CLI's own primer (`cli/tondo/primer.ts`) ahead of the agent guide.
+    `tondo init` writes a marked block into `AGENTS.md` and, in a repository set up for Claude or with
+    `--skill`, `.claude/skills/tondo/SKILL.md`.
+  - `tondo import jsx` converts static JSX without running it. `tondo import paper` reads artboards and tokens
     through Paper MCP. Select artboards by name, `--id` or `--all`. An id skips the artboard list. Each
     `get_jsx` requests inline styles. Width and height each come from the markup, then the remembered
     artboard, then `--width` or `--height` for a missing dimension. Use `-o <dir>` for HTML files instead of
-    canvas frames. See `cli/doop/importDesign.ts`, `shared/jsxToHtml.ts` and `tests/paperImport.server.test.ts`.
+    canvas frames. See `cli/tondo/importDesign.ts`, `shared/jsxToHtml.ts` and `tests/paperImport.server.test.ts`.
   - Output is text, or one JSON document (`ok`, `data`, `notes`, `feedback`) with `--json`. Exit codes: 1
     failed, 2 usage, 3 conflict, 4 not signed in, 5 not found, 6 wait timed out. Tested in
-    `tests/doopCli.server.test.ts` against a real server.
+    `tests/tondoCli.server.test.ts` against a real server.
 
 ## Feedback and signals
 
-- Agent feedback (`server/agentFeedback.ts`, `shared/agentFeedback.ts`): agents talk to the Doop
+- Agent feedback (`server/agentFeedback.ts`, `shared/agentFeedback.ts`): agents talk to the Tondo
   team through two MCP tools, which the resident agent has under the same names. `report_issue`
-  (kind `issue`: `bug`, `tool_error`, `confusing`, `missing_capability`, `other`) is for where Doop
+  (kind `issue`: `bug`, `tool_error`, `confusing`, `missing_capability`, `other`) is for where Tondo
   got in their way; `share_feedback` (kind `feedback`: `idea`, `improvement`, `praise`, `other`) is
   for what would help or what worked. Each takes a message and optionally the tool and canvas
   involved. Both land in `agent_feedback` with the account and the MCP client's name. `/mcp` is
@@ -419,7 +419,7 @@ page: [INDEX.md](INDEX.md).
   `before=<at>:<id>` cursor for older pages. They never reach the humans on a canvas. Tests:
   `agentFeedback.test.ts`, `agentFeedback.server.test.ts` (separate HTTP requests).
 - Outbound webhooks (`shared/webhooks.ts`, `server/webhooks.ts`, `server/webhookRoutes.ts`,
-  `src/components/Webhooks.tsx`): a person registers URLs in Settings → Webhooks and Doop POSTs
+  `src/components/Webhooks.tsx`): a person registers URLs in Settings → Webhooks and Tondo POSTs
   signed canvas events there, for every canvas they durably reach. Agents make them over MCP too
   (`server/mcp/tools/webhooks.ts`: `create_webhook`, `list_webhooks`, `test_webhook`, `delete_webhook`),
   with less reach, since an agent reads text other people wrote and a hook it was talked into keeps
@@ -427,7 +427,7 @@ page: [INDEX.md](INDEX.md).
   `MAX_AGENT_WEBHOOKS_PER_CANVAS` there inside the account's cap, labelled with the agent's name
   (`created_by_agent`) in Settings, and the owner is emailed when one is made. An agent sees, tests
   and deletes only the hooks on the canvas it names; account-wide hooks, pausing and secret
-  rotation stay in Settings. The resident Doop Agent does not get the tools (comments start its
+  rotation stay in Settings. The resident Orbit does not get the tools (comments start its
   runs). Tests: `webhooks.test.ts`, `webhookRoutes.test.ts`, `mcpWebhooks.test.ts`.
 - Glassray (`server/glassray.ts`, `@glassray/signals`): where the agents' work goes wrong, and
   why. Each signal describes one event and links it to a person and canvas when known.
@@ -460,7 +460,7 @@ page: [INDEX.md](INDEX.md).
   `registerTool`) records tool names, durations and outcomes. MCP traces and recent calls omit
   arguments, results and error text. Each server has its own session id and recent calls, even
   when two connections share an account and client name. The current call's canvas or frame
-  supplies the work item. Doop keeps its own `report_issue` and `share_feedback` tools
+  supplies the work item. Tondo keeps its own `report_issue` and `share_feedback` tools
   (`reportTools: false`). Setting `reactionTool: false` disables the SDK's tool and instructions
   for forwarding user reactions from MCP chats.
   Set `GLASSRAY_API_KEY` to enable signals and optionally `GLASSRAY_ENDPOINT` to choose the

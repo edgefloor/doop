@@ -40,7 +40,7 @@ it('omits unconfigured download and website links', async () => {
   const links = await openMenu()
   expect(links.has('Get desktop app')).toBe(false)
   expect(links.has('Tondo website')).toBe(false)
-  expect([...links.values()].join(' ')).not.toContain('doop.design')
+  expect([...links.values()].join(' ')).not.toContain('tondo.example.org')
 })
 
 it('offers no download inside the desktop app', async () => {
@@ -48,7 +48,7 @@ it('offers no download inside the desktop app', async () => {
   const links = await openMenu()
   expect(links.has('Get desktop app')).toBe(false)
   expect(links.has('Tondo website')).toBe(false)
-  expect([...links.values()].join(' ')).not.toContain('doop.design')
+  expect([...links.values()].join(' ')).not.toContain('tondo.example.org')
 })
 
 it('opens from anywhere on the named rail row, name included', async () => {

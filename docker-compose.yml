@@ -2,7 +2,7 @@
 # Set BETTER_AUTH_SECRET (any long random string) before running in earnest:
 #   BETTER_AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d
 services:
-  doop:
+  tondo:
     build:
       context: .
       args:
@@ -10,7 +10,7 @@ services:
     ports:
       - '4400:4400'
     environment:
-      DATABASE_URL: postgres://doop:doop@db:5432/doop
+      DATABASE_URL: postgres://${POSTGRES_USER:-tondo}:${POSTGRES_PASSWORD:-tondo}@db:5432/${POSTGRES_DB:-tondo}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-change-me-please-not-for-production}
       TONDO_HOSTED: ${TONDO_HOSTED:-false}
       WHOP_CLIENT_ID: ${WHOP_CLIENT_ID:-}
@@ -47,17 +47,18 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: doop
-      POSTGRES_PASSWORD: doop
-      POSTGRES_DB: doop
+      POSTGRES_USER: ${POSTGRES_USER:-tondo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tondo}
+      POSTGRES_DB: ${POSTGRES_DB:-tondo}
     volumes:
-      - doop-pg:/var/lib/postgresql/data
+      - tondo-pg:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U doop']
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 3s
       retries: 10
     restart: unless-stopped
 
 volumes:
-  doop-pg:
+  tondo-pg:
+    name: ${TONDO_PG_VOLUME:-${COMPOSE_PROJECT_NAME}_tondo-pg}

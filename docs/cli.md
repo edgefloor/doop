@@ -2,7 +2,7 @@
 
 [← Tondo](../README.md) · [Agent keys](mcp.md#headless-agents-agent-keys)
 
-Work with canvas frames and components as local files. The CLI talks to the same server as the web editor. Existing `.doop` projects, the `doop` command alias in the npm package and `DOOP_*` environment variables remain supported.
+Work with canvas frames and components as local files. The CLI talks to the same server as the web editor. See the [upgrade guide](tondo-upgrade.md) before using an older checkout.
 
 ## Install from source
 
@@ -12,16 +12,16 @@ You can also download `/cli/tondo.mjs` from a trusted self-hosted build and run 
 
 ## Sign in
 
-Set `DOOP_SERVER` to your own origin. Local development uses port 4300 and the Compose installation uses port 4400.
+Set `TONDO_SERVER` to your own origin. Local development uses port 4300 and the Compose installation uses port 4400.
 
 ```sh
-export DOOP_SERVER=http://localhost:4400
+export TONDO_SERVER=http://localhost:4400
 tondo login
 ```
 
 This opens your browser. Sign in to Tondo if you aren't, press **Connect the CLI**, and the terminal finishes by
 itself. The CLI is handed an agent key named after your machine (`Tondo CLI on design-laptop`), saved in
-`~/.config/doop/credentials.json`. It shows up, and can be revoked, under **Settings → Agent keys**.
+`~/.config/tondo/credentials.json`. It shows up, and can be revoked, under **Settings → Agent keys**.
 
 `tondo logout` deletes that key again.
 
@@ -33,18 +33,18 @@ keys**, then either save it or pass it in the environment:
 
 ```bash
 tondo login --key dpk_…              # saved for the specified origin
-export DOOP_API_KEY=dpk_…           # nothing is written to disk
+export TONDO_API_KEY=dpk_…           # nothing is written to disk
 ```
 
-For a self-hosted server, name it: `tondo login --server https://tondo.example.com`, or set `DOOP_SERVER`.
+For a self-hosted server, name it: `tondo login --server https://tondo.example.com`, or set `TONDO_SERVER`.
 
-| Variable          | What it sets                                                        |
-| ----------------- | ------------------------------------------------------------------- |
-| `DOOP_API_KEY`    | The agent key                                                       |
-| `DOOP_SERVER`     | Server origin for sign-in and agent keys                            |
-| `DOOP_AGENT_NAME` | The name people see beside the work (default: the agent's own name) |
+| Variable           | What it sets                                                        |
+| ------------------ | ------------------------------------------------------------------- |
+| `TONDO_API_KEY`    | The agent key                                                       |
+| `TONDO_SERVER`     | Server origin for sign-in and agent keys                            |
+| `TONDO_AGENT_NAME` | The name people see beside the work (default: the agent's own name) |
 
-A key passed with `--key` or in the environment requires an explicit `DOOP_SERVER` or `--server`. It is never sent to a server that only a repository's `.doop/config.json` or a
+A key passed with `--key` or in the environment requires an explicit `TONDO_SERVER` or `--server`. It is never sent to a server that only a repository's `.tondo/config.json` or a
 canvas URL names, so a cloned repository cannot collect it. A key saved with `tondo login` belongs to the server
 it was saved for.
 
@@ -65,14 +65,14 @@ A new design is a new file:
 tondo push designs/pricing.html --width 1440 --height 900
 ```
 
-`tondo link` writes `.doop/config.json`, which is meant to be committed so everyone on the repository works on
-the same canvas. `.doop/state.json` and the generated files beside it are ignored by git.
+`tondo link` writes `.tondo/config.json`, which is meant to be committed so everyone on the repository works on
+the same canvas. `.tondo/state.json` and the generated files beside it are ignored by git.
 
 To tell the coding agents that work in a repository about Tondo, run `tondo init`: it adds a short block to
 `AGENTS.md` and, with `--skill` or in a repository set up for Claude, a Claude Code skill. Both point the agent
 at `tondo guide`, which explains the loop and Tondo's design conventions.
 
-`tondo wait` remembers the newest comment it has seen in `.doop/state.json`, so a comment left while the agent
+`tondo wait` remembers the newest comment it has seen in `.tondo/state.json`, so a comment left while the agent
 was busy is the first thing the next `tondo wait` reports.
 
 ## Conflicts
@@ -100,13 +100,13 @@ Each component on the canvas is three files in `designs/components/`:
 | `button.json` | Its name, description and props |
 
 Edit them and `tondo push`: every instance on the canvas follows. A new component is a new `.html` there, pushed
-by path. In a frame, an instance is a `<doop-use component="Button" label="Save">` tag, so a frame file opened
+by path. In a frame, an instance is a `<tondo-use component="Button" label="Save">` tag, so a frame file opened
 in a browser does not show its components. To see the real page:
 
 ```bash
 tondo screenshot designs/hero.html   # a JPEG of the rendered frame
 tondo screenshot designs/hero.html --delay-ms 1500   # capture 1.5 seconds into playback
-tondo expand designs/hero.html       # the frame with components and tokens written out, in .doop/expanded/
+tondo expand designs/hero.html       # the frame with components and tokens written out, in .tondo/expanded/
 ```
 
 Frame screenshots use JPEG. By default, Tondo waits 120 ms after the frame and fonts load and
@@ -166,17 +166,17 @@ tondo call get_frame_screenshot frame_id=Wuszc9yhNj scale:=2
 
 ## In CI
 
-Install the package from this checkout first. Set `DOOP_SERVER` to the deployment origin for both steps.
+Install the package from this checkout first. Set `TONDO_SERVER` to the deployment origin for both steps.
 
 ```yaml
 - run: tondo tokens push tokens.json
   env:
-    DOOP_SERVER: ${{ vars.TONDO_ORIGIN }}
-    DOOP_API_KEY: ${{ secrets.DOOP_API_KEY }}
+    TONDO_SERVER: ${{ vars.TONDO_ORIGIN }}
+    TONDO_API_KEY: ${{ secrets.TONDO_API_KEY }}
 - run: tondo export --all --format png -o public/designs
   env:
-    DOOP_SERVER: ${{ vars.TONDO_ORIGIN }}
-    DOOP_API_KEY: ${{ secrets.DOOP_API_KEY }}
+    TONDO_SERVER: ${{ vars.TONDO_ORIGIN }}
+    TONDO_API_KEY: ${{ secrets.TONDO_API_KEY }}
 ```
 
 `tondo inspect <frame> --fail-on-problems` exits 1 when a frame has content past its edge, clipped text or
@@ -185,19 +185,19 @@ overlapping elements.
 ## The agent API
 
 Frame HTML travels over three endpoints, which a script can call without the CLI. They take an agent key as a
-bearer token and nothing else. The name in `Doop-Agent` is the one people see beside the work.
+bearer token and nothing else. The name in `Tondo-Agent` is the one people see beside the work.
 
 ```bash
 # read: the body is the HTML, the ETag is the frame's version
-curl -H "Authorization: Bearer $DOOP_API_KEY" -i https://tondo.example.com/api/v1/frames/<frame id>/html
+curl -H "Authorization: Bearer $TONDO_API_KEY" -i https://tondo.example.com/api/v1/frames/<frame id>/html
 
 # replace, only while the frame is still at that version
-curl -X PUT -H "Authorization: Bearer $DOOP_API_KEY" -H "Doop-Agent: CI" \
+curl -X PUT -H "Authorization: Bearer $TONDO_API_KEY" -H "Tondo-Agent: CI" \
      -H 'Content-Type: text/html' -H 'If-Match: "<version>"' \
      --data-binary @hero.html https://tondo.example.com/api/v1/frames/<frame id>/html
 
 # create
-curl -X POST -H "Authorization: Bearer $DOOP_API_KEY" -H 'Content-Type: text/html' \
+curl -X POST -H "Authorization: Bearer $TONDO_API_KEY" -H 'Content-Type: text/html' \
      --data-binary @hero.html \
      'https://tondo.example.com/api/v1/canvases/<canvas id>/frames?name=Hero&width=1440&height=900'
 ```

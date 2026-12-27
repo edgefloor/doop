@@ -3,13 +3,12 @@ import path from 'node:path'
 import express from 'express'
 
 export function mountStaticRoutes(app: express.Express): void {
-  /* Publish branded download URLs alongside the original static paths so existing
-     embeds and clients keep working with the very same files. */
+  /* Serve exact download paths in dev and production, including missing packages as 404s. */
   const root = path.join(process.cwd(), env.isProduction ? 'dist' : 'public')
-  app.get('/tondo-sync.js', (_req, res) => res.sendFile('doop-sync.js', { root }))
-  app.get('/cli/tondo.mjs', (_req, res) => res.sendFile('cli/doop.mjs', { root }))
-  app.get('/cli/tondo-storybook.mjs', (_req, res) => res.sendFile('cli/doop-storybook.mjs', { root }))
-  app.get('/claude-extension/tondo.mcpb', (_req, res) => res.sendFile('claude-extension/doop.mcpb', { root }))
+  app.get('/tondo-sync.js', (_req, res) => res.sendFile('tondo-sync.js', { root }))
+  app.get('/cli/tondo.mjs', (_req, res) => res.sendFile('cli/tondo.mjs', { root }))
+  app.get('/cli/tondo-storybook.mjs', (_req, res) => res.sendFile('cli/tondo-storybook.mjs', { root }))
+  app.get('/claude-extension/tondo.mcpb', (_req, res) => res.sendFile('claude-extension/tondo.mcpb', { root }))
 
   /* robots + minimal sitemap for every deployment */
   app.get('/robots.txt', (_req, res) => {

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { slotsOf } from '../shared/componentEngine.ts'
 import type { ComponentDef } from '../shared/components.ts'
 import { isDeleted, isHollow, renderRevOf } from '../shared/components.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { componentsUsedBy } from '../shared/frameCompose.ts'
 import type { SourceHtml } from '../shared/frameHtml.ts'
 import { restingHtml } from '../shared/frameRest.ts'
@@ -42,10 +42,10 @@ export function verifyCompactRead(
   if (
     view.length >= WORKER_THRESHOLD ||
     stored.length >= WORKER_THRESHOLD ||
-    !stored.includes('<doop-use ') ||
-    stored.includes(DOOP_ATTR.instance) ||
-    stored.includes(DOOP_ATTR.component) ||
-    view.includes(DOOP_ATTR.lostUse)
+    !stored.includes('<tondo-use ') ||
+    stored.includes(TONDO_ATTR.instance) ||
+    stored.includes(TONDO_ATTR.component) ||
+    view.includes(TONDO_ATTR.lostUse)
   )
     return
   try {
@@ -98,7 +98,7 @@ function shape(def: ComponentDef) {
   // Even with the same component attribute, a nested override can swap
   // a descendant to a definition outside the previous closure. Compare
   // the full opening tags, including quoted values containing ">".
-  const children = JSON.stringify(def.template.match(/<doop-use\b(?:[^<>"']|"[^"]*"|'[^']*')*>/gi) ?? [])
+  const children = JSON.stringify(def.template.match(/<tondo-use\b(?:[^<>"']|"[^"]*"|'[^']*')*>/gi) ?? [])
   const value = { assets, children, slots: JSON.stringify(slotsOf(def.template)) }
   shapes.set(def, value)
   return value
@@ -112,7 +112,7 @@ export function refreshResident(
   defs: readonly ComponentDef[],
 ): ResidentRefresh | 'unchanged' | undefined {
   const before = resident(frame)
-  if (!before?.defs || !env.DOOP_LEAN_FRAME_STORAGE) return
+  if (!before?.defs || !env.TONDO_LEAN_FRAME_STORAGE) return
   if (!before.defs.some((old) => followed.includes(old.id))) return 'unchanged'
   const next: ComponentDef[] = []
   let different = false

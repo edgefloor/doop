@@ -14,7 +14,7 @@ Tondo turns HTML into editable frames on a live canvas. Draw a layout, ask **Orb
 For local development, install [Node.js](https://nodejs.org/) and [Bun](https://bun.sh). Use the versions pinned in [`.node-version`](.node-version) and [`package.json`](package.json).
 
 ```sh
-git clone https://github.com/edgefloor/doop.git tondo
+git clone https://github.com/edgefloor/tondo.git tondo
 cd tondo
 bun install --frozen-lockfile
 bun run dev
@@ -41,7 +41,7 @@ Course exercises use Codex with OpenAI models so learners can follow the same st
 
 ## Self-hosting
 
-**Upgrading an existing installation?** Follow the [upgrade and rollback guide](docs/self-hosting.md#upgrade-an-existing-installation) first. Keep your database, storage, secrets and existing Compose project name.
+**Upgrading an existing installation?** Follow the [breaking upgrade guide](docs/tondo-upgrade.md) before starting this version. Back up your designs and explicitly reconnect the existing database volume.
 
 For a **new** Docker installation, clone the repository and create a local `.env` using [`.env.example`](.env.example) as a reference. Set `BETTER_AUTH_SECRET` once to a long random value, set `BETTER_AUTH_URL` to your public origin and leave `TONDO_HOSTED=false`. Keep `.env` private.
 

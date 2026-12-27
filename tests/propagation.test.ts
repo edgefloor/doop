@@ -54,7 +54,7 @@ import { referencesComponent } from '../server/components.ts'
 import { type ComponentDef } from '../shared/components.ts'
 import type { Actor, Canvas } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
 
@@ -75,7 +75,7 @@ function library(pages: number) {
     buttonMain.id,
     {
       html: doc(
-        `<button class="btn" ${DOOP_ATTR.component}="${button.id}"><span data-doop-prop="label">Buy</span></button>`,
+        `<button class="btn" ${TONDO_ATTR.component}="${button.id}"><span data-tondo-prop="label">Buy</span></button>`,
         '.btn { padding: 8px }',
       ),
     },
@@ -88,7 +88,7 @@ function library(pages: number) {
     cardMain.id,
     {
       html: doc(
-        `<div class="card" ${DOOP_ATTR.component}="${card.id}"><h2 data-doop-prop="title">Title</h2><doop-use component="Button" label="Inside"></doop-use></div>`,
+        `<div class="card" ${TONDO_ATTR.component}="${card.id}"><h2 data-tondo-prop="title">Title</h2><tondo-use component="Button" label="Inside"></tondo-use></div>`,
         '.card { border: 1px solid }',
       ),
     },
@@ -98,9 +98,9 @@ function library(pages: number) {
     const frame = actions.createFrame(canvas.id, { name: `Page ${index}`, html: '' }, actor)!
     const body =
       index % 3 === 0
-        ? `<doop-use component="Card" title="Card ${index}"></doop-use>`
+        ? `<tondo-use component="Card" title="Card ${index}"></tondo-use>`
         : index % 3 === 1
-          ? `<doop-use component="Button" label="Go ${index}"></doop-use><p>text ${index}</p>`
+          ? `<tondo-use component="Button" label="Go ${index}"></tondo-use><p>text ${index}</p>`
           : `<p>plain ${index}</p>`
     actions.updateFrame(frame.id, { html: doc(body) }, actor)
     return frame
@@ -182,8 +182,8 @@ describe('the propagation queue', () => {
     expect(residentSource(frame)).toBe(stored)
     const old = current(canvas.id, card.id)
     const template = old.template.replace(
-      '<doop-use ',
-      '<doop-use overrides="{&quot;icon&quot;:{&quot;swap&quot;:&quot;badge&quot;}}" ',
+      '<tondo-use ',
+      '<tondo-use overrides="{&quot;icon&quot;:{&quot;swap&quot;:&quot;badge&quot;}}" ',
     )
     expect(template).not.toBe(old.template)
     const changed = { ...old, template, rev: old.rev + 1, renderRev: old.rev + 1 }
@@ -237,7 +237,7 @@ describe('the propagation queue', () => {
     const change = (template: string) =>
       refreshResident(first, [def.id], [{ ...def, template, rev: def.rev + 1, renderRev: def.rev + 1 }])
     expect(change('<img src="/a/file.jpg">')).toBeUndefined()
-    expect(change('<doop-use component="Icon"></doop-use>')).toBeUndefined()
+    expect(change('<tondo-use component="Icon"></tondo-use>')).toBeUndefined()
     expect(refreshResident(first, ['other'], defs)).toBe('unchanged')
     const upgrade = change(def.template.replace('fresh', 'again-longer'))
     if (typeof upgrade !== 'function') throw new Error('expected a deferred refresh')
@@ -267,11 +267,11 @@ describe('the propagation queue', () => {
       store.saveComponent(canvas.id, panel)
       const main = actions.createFrame(canvas.id, { name: 'Panel main', html: '' }, actor)!
       const html = doc(
-        `<section ${DOOP_ATTR.component}="${panel.id}"><header data-doop-slot="top"></header><div data-doop-slot="body"></div></section>`,
+        `<section ${TONDO_ATTR.component}="${panel.id}"><header data-tondo-slot="top"></header><div data-tondo-slot="body"></div></section>`,
       )
       actions.updateFrame(main.id, { html }, actor)
       const frame = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor)!
-      const use = `<doop-use component="Panel"><template slot="top"><i>My top</i></template><template slot="body"><i>My body</i></template></doop-use>`
+      const use = `<tondo-use component="Panel"><template slot="top"><i>My top</i></template><template slot="body"><i>My body</i></template></tondo-use>`
       actions.updateFrame(frame.id, { html: doc(use.repeat(count)) }, actor)
       await propagation.whenIdle()
       /* read from a row stored before slot content had keys */
@@ -290,7 +290,7 @@ describe('the propagation queue', () => {
       await edit('<header', '<header class="tall"')
       expect(frame.html).toContain('class="tall"')
       expect(writes()).toBe(0)
-      await edit('data-doop-slot="top"', 'data-doop-slot="head"')
+      await edit('data-tondo-slot="top"', 'data-tondo-slot="head"')
       expect(writes()).toBe(1)
       expect(frame.html.match(/<header[^>]*><i>My top<\/i><\/header><div[^>]*><i>My body<\/i><\/div>/g)).toHaveLength(
         count,
@@ -305,17 +305,17 @@ describe('the propagation queue', () => {
       const def = blankComponent({ name, by: 'Tester' })
       store.saveComponent(canvas.id, def)
       const main = actions.createFrame(canvas.id, { name, html: '' }, actor)!
-      const root = html.replace(/^<(\w+)/, `<$1 ${DOOP_ATTR.component}="${def.id}"`)
+      const root = html.replace(/^<(\w+)/, `<$1 ${TONDO_ATTR.component}="${def.id}"`)
       actions.updateFrame(main.id, { html: doc(root) }, actor)
       return def.id
     }
-    make('Panel', '<section><header data-doop-slot="top"></header><div data-doop-slot="body"></div></section>')
-    const use = '<doop-use component="Panel"><template slot="top"><b>Mine</b></template></doop-use>'
+    make('Panel', '<section><header data-tondo-slot="top"></header><div data-tondo-slot="body"></div></section>')
+    const use = '<tondo-use component="Panel"><template slot="top"><b>Mine</b></template></tondo-use>'
     const shell = make('Shell', `<main>${use}</main>`)
     const frame = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor)!
-    actions.updateFrame(frame.id, { html: doc('<doop-use component="Shell"></doop-use>') }, actor)
+    actions.updateFrame(frame.id, { html: doc('<tondo-use component="Shell"></tondo-use>') }, actor)
     expect(frame.html).toMatch(/<header[^>]*><b>Mine<\/b><\/header><div[^>]*><\/div>/)
-    expect(current(canvas.id, shell).template).toContain('<template slot="top" data-doop-slot-key=')
+    expect(current(canvas.id, shell).template).toContain('<template slot="top" data-tondo-slot-key=')
     updateComponent(canvas.id, shell, { find: 'slot="top"', replace: 'slot="body"' }, actor)
     await propagation.whenIdle()
     expect(frame.html).toMatch(/<header[^>]*><\/header><div[^>]*><b>Mine<\/b><\/div>/)
@@ -483,7 +483,7 @@ describe('the propagation queue', () => {
   it('still skips propagation on frame writes while the kill switch is on', async () => {
     const { buttonMain, frames } = library(3)
     await propagation.whenIdle()
-    stubEnv('DOOP_DEFER_COMPONENT_PROPAGATION', 'true')
+    stubEnv('TONDO_DEFER_COMPONENT_PROPAGATION', 'true')
     restyle(buttonMain.id, 'fresh')
     await propagation.whenIdle()
     expect(framed(frames[1]!.id)).not.toContain('btn fresh')
@@ -527,7 +527,7 @@ describe('what a component update reports', () => {
   it('says so when the kill switch leaves the instances behind', async () => {
     const { canvas, frames } = library(3)
     await propagation.whenIdle()
-    stubEnv('DOOP_DEFER_COMPONENT_PROPAGATION', 'true')
+    stubEnv('TONDO_DEFER_COMPONENT_PROPAGATION', 'true')
     const applied = updateComponent(canvas.id, 'Button', { find: 'class="btn"', replace: 'class="btn big"' }, actor)
     expect(applied.propagation).toEqual({ status: 'deferred', frames: 3 })
     await propagation.whenIdle()
@@ -573,7 +573,11 @@ describe('large frame propagation', () => {
   /* mostly text of its own, a frame holds its HTML; mostly components, the references alone */
   it.each([
     { kind: 'text', content: '', sent: true },
-    { kind: 'components', content: '<doop-use component="Button" label="More"></doop-use>'.repeat(1500), sent: false },
+    {
+      kind: 'components',
+      content: '<tondo-use component="Button" label="More"></tondo-use>'.repeat(1500),
+      sent: false,
+    },
   ])('leaves a frame of $kind lined up with its row, which a component change does not touch', async (large) => {
     const { canvas, button, buttonMain, target } = await largeFrame()
     const defs = () => store.getComponents(canvas.id)
@@ -716,14 +720,14 @@ describe('large frame propagation', () => {
 
   it('uses the live store when a pasted main needs a lookup in another frame', async () => {
     const { canvas, target, button } = await largeFrame()
-    const pasted = `<button ${DOOP_ATTR.component}="${button.id}">Copy</button>`
+    const pasted = `<button ${TONDO_ATTR.component}="${button.id}">Copy</button>`
     store.updateFrame(target.id, { html: target.html.replace('</body>', pasted + '</body>') }, actor.name)
     const main = current(canvas.id, button.id)
     propagation.enqueue('propagate', canvas.id, [button.id], actor, { onlyFrameIds: [target.id] })
     await propagation.whenIdle()
     expect(current(canvas.id, button.id)).toBe(main)
     expect(target.html).not.toContain(pasted)
-    expect(target.html.split(`${DOOP_ATTR.instance}="${button.id}"`)).toHaveLength(3)
+    expect(target.html.split(`${TONDO_ATTR.instance}="${button.id}"`)).toHaveLength(3)
   })
 
   it('cancels an outstanding render and processes the next one on a healthy worker', async () => {

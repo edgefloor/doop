@@ -89,7 +89,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
     },
   )
 
-  /* ChatGPT shows this when several Doop accounts are connected — the
+  /* ChatGPT shows this when several Tondo accounts are connected — the
      `openai/profile` flag marks it as the one that tells them apart. */
   server.registerTool(
     'get_profile',

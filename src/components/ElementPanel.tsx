@@ -123,7 +123,7 @@ import { BackgroundFill } from './fill/BackgroundFill'
 import { StopOpacity } from './fill/GradientEditor'
 import { paint as stopPaint, type Stop } from './fill/gradient'
 
-const TAB_KEY = 'doop:element-panel-tab'
+const TAB_KEY = 'tondo:element-panel-tab'
 /* Only refreshes wait for streaming chunks to settle; a new selection is
    inspected immediately. */
 const INSPECT_DELAY_MS = 120

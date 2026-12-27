@@ -4,8 +4,8 @@ import { useCamera } from './camera'
 import { recordCreate } from './history'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
 
-export const CAPTURE_PREFIX = 'DOOP_CAPTURE_V1\n'
-const STYLED_CAPTURE_PREFIX = 'DOOP_CAPTURE_V2\n'
+export const CAPTURE_PREFIX = 'TONDO_CAPTURE_V1\n'
+const STYLED_CAPTURE_PREFIX = 'TONDO_CAPTURE_V2\n'
 export function isWebCapture(text: string) {
   return text.startsWith(CAPTURE_PREFIX) || text.startsWith(STYLED_CAPTURE_PREFIX)
 }

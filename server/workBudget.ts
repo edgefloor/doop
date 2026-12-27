@@ -31,9 +31,9 @@ import { noteFrameWork } from './writeOutGuard.ts'
 export type BudgetReason = 'bytes' | 'time' | 'restyle'
 
 const LIMITS: Record<BudgetReason, () => string> = {
-  bytes: () => `more than ${env.DOOP_WORK_BUDGET_PARSE_MB} MB of HTML to parse`,
-  time: () => `more than ${env.DOOP_WORK_BUDGET_MS} ms of parsing`,
-  restyle: () => `more than ${env.DOOP_WORK_BUDGET_RESTYLE_MS} ms restyling frames for a token change`,
+  bytes: () => `more than ${env.TONDO_WORK_BUDGET_PARSE_MB} MB of HTML to parse`,
+  time: () => `more than ${env.TONDO_WORK_BUDGET_MS} ms of parsing`,
+  restyle: () => `more than ${env.TONDO_WORK_BUDGET_RESTYLE_MS} ms restyling frames for a token change`,
 }
 
 export class WorkBudgetError extends Error {
@@ -173,10 +173,10 @@ function unscopedWork(): Operation & { reported: boolean } {
 }
 
 function exceeded(operation: Operation): BudgetReason | undefined {
-  const maxBytes = env.DOOP_WORK_BUDGET_PARSE_MB * 1024 * 1024
+  const maxBytes = env.TONDO_WORK_BUDGET_PARSE_MB * 1024 * 1024
   if (maxBytes && operation.parsedBytes > maxBytes) return 'bytes'
-  if (env.DOOP_WORK_BUDGET_MS && operation.parseMs > env.DOOP_WORK_BUDGET_MS) return 'time'
-  if (env.DOOP_WORK_BUDGET_RESTYLE_MS && operation.restyleMs > env.DOOP_WORK_BUDGET_RESTYLE_MS) return 'restyle'
+  if (env.TONDO_WORK_BUDGET_MS && operation.parseMs > env.TONDO_WORK_BUDGET_MS) return 'time'
+  if (env.TONDO_WORK_BUDGET_RESTYLE_MS && operation.restyleMs > env.TONDO_WORK_BUDGET_RESTYLE_MS) return 'restyle'
   return undefined
 }
 

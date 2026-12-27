@@ -6,13 +6,13 @@ import { placeInHead } from './htmlSlots.ts'
  * person's own for their personal canvases) and used in frames by family
  * name. A frame stays self-contained: the @font-face rules for the library
  * families it uses live in its own HTML, in one managed
- * `<style data-doop-fonts>` block, so every renderer that reads frame HTML
+ * `<style data-tondo-fonts>` block, so every renderer that reads frame HTML
  * (the canvas, screenshots, PDF/PSD/Figma export, the iOS app) gets the font
  * without knowing about libraries. `withFontFaces` adds that block; the
  * browser runs it on its saves, the server on every frame write.
  */
 
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 
 const FONT_FORMATS = ['woff2', 'woff', 'truetype', 'opentype'] as const
 export type FontFormat = (typeof FONT_FORMATS)[number]
@@ -57,7 +57,7 @@ export function fontStack(family: string): string {
   return `${cssString(family)}, sans-serif`
 }
 
-const FONT_BLOCK = new RegExp(`\\b${DOOP_ATTR.fonts}\\b`, 'i')
+const FONT_BLOCK = new RegExp(`\\b${TONDO_ATTR.fonts}\\b`, 'i')
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -69,7 +69,7 @@ export function decodeQuotes(html: string): string {
 }
 
 /* the attributes holding a key or an id made up at random: one can spell a family */
-const MADE_UP = `(?:${[DOOP_ATTR.part, DOOP_ATTR.id, DOOP_ATTR.slotKey].join('|')})`
+const MADE_UP = `(?:${[TONDO_ATTR.part, TONDO_ATTR.id, TONDO_ATTR.slotKey].join('|')})`
 
 /** Whether the HTML names a family in CSS: quoted, or bare as a whole value
  *  item — after `font-family:`, a comma in a stack, the size in a `font:`
@@ -114,7 +114,7 @@ export function withFontFaces(html: string, library: readonly CustomFont[]): str
     const end = block.end - '</style>'.length
     return `${html.slice(0, end)}${block.body.endsWith('\n') ? '' : '\n'}${rules}\n${html.slice(end)}`
   }
-  const tag = `<style ${DOOP_ATTR.fonts}>\n${rules}\n</style>`
+  const tag = `<style ${TONDO_ATTR.fonts}>\n${rules}\n</style>`
   return placeInHead(html, tag)
 }
 
@@ -173,7 +173,7 @@ export function libraryBrief(library: readonly CustomFont[]): string {
     `This canvas has custom fonts uploaded by its team: ${families}. Prefer them for type — they are the brand's. ` +
     `Use one by naming it in CSS (font-family: "Family", sans-serif — a custom property works too); Tondo adds the ` +
     `@font-face rules to the frame by itself. Do not load these families from Google Fonts or write their ` +
-    `@font-face yourself, and keep the <style data-doop-fonts> block Tondo adds. Stick to the weights listed.`
+    `@font-face yourself, and keep the <style data-tondo-fonts> block Tondo adds. Stick to the weights listed.`
   )
 }
 

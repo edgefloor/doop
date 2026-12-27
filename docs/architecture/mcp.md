@@ -158,7 +158,7 @@ state, **X** reaches outside Tondo (a third-party service, the person's connecte
 ### Frames (12)
 
 Frames are HTML documents. A new design is created empty and streamed in a section per call; small changes are
-find-and-replace edits. Agents see a component instance as a short `<doop-use>` tag.
+find-and-replace edits. Agents see a component instance as a short `<tondo-use>` tag.
 
 | Tool                    | What it does                                                           | Kind |
 | ----------------------- | ---------------------------------------------------------------------- | ---- |

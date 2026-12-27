@@ -72,7 +72,7 @@ function makeCanvas(name: string): Made {
       {
         name: 'Home',
         pageId,
-        html: `<main><a data-doop-on="click" data-doop-action="navigate:${detail.id}">In</a><a data-doop-on="click" data-doop-action="navigate:${elsewhere.id}">Out</a></main>`,
+        html: `<main><a data-tondo-on="click" data-tondo-action="navigate:${detail.id}">In</a><a data-tondo-on="click" data-tondo-action="navigate:${elsewhere.id}">Out</a></main>`,
       },
       ada,
     )!
@@ -254,7 +254,7 @@ describe.skipIf(!ACTORS)('copying a page of a canvas kept in an actor', { timeou
         from: {
           kind: 'html',
           name: 'Jump',
-          html: `<a class="jump" data-doop-on="click" data-doop-action="navigate:${made.detail}">Jump</a>`,
+          html: `<a class="jump" data-tondo-on="click" data-tondo-action="navigate:${made.detail}">Jump</a>`,
         },
         actor: ada,
       })
@@ -277,10 +277,10 @@ describe.skipIf(!ACTORS)('copying a page of a canvas kept in an actor', { timeou
       }
       const canvas = store.getCanvas(made.canvasId)!
       const named = new Map(canvas.frames.map((frame) => [frame.id, `${frame.name}@${frame.pageId === copy.page.id}`]))
-      const shown = asRead.replace(/ data-doop-overrides="[^"]*"/g, '')
+      const shown = asRead.replace(/ data-tondo-overrides="[^"]*"/g, '')
       read[side] = {
         links: [...shown.matchAll(/navigate:([\w-]+)/g)].map((match) => named.get(match[1]!)),
-        overrides: asRead.split('data-doop-overrides=').length - 1,
+        overrides: asRead.split('data-tondo-overrides=').length - 1,
         /* the shared template still opens the original */
         template: named.get(/navigate:([\w-]+)/.exec(defs.find((def) => def.name === 'Jump')!.template)![1]!)!,
       }

@@ -203,7 +203,7 @@ export interface CanvasMember {
   role?: CanvasRole
 }
 
-/** A write-only design-sync key: apps embed its secret in the doop-sync
+/** A write-only design-sync key: apps embed its secret in the tondo-sync
  *  snippet to push their live screens onto this canvas. */
 export interface SyncKeyInfo {
   id: string
@@ -288,14 +288,14 @@ export interface RepoManifest {
 }
 
 /** An import queues board cards — nothing lands on the canvas until the
- *  Doop Agent finishes each one. `rejected` lists selections the server no
+ *  Orbit finishes each one. `rejected` lists selections the server no
  *  longer finds in the repo manifest. */
 export interface GithubImportResult {
   cards: string[]
   rejected: string[]
   /** who carries the cards out (absent from a server before this) */
   runner?: GithubImportRunner
-  /** cards that were waiting for their own agent, now the Doop Agent's */
+  /** cards that were waiting for their own agent, now the Orbit's */
   handedOver?: number
 }
 
@@ -313,13 +313,13 @@ export interface DiscoveredSite {
 /** A CLI agent as the account has it set, and whether a desktop that can run it is polling. */
 export type CliAgentStatus = CliAgentPreference & { online: boolean }
 
-/** The Doop Agent's free-task meter for the signed-in user. */
+/** The Orbit's free-task meter for the signed-in user. */
 export interface Allowance {
   used: number
   limit: number
   /** connected an agent of their own over MCP — unmetered */
   connected: boolean
-  /** connected a model account the Doop Agent itself can run on */
+  /** connected a model account the Orbit itself can run on */
   byoModel: boolean
   byoKind?: ModelAccountKind | LocalProvider | 'gemini-cloud'
   byoEmail?: string
@@ -1290,7 +1290,7 @@ export const api = {
     req(`/api/canvases/${canvasId}/cards/${cardId}/stop`, { method: 'POST' }),
   /** x/y: where the comment was left, in frame design px */
   /** a comment on an element (its positional selector, which the server turns into a stamped
-   *  data-doop-id, or the id it already carries) or, with neither, on the frame at the point */
+   *  data-tondo-id, or the id it already carries) or, with neither, on the frame at the point */
   addComment: (
     frameId: string,
     input: {

@@ -5,7 +5,7 @@ import { needsWaking, readStored, type StoredRead } from '../shared/frameWake.ts
 import { ParseBudgetError, type ParseBudget, type ParseLimits } from '../shared/parseBudget.ts'
 import { storedFrame, writeComponent, type SqlDatabase } from './actor-db/rows.ts'
 import { ActorDefinitions } from './actorDefinitions.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 /**
  * A canvas actor's SQLite as the frame-write pipeline reads and writes a canvas
@@ -34,7 +34,7 @@ import { DOOP_ATTR } from '../shared/doopAttrs.ts'
  */
 
 export interface WriteSettings {
-  /** component stylesheets are not stored in frames (the server's `DOOP_LEAN_FRAME_STORAGE`) */
+  /** component stylesheets are not stored in frames (the server's `TONDO_LEAN_FRAME_STORAGE`) */
   leanFrames: boolean
   /** frames are stored with their instances as references: the server always sends true */
   compactFrames: boolean
@@ -161,7 +161,7 @@ export class ActorWriteStore implements FrameWriteStore {
     const stored = this.storedFrame(frameId)
     if (!stored || !stored.html.includes(componentId)) return false
     const read = this.once(`looked into ${frameId}`, () => this.other(frameId, stored))
-    return read.html.includes(`${DOOP_ATTR.component}="${componentId}"`)
+    return read.html.includes(`${TONDO_ATTR.component}="${componentId}"`)
   }
 
   /** The frame rendered, as the server's memory holds it, for a write that derives
@@ -307,7 +307,7 @@ export class ActorWriteStore implements FrameWriteStore {
     }
     try {
       const fresh = read()
-      const from = fresh.html.includes(DOOP_ATTR.lostUse) ? 'any' : usedComponentIds(fresh.html)
+      const from = fresh.html.includes(TONDO_ATTR.lostUse) ? 'any' : usedComponentIds(fresh.html)
       this.outcomes.set(key, { read: fresh, from })
       return fresh
     } catch (error) {

@@ -1,9 +1,9 @@
 import { parse, parseFragment, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { elementIdOf, isElementId, newElementId } from './elementId.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 
 /**
- * Stamping `data-doop-id` into a frame's source. The browser hands us the
+ * Stamping `data-tondo-id` into a frame's source. The browser hands us the
  * positional CSS path of the element someone commented on or linked to (the
  * runtime's cssPath: `body:nth-of-type(1) > main:nth-of-type(1) > …`, or
  * `#id > …` from the nearest id); we resolve it against the stored HTML the
@@ -88,7 +88,7 @@ function findById(doc: Tree.Document, id: string): Element | undefined {
 }
 
 function findByElementId(doc: Tree.Document, id: string): Element | undefined {
-  for (const el of walk(doc)) if (attr(el, DOOP_ATTR.id) === id) return el
+  for (const el of walk(doc)) if (attr(el, TONDO_ATTR.id) === id) return el
   return undefined
 }
 
@@ -161,10 +161,10 @@ function parseDocument(html: string, parsers: StampParsers = PARSE5): Tree.Docum
   return parsers.parse(html, { sourceCodeLocationInfo: true })
 }
 
-/** The `data-doop-id` already on the element a selector names, if any. */
+/** The `data-tondo-id` already on the element a selector names, if any. */
 export function elementIdAt(html: string, selector: string): string | undefined {
   const el = resolve(parseDocument(html), selector)
-  const id = el ? attr(el, DOOP_ATTR.id) : undefined
+  const id = el ? attr(el, TONDO_ATTR.id) : undefined
   return isElementId(id) ? id : undefined
 }
 
@@ -203,7 +203,7 @@ function identifyingAttrs(el: Element): Map<string, string> {
   const entries: Array<[string, string]> = []
   for (const a of el.attrs) {
     const name = `${a.prefix ? `${a.prefix}:` : ''}${a.name}`.toLowerCase()
-    if (name !== DOOP_ATTR.id && !name.startsWith('data-v-')) entries.push([name, a.value])
+    if (name !== TONDO_ATTR.id && !name.startsWith('data-v-')) entries.push([name, a.value])
   }
   return new Map(entries)
 }
@@ -238,7 +238,7 @@ export function stampElementId(html: string, selector: string, opts: StampOption
   const el = resolve(doc, selector)
   if (!el) return undefined
   if (opts.like !== undefined && !matchesSnippet(el, opts.like, parsers)) return undefined
-  const existing = attr(el, DOOP_ATTR.id)
+  const existing = attr(el, TONDO_ATTR.id)
   if (isElementId(existing)) return { html, id: existing }
   const tag = el.sourceCodeLocation?.startTag
   if (!tag) return undefined
@@ -249,9 +249,9 @@ export function stampElementId(html: string, selector: string, opts: StampOption
      attribute with a malformed value is cut out by its own source range,
      however it was spelled, rather than doubled. */
   const attrs = Object.values(el.sourceCodeLocation?.attrs ?? {})
-  const stale = el.sourceCodeLocation?.attrs?.[DOOP_ATTR.id]
+  const stale = el.sourceCodeLocation?.attrs?.[TONDO_ATTR.id]
   const insertAt = attrs.length ? Math.max(...attrs.map((a) => a.endOffset)) : tag.startOffset + 1 + el.tagName.length
-  let open = html.slice(tag.startOffset, insertAt) + ` ${DOOP_ATTR.id}="${id}"` + html.slice(insertAt, tag.endOffset)
+  let open = html.slice(tag.startOffset, insertAt) + ` ${TONDO_ATTR.id}="${id}"` + html.slice(insertAt, tag.endOffset)
   if (stale) {
     const from = stale.startOffset - tag.startOffset
     const to = stale.endOffset - tag.startOffset

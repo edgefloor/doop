@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm'
-import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../../../shared/tondoAttrs.ts'
 import type { FrameMap } from '../../../shared/frameMap.ts'
 import type { Frame } from '../../../shared/types.ts'
 import { extractAssetIds } from '../../assets.ts'
@@ -45,7 +45,7 @@ const assetsShown = (canvasId: string, html: string) => extractAssetIds(assetVie
  *  those. One that every instance overrides is among them. */
 export function assetsNamed(canvasId: string, { source, defs }: Pick<FrameMap, 'source' | 'defs'>): Set<string> {
   const markup = defs.map(
-    ({ id, template, props }) => `<i ${DOOP_ATTR.instance}="${id}"></i>${template}${JSON.stringify(props)}`,
+    ({ id, template, props }) => `<i ${TONDO_ATTR.instance}="${id}"></i>${template}${JSON.stringify(props)}`,
   )
   return assetsShown(canvasId, [source, ...markup].join('\n'))
 }

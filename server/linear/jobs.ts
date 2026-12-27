@@ -71,7 +71,7 @@ export async function receiveSession(event: z.infer<typeof sessionEvent>) {
     event.action === 'prompted' &&
     event.agentActivity?.agentSessionId === event.agentSession.id &&
     event.agentActivity.signal === 'stop'
-  // Ordinary follow-ups are handled on the Doop canvas. A stop must survive
+  // Ordinary follow-ups are handled on the Tondo canvas. A stop must survive
   // out-of-order delivery, so insert a canceled tombstone even before created.
   if (event.action !== 'created' && !stop) return
   const issue = event.agentSession.issue
@@ -116,7 +116,7 @@ async function activity(session: Session, type: 'thought' | 'response' | 'error'
   try {
     await linearQuery(
       token,
-      'mutation DoopActivity($input: AgentActivityCreateInput!) { agentActivityCreate(input: $input) { success } }',
+      'mutation TondoActivity($input: AgentActivityCreateInput!) { agentActivityCreate(input: $input) { success } }',
       { input: { id, agentSessionId: session.id, content: { type, body } } },
       z.object({ agentActivityCreate: z.object({ success: z.literal(true) }) }),
     )
@@ -125,7 +125,7 @@ async function activity(session: Session, type: 'thought' | 'response' | 'error'
     try {
       await linearQuery(
         token,
-        'query DoopActivityExists($id: String!) { agentActivity(id: $id) { id } }',
+        'query TondoActivityExists($id: String!) { agentActivity(id: $id) { id } }',
         { id },
         z.object({ agentActivity: z.object({ id: z.literal(id) }) }),
       )
@@ -308,7 +308,7 @@ async function processSession(session: Session) {
       if (!session.linked) {
         await linearQuery(
           await agentToken(session.organizationId),
-          'mutation DoopSessionLink($id: String!, $input: AgentSessionUpdateInput!) { agentSessionUpdate(id: $id, input: $input) { success } }',
+          'mutation TondoSessionLink($id: String!, $input: AgentSessionUpdateInput!) { agentSessionUpdate(id: $id, input: $input) { success } }',
           {
             id: session.id,
             input: { externalUrls: [{ label: 'Open design in Tondo', url: canvasUrl(session.canvasId) }] },

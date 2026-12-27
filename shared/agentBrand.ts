@@ -1,4 +1,4 @@
-/** Which product an agent is, as far as Doop can tell: read from the MCP
+/** Which product an agent is, as far as Tondo can tell: read from the MCP
  *  client's name (what it sent in `initialize`, else its OAuth application's
  *  name), and failing that from the name the agent gave itself. The client
  *  says which tool connected, never which model runs inside it: Grok in
@@ -32,14 +32,14 @@ const RULES: ReadonlyArray<readonly [RegExp, AgentBrand]> = [
   [/visual studio code|vscode/, 'microsoft'],
   [/\bgrok|\bxai\b/, 'grok'],
   [/opencode/, 'opencode'],
-  /* Mistral Vibe's clients are `vibe`, `mistral-vibe`, `Vibe (doop)`: the word
+  /* Mistral Vibe's clients are `vibe`, `mistral-vibe`, `Vibe (tondo)`: the word
      itself, never a part of one */
   [/mistral|(^|[^a-z])vibe([^a-z]|$)/, 'mistral'],
-  /* Pi's clients are `pi`, `pi-doop`, `pi-mcp-doop`: the word, never a part of one */
+  /* Pi's clients are `pi`, `pi-tondo`, `pi-mcp-tondo`: the word, never a part of one */
   [/(^|[^a-z])pi([^a-z]|$)/, 'pi'],
 ]
 
-/** the brand a client or agent name reads as, or none (a Doop agent, or a client we cannot place) */
+/** the brand a client or agent name reads as, or none (a Tondo agent, or a client we cannot place) */
 export function agentBrandOf(name: string | undefined): AgentBrand | undefined {
   if (!name) return undefined
   const n = name.toLowerCase()

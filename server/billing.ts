@@ -109,7 +109,7 @@ export async function ensureCustomer(ws: BillableWorkspace, email: string): Prom
   const details = createHash('sha256').update(JSON.stringify([ws.id, email, ws.name]))
   const customer = await stripe().customers.create(
     { email, name: ws.name, metadata: { workspaceId: ws.id } },
-    { idempotencyKey: `doop-customer-${details.digest('hex')}` },
+    { idempotencyKey: `tondo-customer-${details.digest('hex')}` },
   )
   return customer.id
 }

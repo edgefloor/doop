@@ -20,7 +20,7 @@ import { changeInstances, instancesIn } from '../server/componentActions.ts'
 import { findComponentCandidates } from '../server/componentCandidates.ts'
 import { renderedHtml } from './rendered.ts'
 import type { Actor } from '../shared/types.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
 
@@ -48,7 +48,7 @@ function setup() {
     mainFrame.id,
     {
       html: doc(
-        `<main class="page"><button class="btn" ${DOOP_ATTR.component}="${def.id}"><span class="icon" data-doop-if="icon">★</span><span class="label" data-doop-prop="label">Buy now</span></button></main>`,
+        `<main class="page"><button class="btn" ${TONDO_ATTR.component}="${def.id}"><span class="icon" data-tondo-if="icon">★</span><span class="label" data-tondo-prop="label">Buy now</span></button></main>`,
         BUTTON_CSS,
       ),
     },
@@ -66,8 +66,8 @@ describe('a main element', () => {
     const { canvas, def } = setup()
     const saved = current(canvas.id, def.id)
     expect(saved.rev).toBe(1)
-    expect(saved.template).not.toContain(DOOP_ATTR.component)
-    expect(saved.template).toContain('data-doop-part')
+    expect(saved.template).not.toContain(TONDO_ATTR.component)
+    expect(saved.template).toContain('data-tondo-part')
     expect(saved.props.map((p) => p.name).sort()).toEqual(['icon', 'label', 'tone'])
     expect(saved.css).toContain('.btn')
     expect(saved.css).not.toContain('.other')
@@ -78,24 +78,24 @@ describe('a main element', () => {
     expect(saved.css).toContain(':hover')
     /* the frame's inherited type goes along */
     expect(saved.css).toContain('font-family: Inter')
-    expect(saved.css).toContain(`[${DOOP_ATTR.instance}="${def.id}"]`)
+    expect(saved.css).toContain(`[${TONDO_ATTR.instance}="${def.id}"]`)
   })
 
   it('copied elsewhere is an instance, not a second main', () => {
     const { canvas, def, mainFrame, page } = setup()
     const mainHtml = /<button[\s\S]*<\/button>/.exec(framed(mainFrame.id))![0]
     actions.updateFrame(page.id, { html: doc(mainHtml) }, actor)
-    expect(framed(page.id)).toContain(`${DOOP_ATTR.instance}="${def.id}"`)
-    expect(framed(page.id)).not.toContain(`${DOOP_ATTR.component}="`)
+    expect(framed(page.id)).toContain(`${TONDO_ATTR.instance}="${def.id}"`)
+    expect(framed(page.id)).not.toContain(`${TONDO_ATTR.component}="`)
     expect(current(canvas.id, def.id).mainFrameId).toBe(mainFrame.id)
   })
 })
 
-describe('<doop-use>', () => {
+describe('<tondo-use>', () => {
   it('assigns a repeated occurrence a fresh ID on write, keeping both values and the original anchor', () => {
     const { canvas, page } = setup()
     const html = doc(
-      '<doop-use component="Button" id="abc123" label="One"></doop-use><doop-use component="Button" id="abc123" label="Two"></doop-use>',
+      '<tondo-use component="Button" id="abc123" label="One"></tondo-use><tondo-use component="Button" id="abc123" label="Two"></tondo-use>',
     )
     actions.updateFrame(page.id, { html }, actor)
     const ids = () => instancesIn(store.getFrame(page.id)!).map((i) => i.instance_id)
@@ -110,7 +110,7 @@ describe('<doop-use>', () => {
 
   it('rejects an ambiguous target in a preexisting row without writing either copy', () => {
     const { canvas, page } = setup()
-    actions.updateFrame(page.id, { html: doc('<doop-use component="Button" id="abc123"></doop-use>') }, actor)
+    actions.updateFrame(page.id, { html: doc('<tondo-use component="Button" id="abc123"></tondo-use>') }, actor)
     const copy = /<button[\s\S]*<\/button>/.exec(framed(page.id))![0]
     const held = doc(copy + copy)
     store.updateFrame(page.id, { html: held }, 'Tester')
@@ -124,15 +124,15 @@ describe('<doop-use>', () => {
     const { def, page } = setup()
     actions.updateFrame(
       page.id,
-      { html: doc(`<doop-use component="button" label="Sign up" tone="ghost"/><p>after</p>`) },
+      { html: doc(`<tondo-use component="button" label="Sign up" tone="ghost"/><p>after</p>`) },
       actor,
     )
     const html = framed(page.id)
     expect(html).toContain('Sign up')
     expect(html).toContain('data-tone="ghost"')
-    expect(html).toContain(`data-doop-component-css="${def.id}"`)
+    expect(html).toContain(`data-tondo-component-css="${def.id}"`)
     expect(html).toContain('<p>after</p>')
-    expect(html).not.toContain('doop-use')
+    expect(html).not.toContain('tondo-use')
     /* `icon` has no value here and defaults true: conditions see the default */
     expect(html).toContain('★')
     expect(actions.takeComponentIssues(page.id)).toEqual([])
@@ -144,7 +144,7 @@ describe('<doop-use>', () => {
       page.id,
       {
         html: doc(
-          `<doop-use component="Buton"></doop-use><doop-use component="Button" tone="neon" lable="x"></doop-use>`,
+          `<tondo-use component="Buton"></tondo-use><tondo-use component="Button" tone="neon" lable="x"></tondo-use>`,
         ),
       },
       actor,
@@ -164,14 +164,14 @@ describe('<doop-use>', () => {
       mainFrame.id,
       {
         html: doc(
-          `<table><tbody><tr ${DOOP_ATTR.component}="${row.id}"><td data-doop-prop="cell">x</td></tr></tbody></table>`,
+          `<table><tbody><tr ${TONDO_ATTR.component}="${row.id}"><td data-tondo-prop="cell">x</td></tr></tbody></table>`,
         ),
       },
       actor,
     )
     actions.updateFrame(
       page.id,
-      { html: doc(`<table><tbody><doop-use component="Row" cell="A"></doop-use></tbody></table>`) },
+      { html: doc(`<table><tbody><tondo-use component="Row" cell="A"></tondo-use></tbody></table>`) },
       actor,
     )
     expect(framed(page.id)).toMatch(/<tbody><tr[^>]*><td[^>]*>A<\/td><\/tr><\/tbody>/)
@@ -181,13 +181,13 @@ describe('<doop-use>', () => {
     const { canvas, page } = setup()
     actions.updateFrame(
       page.id,
-      { html: doc(`<doop-use component="Button" label="One" tone="ghost" id="abc123"></doop-use>`) },
+      { html: doc(`<tondo-use component="Button" label="One" tone="ghost" id="abc123"></tondo-use>`) },
       actor,
     )
     const full = framed(page.id)
     const compact = compactDocument(full, contextFor(canvas.id))
-    expect(compact).toContain('<doop-use component="Button" id="abc123" label="One" tone="ghost"></doop-use>')
-    expect(compact).not.toContain('data-doop-part')
+    expect(compact).toContain('<tondo-use component="Button" id="abc123" label="One" tone="ghost"></tondo-use>')
+    expect(compact).not.toContain('data-tondo-part')
     expect(compact).not.toContain('.btn')
     expect(compact.length).toBeLessThan(full.length / 2)
     actions.updateFrame(page.id, { html: compact }, actor)
@@ -200,7 +200,7 @@ describe('propagation', () => {
     const { canvas, def, mainFrame, page } = setup()
     actions.updateFrame(
       page.id,
-      { html: doc(`<doop-use component="Button" label="Keep me" id="abc123"></doop-use>`) },
+      { html: doc(`<tondo-use component="Button" label="Keep me" id="abc123"></tondo-use>`) },
       actor,
     )
     const edited = framed(page.id).replace('<button class="btn"', '<button class="btn" title="mine"')
@@ -219,12 +219,12 @@ describe('propagation', () => {
     expect(html).toContain('Keep me')
     expect(html).toContain('title="mine"')
     expect(html).toContain('rebeccapurple')
-    expect(html).toContain('data-doop-rev="2"')
+    expect(html).toContain('data-tondo-rev="2"')
   })
 
   it('keeps sign-off on a frame that follows a component change', async () => {
     const { mainFrame, page } = setup()
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="Button"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="Button"></tondo-use>`) }, actor)
     actions.setFrameApproval(page.id, true, { id: 'u', name: 'Reviewer' })
     actions.updateFrame(mainFrame.id, { html: framed(mainFrame.id).replace('Buy now', 'Buy today') }, actor)
     await propagation.whenIdle()
@@ -234,7 +234,7 @@ describe('propagation', () => {
 
   it('does not treat a stale save as overrides: it merges', () => {
     const { mainFrame, page } = setup()
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="Button" label="Mine"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="Button" label="Mine"></tondo-use>`) }, actor)
     /* a client still holding revision 1 ... */
     const stale = framed(page.id)
     /* ... while the main moves on */
@@ -248,8 +248,8 @@ describe('propagation', () => {
     const html = framed(page.id)
     expect(html).toContain('btn fresh')
     expect(html).toContain('<p>added</p>')
-    expect(html).toContain('data-doop-rev="2"')
-    expect(html).not.toContain('data-doop-overrides')
+    expect(html).toContain('data-tondo-rev="2"')
+    expect(html).not.toContain('data-tondo-overrides')
   })
 
   it('catches instances up when a nested component changes', async () => {
@@ -261,12 +261,12 @@ describe('propagation', () => {
       cardFrame.id,
       {
         html: doc(
-          `<div class="card" ${DOOP_ATTR.component}="${card.id}"><h2>Title</h2><doop-use component="Button" label="Inside"></doop-use></div>`,
+          `<div class="card" ${TONDO_ATTR.component}="${card.id}"><h2>Title</h2><tondo-use component="Button" label="Inside"></tondo-use></div>`,
         ),
       },
       actor,
     )
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="Card"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="Card"></tondo-use>`) }, actor)
     expect(framed(page.id)).toContain('Inside')
     actions.updateFrame(
       mainFrame.id,
@@ -282,38 +282,38 @@ describe('propagation', () => {
 describe('edits inside an instance', () => {
   function placed() {
     const made = setup()
-    actions.updateFrame(made.page.id, { html: doc(`<doop-use component="Button" id="abc123"></doop-use>`) }, actor)
+    actions.updateFrame(made.page.id, { html: doc(`<tondo-use component="Button" id="abc123"></tondo-use>`) }, actor)
     return made
   }
 
   it('route to the prop when the element is bound', () => {
     const { page } = placed()
     actions.updateFrame(page.id, { html: framed(page.id).replace('Buy now', 'Changed') }, actor)
-    expect(framed(page.id)).toMatch(/data-doop-props="[^"]*label[^"]*Changed/)
-    expect(framed(page.id)).not.toContain('data-doop-overrides')
+    expect(framed(page.id)).toMatch(/data-tondo-props="[^"]*label[^"]*Changed/)
+    expect(framed(page.id)).not.toContain('data-tondo-overrides')
   })
 
   it('route to the enum when its root attribute changes', () => {
     const { page } = placed()
     actions.updateFrame(page.id, { html: framed(page.id).replace('data-tone="primary"', 'data-tone="ghost"') }, actor)
-    expect(framed(page.id)).toMatch(/data-doop-props="[^"]*tone[^"]*ghost/)
+    expect(framed(page.id)).toMatch(/data-tondo-props="[^"]*tone[^"]*ghost/)
   })
 
   it('keep style changes per property and drop one set back to the template', () => {
     const { page } = placed()
     const styled = framed(page.id).replace('<button class="btn"', '<button style="color: red; margin: 2px" class="btn"')
     actions.updateFrame(page.id, { html: styled }, actor)
-    expect(framed(page.id)).toContain('data-doop-overrides')
+    expect(framed(page.id)).toContain('data-tondo-overrides')
     const back = framed(page.id).replace(/ style="[^"]*"/, '')
     actions.updateFrame(page.id, { html: back }, actor)
-    expect(framed(page.id)).not.toContain('data-doop-overrides')
+    expect(framed(page.id)).not.toContain('data-tondo-overrides')
   })
 
   it('hide a deleted element instead of cutting the link', () => {
     const { def, mainFrame, page } = placed()
     actions.updateFrame(page.id, { html: framed(page.id).replace(/<span class="icon"[^>]*>★<\/span>/, '') }, actor)
     const html = framed(page.id)
-    expect(html).toContain(`${DOOP_ATTR.instance}="${def.id}"`)
+    expect(html).toContain(`${TONDO_ATTR.instance}="${def.id}"`)
     expect(html).not.toContain('★')
     expect(html).toContain('hidden')
     /* and it stays hidden through an update */
@@ -329,7 +329,7 @@ describe('edits inside an instance', () => {
       actor,
     )
     expect(framed(page.id)).toContain('<b>extra</b>')
-    expect(framed(page.id)).toContain(`${DOOP_ATTR.instance}="${def.id}"`)
+    expect(framed(page.id)).toContain(`${TONDO_ATTR.instance}="${def.id}"`)
     actions.updateFrame(
       mainFrame.id,
       { html: framed(mainFrame.id).replace('<button class="btn"', '<button class="btn outer-fresh"') },
@@ -358,7 +358,7 @@ describe('slots', () => {
       cardFrame.id,
       {
         html: doc(
-          `<section ${DOOP_ATTR.component}="${card.id}"><h2 data-doop-prop="title">T</h2><div data-doop-slot="actions" data-doop-slot-suggest="Button"></div></section>`,
+          `<section ${TONDO_ATTR.component}="${card.id}"><h2 data-tondo-prop="title">T</h2><div data-tondo-slot="actions" data-tondo-slot-suggest="Button"></div></section>`,
         ),
       },
       actor,
@@ -368,14 +368,14 @@ describe('slots', () => {
       page.id,
       {
         html: doc(
-          `<doop-use component="Card" title="Hi"><doop-use slot="actions" component="Button" label="In slot"></doop-use></doop-use>`,
+          `<tondo-use component="Card" title="Hi"><tondo-use slot="actions" component="Button" label="In slot"></tondo-use></tondo-use>`,
         ),
       },
       actor,
     )
     const html = framed(page.id)
     expect(html).toContain('In slot')
-    expect(html).not.toContain('doop-use')
+    expect(html).not.toContain('tondo-use')
     const compact = compactDocument(html, contextFor(canvas.id))
     expect(compact).toContain('<template slot="actions">')
     expect(compact).toContain('label="In slot"')
@@ -391,7 +391,7 @@ describe('slots', () => {
 describe('losing things', () => {
   it('a main removed leaves its instances working, and undo gives it back', () => {
     const { canvas, def, mainFrame, page } = setup()
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="Button"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="Button"></tondo-use>`) }, actor)
     const withMain = framed(mainFrame.id)
     actions.updateFrame(mainFrame.id, { html: doc('<p>gone</p>') }, actor)
     expect(current(canvas.id, def.id).mainFrameId).toBeNull()
@@ -405,11 +405,11 @@ describe('losing things', () => {
     const box = blankComponent({ name: 'Box', by: 'Tester' })
     store.saveComponent(canvas.id, box)
     const frame = actions.createFrame(canvas.id, { name: 'BoxMain', html: '' }, actor)!
-    actions.updateFrame(frame.id, { html: doc(`<div ${DOOP_ATTR.component}="${box.id}"><p>x</p></div>`) }, actor)
+    actions.updateFrame(frame.id, { html: doc(`<div ${TONDO_ATTR.component}="${box.id}"><p>x</p></div>`) }, actor)
     const before = current(canvas.id, box.id).rev
     actions.updateFrame(
       frame.id,
-      { html: framed(frame.id).replace('</p>', `</p><doop-use component="Box"></doop-use>`) },
+      { html: framed(frame.id).replace('</p>', `</p><tondo-use component="Box"></tondo-use>`) },
       actor,
     )
     expect(current(canvas.id, box.id).rev).toBe(before)
@@ -418,7 +418,7 @@ describe('losing things', () => {
 
   it('tells an agent when a rewrite dropped instances', () => {
     const { page } = setup()
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="Button"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="Button"></tondo-use>`) }, actor)
     actions.updateFrame(page.id, { html: doc('<button>flat</button>') }, actor)
     expect(actions.takeComponentIssues(page.id).some((i) => i.code === 'instance_removed')).toBe(true)
   })
@@ -429,14 +429,14 @@ describe('hostile markup', () => {
 
   it('saves markup nested past the call stack, around a component or inside a main', () => {
     const { canvas, def, page } = setup()
-    const around = doc(deep(20_000, `<doop-use component="Button"></doop-use>`))
+    const around = doc(deep(20_000, `<tondo-use component="Button"></tondo-use>`))
     expect(actions.updateFrame(page.id, { html: around }, actor)).toBeDefined()
     /* reading such a frame for candidates does not throw */
     expect(() => findComponentCandidates(store.getCanvas(canvas.id)!.frames)).not.toThrow()
 
     const main = actions.createFrame(canvas.id, { name: 'Deep', html: '' }, actor)!
     const before = current(canvas.id, def.id).rev
-    const inside = doc(`<div ${DOOP_ATTR.component}="${def.id}">${deep(20_000, 'x')}</div>`)
+    const inside = doc(`<div ${TONDO_ATTR.component}="${def.id}">${deep(20_000, 'x')}</div>`)
     expect(actions.updateFrame(main.id, { html: inside }, actor)).toBeDefined()
     expect(current(canvas.id, def.id).rev).toBe(before)
     // about six seconds alone, and past thirty when the whole suite is running
@@ -447,12 +447,12 @@ describe('streaming', () => {
   it('renders instances chunk by chunk and settles the head at the end', () => {
     const { def, page } = setup()
     actions.appendFrameHtml(page.id, '<!doctype html><html><head><title>x</title></head><body>', actor, { start: true })
-    actions.appendFrameHtml(page.id, '<doop-use component="Button" label="Streamed"></doop-use>', actor)
+    actions.appendFrameHtml(page.id, '<tondo-use component="Button" label="Streamed"></tondo-use>', actor)
     expect(framed(page.id)).toContain('Streamed')
     actions.appendFrameHtml(page.id, '</body></html>', actor, { done: true })
     const html = framed(page.id)
-    expect(html.indexOf(`data-doop-component-css="${def.id}"`)).toBeLessThan(html.indexOf('</head>'))
-    expect(html.match(/data-doop-component-css=/g)).toHaveLength(1)
+    expect(html.indexOf(`data-tondo-component-css="${def.id}"`)).toBeLessThan(html.indexOf('</head>'))
+    expect(html.match(/data-tondo-component-css=/g)).toHaveLength(1)
   })
 })
 

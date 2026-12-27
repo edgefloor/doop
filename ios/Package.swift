@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "DoopCore",
+    name: "TondoCore",
     /* CryptoKit (AppleSignIn) needs 10.15 when the checks run on macOS */
     platforms: [.macOS(.v10_15), .iOS(.v16)],
-    products: [.library(name: "DoopCore", targets: ["DoopCore"])],
+    products: [.library(name: "TondoCore", targets: ["TondoCore"])],
     targets: [
-        .target(name: "DoopCore", path: "Doop/Core"),
-        .executableTarget(name: "DoopCoreChecks", dependencies: ["DoopCore"], path: "Tests")
+        .target(name: "TondoCore", path: "Tondo/Core"),
+        .executableTarget(name: "TondoCoreChecks", dependencies: ["TondoCore"], path: "Tests")
     ]
 )

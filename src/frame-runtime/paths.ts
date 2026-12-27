@@ -2,7 +2,7 @@ import { bleed, viewX } from './bleed'
 import { isLocked } from './dom'
 import { cssPath } from './geometry'
 import type { Rect } from './types'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 /* Vector paths for the path editor: the one path a pen or imported shape
    draws, with the matrices that map its points to design px. */
@@ -20,7 +20,7 @@ export interface PathInfo {
   parentBox?: Rect
 }
 
-/** what `doop:path` asks: a selector, or a point to find a shape at */
+/** what `tondo:path` asks: a selector, or a point to find a shape at */
 export type PathQuery = { selector: string } | { selector?: undefined; x: number; y: number }
 
 /* the path editor and a drawing being dragged out of place draw their own
@@ -68,7 +68,7 @@ function shapePath(svg: Element): SVGPathElement | null {
 
 export function pathInfo(d: PathQuery): PathInfo | null {
   const hit = d.selector ? document.querySelector(d.selector) : 'x' in d ? vectorAt(d.x, d.y) : null
-  const svg = hit && hit.closest(`svg[${DOOP_ATTR.drawing}="path"]`)
+  const svg = hit && hit.closest(`svg[${TONDO_ATTR.drawing}="path"]`)
   const path = svg && shapePath(svg)
   // Native pen paths and imported shapes have one direct path child. Other SVG artwork keeps its normal editor.
   if (!svg || !path || (svg.parentElement && svg.parentElement.closest('svg')) || isLocked(svg)) return null

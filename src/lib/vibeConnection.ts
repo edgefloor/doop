@@ -3,12 +3,12 @@ import { DESKTOP_SCHEME } from './desktopAuth'
 export const VIBE_SETUP_PATH = '/desktop/connect/vibe'
 
 type VibeBridge = {
-  __DOOP_VIBE_SETUP__?: boolean
+  __TONDO_VIBE_SETUP__?: boolean
   __TAURI__?: { core?: { invoke: (command: string) => Promise<void> } }
 }
 
 const bridge = globalThis as VibeBridge
-export const canAddToVibe = () => bridge.__DOOP_VIBE_SETUP__ === true && !!bridge.__TAURI__?.core
+export const canAddToVibe = () => bridge.__TONDO_VIBE_SETUP__ === true && !!bridge.__TAURI__?.core
 
 export async function addToVibe(): Promise<void> {
   if (!canAddToVibe()) throw new Error('Update Tondo Desktop to add Vibe directly, or use the manual setup below.')
@@ -41,7 +41,7 @@ export function vibeDesktopLink(origin: string, canvasId?: string): string {
 }
 
 /** An external link only opens the setup screen. The user clicks Add to Vibe
- * inside Doop before anything is written to their configuration. */
+ * inside Tondo before anything is written to their configuration. */
 export function vibeSetupTarget(link: string): string | null {
   try {
     const url = new URL(link)
@@ -70,7 +70,6 @@ export function parseVibeSetup(search: string, currentOrigin: string): { canvasI
   const requested = serverOrigin(params.get('origin'))
   const current = serverOrigin(currentOrigin)
   if (!requested || !current) return null
-  const canonical = (origin: string) => (origin === 'https://www.doop.design' ? 'https://doop.design' : origin)
-  if (canonical(requested) !== canonical(current)) return null
+  if (requested !== current) return null
   return { canvasId: canvasFrom(params) }
 }

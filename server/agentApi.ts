@@ -21,7 +21,7 @@ import { withArgsCanvases } from './toolLoads.ts'
 
 /**
  * The agent API (`/api/v1`): frames as files over plain HTTP, for a process that holds an agent
- * key (the `doop` CLI, a CI job). It is a second front end on the write path the MCP tools use
+ * key (the `tondo` CLI, a CI job). It is a second front end on the write path the MCP tools use
  * (`runCanvasWrite`, the same roles, the same inline-data rule, one operation per request), with
  * the things a tool result cannot carry: the HTML as the body both ways, a status code per kind
  * of failure, and the frame's version as an `ETag` so `If-Match` makes an overwrite of somebody
@@ -31,16 +31,16 @@ import { withArgsCanvases } from './toolLoads.ts'
  *   PUT  /api/v1/frames/:id/html            replace it; `If-Match: "<version>"` refuses a stale file
  *   POST /api/v1/canvases/:id/frames        a new frame from the body (`?name=&width=&height=&page=`)
  *
- * An agent is its account and the name in `Doop-Agent`, the identity an MCP agent of that name
+ * An agent is its account and the name in `Tondo-Agent`, the identity an MCP agent of that name
  * has, so its presence, tasks and the feedback people leave it are one across both.
  * Everything else an agent does stays on `/mcp`. Behaviour: .context/reference/agents.md.
  */
 
 /** the largest frame `/mcp` accepts as a tool argument, kept for the raw body */
 const MAX_HTML_BYTES = '10mb'
-const AGENT_HEADER = 'doop-agent'
+const AGENT_HEADER = 'tondo-agent'
 /** what the CLI is to presence and analytics: the client name an MCP client states in `initialize` */
-const CLIENT_NAME = 'doop-cli'
+const CLIENT_NAME = 'tondo-cli'
 
 type ErrorCode = 'unauthorized' | 'forbidden' | 'not_found' | 'conflict' | 'refused' | 'invalid' | 'too_large' | 'busy'
 
@@ -83,7 +83,7 @@ function summaryOf(frame: Frame) {
 function headersOf(frame: Frame): Record<string, string> {
   return {
     ETag: `"${versionOf(frame)}"`,
-    'Doop-Frame': encodeURIComponent(JSON.stringify(summaryOf(frame))),
+    'Tondo-Frame': encodeURIComponent(JSON.stringify(summaryOf(frame))),
   }
 }
 
@@ -128,7 +128,7 @@ async function written({ frame, review }: DocumentSaved, actor: Actor) {
   }
 }
 
-/** The name in `Doop-Agent`, percent-encoded by a client whose name is not Latin-1. */
+/** The name in `Tondo-Agent`, percent-encoded by a client whose name is not Latin-1. */
 function agentNameOf(req: express.Request): string {
   const raw = req.get(AGENT_HEADER)?.trim() ?? ''
   try {

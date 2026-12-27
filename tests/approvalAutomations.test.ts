@@ -72,7 +72,7 @@ beforeEach(async () => {
   await db.delete(integrations)
   await db.delete(slackInstallations)
   sent.length = 0
-  stubEnv('BETTER_AUTH_URL', 'https://doop.example')
+  stubEnv('BETTER_AUTH_URL', 'https://tondo.example')
   canvas = store.createCanvas('Campaign', owner.id)
   source = store.createFrame(canvas.id, { name: 'Approved creative', html: '<h1>Spring sale</h1>' }, owner.name)!
   await db.insert(integrations).values({
@@ -299,7 +299,7 @@ it('surfaces Slack membership errors without exposing upstream response text', a
   const a = await workflow()
   approve()
   await tickWorkflows()
-  expect((await runs(a.id))[0]!.error).toBe('Check the Slack channel ID and invite @Doop to that channel.')
+  expect((await runs(a.id))[0]!.error).toBe('Check the Slack channel ID and invite @Tondo to that channel.')
 })
 
 it('does not replay an interrupted external step after its lease expires', async () => {
@@ -464,7 +464,7 @@ it('keeps advancing other workflows while one integration request is slow', asyn
     await expect.poll(async () => (await rawRun(fast.id))?.state?.stepIndex).toBe(1)
     secondTick = tickWorkflows()
     await expect
-      .poll(() => sent.some((request) => String(request.body.query).includes('DoopAutomationIssue')))
+      .poll(() => sent.some((request) => String(request.body.query).includes('TondoAutomationIssue')))
       .toBe(true)
     expect((await runs(fast.id))[0]!.status).toBe('ok')
   } finally {

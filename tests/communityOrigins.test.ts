@@ -9,8 +9,8 @@ it('strips the marker from nested markup without rewriting text or scripts', () 
 })
 
 it.each([
-  ['doop-use', 'overrides'],
-  ['div', 'data-doop-overrides'],
+  ['tondo-use', 'overrides'],
+  ['div', 'data-tondo-overrides'],
 ])('cleans %s override markup and keeps local styles', (tag, name) => {
   const overrides = {
     p1: {

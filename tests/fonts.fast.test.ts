@@ -1,4 +1,4 @@
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { readFontFile } from '../server/fontFile.ts'
@@ -22,7 +22,7 @@ function font(family: string, over: Partial<CustomFont> = {}): CustomFont {
     weight: '400',
     style: 'normal',
     format: 'woff2',
-    url: `https://doop.test/a/${id}.woff2`,
+    url: `https://tondo.test/a/${id}.woff2`,
     fileName: `${id}.woff2`,
     size: 1000,
     createdAt: 1,
@@ -99,12 +99,12 @@ describe('readFontFile', () => {
 
 describe('usesFamily', () => {
   it('takes no key or id made up at random for a family', () => {
-    for (const attr of [DOOP_ATTR.part, DOOP_ATTR.id, DOOP_ATTR.slotKey])
+    for (const attr of [TONDO_ATTR.part, TONDO_ATTR.id, TONDO_ATTR.slotKey])
       expect(usesFamily(`<b ${attr}="lato">text</b>`, 'Lato')).toBe(false)
-    expect(usesFamily(`<b ${DOOP_ATTR.overrides}='{"lato":{"text":"Hi"}}'></b>`, 'Lato')).toBe(false)
-    expect(usesFamily(`<b ${DOOP_ATTR.part}="lato" style="font-family:'Lato'">text</b>`, 'Lato')).toBe(true)
-    expect(usesFamily(`<b ${DOOP_ATTR.part}="lato" style="font-family:Lato">text</b>`, 'Lato')).toBe(true)
-    expect(usesFamily(`<b ${DOOP_ATTR.overrides}='{"lato":{"style":"font-family:Lato"}}'></b>`, 'Lato')).toBe(true)
+    expect(usesFamily(`<b ${TONDO_ATTR.overrides}='{"lato":{"text":"Hi"}}'></b>`, 'Lato')).toBe(false)
+    expect(usesFamily(`<b ${TONDO_ATTR.part}="lato" style="font-family:'Lato'">text</b>`, 'Lato')).toBe(true)
+    expect(usesFamily(`<b ${TONDO_ATTR.part}="lato" style="font-family:Lato">text</b>`, 'Lato')).toBe(true)
+    expect(usesFamily(`<b ${TONDO_ATTR.overrides}='{"lato":{"style":"font-family:Lato"}}'></b>`, 'Lato')).toBe(true)
   })
 
   it('finds a family quoted, in a stack, in a custom property, or entity-encoded in a style attribute', () => {
@@ -142,7 +142,7 @@ describe('withFontFaces', () => {
 
   it('adds a managed block with every face of each used family, and nothing else', () => {
     const html = withFontFaces(page('font-family: &quot;Brand Sans&quot;, sans-serif'), LIBRARY)
-    expect(html).toContain('<head><style data-doop-fonts>')
+    expect(html).toContain('<head><style data-tondo-fonts>')
     expect(html).toContain(fontFaceRule(BRAND))
     expect(html).toContain(fontFaceRule(BRAND_BOLD))
     expect(html).not.toContain(SERIF.url)
@@ -158,7 +158,7 @@ describe('withFontFaces', () => {
   it('appends to the existing block when another family comes into use', () => {
     const once = withFontFaces(page('font-family: "Brand Sans"'), LIBRARY)
     const twice = withFontFaces(once.replace('<h1>', '<h1 style="font-family:\'Display Serif\'">'), LIBRARY)
-    expect(twice.match(/<style data-doop-fonts>/g)).toHaveLength(1)
+    expect(twice.match(/<style data-tondo-fonts>/g)).toHaveLength(1)
     expect(twice).toContain(fontFaceRule(SERIF))
     expect(twice).toContain(fontFaceRule(BRAND))
   })
@@ -178,15 +178,15 @@ describe('withFontFaces', () => {
 
   it('places the block in a document without a head', () => {
     expect(withFontFaces('<div style="font-family:\'Brand Sans\'">x</div>', LIBRARY)).toMatch(
-      /^<style data-doop-fonts>[\s\S]*<\/style><div/,
+      /^<style data-tondo-fonts>[\s\S]*<\/style><div/,
     )
     expect(withFontFaces('<!doctype html><html><body style="font-family:Brand Sans">x</body></html>', LIBRARY)).toMatch(
-      /^<!doctype html><html><style data-doop-fonts>/,
+      /^<!doctype html><html><style data-tondo-fonts>/,
     )
   })
 
   it('cannot be broken out of by a hostile family name or URL', () => {
-    const evil = font('</style><script>alert(1)</script>', { url: 'https://doop.test/a/x.woff2")}</style>' })
+    const evil = font('</style><script>alert(1)</script>', { url: 'https://tondo.test/a/x.woff2")}</style>' })
     const rule = fontFaceRule(evil)
     expect(rule).not.toContain('<')
     expect(rule).not.toContain('>')

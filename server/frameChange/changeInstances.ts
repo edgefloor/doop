@@ -24,7 +24,7 @@ export interface InstancesInput extends CanvasCopy {
   document: FrameDocument
   by: string
   agent: boolean
-  /** an agent's write is refused, not saved, when it leaves a `<doop-use>` open */
+  /** an agent's write is refused, not saved, when it leaves a `<tondo-use>` open */
   refuseUnclosed: boolean
   /** what the ids it mints are drawn from (shared/elementId.ts), the same ones when it is worked out again */
   seed?: string

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Actor } from '../shared/types'
-import { DOOP_ATTR } from '../shared/doopAttrs'
+import { TONDO_ATTR } from '../shared/tondoAttrs'
 
 /* Frame writes mirror into Postgres and broadcast; only the saved and sent
    HTML matter here. The stream idle sweep is a module-level interval, so the
@@ -38,7 +38,7 @@ const { blankComponent } = await import('../server/components.ts')
 
 /**
  * Frame HTML that hotlinks Iconify is saved, and streamed to viewers, pointed
- * at Doop's copies, and saving it starts fetching them: a canvas full of icons
+ * at Tondo's copies, and saving it starts fetching them: a canvas full of icons
  * never bursts api.iconify.design from viewers' browsers (it answers with 429
  * and the icons stay blank until a reload).
  */
@@ -79,7 +79,7 @@ afterEach(() => {
 const settle = () => vi.advanceTimersByTimeAsync(1)
 
 describe('icons on frame writes', () => {
-  it('points a created frame at Doop’s copies, slash and colon forms, and starts fetching them', async () => {
+  it('points a created frame at Tondo’s copies, slash and colon forms, and starts fetching them', async () => {
     const canvasId = store.createCanvas('icons', 'kevin').id
     const html = `<img src="${HOTLINK}"><i style="mask:url(https://api.iconify.design/lucide:x.svg)"></i>`
     const frame = actions.createFrame(canvasId, { name: 'Hero', html }, agent)!
@@ -137,12 +137,12 @@ describe('icons on frame writes', () => {
     store.saveComponent(canvasId, def)
     const main = actions.createFrame(canvasId, { name: 'Main', html: '' }, human)!
     const badge = (icon: string) =>
-      `<html><head></head><body><span class="badge" ${DOOP_ATTR.component}="${def.id}"><img src="https://api.iconify.design/mdi/${icon}.svg">Hi</span></body></html>`
+      `<html><head></head><body><span class="badge" ${TONDO_ATTR.component}="${def.id}"><img src="https://api.iconify.design/mdi/${icon}.svg">Hi</span></body></html>`
     actions.updateFrame(main.id, { html: badge('star') }, human)
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, human)!
     actions.updateFrame(
       page.id,
-      { html: '<html><head></head><body><doop-use component="Badge"></doop-use></body></html>' },
+      { html: '<html><head></head><body><tondo-use component="Badge"></tondo-use></body></html>' },
       human,
     )
     const placed = store.getFrame(page.id)!.html
@@ -152,7 +152,7 @@ describe('icons on frame writes', () => {
     const rev = store.getComponents(canvasId).find((d) => d.id === def.id)!.rev
     actions.updateFrame(page.id, { html: placed }, human)
     actions.updateFrame(main.id, { html: store.getFrame(main.id)!.html }, human)
-    expect(store.getFrame(page.id)!.html).not.toContain('data-doop-overrides')
+    expect(store.getFrame(page.id)!.html).not.toContain('data-tondo-overrides')
     expect(store.getComponents(canvasId).find((d) => d.id === def.id)!.rev).toBe(rev)
 
     /* and a new icon on the main reaches the instance */
@@ -162,6 +162,6 @@ describe('icons on frame writes', () => {
     await vi.advanceTimersByTimeAsync(2_000)
     await idle
     expect(store.getFrame(page.id)!.html).toContain(`${env.BETTER_AUTH_URL}/icons/iconify/mdi/heart.svg`)
-    expect(store.getFrame(page.id)!.html).not.toContain('data-doop-overrides')
+    expect(store.getFrame(page.id)!.html).not.toContain('data-tondo-overrides')
   })
 })

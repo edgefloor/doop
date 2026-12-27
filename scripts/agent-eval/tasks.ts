@@ -4,7 +4,7 @@
    the change asked for is there, the copies it touched are still references with their ids (comments and links point
    at them), and nothing else moved (the other screens byte for byte in short form, the other copies' props and
    overrides, the components not asked about). */
-import { DOOP_ATTR } from '../../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../../shared/tondoAttrs.ts'
 import { attr, copyRoot, elements, textOf, type CanvasState, type FrameState, type Instance } from './canvas.ts'
 import type { Look } from './look.ts'
 
@@ -74,10 +74,10 @@ function restKept(
   return undefined
 }
 
-/** A screen's short form with what its copies carry left out (each `<doop-use>`'s attributes, which copiesKept
+/** A screen's short form with what its copies carry left out (each `<tondo-use>`'s attributes, which copiesKept
  *  checks), and the space between tags; `styles` leaves out its stylesheets too. */
 function shell(html: string, styles = false): string {
-  const bare = html.replace(/<doop-use\b[^>]*>/g, '<doop-use>').replace(/>\s+</g, '><')
+  const bare = html.replace(/<tondo-use\b[^>]*>/g, '<tondo-use>').replace(/>\s+</g, '><')
   return styles ? bare.replace(/<style\b[^>]*>[\s\S]*?<\/style>/g, '<style></style>') : bare
 }
 
@@ -101,7 +101,7 @@ function shellKept(
 
 /** `html` with an element that holds nothing but the copy `id` replaced by the copy. */
 const unwrap = (id: string) => (html: string) =>
-  html.replace(new RegExp(`<(\\w+)\\b[^>]*>\\s*(<doop-use\\b[^>]*\\bid="${id}"[^>]*></doop-use>)\\s*</\\1>`), '$2')
+  html.replace(new RegExp(`<(\\w+)\\b[^>]*>\\s*(<tondo-use\\b[^>]*\\bid="${id}"[^>]*></tondo-use>)\\s*</\\1>`), '$2')
 
 const first = (...reasons: (string | undefined | (() => string | undefined))[]) => {
   for (const reason of reasons) {
@@ -148,7 +148,7 @@ async function buttonGrid(screen: FrameState, buttonId: string, look: Look) {
 /** Every copy of the component `id` on `screen`, wherever it sits: on the screen itself, in another copy's template
  *  or in its slot. The composed form writes each reference out with the component's id on its root. */
 const copiesOf = (screen: FrameState, id: string) =>
-  elements(screen.composed).filter((el) => attr(el, DOOP_ATTR.instance) === id)
+  elements(screen.composed).filter((el) => attr(el, TONDO_ATTR.instance) === id)
 
 const ACTIONS = [
   'New',
@@ -377,8 +377,9 @@ export const TASKS: Task[] = [
           : 'it is not beside the two buttons',
         copiesKept(frame(before, 'Home'), home),
         /* the new copy taken out, the screen is as it was */
-        shell(home.html.replace(new RegExp(`<doop-use\\b[^>]*\\bid="${target.instance_id}"[^>]*></doop-use>`), '')) ===
-          shell(frame(before, 'Home').html)
+        shell(
+          home.html.replace(new RegExp(`<tondo-use\\b[^>]*\\bid="${target.instance_id}"[^>]*></tondo-use>`), ''),
+        ) === shell(frame(before, 'Home').html)
           ? undefined
           : 'Home changed outside what was asked',
         restKept(before, after, { screens: ['Home'] }),

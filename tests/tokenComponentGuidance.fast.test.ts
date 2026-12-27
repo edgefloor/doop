@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COMPONENTS, COMPOSE_CHECK, DESIGN_BRIEF, DOOP_GUIDE, FRAME_STYLES, SYSTEM_FIRST } from '../server/guide'
+import { COMPONENTS, COMPOSE_CHECK, DESIGN_BRIEF, TONDO_GUIDE, FRAME_STYLES, SYSTEM_FIRST } from '../server/guide'
 import { RESIDENT_TOOLS, systemFor } from '../server/resident'
 import { AGENT_ROLES } from '../shared/agents'
 
@@ -9,9 +9,9 @@ import { AGENT_ROLES } from '../shared/agents'
  */
 describe('tokens, components and frame CSS in the agent guidance', () => {
   it('reaches MCP agents in the guide, the component system before the rest', () => {
-    expect(DOOP_GUIDE).toContain(FRAME_STYLES)
-    expect(DOOP_GUIDE).toContain(SYSTEM_FIRST)
-    expect(DOOP_GUIDE.indexOf(SYSTEM_FIRST)).toBeLessThan(DOOP_GUIDE.indexOf('## The room you'))
+    expect(TONDO_GUIDE).toContain(FRAME_STYLES)
+    expect(TONDO_GUIDE).toContain(SYSTEM_FIRST)
+    expect(TONDO_GUIDE.indexOf(SYSTEM_FIRST)).toBeLessThan(TONDO_GUIDE.indexOf('## The room you'))
   })
 
   it('reaches every resident role in the same words', () => {

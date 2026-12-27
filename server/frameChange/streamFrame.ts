@@ -88,7 +88,7 @@ function settled(host: CopiedStream, { frameId, step }: StreamInput, prior: stri
 }
 
 /** The document as viewers are sent it where that differs: until the last chunk what came so far, made fit to paint,
- *  with the icons Doop serves, which a stream's top may not have settled far enough to point at yet. */
+ *  with the icons Tondo serves, which a stream's top may not have settled far enough to point at yet. */
 function shownAs({ step, supplies }: StreamInput, html: string): string | undefined {
   if (step.kind === 'chunk' && step.done) return undefined
   const healed = healPartialHtml(html)
@@ -98,7 +98,7 @@ function shownAs({ step, supplies }: StreamInput, html: string): string | undefi
 
 /** The one stream of the job, over its copy of the canvas. */
 class CopiedStream implements StreamHost<Actor> {
-  readonly leanFrames = env.DOOP_LEAN_FRAME_STORAGE
+  readonly leanFrames = env.TONDO_LEAN_FRAME_STORAGE
   /** what the whole-document pass found, but for the document */
   whole?: Omit<PreparedHtml, 'html'>
   icons?: string

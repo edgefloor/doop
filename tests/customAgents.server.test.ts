@@ -214,8 +214,8 @@ describe('built-in agents', () => {
     expect((await mention(owner, mine, '@copy tighten this')).targetAgent).toBe('Copywriter')
   })
 
-  it('keeps Doop on, since work addressed to no one goes to it', async () => {
-    const res = await owner.patch(`/api/agents/builtin/doop?workspace=${workspaceId}`, { disabled: true })
+  it('keeps Tondo on, since work addressed to no one goes to it', async () => {
+    const res = await owner.patch(`/api/agents/builtin/tondo?workspace=${workspaceId}`, { disabled: true })
     expect(res.status).toBe(400)
     expect((await owner.patch(`/api/agents/builtin/nobody?workspace=${workspaceId}`, { disabled: true })).status).toBe(
       400,

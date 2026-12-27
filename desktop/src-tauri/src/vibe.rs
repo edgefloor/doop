@@ -1,4 +1,4 @@
-//! Register this Doop instance in the configuration shared by Mistral Vibe
+//! Register this Tondo instance in the configuration shared by Mistral Vibe
 //! clients (the Vibe CLI and Vibe Desktop both read ~/.vibe/config.toml).
 //! This only installs the MCP URL; Vibe owns OAuth and its credentials.
 use std::fs;
@@ -30,7 +30,7 @@ fn mcp_url(mut page: Url) -> Result<String, String> {
         || !page.username().is_empty()
         || page.password().is_some()
     {
-        return Err("Open your Doop server before connecting Vibe.".into());
+        return Err("Open your Tondo server before connecting Vibe.".into());
     }
     page.set_path("/mcp");
     page.set_query(None);
@@ -39,7 +39,7 @@ fn mcp_url(mut page: Url) -> Result<String, String> {
 }
 
 fn conflict() -> String {
-    "Vibe already has a different doop connection. Rename or remove it in Vibe's MCP settings, then try again. Your settings were not changed.".into()
+    "Vibe already has a different tondo connection. Rename or remove it in Vibe's MCP settings, then try again. Your settings were not changed.".into()
 }
 
 fn oauth_auth() -> Item {
@@ -53,7 +53,7 @@ fn oauth_auth() -> Item {
 /// entries without auth as static and refuses `/mcp login` for them.
 fn server_entry(url: &str) -> Table {
     let mut entry = Table::new();
-    entry["name"] = value("doop");
+    entry["name"] = value("tondo");
     entry["transport"] = value("http");
     entry["url"] = value(url);
     entry["auth"] = oauth_auth();
@@ -61,7 +61,7 @@ fn server_entry(url: &str) -> Table {
 }
 
 /// Keep an existing OAuth connection intact. A matching entry written by an
-/// older Doop lacked auth entirely; repair that only when it has no declared
+/// older Tondo lacked auth entirely; repair that only when it has no declared
 /// credentials. Explicit static auth, disabled entries and other transports
 /// remain the person's decision rather than being silently overwritten.
 fn ensure_oauth(entry: &mut dyn TableLike, url: &str) -> Result<bool, String> {
@@ -115,7 +115,7 @@ fn edit_config(text: &str, url: &str) -> Result<String, String> {
         Some(Item::ArrayOfTables(servers)) => {
             if servers
                 .iter()
-                .filter(|entry| entry.get("name").and_then(Item::as_str) == Some("doop"))
+                .filter(|entry| entry.get("name").and_then(Item::as_str) == Some("tondo"))
                 .count()
                 > 1
             {
@@ -123,7 +123,7 @@ fn edit_config(text: &str, url: &str) -> Result<String, String> {
             }
             let existing = servers
                 .iter()
-                .position(|entry| entry.get("name").and_then(Item::as_str) == Some("doop"));
+                .position(|entry| entry.get("name").and_then(Item::as_str) == Some("tondo"));
             if let Some(index) = existing {
                 let entry = servers.get_mut(index).unwrap();
                 if !ensure_oauth(entry, url)? {
@@ -144,7 +144,7 @@ fn edit_config(text: &str, url: &str) -> Result<String, String> {
                         .as_inline_table()
                         .and_then(|table| table.get("name"))
                         .and_then(Value::as_str)
-                        == Some("doop")
+                        == Some("tondo")
                 })
                 .count()
                 > 1
@@ -156,7 +156,7 @@ fn edit_config(text: &str, url: &str) -> Result<String, String> {
                     .as_inline_table()
                     .and_then(|table| table.get("name"))
                     .and_then(Value::as_str)
-                    == Some("doop")
+                    == Some("tondo")
             });
             if let Some(index) = existing {
                 let entry = servers
@@ -239,7 +239,7 @@ pub async fn vibe_add_mcp(window: WebviewWindow) -> Result<(), String> {
     let url = mcp_url(
         window
             .url()
-            .map_err(|_| "Could not read the current Doop server.")?,
+            .map_err(|_| "Could not read the current Tondo server.")?,
     )?;
     let home = window
         .path()
@@ -255,7 +255,7 @@ pub async fn vibe_add_mcp(window: WebviewWindow) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const URL: &str = "https://doop.design/mcp";
+    const URL: &str = "https://localhost/mcp";
 
     #[test]
     fn appends_to_an_empty_or_commented_config_and_is_idempotent() {
@@ -265,7 +265,7 @@ mod tests {
             let servers = parsed["mcp_servers"].as_array_of_tables().unwrap();
             assert_eq!(servers.len(), 1);
             let entry = servers.iter().next().unwrap();
-            assert_eq!(entry["name"].as_str(), Some("doop"));
+            assert_eq!(entry["name"].as_str(), Some("tondo"));
             assert_eq!(entry["transport"].as_str(), Some("http"));
             assert_eq!(entry["url"].as_str(), Some(URL));
             assert_eq!(entry["auth"]["type"].as_str(), Some("oauth"));
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn preserves_an_existing_oauth_connection_and_repairs_only_missing_auth() {
         let installed =
-            "[[mcp_servers]]\nname = 'doop'\ntransport = 'http'\nurl = 'https://doop.design/mcp'\n";
+            "[[mcp_servers]]\nname = 'tondo'\ntransport = 'http'\nurl = 'https://localhost/mcp'\n";
         let with_auth = format!("{installed}\n[mcp_servers.auth]\ntype = 'oauth'\nscopes = ['custom-scope']\nclient_id = 'custom-client'\nredirect_port = 49000\n");
         assert_eq!(edit_config(&with_auth, URL).unwrap(), with_auth);
         let repaired = edit_config(installed, URL).unwrap();
@@ -309,9 +309,9 @@ mod tests {
     #[test]
     fn refuses_contradictory_existing_settings_without_exposing_contents() {
         let installed =
-            "[[mcp_servers]]\nname = 'doop'\ntransport = 'http'\nurl = 'https://doop.design/mcp'\n";
+            "[[mcp_servers]]\nname = 'tondo'\ntransport = 'http'\nurl = 'https://localhost/mcp'\n";
         for text in [
-            "[[mcp_servers]]\nname = 'doop'\ntransport = 'http'\nurl = 'https://other.example/mcp'\n".to_string(),
+            "[[mcp_servers]]\nname = 'tondo'\ntransport = 'http'\nurl = 'https://other.example/mcp'\n".to_string(),
             format!("{installed}command = 'secret-command'\n"),
             format!("{installed}args = ['secret-argument']\n"),
             installed.replace("transport = 'http'", "transport = 'stdio'"),
@@ -338,9 +338,9 @@ mod tests {
             let after = edit_config(before, URL).unwrap();
             let parsed = after.parse::<DocumentMut>().unwrap();
             let servers = parsed["mcp_servers"].as_array().unwrap();
-            let doop = servers.iter().filter_map(Value::as_inline_table).find(|entry| entry.get("name").and_then(Value::as_str) == Some("doop")).unwrap();
-            assert_eq!(doop.get("url").and_then(Value::as_str), Some(URL));
-            let auth = doop.get("auth").and_then(Value::as_inline_table).unwrap();
+            let tondo = servers.iter().filter_map(Value::as_inline_table).find(|entry| entry.get("name").and_then(Value::as_str) == Some("tondo")).unwrap();
+            assert_eq!(tondo.get("url").and_then(Value::as_str), Some(URL));
+            let auth = tondo.get("auth").and_then(Value::as_inline_table).unwrap();
             assert_eq!(auth.get("type").and_then(Value::as_str), Some("oauth"));
             assert!(auth.get("scopes").and_then(Value::as_array).unwrap().is_empty());
             assert!(after.contains(before.split('#').nth(1).unwrap().trim()));
@@ -350,7 +350,7 @@ mod tests {
             }
             assert_eq!(edit_config(&after, URL).unwrap(), after);
         }
-        let before = "mcp_servers = [{name = 'doop', transport = 'streamable-http', url = 'https://doop.design/mcp'}]\n";
+        let before = "mcp_servers = [{name = 'tondo', transport = 'streamable-http', url = 'https://localhost/mcp'}]\n";
         let after = edit_config(before, URL).unwrap();
         assert!(after.contains("streamable-http"));
         assert_eq!(edit_config(&after, URL).unwrap(), after);
@@ -382,7 +382,7 @@ mod tests {
     #[test]
     fn derives_endpoint_from_the_webview_and_drops_page_parameters() {
         assert_eq!(
-            mcp_url(Url::parse("https://doop.design/c/123?token=secret#fragment").unwrap())
+            mcp_url(Url::parse("https://localhost/c/123?token=secret#fragment").unwrap())
                 .unwrap(),
             URL
         );
@@ -392,8 +392,8 @@ mod tests {
         );
         for invalid in [
             "file:///tmp/app",
-            "https://user:pass@doop.design",
-            "doop://connect/vibe",
+            "https://user:pass@localhost",
+            "tondo://connect/vibe",
         ] {
             assert!(mcp_url(Url::parse(invalid).unwrap()).is_err());
         }

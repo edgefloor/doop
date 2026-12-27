@@ -521,7 +521,7 @@ export const AUTOMATION_EXAMPLES: AutomationExample[] = [
     blurb: preset.blurb,
     trigger: 'approval',
     schedule: { kind: 'weekly', weekday: 1, hour: 9, minute: 0 },
-    steps: [{ type: 'agent', title: preset.name, prompt: preset.prompt, roles: ['doop'] }],
+    steps: [{ type: 'agent', title: preset.name, prompt: preset.prompt, roles: [DEFAULT_ROLE_ID] }],
   })),
   {
     id: 'weekly-creatives',
@@ -542,7 +542,7 @@ export const AUTOMATION_EXAMPLES: AutomationExample[] = [
         title: 'Make variants',
         prompt:
           'For every ad creative pulled in today, make five variants as new frames next to it: a stronger headline, a different visual hierarchy, a bolder color treatment, a shorter copy version, and one that leads with social proof. Keep the brand intact.',
-        roles: ['doop'],
+        roles: [DEFAULT_ROLE_ID],
       },
     ],
   },
@@ -559,7 +559,7 @@ export const AUTOMATION_EXAMPLES: AutomationExample[] = [
         title: 'Fix the frustration',
         prompt:
           'The PostHog reading in this brief says where visitors struggle on the live page. Import the page with import_webpage if it is not on this canvas yet, leave that source frame unchanged, and design one draft frame next to it that fixes the rage-clicked and dead-clicked elements and whatever stops people reading on. Say which finding each change answers.',
-        roles: ['doop'],
+        roles: [DEFAULT_ROLE_ID],
       },
     ],
   },
@@ -575,7 +575,7 @@ export const AUTOMATION_EXAMPLES: AutomationExample[] = [
         title: 'Redesign from the data',
         prompt:
           'Use the PostHog reading from the earlier step. Leave the imported source frame unchanged and design one draft variant next to it that answers the data: a clearer path where visitors bounce or exit, fixes for rage-clicked and dead-clicked elements, and the content people never scroll to moved up. Name the finding each change answers.',
-        roles: ['doop'],
+        roles: [DEFAULT_ROLE_ID],
       },
     ],
   },

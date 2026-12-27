@@ -486,7 +486,7 @@ function copiedHtml(
   linking: readonly string[],
 ): string {
   const plain = remapFrameTargets(stored, ids)
-  if (!stored.includes('<doop-use')) return plain
+  if (!stored.includes('<tondo-use')) return plain
   const viaInstance =
     (linking.length > 0 && store.components().some((def) => !isDeleted(def) && stored.includes(def.id))) ||
     namesFrame(plain, ids)

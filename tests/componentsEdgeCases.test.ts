@@ -37,7 +37,7 @@ import { MAX_COMPONENT_NAME } from '../shared/components.ts'
 import type { CustomFont } from '../shared/fonts.ts'
 import { renderedHtml } from './rendered.ts'
 import type { Actor } from '../shared/types.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
 
@@ -61,15 +61,15 @@ function makeComponent(
 
 const nestedCard = (frameId: string) =>
   new RegExp(
-    `<div[^>]*class="card"[^>]*${DOOP_ATTR.instance}="([^"]+)"|<div[^>]*${DOOP_ATTR.instance}="([^"]+)"[^>]*class="card"`,
+    `<div[^>]*class="card"[^>]*${TONDO_ATTR.instance}="([^"]+)"|<div[^>]*${TONDO_ATTR.instance}="([^"]+)"[^>]*class="card"`,
   )
     .exec(store.getFrame(frameId)!.html)!
     .slice(1)
     .find(Boolean)!
 
-const ids = (html: string) => [...html.matchAll(/data-doop-id="([^"]+)"/g)].map((match) => match[1]!)
+const ids = (html: string) => [...html.matchAll(/data-tondo-id="([^"]+)"/g)].map((match) => match[1]!)
 const instanceIdOf = (html: string, componentId: string) =>
-  new RegExp(`<[^>]*${DOOP_ATTR.instance}="${componentId}"[^>]*>`).exec(html)![0].match(/data-doop-id="([^"]+)"/)![1]!
+  new RegExp(`<[^>]*${TONDO_ATTR.instance}="${componentId}"[^>]*>`).exec(html)![0].match(/data-tondo-id="([^"]+)"/)![1]!
 
 describe('components edge cases', () => {
   let canvasId: string
@@ -88,18 +88,18 @@ describe('components edge cases', () => {
     const button = makeComponent(
       canvasId,
       'Button',
-      (id) => `<button class="btn" ${DOOP_ATTR.component}="${id}"><span data-doop-prop="label">Buy</span></button>`,
+      (id) => `<button class="btn" ${TONDO_ATTR.component}="${id}"><span data-tondo-prop="label">Buy</span></button>`,
       '.btn { color: red }',
     )
     const card = makeComponent(
       canvasId,
       'Card',
       (id) =>
-        `<div class="card" ${DOOP_ATTR.component}="${id}"><h2>Title</h2><doop-use component="${button.def.id}"></doop-use></div>`,
+        `<div class="card" ${TONDO_ATTR.component}="${id}"><h2>Title</h2><tondo-use component="${button.def.id}"></tondo-use></div>`,
       '.card { padding: 8px }',
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="${card.def.id}"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="${card.def.id}"></tondo-use>`) }, actor)
     return { button, card, page }
   }
 
@@ -107,15 +107,15 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Pill',
-      (id) => `<div class="pill" ${DOOP_ATTR.component}="${id}">Hi</div>`,
+      (id) => `<div class="pill" ${TONDO_ATTR.component}="${id}">Hi</div>`,
       '.pill { color: red }',
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="${def.id}"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="${def.id}"></tondo-use>`) }, actor)
     const id = instanceIdOf(store.getFrame(page.id)!.html, def.id)
     changeInstances(canvasId, page.id, [{ instanceId: id, detach: true }], actor)
     const html = store.getFrame(page.id)!.html
-    expect(html).not.toContain(` ${DOOP_ATTR.instance}=`)
+    expect(html).not.toContain(` ${TONDO_ATTR.instance}=`)
     const [, selector] = /([^\n{]*\.pill[^{]*)\{\s*color: red/.exec(html) ?? []
     expect(selector).toBeTruthy()
     const marker = /\[([\w-]+)="([^"]+)"\]/.exec(selector!)!
@@ -129,11 +129,11 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Pill',
-      (id) => `<div class="pill" ${DOOP_ATTR.component}="${id}">Hi</div>`,
+      (id) => `<div class="pill" ${TONDO_ATTR.component}="${id}">Hi</div>`,
       '.pill { color: red }',
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="${def.id}"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="${def.id}"></tondo-use>`) }, actor)
     const before = store.getFrame(page.id)!.html
     deleteComponent(canvasId, def.id, actor)
     /* deleting writes nothing: the instance is the markup it was */
@@ -141,7 +141,7 @@ describe('components edge cases', () => {
     detachAllInstances(canvasId, def.id, actor)
     await propagation.whenIdle()
     const html = store.getFrame(page.id)!.html
-    expect(html).not.toContain(` ${DOOP_ATTR.instance}=`)
+    expect(html).not.toContain(` ${TONDO_ATTR.instance}=`)
     const [, selector] = /([^\n{]*\.pill[^{]*)\{\s*color: red/.exec(html) ?? []
     expect(selector).toBeTruthy()
     const marker = /\[([\w-]+)="([^"]+)"\]/.exec(selector!)!
@@ -152,7 +152,7 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Tag',
-      (id) => `<span class="tag" ${DOOP_ATTR.component}="${id}">Hi</span>`,
+      (id) => `<span class="tag" ${TONDO_ATTR.component}="${id}">Hi</span>`,
       '.tag { color: black } .tag[data-tone="ghost"] { color: gray }',
       [{ name: 'tone', type: 'enum', options: ['solid', 'ghost'], default: 'solid' }],
     )
@@ -166,7 +166,7 @@ describe('components edge cases', () => {
     const { missing } = changeInstances(canvasId, page.id, [{ instanceId: id, props: { label: 'Pay' } }], actor)
     expect(missing).toEqual([])
     expect(store.getFrame(page.id)!.html).toContain('Pay')
-    expect(store.getFrame(page.id)!.html).toContain(`data-doop-id="${id}"`)
+    expect(store.getFrame(page.id)!.html).toContain(`data-tondo-id="${id}"`)
   })
 
   it('detaches a nested instance from its own id', () => {
@@ -177,9 +177,9 @@ describe('components edge cases', () => {
     expect(missing).toEqual([])
     const html = store.getFrame(page.id)!.html
     /* only that link is cut: the card around it stays an instance, and the button keeps its look */
-    expect(html).toContain(`${DOOP_ATTR.instance}="${card}"`)
-    expect(html).not.toContain(` ${DOOP_ATTR.instance}="${button.def.id}"`)
-    expect(html).toMatch(/data-doop-detached-from="[^"]+"/)
+    expect(html).toContain(`${TONDO_ATTR.instance}="${card}"`)
+    expect(html).not.toContain(` ${TONDO_ATTR.instance}="${button.def.id}"`)
+    expect(html).toMatch(/data-tondo-detached-from="[^"]+"/)
     expect(html).toContain('color: red')
   })
 
@@ -199,24 +199,24 @@ describe('components edge cases', () => {
     const link = makeComponent(
       canvasId,
       'Link',
-      (id) => `<a class="link" ${DOOP_ATTR.component}="${id}"><span data-doop-prop="label">More</span></a>`,
+      (id) => `<a class="link" ${TONDO_ATTR.component}="${id}"><span data-tondo-prop="label">More</span></a>`,
     )
     const written = (componentId: string) => {
-      const frameId = makeFrame(`<doop-use component="${componentId}"></doop-use>`)
+      const frameId = makeFrame(`<tondo-use component="${componentId}"></tondo-use>`)
       const body = html(frameId).slice(html(frameId).indexOf('<body>') + 6)
       return body.slice(0, body.indexOf('</body>'))
     }
-    const nestedButton = new RegExp(`<button[^>]*${DOOP_ATTR.instance}="${button.def.id}"[^>]*>[\\s\\S]*?</button>`)
-    const part = /data-doop-part="([^"]+)"/.exec(nestedButton.exec(html(page.id))![0])![1]!
-    const inPlace = (markup: string) => markup.replace(/^<(\w+)/, `<$1 data-doop-part="${part}"`)
+    const nestedButton = new RegExp(`<button[^>]*${TONDO_ATTR.instance}="${button.def.id}"[^>]*>[\\s\\S]*?</button>`)
+    const part = /data-tondo-part="([^"]+)"/.exec(nestedButton.exec(html(page.id))![0])![1]!
+    const inPlace = (markup: string) => markup.replace(/^<(\w+)/, `<$1 data-tondo-part="${part}"`)
 
     /* the card's button replaced by a link, in the button's place */
     actions.updateFrame(page.id, { html: html(page.id).replace(nestedButton, inPlace(written(link.def.id))) }, actor)
-    expect(html(page.id)).toContain(` ${DOOP_ATTR.instance}="${link.def.id}"`)
-    expect(html(page.id)).not.toContain(` ${DOOP_ATTR.instance}="${button.def.id}"`)
+    expect(html(page.id)).toContain(` ${TONDO_ATTR.instance}="${link.def.id}"`)
+    expect(html(page.id)).not.toContain(` ${TONDO_ATTR.instance}="${button.def.id}"`)
     /* it survives the compact form, and a change to the link reaches it */
     actions.updateFrame(page.id, { html: compactFrameHtml(store.getFrame(page.id)!) }, actor)
-    expect(html(page.id)).toContain(` ${DOOP_ATTR.instance}="${link.def.id}"`)
+    expect(html(page.id)).toContain(` ${TONDO_ATTR.instance}="${link.def.id}"`)
     actions.updateFrame(
       link.frame.id,
       { html: html(link.frame.id).replace('class="link"', 'class="link wide"') },
@@ -226,10 +226,10 @@ describe('components edge cases', () => {
     expect(html(page.id)).toContain('class="link wide"')
 
     /* swapped back: the card is the template's again, with nothing recorded */
-    const swappedLink = new RegExp(`<a[^>]*${DOOP_ATTR.instance}="${link.def.id}"[^>]*>[\\s\\S]*?</a>`)
+    const swappedLink = new RegExp(`<a[^>]*${TONDO_ATTR.instance}="${link.def.id}"[^>]*>[\\s\\S]*?</a>`)
     actions.updateFrame(page.id, { html: html(page.id).replace(swappedLink, inPlace(written(button.def.id))) }, actor)
-    expect(html(page.id)).toContain(` ${DOOP_ATTR.instance}="${button.def.id}"`)
-    const cardMarker = new RegExp(`<div[^>]*${DOOP_ATTR.instance}="${card.def.id}"[^>]*>`).exec(html(page.id))![0]
+    expect(html(page.id)).toContain(` ${TONDO_ATTR.instance}="${button.def.id}"`)
+    const cardMarker = new RegExp(`<div[^>]*${TONDO_ATTR.instance}="${card.def.id}"[^>]*>`).exec(html(page.id))![0]
     expect(cardMarker).not.toContain('swap')
   })
 
@@ -237,10 +237,10 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Box',
-      (id) => `<div class="box" data-doop-slot="content" ${DOOP_ATTR.component}="${id}"></div>`,
+      (id) => `<div class="box" data-tondo-slot="content" ${TONDO_ATTR.component}="${id}"></div>`,
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="${def.id}"><p>Custom</p></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="${def.id}"><p>Custom</p></tondo-use>`) }, actor)
     const frame = store.getFrame(page.id)!
     expect(frame.html).toContain('<p>Custom</p>')
     expect(compactDocument(frame.html, contextFor(canvasId))).toContain('<p>Custom</p>')
@@ -256,15 +256,15 @@ describe('components edge cases', () => {
       canvasId,
       'Menu',
       (id) =>
-        `<section data-doop-component="${id}"><template data-doop-slot="actions"><b>Save</b></template></section>`,
+        `<section data-tondo-component="${id}"><template data-tondo-slot="actions"><b>Save</b></template></section>`,
     )
-    const use = (fill: string) => `<doop-use component="${def.id}">${fill}</doop-use>`
+    const use = (fill: string) => `<tondo-use component="${def.id}">${fill}</tondo-use>`
     const custom = '<template slot="actions"><i>Open</i><template>More</template></template>'
     const empty = '<template slot="actions"></template>'
     const page = makeFrame(use(custom) + use(empty) + use(''))
     const frame = store.getFrame(page)!
     const compact = compactFrameHtml(frame)
-    const fills = [...compact.matchAll(/<doop-use\b[^>]*>(.*?)<\/doop-use>/gs)].map((match) => match[1])
+    const fills = [...compact.matchAll(/<tondo-use\b[^>]*>(.*?)<\/tondo-use>/gs)].map((match) => match[1])
     expect(fills).toEqual([custom, empty, '<template slot="actions"><b>Save</b></template>'])
     const before = frame.html
     actions.updateFrame(page, { html: compact }, actor)
@@ -278,10 +278,11 @@ describe('components edge cases', () => {
     const { def, frame } = makeComponent(
       canvasId,
       'Hero',
-      (id) => `<section ${DOOP_ATTR.component}="${id}"><style>.t { color: red }</style><h1 class="t">Hi</h1></section>`,
+      (id) =>
+        `<section ${TONDO_ATTR.component}="${id}"><style>.t { color: red }</style><h1 class="t">Hi</h1></section>`,
     )
-    const page = makeFrame(`<doop-use component="${def.id}"></doop-use>`)
-    expect(html(page)).not.toContain(DOOP_ATTR.overrides)
+    const page = makeFrame(`<tondo-use component="${def.id}"></tondo-use>`)
+    expect(html(page)).not.toContain(TONDO_ATTR.overrides)
     const before = html(page)
     actions.updateFrame(page, { html: before }, actor)
     expect(html(page)).toBe(before)
@@ -295,17 +296,17 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Box',
-      (id) => `<div class="box" ${DOOP_ATTR.component}="${id}"><div data-doop-slot="">Empty</div></div>`,
+      (id) => `<div class="box" ${TONDO_ATTR.component}="${id}"><div data-tondo-slot="">Empty</div></div>`,
     )
     const page = makeFrame(
-      `<doop-use component="${def.id}"><doop-use component="${def.id}"><p>Inner</p></doop-use></doop-use>`,
+      `<tondo-use component="${def.id}"><tondo-use component="${def.id}"><p>Inner</p></tondo-use></tondo-use>`,
     )
-    expect(html(page).match(new RegExp(` ${DOOP_ATTR.instance}="${def.id}"`, 'g'))).toHaveLength(2)
+    expect(html(page).match(new RegExp(` ${TONDO_ATTR.instance}="${def.id}"`, 'g'))).toHaveLength(2)
     expect(html(page)).toContain('<p>Inner</p>')
     expect(actions.takeComponentIssues(page)).toEqual([])
     /* and a later save keeps both */
     actions.updateFrame(page, { html: html(page) }, actor)
-    expect(html(page).match(new RegExp(` ${DOOP_ATTR.instance}="${def.id}"`, 'g'))).toHaveLength(2)
+    expect(html(page).match(new RegExp(` ${TONDO_ATTR.instance}="${def.id}"`, 'g'))).toHaveLength(2)
   })
 
   it('leaves token values to the token block, and a byte-identical main save is no revision', () => {
@@ -313,17 +314,17 @@ describe('components edge cases', () => {
     const { def, frame } = makeComponent(
       canvasId,
       'Btn',
-      (id) => `<button class="btn" ${DOOP_ATTR.component}="${id}">Buy</button>`,
+      (id) => `<button class="btn" ${TONDO_ATTR.component}="${id}">Buy</button>`,
       '.btn { color: var(--brand) }',
     )
     /* the token and font blocks landed after the first pass: the second save sees them */
-    expect(html(frame.id)).toContain('data-doop-tokens')
+    expect(html(frame.id)).toContain('data-tondo-tokens')
     actions.updateFrame(frame.id, { html: html(frame.id) }, actor)
     expect(revOf(def.id)).toBe(1)
-    const page = makeFrame(`<doop-use component="${def.id}"></doop-use>`)
-    expect(html(page)).not.toMatch(/data-doop-component-css[\s\S]*?--brand: red/)
+    const page = makeFrame(`<tondo-use component="${def.id}"></tondo-use>`)
+    expect(html(page)).not.toMatch(/data-tondo-component-css[\s\S]*?--brand: red/)
     actions.setTokens(canvasId, [{ name: '--brand', value: 'blue' }], actor)
-    expect(html(page)).toMatch(/data-doop-tokens[\s\S]*?--brand:\s*blue/)
+    expect(html(page)).toMatch(/data-tondo-tokens[\s\S]*?--brand:\s*blue/)
     expect(html(page)).not.toContain('red')
   })
 
@@ -331,15 +332,15 @@ describe('components edge cases', () => {
     const button = makeComponent(
       canvasId,
       'Button',
-      (id) => `<button ${DOOP_ATTR.component}="${id}"><span data-doop-prop="label">Buy</span></button>`,
+      (id) => `<button ${TONDO_ATTR.component}="${id}"><span data-tondo-prop="label">Buy</span></button>`,
     )
     const card = makeComponent(
       canvasId,
       'Card',
       (id) =>
-        `<div class="card" ${DOOP_ATTR.component}="${id}"><doop-use component="${button.def.id}" label="Go"></doop-use></div>`,
+        `<div class="card" ${TONDO_ATTR.component}="${id}"><tondo-use component="${button.def.id}" label="Go"></tondo-use></div>`,
     )
-    const page = makeFrame(`<doop-use component="${card.def.id}"></doop-use>`)
+    const page = makeFrame(`<tondo-use component="${card.def.id}"></tondo-use>`)
     expect(html(page)).toContain('Go')
     actions.updateFrame(card.frame.id, { html: html(card.frame.id).replace('>Go<', '>Stop<') }, actor)
     await propagation.whenIdle()
@@ -351,24 +352,24 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Btn',
-      (id) => `<button ${DOOP_ATTR.component}="${id}"><span data-doop-prop="label">Buy</span></button>`,
+      (id) => `<button ${TONDO_ATTR.component}="${id}"><span data-tondo-prop="label">Buy</span></button>`,
     )
-    const page = makeFrame(`<doop-use component="${def.id}" overrides='{"icon": null}'></doop-use>`)
-    expect(html(page)).toContain(` ${DOOP_ATTR.instance}="${def.id}"`)
+    const page = makeFrame(`<tondo-use component="${def.id}" overrides='{"icon": null}'></tondo-use>`)
+    expect(html(page)).toContain(` ${TONDO_ATTR.instance}="${def.id}"`)
     expect(html(page)).toContain('Buy')
-    expect(html(page)).not.toContain(DOOP_ATTR.overrides)
+    expect(html(page)).not.toContain(TONDO_ATTR.overrides)
   })
 
   it('a head tag another component brought is not the main’s own', () => {
     const link = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">'
-    const a = makeComponent(canvasId, 'A', (id) => `<i class="a" ${DOOP_ATTR.component}="${id}">a</i>`, '', [], link)
-    const b = makeComponent(canvasId, 'B', (id) => `<b class="b" ${DOOP_ATTR.component}="${id}">b</b>`)
+    const a = makeComponent(canvasId, 'A', (id) => `<i class="a" ${TONDO_ATTR.component}="${id}">a</i>`, '', [], link)
+    const b = makeComponent(canvasId, 'B', (id) => `<b class="b" ${TONDO_ATTR.component}="${id}">b</b>`)
     actions.updateFrame(
       b.frame.id,
-      { html: html(b.frame.id).replace('</body>', `<doop-use component="${a.def.id}"></doop-use></body>`) },
+      { html: html(b.frame.id).replace('</body>', `<tondo-use component="${a.def.id}"></tondo-use></body>`) },
       actor,
     )
-    expect(html(b.frame.id)).toContain(`<link ${DOOP_ATTR.componentHead} rel="stylesheet"`)
+    expect(html(b.frame.id)).toContain(`<link ${TONDO_ATTR.componentHead} rel="stylesheet"`)
     expect(html(b.frame.id).match(/<link/g)).toHaveLength(1)
     const before = html(b.frame.id)
     actions.updateFrame(b.frame.id, { html: before }, actor)
@@ -376,16 +377,16 @@ describe('components edge cases', () => {
     expect(store.getComponents(canvasId).find((candidate) => candidate.id === b.def.id)!.head).toEqual([])
     expect(html(b.frame.id)).toBe(before)
     /* agents never see the brought tag */
-    expect(compactDocument(before, contextFor(canvasId))).not.toContain(DOOP_ATTR.componentHead)
+    expect(compactDocument(before, contextFor(canvasId))).not.toContain(TONDO_ATTR.componentHead)
   })
 
   it('keeps a part rendered as another tag', async () => {
     const { def, frame } = makeComponent(
       canvasId,
       'Action',
-      (id) => `<div ${DOOP_ATTR.component}="${id}"><button class="cta">Go</button></div>`,
+      (id) => `<div ${TONDO_ATTR.component}="${id}"><button class="cta">Go</button></div>`,
     )
-    const page = makeFrame(`<doop-use component="${def.id}"></doop-use>`)
+    const page = makeFrame(`<tondo-use component="${def.id}"></tondo-use>`)
     const changed = html(page).replace(/<button class="cta"([^>]*)>Go<\/button>/, '<a class="cta"$1 href="/go">Go</a>')
     expect(changed).not.toBe(html(page))
     actions.updateFrame(page, { html: changed }, actor)
@@ -405,7 +406,7 @@ describe('components edge cases', () => {
       const lib = makeComponent(
         source,
         'Card',
-        (id) => `<div class="card" ${DOOP_ATTR.component}="${id}"><h2>Title</h2></div>`,
+        (id) => `<div class="card" ${TONDO_ATTR.component}="${id}"><h2>Title</h2></div>`,
         '.card { padding: 8px }',
       )
       importComponent(canvasId, source, lib.def.id, actor)
@@ -414,9 +415,9 @@ describe('components edge cases', () => {
 
     it('keeps a long imported name apart from the one already here', () => {
       const long = 'N'.repeat(MAX_COMPONENT_NAME)
-      makeComponent(canvasId, long, (id) => `<i ${DOOP_ATTR.component}="${id}">here</i>`)
+      makeComponent(canvasId, long, (id) => `<i ${TONDO_ATTR.component}="${id}">here</i>`)
       const source = store.createCanvas('library').id
-      const theirs = makeComponent(source, long, (id) => `<i ${DOOP_ATTR.component}="${id}">theirs</i>`)
+      const theirs = makeComponent(source, long, (id) => `<i ${TONDO_ATTR.component}="${id}">theirs</i>`)
       importComponent(canvasId, source, theirs.def.id, actor)
       const names = store.getComponents(canvasId).map((def) => def.name)
       expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(names.length)
@@ -468,13 +469,13 @@ describe('components edge cases', () => {
       const badge = makeComponent(
         source,
         'Badge',
-        (id) => `<b class="badge" ${DOOP_ATTR.component}="${id}">New</b>`,
+        (id) => `<b class="badge" ${TONDO_ATTR.component}="${id}">New</b>`,
         '.badge { color: green }',
       )
       updateComponent(
         source,
         lib.def.id,
-        { html: `<div class="card"><h2>Title</h2><doop-use component="${badge.def.id}"></doop-use></div>` },
+        { html: `<div class="card"><h2>Title</h2><tondo-use component="${badge.def.id}"></tondo-use></div>` },
         actor,
       )
       const { updated } = syncComponent(canvasId, lib.def.id, actor, () => true)
@@ -486,11 +487,11 @@ describe('components edge cases', () => {
 
     it('notices a change that only a nested library component made', () => {
       const source = store.createCanvas('library').id
-      const badge = makeComponent(source, 'Badge', (id) => `<b ${DOOP_ATTR.component}="${id}">New</b>`)
+      const badge = makeComponent(source, 'Badge', (id) => `<b ${TONDO_ATTR.component}="${id}">New</b>`)
       const card = makeComponent(
         source,
         'Card',
-        (id) => `<div ${DOOP_ATTR.component}="${id}"><doop-use component="${badge.def.id}"></doop-use></div>`,
+        (id) => `<div ${TONDO_ATTR.component}="${id}"><tondo-use component="${badge.def.id}"></tondo-use></div>`,
       )
       importComponent(canvasId, source, card.def.id, actor)
       updateComponent(source, badge.def.id, { html: `<b>Newer</b>` }, actor)
@@ -507,7 +508,7 @@ describe('components edge cases', () => {
       const lib = makeComponent(
         source,
         'Card',
-        (id) => `<div class="card" ${DOOP_ATTR.component}="${id}">Hi</div>`,
+        (id) => `<div class="card" ${TONDO_ATTR.component}="${id}">Hi</div>`,
         '.card { color: red }',
         [],
         oldFont,
@@ -525,14 +526,14 @@ describe('components edge cases', () => {
     })
   })
 
-  it.each(['id', 'component', 'class', 'style', 'overrides', 'slot', 'data-doop-part'])(
-    'refuses a prop called %s, which <doop-use> keeps for itself',
+  it.each(['id', 'component', 'class', 'style', 'overrides', 'slot', 'data-tondo-part'])(
+    'refuses a prop called %s, which <tondo-use> keeps for itself',
     (name) => {
       expect(() => validProps([{ name, type: 'text' }])).toThrow()
     },
   )
 
-  it('does not infer a prop from a class that would collide with <doop-use>', () => {
+  it('does not infer a prop from a class that would collide with <tondo-use>', () => {
     const created = createComponentFromElement(
       canvasId,
       { name: 'Reserved', frameId: makeFrame(`<p class="id">Hello</p>`), element: 'p' },
@@ -563,14 +564,14 @@ describe('components edge cases', () => {
       canvasId,
       'Panel',
       (id) =>
-        `<div ${DOOP_ATTR.component}="${id}" data-doop-prop="aria-expanded:open"><p data-doop-if="open">Body</p></div>`,
+        `<div ${TONDO_ATTR.component}="${id}" data-tondo-prop="aria-expanded:open"><p data-tondo-if="open">Body</p></div>`,
       '',
       [{ name: 'open', type: 'boolean', default: 'true' }],
     )
     const saved = store.getComponents(canvasId).find((candidate) => candidate.id === def.id)!
     expect(saved.props.find((prop) => prop.name === 'open')?.default).toBe('true')
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="${def.id}"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="${def.id}"></tondo-use>`) }, actor)
     expect(store.getFrame(page.id)!.html).toContain('Body')
   })
 
@@ -580,7 +581,7 @@ describe('components edge cases', () => {
     const { def, frame } = makeComponent(
       canvasId,
       'Card',
-      (id) => `<div class="card" ${DOOP_ATTR.component}="${id}">One</div>`,
+      (id) => `<div class="card" ${TONDO_ATTR.component}="${id}">One</div>`,
       '.card { color: red }',
       [],
       oldFont,
@@ -604,7 +605,7 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       `Util ${name}`,
-      (id) => `<div class="${name}" ${DOOP_ATTR.component}="${id}">Hi<svg></svg></div>`,
+      (id) => `<div class="${name}" ${TONDO_ATTR.component}="${id}">Hi<svg></svg></div>`,
       css,
     )
     const saved = store.getComponents(canvasId).find((candidate) => candidate.id === def.id)!
@@ -614,15 +615,15 @@ describe('components edge cases', () => {
       .split('{')[0]!
       .trim()
       .split(/[\s:]/)[0]!
-    expect(saved.css).toContain(`:where([${DOOP_ATTR.instance}="${def.id}"]) ${selector}`)
+    expect(saved.css).toContain(`:where([${TONDO_ATTR.instance}="${def.id}"]) ${selector}`)
     const compound = String.raw`.w-1\/2`
-    if (name === 'w-1/2') expect(saved.css).toContain(`${compound}:where([${DOOP_ATTR.instance}="${def.id}"])`)
+    if (name === 'w-1/2') expect(saved.css).toContain(`${compound}:where([${TONDO_ATTR.instance}="${def.id}"])`)
   })
 
   it('gives each component its own keyframes, and the main’s stylesheet keeps the name it wrote', () => {
     const css = '@keyframes pulse { to { opacity: 0 } } .a { animation: pulse 1s infinite }'
-    const a = makeComponent(canvasId, 'A', (id) => `<div class="a" ${DOOP_ATTR.component}="${id}">A</div>`, css)
-    const b = makeComponent(canvasId, 'B', (id) => `<div class="a" ${DOOP_ATTR.component}="${id}">B</div>`, css)
+    const a = makeComponent(canvasId, 'A', (id) => `<div class="a" ${TONDO_ATTR.component}="${id}">A</div>`, css)
+    const b = makeComponent(canvasId, 'B', (id) => `<div class="a" ${TONDO_ATTR.component}="${id}">B</div>`, css)
     const saved = (id: string) => store.getComponents(canvasId).find((candidate) => candidate.id === id)!
     const named = (text: string) => /@keyframes\s+([^\s{]+)/.exec(text)![1]!
     expect(named(saved(a.def.id).css)).not.toBe(named(saved(b.def.id).css))
@@ -634,13 +635,13 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Code',
-      (id) => `<div ${DOOP_ATTR.component}="${id}"><code data-doop-slot="body"></code></div>`,
+      (id) => `<div ${TONDO_ATTR.component}="${id}"><code data-tondo-slot="body"></code></div>`,
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
     const body = '  indented\n    code  '
     actions.updateFrame(
       page.id,
-      { html: doc(`<doop-use component="${def.id}"><template slot="body">${body}</template></doop-use>`) },
+      { html: doc(`<tondo-use component="${def.id}"><template slot="body">${body}</template></tondo-use>`) },
       actor,
     )
     expect(store.getFrame(page.id)!.html).toContain(`>${body}</code>`)
@@ -652,10 +653,10 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Pill',
-      (id) => `<div class="pill" ${DOOP_ATTR.component}="${id}">Old</div>`,
+      (id) => `<div class="pill" ${TONDO_ATTR.component}="${id}">Old</div>`,
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
-    actions.appendFrameHtml(page.id, doc(`<doop-use component="${def.id}"></doop-use>`), actor, { start: true })
+    actions.appendFrameHtml(page.id, doc(`<tondo-use component="${def.id}"></tondo-use>`), actor, { start: true })
     updateComponent(canvasId, def.id, { html: `<div class="pill">Fresh</div>` }, actor)
     expect(store.getFrame(page.id)!.html).not.toContain('Fresh')
     await settleIdleStreams(Date.now() + 60_000)
@@ -667,7 +668,7 @@ describe('components edge cases', () => {
       canvasId,
       'Badge',
       (id) =>
-        `<span ${DOOP_ATTR.component}="${id}" style="font-family: Brand; animation: pulse 1s infinite">New</span>`,
+        `<span ${TONDO_ATTR.component}="${id}" style="font-family: Brand; animation: pulse 1s infinite">New</span>`,
       css,
     )
     const saved = store.getComponents(canvasId).find((candidate) => candidate.id === def.id)!
@@ -675,7 +676,7 @@ describe('components edge cases', () => {
     /* the instance's markup still says `pulse`, so that is the name its keyframes keep */
     expect(saved.css).toMatch(/@keyframes pulse\s*\{/)
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="${def.id}"></doop-use>`) }, actor)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="${def.id}"></tondo-use>`) }, actor)
     expect(html(page.id)).toContain('font-family: Brand; src: url(/brand.woff2)')
     expect(html(page.id)).toMatch(/@keyframes pulse\s*\{/)
   })
@@ -685,17 +686,17 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Pill',
-      (id) => `<div class="pill" ${DOOP_ATTR.component}="${id}">Hi</div>`,
+      (id) => `<div class="pill" ${TONDO_ATTR.component}="${id}">Hi</div>`,
       '.pill { font-family: Inter }',
       [],
       link,
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
-    actions.updateFrame(page.id, { html: doc(`<doop-use component="${def.id}"></doop-use>`) }, actor)
-    expect(html(page.id)).toContain(`<link ${DOOP_ATTR.componentHead} rel="stylesheet"`)
+    actions.updateFrame(page.id, { html: doc(`<tondo-use component="${def.id}"></tondo-use>`) }, actor)
+    expect(html(page.id)).toContain(`<link ${TONDO_ATTR.componentHead} rel="stylesheet"`)
     changeInstances(canvasId, page.id, [{ instanceId: instanceIdOf(html(page.id), def.id), detach: true }], actor)
     expect(html(page.id)).toContain(link)
-    expect(html(page.id)).not.toContain(DOOP_ATTR.componentHead)
+    expect(html(page.id)).not.toContain(TONDO_ATTR.componentHead)
     /* a later write must not sweep it away */
     actions.updateFrame(page.id, { html: `${html(page.id)} ` }, actor)
     expect(html(page.id).match(/<link/g)).toHaveLength(1)
@@ -705,7 +706,7 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Card',
-      (id) => `<div class="card" ${DOOP_ATTR.component}="${id}">Original</div>`,
+      (id) => `<div class="card" ${TONDO_ATTR.component}="${id}">Original</div>`,
       '.card { color: red }',
     )
     /* a copy of this canvas: same component id, its own main, edited there */
@@ -714,7 +715,7 @@ describe('components edge cases', () => {
     const edited = actions.createFrame(copy, { name: 'Card main', html: '' }, actor)!
     actions.updateFrame(
       edited.id,
-      { html: doc(`<div class="card" ${DOOP_ATTR.component}="${def.id}">Edited</div>`, '.card { color: blue }') },
+      { html: doc(`<div class="card" ${TONDO_ATTR.component}="${def.id}">Edited</div>`, '.card { color: blue }') },
       actor,
     )
     const before = store.getComponents(canvasId).find((candidate) => candidate.id === def.id)!
@@ -732,7 +733,7 @@ describe('components edge cases', () => {
       const { def, frame } = makeComponent(
         canvasId,
         'Tag',
-        (id) => `<i class="tag" ${DOOP_ATTR.component}="${id}">t</i>`,
+        (id) => `<i class="tag" ${TONDO_ATTR.component}="${id}">t</i>`,
       )
       sent.length = 0
       actions.updateFrame(frame.id, { html: doc('<p>no main here now</p>') }, actor)

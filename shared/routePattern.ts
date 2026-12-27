@@ -19,6 +19,9 @@ const PARAM = ':id'
 
 /** Every route the browser calls, and the few outside `/api` a report can name. */
 const ROUTES = [
+  '/api/tondo',
+  '/api/tondo/membership',
+  '/api/tondo/assets',
   '/api/print/profiles',
   '/api/frames/:id/component-property',
   '/api/community/:id/components/:id/preview',

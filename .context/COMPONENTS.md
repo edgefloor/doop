@@ -1,4 +1,4 @@
-# COMPONENTS - doop
+# COMPONENTS - tondo
 
 What each primitive in `src/components/ui` is for, with its variants and sizes. Read on demand (not auto-imported):
 open it before building or changing a screen. The rule that screens compose these, and the tokens, type scale and
@@ -45,7 +45,7 @@ shapes they use, are in [DESIGN.md](DESIGN.md#components). Each primitive has a 
   caption, `tone` done/muted: the "connected / not connected" line), `Progress`, `Skeleton` (`shape="tile"` takes the
   Tile's `aspect` and matches its footprint, `row` a 56px list row, `card` a 150px card),
   `CodeBlock`, `List` (`PersonRow` is one person on a line: `avatar`, `name`, `detail`,
-  `trailing`), `ChoiceList` / `ChoiceRow` (a ringed panel of rows to go to, as Settings → Doop Agent lists its connections: `icon` an `AppIcon`, `title`, `description`, a chevron unless `trailing`; the import picker's sources, a frame's export formats), `SelectionBar` (`count`, `total`, `actions` of `SelectionBarAction`s: the "N of M
+  `trailing`), `ChoiceList` / `ChoiceRow` (a ringed panel of rows to go to, as Settings → Orbit lists its connections: `icon` an `AppIcon`, `title`, `description`, a chevron unless `trailing`; the import picker's sources, a frame's export formats), `SelectionBar` (`count`, `total`, `actions` of `SelectionBarAction`s: the "N of M
   selected · Clear" line over a checklist; `limit` and `capped` say when it is past or stopped at a limit; its rows'
   checkboxes come from `useChecklist`, which adds shift-click ranges), `Steps` / `Step` (a numbered how-to, numbered by a CSS
   counter), `Tabs` (`TabsList variant="card"` is the phone's full-width pane
@@ -55,7 +55,7 @@ shapes they use, are in [DESIGN.md](DESIGN.md#components). Each primitive has a 
   the same parts: `DashSidebar variant="rail"` (borderless, `bg-sub`, 236px), `DashSidebarBrand`
   (the Disc-D home button, with the rail's own controls as children), `DashSection` (a group
   that folds under its caption, the chevron turning aside; folded groups are kept per browser under
-  `doop-rail-sections`, `src/lib/railSections.ts`), `DashSectionLabel density="rail"` (a static group caption, no chevron) and `DashNavItem density="rail"` (the 31px
+  `tondo-rail-sections`, `src/lib/railSections.ts`), `DashSectionLabel density="rail"` (a static group caption, no chevron) and `DashNavItem density="rail"` (the 31px
   row; `as="div"` for a static row such as an agent, `count` for a mono number, `trailing` for
   anything else). `DashHeader variant="bare"` drops the fill and the rule on the rail pages.
   Home, Automations, Integrations, Community and Workspace all mount `AppRail`; Settings and Admin
@@ -91,7 +91,7 @@ shapes they use, are in [DESIGN.md](DESIGN.md#components). Each primitive has a 
   (`<BrandMark brand="github" size={16} />`). `AppIcon` draws a model provider, import source or
   export format on a rounded tile with an inset edge and a soft drop shadow. Use 32px in a list
   row and 40px beside a modal title. See `Brand` and `AppIconBrand` in `src/components/ui/brand-mark.tsx`.
-  `Wordmark`, `Logo` / `DoopMark` (the bare Disc-D; `animated` hops its dot, as the home greeting
+  `Wordmark`, `Logo` / `TondoMark` (the bare Disc-D; `animated` hops its dot, as the home greeting
   wears it), `icons.tsx` - identity. Feature tiles (`MetaTile`, the integrations'
   `Tile`s, `AgentIcon`) compose a `BrandMark`; nothing else inlines a logo path.
 - Editor chrome (`PropertyField`, `Toolbar`, `Panel`, `Menu`) - the canvas page's own set, still on

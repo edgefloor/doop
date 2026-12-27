@@ -26,13 +26,13 @@ async function held() {
 
 beforeAll(async () => {
   /* its frames are parsed against the clock, which a busy machine runs down */
-  server = await startServer({ DOOP_WORK_BUDGET_MS: '0' })
+  server = await startServer({ TONDO_WORK_BUDGET_MS: '0' })
   owner = await new Client(server).signUp('large-room@test.dev', 'Ada')
   canvas = await (await owner.post('/api/canvases', { name: 'Large' })).json()
-  const html = '<b class="tag" data-doop-prop="label">New</b>'
+  const html = '<b class="tag" data-tondo-prop="label">New</b>'
   const made = await owner.post(`/api/canvases/${canvas.id}/components`, { name: 'Tag', html, css: '.tag{color:teal}' })
   componentId = ((await made.json()) as { component: { id: string } }).component.id
-  const rows = Array.from({ length: 400 }, (_, at) => `<doop-use component="Tag" label="Row ${at}"></doop-use>`)
+  const rows = Array.from({ length: 400 }, (_, at) => `<tondo-use component="Tag" label="Row ${at}"></tondo-use>`)
   const body = `<!doctype html><html><head></head><body><p>before</p>${rows.join('')}</body></html>`
   frame = await (await owner.post(`/api/canvases/${canvas.id}/frames`, { name: 'Screen', html: body })).json()
 }, 120_000)
@@ -100,7 +100,7 @@ it('opens frames nobody has read since they were written', async () => {
   expect(await component.json()).toMatchObject({ component: { name: 'Text' } })
   const make = async (_: unknown, at: number) => {
     /* the first is longer than any one view may be */
-    const uses = '<doop-use component="Text"></doop-use>'.repeat(at ? 50 : 90)
+    const uses = '<tondo-use component="Text"></tondo-use>'.repeat(at ? 50 : 90)
     const html = `<!doctype html><html><head></head><body><h1>Frame ${at}</h1>${uses}</body></html>`
     const answer = await owner.post(`${path}/frames`, { name: `Frame ${at}`, html })
     const frame = (await answer.json()) as Frame

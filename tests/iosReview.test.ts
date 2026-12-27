@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { releaseNotes, submit } from '../scripts/ios-review.ts'
 
-const release = { version: '0.1.5', build: '14', notes: '• Keep the selected page visible' }
+const release = { appId: '1234567890', version: '0.1.5', build: '14', notes: '• Keep the selected page visible' }
 const build = { type: 'builds', id: 'binary', attributes: { processingState: 'VALID', version: '14', expired: false } }
 const version = {
   type: 'appStoreVersions',
@@ -33,7 +33,7 @@ function apple(
     if (method) writes.push({ path, method, data })
     if (path.startsWith('builds?')) {
       const query = new URLSearchParams(path.split('?')[1])
-      expect(query.get('filter[app]')).toBe('6820090720')
+      expect(query.get('filter[app]')).toBe('1234567890')
       expect(query.get('filter[version]')).toBe(release.build)
       expect(query.get('filter[preReleaseVersion.version]')).toBe(release.version)
       expect(query.get('filter[preReleaseVersion.platform]')).toBe('IOS')
@@ -48,7 +48,7 @@ function apple(
         },
       ]
     }
-    if (path.startsWith('apps/6820090720/appStoreVersions?'))
+    if (path.startsWith('apps/1234567890/appStoreVersions?'))
       return options.state
         ? [{ ...version, attributes: { ...version.attributes, appVersionState: options.state } }]
         : []

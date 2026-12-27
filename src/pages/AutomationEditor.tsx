@@ -3,7 +3,14 @@ import type { CanvasMeta } from '../../shared/types'
 import { clientIntegrations } from '../integrations'
 import { clearsStatus, type FrameStatus } from '../../shared/frameStatuses'
 import { StatusDot } from '../components/FrameApproval'
-import { AGENT_ROLES, roleById, roleName, roleDisplayName, agentDisplayName } from '../../shared/agents'
+import {
+  AGENT_ROLES,
+  DEFAULT_ROLE_ID,
+  roleById,
+  roleName,
+  roleDisplayName,
+  agentDisplayName,
+} from '../../shared/agents'
 import { useCanvasRoster } from '../hooks/use-roster'
 import {
   AUTOMATION_EXAMPLES,
@@ -237,7 +244,7 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
   /* the runs panel remembers whether it was open, like the canvas side panel */
   const [runsOpen, setRunsOpen] = useState(() => {
     try {
-      return localStorage.getItem('doop.automations.runs') !== 'closed'
+      return localStorage.getItem('tondo.automations.runs') !== 'closed'
     } catch {
       return true
     }
@@ -245,7 +252,7 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
   function toggleRuns(open: boolean) {
     setRunsOpen(open)
     try {
-      localStorage.setItem('doop.automations.runs', open ? 'open' : 'closed')
+      localStorage.setItem('tondo.automations.runs', open ? 'open' : 'closed')
     } catch {
       /* private mode */
     }
@@ -371,7 +378,7 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
             ? ({ id, type: 'pull', provider: integration, url: '', canvasId } as Step)
             : kind === 'pull'
               ? { id, type: 'pull', provider: 'meta', accountId: '', filter: 'active', canvasId }
-              : { id, type: 'agent', title: '', prompt: '', roles: ['doop'], canvasId }
+              : { id, type: 'agent', title: '', prompt: '', roles: [DEFAULT_ROLE_ID], canvasId }
     setDraft({ ...draft, steps: [...draft.steps, step] })
     setAdding(false)
   }
@@ -1414,7 +1421,7 @@ function StepPicker({ onPick, onCancel }: { onPick: (kind: string) => void; onCa
       <div className="mt-3 grid grid-cols-2 gap-2">
         {AUTOMATION_EXAMPLES.filter((e) => e.trigger === 'approval').map((e) => (
           <Pressable focus="none" key={e.id} className={tile} onClick={() => onPick(e.id)}>
-            <RoleMark role={roleById('doop', AGENT_ROLES)} size={22} />
+            <RoleMark role={roleById(DEFAULT_ROLE_ID, AGENT_ROLES)} size={22} />
             <b className="text-body font-medium">{exampleName(t, e)}</b>
             <span className="text-caption text-ink-soft">{exampleBlurb(t, e)}</span>
           </Pressable>
@@ -1670,7 +1677,7 @@ function duration(t: Translate, ms: number): string {
 
 /* a role's one-liner in the app's language; the role's name is its identity */
 const ROLE_BLURB: Record<string, PlainMessageKey> = {
-  doop: 'automations.roleBlurbDoop',
+  tondo: 'automations.roleBlurbTondo',
   ux: 'automations.roleBlurbUx',
   copy: 'automations.roleBlurbCopy',
   brand: 'automations.roleBlurbBrand',

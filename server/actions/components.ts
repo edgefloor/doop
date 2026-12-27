@@ -10,7 +10,7 @@ import { warmHostedIcons } from '../iconProxy.ts'
 import { libraryTokenInputs, libraryTokensMissing as missingLibraryTokens } from '../../shared/libraryCommands.ts'
 import type { DesignToken } from '../../shared/designTokens.ts'
 import type { Actor } from '../../shared/types.ts'
-import { DOOP_ATTR } from '../../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../../shared/tondoAttrs.ts'
 import { setKey, dropKey, resolveActor } from './effects.ts'
 import { logComponent, broadcastComponent } from './componentEvents.ts'
 import { createTokens } from './tokens.ts'
@@ -21,7 +21,7 @@ import { createTokens } from './tokens.ts'
 export function releaseMains(canvasId: string, frameId: string, actor: Actor) {
   for (const def of store.getComponents(canvasId)) {
     if (def.mainFrameId !== frameId) continue
-    const marker = `${DOOP_ATTR.component}="${def.id}"`
+    const marker = `${TONDO_ATTR.component}="${def.id}"`
     const elsewhere = store.getCanvas(canvasId)?.frames.find((frame) => frame.html.includes(marker))
     const released = releasedMain(def, elsewhere?.id ?? null, Date.now(), actor.name)
     store.saveComponent(canvasId, released)
@@ -69,7 +69,7 @@ export function prepareWrite(
     frame && frameMapOf(frame) && frame.html === priorHtml ? patchFrame(canvas, frame, html, by, options) : undefined
   if (patched?.icons) warmHostedIcons(patched.icons)
   if (patched) return recordPrepared(canvasId, frameId, by, patched.prepared, carried)
-  /* faces after the components: an expanded <doop-use> may name a library family. The
+  /* faces after the components: an expanded <tondo-use> may name a library family. The
      font scan reads the composed document (a component's rules, a font token's value);
      what is kept is its source (shared/framePipeline.ts) */
   const prepared = prepareFrameDocument(

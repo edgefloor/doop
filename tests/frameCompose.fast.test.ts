@@ -10,7 +10,7 @@ import {
   type FrameResources,
   type SharedComponent,
 } from '../shared/frameCompose.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 /**
  * A frame's stored HTML is its source; the canvas's component stylesheets, the
@@ -28,8 +28,8 @@ function component(id: string, extra: Partial<SharedComponent> = {}): SharedComp
   return {
     id,
     name: id,
-    template: `<div data-doop-part="a" class="${id}"></div>`,
-    css: `:where([data-doop-instance="${id}"]).${id}{color:var(--ink)}`,
+    template: `<div data-tondo-part="a" class="${id}"></div>`,
+    css: `:where([data-tondo-instance="${id}"]).${id}{color:var(--ink)}`,
     head: [],
     ...extra,
   }
@@ -38,13 +38,14 @@ function component(id: string, extra: Partial<SharedComponent> = {}): SharedComp
 const TOKENS = [token('--ink', '#111', 1), token('--paper', '#fff', 2), token('--unused', 'red', 3)]
 const BUTTON = component('cbutton')
 const CARD = component('ccard', {
-  template: '<div data-doop-part="a" class="ccard"><doop-use component="cbutton" data-doop-part="b"></doop-use></div>',
-  css: ':where([data-doop-instance="ccard"]).ccard{background:var(--paper)}',
+  template:
+    '<div data-tondo-part="a" class="ccard"><tondo-use component="cbutton" data-tondo-part="b"></tondo-use></div>',
+  css: ':where([data-tondo-instance="ccard"]).ccard{background:var(--paper)}',
   head: ['<link rel="stylesheet" href="https://fonts.example/inter.css">'],
 })
 const RESOURCES: FrameResources = { tokens: TOKENS, themes: [], components: [BUTTON, CARD] }
 
-const instance = (id: string) => `<div data-doop-instance="${id}" data-doop-rev="1" class="${id}">x</div>`
+const instance = (id: string) => `<div data-tondo-instance="${id}" data-tondo-rev="1" class="${id}">x</div>`
 
 const DOCUMENTS = {
   full: `<!doctype html><html><head><title>t</title><style>body{color:var(--ink)}</style></head><body>${instance('ccard')}</body></html>`,
@@ -58,7 +59,7 @@ const DOCUMENTS = {
 /** What every frame write did before the pair existed: the components pass, then the tokens. */
 function asWritten(html: string, resources: FrameResources): string {
   const used = componentClosure(
-    [...html.matchAll(/\sdata-doop-instance="([^"]+)"/g)].map((match) => match[1]!),
+    [...html.matchAll(/\sdata-tondo-instance="([^"]+)"/g)].map((match) => match[1]!),
     resources.components,
   )
   return withTokenBlock(syncComponentHead(html, used), resources.tokens, resources.themes)
@@ -72,34 +73,34 @@ describe('composeFrameHtml', () => {
   it('puts the token block first in the head and the component stylesheets last', () => {
     const composed = composeFrameHtml(DOCUMENTS.full, RESOURCES)
     const head = composed.slice(composed.indexOf('<head>'), composed.indexOf('</head>'))
-    expect(head.startsWith(`<head><style ${DOOP_ATTR.tokens}>`)).toBe(true)
-    expect(head.endsWith(`<style ${DOOP_ATTR.componentCss}="ccard">\n${CARD.css}\n</style>\n`)).toBe(true)
+    expect(head.startsWith(`<head><style ${TONDO_ATTR.tokens}>`)).toBe(true)
+    expect(head.endsWith(`<style ${TONDO_ATTR.componentCss}="ccard">\n${CARD.css}\n</style>\n`)).toBe(true)
     /* the frame's own sheet sits between them: the cascade order of a written frame */
-    expect(head.indexOf('body{color:var(--ink)}')).toBeGreaterThan(head.indexOf(DOOP_ATTR.tokens))
-    expect(head.indexOf('body{color:var(--ink)}')).toBeLessThan(head.indexOf(DOOP_ATTR.componentCss))
+    expect(head.indexOf('body{color:var(--ink)}')).toBeGreaterThan(head.indexOf(TONDO_ATTR.tokens))
+    expect(head.indexOf('body{color:var(--ink)}')).toBeLessThan(head.indexOf(TONDO_ATTR.componentCss))
   })
 
   it('carries the tokens its components name, and only the tokens it names', () => {
     const composed = composeFrameHtml(DOCUMENTS.bodyOnly, RESOURCES)
     /* the frame names no token itself: --ink comes through the button's rules */
-    expect(composed).toContain(`<style ${DOOP_ATTR.tokens}>${tokensCss([TOKENS[0]!])}</style>`)
+    expect(composed).toContain(`<style ${TONDO_ATTR.tokens}>${tokensCss([TOKENS[0]!])}</style>`)
     expect(composed).not.toContain('--unused')
   })
 
   it('brings a nested component along, dependencies first, with the head tags it relies on', () => {
     const composed = composeFrameHtml(DOCUMENTS.full, RESOURCES)
-    expect(composed.indexOf(`${DOOP_ATTR.componentCss}="cbutton"`)).toBeGreaterThan(-1)
-    expect(composed.indexOf(`${DOOP_ATTR.componentCss}="cbutton"`)).toBeLessThan(
-      composed.indexOf(`${DOOP_ATTR.componentCss}="ccard"`),
+    expect(composed.indexOf(`${TONDO_ATTR.componentCss}="cbutton"`)).toBeGreaterThan(-1)
+    expect(composed.indexOf(`${TONDO_ATTR.componentCss}="cbutton"`)).toBeLessThan(
+      composed.indexOf(`${TONDO_ATTR.componentCss}="ccard"`),
     )
     expect(composed).toContain(
-      `<link ${DOOP_ATTR.componentHead} rel="stylesheet" href="https://fonts.example/inter.css">`,
+      `<link ${TONDO_ATTR.componentHead} rel="stylesheet" href="https://fonts.example/inter.css">`,
     )
   })
 
   it('does not repeat a head tag the frame has of its own', () => {
     const own = DOCUMENTS.full.replace('<title>t</title>', CARD.head[0]!)
-    expect(composeFrameHtml(own, RESOURCES)).not.toContain(DOOP_ATTR.componentHead)
+    expect(composeFrameHtml(own, RESOURCES)).not.toContain(TONDO_ATTR.componentHead)
   })
 
   it('leaves a document that uses nothing shared exactly as it is', () => {
@@ -128,22 +129,22 @@ describe('composeFrameHtml', () => {
     expect(composed).not.toContain('hotpink')
     expect(composed).not.toContain('.old{}')
     expect(composed).not.toContain('tailwindcss')
-    expect(composed.match(new RegExp(DOOP_ATTR.tokens, 'g'))).toHaveLength(1)
-    expect(composed.match(new RegExp(`${DOOP_ATTR.componentCss}="cbutton"`, 'g'))).toHaveLength(1)
+    expect(composed.match(new RegExp(TONDO_ATTR.tokens, 'g'))).toHaveLength(1)
+    expect(composed.match(new RegExp(`${TONDO_ATTR.componentCss}="cbutton"`, 'g'))).toHaveLength(1)
   })
 
   it('drops the blocks of a component the document no longer uses', () => {
     const fat = composeFrameHtml(DOCUMENTS.full, RESOURCES)
     const without = fat.replace(instance('ccard'), '<p>plain</p>')
     const composed = composeFrameHtml(without, RESOURCES)
-    expect(composed).not.toContain(DOOP_ATTR.componentCss)
-    expect(composed).not.toContain(DOOP_ATTR.componentHead)
+    expect(composed).not.toContain(TONDO_ATTR.componentCss)
+    expect(composed).not.toContain(TONDO_ATTR.componentHead)
   })
 
   it('still supplies the stylesheet of a deleted component: its instances keep their look', () => {
     const deleted = { ...BUTTON, status: 'deleted' as const }
     const composed = composeFrameHtml(DOCUMENTS.bodyOnly, { ...RESOURCES, components: [deleted, CARD] })
-    expect(composed).toContain(`<style ${DOOP_ATTR.componentCss}="cbutton">`)
+    expect(composed).toContain(`<style ${TONDO_ATTR.componentCss}="cbutton">`)
   })
 
   it('a streaming document gets nothing until its top has settled', () => {
@@ -159,7 +160,7 @@ describe('composeFrameHtml', () => {
     /* create_frame takes a fragment, and agents stream one: no head or body tag ever arrives */
     const fragment = `<style>h1{color:var(--ink)}</style><section>${instance('cbutton')}`
     expect(composeFrameHtml(fragment, RESOURCES, { partial: true })).toBe(asWritten(fragment, RESOURCES))
-    expect(composeFrameHtml(fragment, RESOURCES, { partial: true })).toContain(DOOP_ATTR.tokens)
+    expect(composeFrameHtml(fragment, RESOURCES, { partial: true })).toContain(TONDO_ATTR.tokens)
   })
 
   it.each(['<!doctype html><html>', '<!-- hero -->\n<html>', '<!-- hero <p>', '<html lang="en"><p>'])(
@@ -176,9 +177,9 @@ describe('stripSharedBlocks', () => {
     /* a stored source is what a write leaves: the first strip of its composition */
     const source = sourceOf(composeFrameHtml(html, RESOURCES), RESOURCES.components)
     expect(sourceOf(composeFrameHtml(source, RESOURCES), RESOURCES.components)).toBe(source)
-    expect(source).not.toContain(DOOP_ATTR.tokens)
-    expect(source).not.toContain(DOOP_ATTR.componentCss)
-    expect(source).not.toContain(DOOP_ATTR.componentHead)
+    expect(source).not.toContain(TONDO_ATTR.tokens)
+    expect(source).not.toContain(TONDO_ATTR.componentCss)
+    expect(source).not.toContain(TONDO_ATTR.componentHead)
   })
 
   it.each(['full', 'headOnly', 'plain'] as const)('is exact for a document with a head: %s', (name) => {
@@ -190,17 +191,17 @@ describe('stripSharedBlocks', () => {
     const tokensOnly: FrameResources = { ...RESOURCES, components: [] }
     for (const html of ['<p style="color:var(--ink)">x</p>', '<!doctype html><p style="color:var(--ink)">x</p>']) {
       const composed = composeFrameHtml(html, tokensOnly)
-      expect(composed).toContain(DOOP_ATTR.tokens)
+      expect(composed).toContain(TONDO_ATTR.tokens)
       expect(stripSharedBlocks(composed)).toBe(html)
     }
   })
 
   it('takes out the blocks as a browser serializes them', () => {
     const serialized =
-      '<!doctype html>\n<html><head><style data-doop-tokens="">:root{--ink:#111}</style>' +
-      '<link data-doop-component-head="" rel="stylesheet" href="https://fonts.example/inter.css">\n' +
-      '<script data-doop-component-head="" src="https://cdn.tailwindcss.com"></script>\n' +
-      `<style ${DOOP_ATTR.componentCss}="cbutton">\n.x{}\n</style>\n</head><body>${instance('cbutton')}</body></html>`
+      '<!doctype html>\n<html><head><style data-tondo-tokens="">:root{--ink:#111}</style>' +
+      '<link data-tondo-component-head="" rel="stylesheet" href="https://fonts.example/inter.css">\n' +
+      '<script data-tondo-component-head="" src="https://cdn.tailwindcss.com"></script>\n' +
+      `<style ${TONDO_ATTR.componentCss}="cbutton">\n.x{}\n</style>\n</head><body>${instance('cbutton')}</body></html>`
     expect(stripSharedBlocks(serialized)).toBe(
       `<!doctype html>\n<html><head></head><body>${instance('cbutton')}</body></html>`,
     )
@@ -208,9 +209,9 @@ describe('stripSharedBlocks', () => {
 
   it('leaves the frame’s own material alone', () => {
     const own =
-      '<head><style data-doop-fonts>@font-face{font-family:X}</style>' +
-      '<link rel="stylesheet" data-doop-webfonts href="https://fonts.googleapis.com/css2?family=Inter">' +
-      '<style data-doop-detached-css="cbutton.1">.d{}</style><style>.mine{color:var(--ink)}</style></head><body></body>'
+      '<head><style data-tondo-fonts>@font-face{font-family:X}</style>' +
+      '<link rel="stylesheet" data-tondo-webfonts href="https://fonts.googleapis.com/css2?family=Inter">' +
+      '<style data-tondo-detached-css="cbutton.1">.d{}</style><style>.mine{color:var(--ink)}</style></head><body></body>'
     expect(stripSharedBlocks(own)).toBe(own)
     expect(stripSharedBlocks(composeFrameHtml(own, RESOURCES))).toBe(own)
   })
@@ -225,19 +226,19 @@ describe('a hollow component', () => {
      instance's frame holds is the only one, so it stays in the frame */
   const hollow = component('chollow', { template: '', css: '' })
   const resources: FrameResources = { ...RESOURCES, components: [hollow, BUTTON] }
-  const kept = `<style ${DOOP_ATTR.componentCss}="chollow">\n.kept{}\n</style>\n`
+  const kept = `<style ${TONDO_ATTR.componentCss}="chollow">\n.kept{}\n</style>\n`
   const html = `<head>${kept}</head><body>${instance('chollow')}${instance('cbutton')}</body>`
 
   it('keeps its stylesheet in the source', () => {
     const source = sourceOf(composeFrameHtml(html, resources), resources.components)
     expect(source).toContain(kept)
-    expect(source).not.toContain(`${DOOP_ATTR.componentCss}="cbutton"`)
+    expect(source).not.toContain(`${TONDO_ATTR.componentCss}="cbutton"`)
   })
 
   it('composes with the stylesheet it has, beside the others', () => {
     const composed = composeFrameHtml(html, resources)
     expect(composed).toContain(kept)
-    expect(composed).toContain(`${DOOP_ATTR.componentCss}="cbutton"`)
+    expect(composed).toContain(`${TONDO_ATTR.componentCss}="cbutton"`)
     expect(composeFrameHtml(composed, resources)).toBe(composed)
   })
 })

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Actor } from '../shared/types'
 import { MAX_COMPONENT_HISTORY } from '../shared/components'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 vi.mock('../server/db/persist.ts', () => ({
   saveComponent: () => {},
@@ -41,7 +41,7 @@ const { printShell } = await import('../server/pdfExport.ts')
 /**
  * What a frame stores, and what a change to the canvas's shared styles writes.
  * Lean storage (the default): a frame keeps its source, and a token value or a
- * component's rules change with no frame written. `DOOP_LEAN_FRAME_STORAGE=false`
+ * component's rules change with no frame written. `TONDO_LEAN_FRAME_STORAGE=false`
  * (the temporary switch back): the composed document is stored and those changes
  * rewrite frames, as before. Either way the composed document is the same, also
  * for a database holding frames of both forms.
@@ -62,7 +62,7 @@ const doc = (body: string, css = '') =>
   `<!doctype html><html><head><style>${css}</style></head><body>${body}</body></html>`
 
 const html = (frameId: string) => store.getFrame(frameId)!.html
-const SHARED = [DOOP_ATTR.tokens, DOOP_ATTR.componentCss, DOOP_ATTR.componentHead]
+const SHARED = [TONDO_ATTR.tokens, TONDO_ATTR.componentCss, TONDO_ATTR.componentHead]
 
 /** A canvas with two tokens, a Button component styled through one of them, a frame
  *  using the Button and a token, and a frame that uses nothing shared. */
@@ -83,7 +83,7 @@ function setup() {
     main.id,
     {
       html: doc(
-        `<button class="btn" ${DOOP_ATTR.component}="${button.id}"><span data-doop-prop="label">Buy</span></button>`,
+        `<button class="btn" ${TONDO_ATTR.component}="${button.id}"><span data-tondo-prop="label">Buy</span></button>`,
         '.btn { color: var(--brand); padding: 8px }',
       ),
     },
@@ -93,7 +93,7 @@ function setup() {
     canvas.id,
     {
       name: 'Page',
-      html: doc('<h1 style="color:var(--ink)">Title</h1><doop-use component="Button" label="Go"></doop-use>'),
+      html: doc('<h1 style="color:var(--ink)">Title</h1><tondo-use component="Button" label="Go"></tondo-use>'),
     },
     human,
   )!
@@ -141,22 +141,22 @@ it('expires a component preview when a missing dependency in a themed expression
 
 describe.each([
   ['lean storage (the default)', undefined, true],
-  ['DOOP_LEAN_FRAME_STORAGE=false', 'false', false],
+  ['TONDO_LEAN_FRAME_STORAGE=false', 'false', false],
 ] as const)('%s', (_name, setting, lean) => {
   const start = () => {
-    stubEnv('DOOP_LEAN_FRAME_STORAGE', setting)
+    stubEnv('TONDO_LEAN_FRAME_STORAGE', setting)
     return setup()
   }
 
   it(lean ? 'stores a frame’s source' : 'stores the composed document', () => {
     const { page, canvasId } = start()
     const stored = html(page.id)
-    expect(stored).toContain(`${DOOP_ATTR.instance}=`)
-    for (const mark of [DOOP_ATTR.tokens, DOOP_ATTR.componentCss]) expect(stored.includes(mark)).toBe(!lean)
+    expect(stored).toContain(`${TONDO_ATTR.instance}=`)
+    for (const mark of [TONDO_ATTR.tokens, TONDO_ATTR.componentCss]) expect(stored.includes(mark)).toBe(!lean)
     /* what is rendered is the same document either way */
     const composed = composedHtml(canvasId, stored)
-    expect(composed).toContain(`<style ${DOOP_ATTR.tokens}>`)
-    expect(composed).toMatch(new RegExp(`<style ${DOOP_ATTR.componentCss}="[^"]+">[^<]*color: var\\(--brand\\)`))
+    expect(composed).toContain(`<style ${TONDO_ATTR.tokens}>`)
+    expect(composed).toMatch(new RegExp(`<style ${TONDO_ATTR.componentCss}="[^"]+">[^<]*color: var\\(--brand\\)`))
     /* --brand is named only by the Button's rules */
     expect(composed).toMatch(/--brand:blue/)
     if (!lean) expect(composed).toBe(stored)
@@ -205,7 +205,7 @@ describe.each([
     actions.setTokens(canvasId, [{ name: '--brand', newName: '--accent' }], human)
     expect(store.getComponents(canvasId).find((def) => def.id === button.id)!.css).toContain('var(--accent)')
     const composed = composedHtml(canvasId, html(page.id))
-    expect(composed).toMatch(new RegExp(`<style ${DOOP_ATTR.componentCss}="[^"]+">[^<]*color: var\\(--accent\\)`))
+    expect(composed).toMatch(new RegExp(`<style ${TONDO_ATTR.componentCss}="[^"]+">[^<]*color: var\\(--accent\\)`))
     expect(composed).toContain('--accent:blue')
     expect(composed).not.toContain('--brand')
   })
@@ -239,7 +239,7 @@ describe.each([
   it('a change to a component’s markup still reaches the frames using it', async () => {
     const { canvasId, main, page } = start()
     actions.updateFrame(main.id, { html: html(main.id).replace('>Buy<', '>Buy now<') }, human)
-    actions.updateFrame(main.id, { html: html(main.id).replace('<span', '<i data-doop-part="zz">★</i><span') }, human)
+    actions.updateFrame(main.id, { html: html(main.id).replace('<span', '<i data-tondo-part="zz">★</i><span') }, human)
     await propagation.whenCanvasIdle(canvasId)
     expect(frameUpdates()).toContain(page.id)
     expect(html(page.id)).toContain('★')
@@ -248,7 +248,7 @@ describe.each([
   it('agents read the source: no component stylesheet and no token block', () => {
     const { page } = start()
     const compact = compactFrameHtml(store.getFrame(page.id)!)
-    expect(compact).toContain('<doop-use')
+    expect(compact).toContain('<tondo-use')
     for (const mark of SHARED) expect(compact).not.toContain(mark)
   })
 
@@ -256,16 +256,16 @@ describe.each([
     const { page } = start()
     const shell = printShell(store.getFrame(page.id)!)
     /* the design is the iframe's srcdoc: the canvas's styles are in it, escaped with it */
-    expect(shell).toContain(`<style ${DOOP_ATTR.tokens}>`)
+    expect(shell).toContain(`<style ${TONDO_ATTR.tokens}>`)
     expect(shell).toContain('--ink:#111')
-    expect(shell).toMatch(new RegExp(`<style ${DOOP_ATTR.componentCss}=&quot;[^&]+&quot;>`))
+    expect(shell).toMatch(new RegExp(`<style ${TONDO_ATTR.componentCss}=&quot;[^&]+&quot;>`))
   })
 })
 
 describe('a canvas holding frames of both forms', () => {
   /** `page` stored composed (as before lean storage), `twin` stored lean, same design. */
   function mixed() {
-    stubEnv('DOOP_LEAN_FRAME_STORAGE', 'false')
+    stubEnv('TONDO_LEAN_FRAME_STORAGE', 'false')
     const made = setup()
     const design = html(made.page.id)
     unstubAllEnvs()
@@ -273,20 +273,20 @@ describe('a canvas holding frames of both forms', () => {
       made.canvasId,
       {
         name: 'Twin',
-        html: doc('<h1 style="color:var(--ink)">Title</h1><doop-use component="Button" label="Go"></doop-use>'),
+        html: doc('<h1 style="color:var(--ink)">Title</h1><tondo-use component="Button" label="Go"></tondo-use>'),
       },
       human,
     )!
     sent.length = 0
-    expect(design).toContain(DOOP_ATTR.tokens)
-    expect(html(twin.id)).not.toContain(DOOP_ATTR.tokens)
+    expect(design).toContain(TONDO_ATTR.tokens)
+    expect(html(twin.id)).not.toContain(TONDO_ATTR.tokens)
     return { ...made, twin }
   }
 
   /* instance ids differ between two frames: compare what the canvas supplied */
   const blocks = (composed: string) => ({
-    tokens: /<style data-doop-tokens>[\s\S]*?<\/style>/.exec(composed)?.[0],
-    component: new RegExp(`<style ${DOOP_ATTR.componentCss}="[^"]+">[\\s\\S]*?</style>`).exec(composed)?.[0],
+    tokens: /<style data-tondo-tokens>[\s\S]*?<\/style>/.exec(composed)?.[0],
+    component: new RegExp(`<style ${TONDO_ATTR.componentCss}="[^"]+">[\\s\\S]*?</style>`).exec(composed)?.[0],
   })
 
   it('composes an old stored frame and a lean one to the same styles, through every change', async () => {
@@ -302,7 +302,7 @@ describe('a canvas holding frames of both forms', () => {
     same()
     expect(composedHtml(canvasId, html(page.id))).toContain('padding: 20px')
     /* the stale blocks were replaced, not added to */
-    expect(composedHtml(canvasId, html(page.id)).match(new RegExp(DOOP_ATTR.tokens, 'g'))).toHaveLength(1)
+    expect(composedHtml(canvasId, html(page.id)).match(new RegExp(TONDO_ATTR.tokens, 'g'))).toHaveLength(1)
   })
 
   it('leaves the old stored frame unwritten when only shared styles change', async () => {
@@ -327,24 +327,24 @@ describe('a canvas holding frames of both forms', () => {
 
   it('switched off again, a lean frame is stored composed on its next write', () => {
     const { twin } = mixed()
-    stubEnv('DOOP_LEAN_FRAME_STORAGE', 'false')
+    stubEnv('TONDO_LEAN_FRAME_STORAGE', 'false')
     actions.updateFrame(twin.id, { html: html(twin.id).replace('Title', 'Renamed') }, human)
-    expect(html(twin.id)).toContain(DOOP_ATTR.tokens)
-    expect(html(twin.id)).toContain(DOOP_ATTR.componentCss)
+    expect(html(twin.id)).toContain(TONDO_ATTR.tokens)
+    expect(html(twin.id)).toContain(TONDO_ATTR.componentCss)
   })
 })
 
 describe.each([
   ['lean storage (the default)', undefined],
-  ['DOOP_LEAN_FRAME_STORAGE=false', 'false'],
+  ['TONDO_LEAN_FRAME_STORAGE=false', 'false'],
 ] as const)('revisions of a component’s rules alone, %s', (_name, setting) => {
   const markOf = (frameId: string, componentId: string) =>
-    Number(new RegExp(`${DOOP_ATTR.instance}="${componentId}" data-doop-rev="(\\d+)"`).exec(html(frameId))![1])
+    Number(new RegExp(`${TONDO_ATTR.instance}="${componentId}" data-tondo-rev="(\\d+)"`).exec(html(frameId))![1])
   const defOf = (canvasId: string, id: string) => store.getComponents(canvasId).find((def) => def.id === id)!
 
   /** more rules-only revisions than the history kept of a component */
   async function restyledPastHistory() {
-    stubEnv('DOOP_LEAN_FRAME_STORAGE', setting)
+    stubEnv('TONDO_LEAN_FRAME_STORAGE', setting)
     const made = setup()
     const marked = markOf(made.page.id, made.button.id)
     for (let step = 0; step < MAX_COMPONENT_HISTORY + 5; step++) restyleMain(made.main.id, `${20 + step}px`)
@@ -366,7 +366,7 @@ describe.each([
     const { canvasId, page, button } = await restyledPastHistory()
     /* what a person does in the frame: type over the label, restyle the text */
     const edited = html(page.id).replace(
-      /(<span data-doop-part="[^"]+")>Go<\/span>/,
+      /(<span data-tondo-part="[^"]+")>Go<\/span>/,
       '$1 style="color: tomato">Go further</span>',
     )
     expect(edited).not.toBe(html(page.id))
@@ -375,10 +375,10 @@ describe.each([
     expect(saved).toContain('Go further')
     expect(saved).toContain('color: tomato')
     expect(saved).toContain('&quot;label&quot;:&quot;Go further&quot;')
-    expect(saved).toContain('data-doop-overrides=')
+    expect(saved).toContain('data-tondo-overrides=')
     /* and they hold when the component's markup changes next */
     const main = defOf(canvasId, button.id).mainFrameId!
-    actions.updateFrame(main, { html: html(main).replace('<span', '<i data-doop-part="zz">★</i><span') }, human)
+    actions.updateFrame(main, { html: html(main).replace('<span', '<i data-tondo-part="zz">★</i><span') }, human)
     await propagation.whenCanvasIdle(canvasId)
     const after = html(page.id)
     expect(after).toContain('★')
@@ -392,14 +392,14 @@ describe.each([
   it('still merge an instance left behind a markup change, though the kept states are all rules-only', async () => {
     const { canvasId, page, button, main, marked } = await restyledPastHistory()
     /* the markup changes with propagation switched off: the page's instance stays behind */
-    stubEnv('DOOP_DEFER_COMPONENT_PROPAGATION', 'true')
-    actions.updateFrame(main.id, { html: html(main.id).replace('<span', '<i data-doop-part="zz">★</i><span') }, human)
+    stubEnv('TONDO_DEFER_COMPONENT_PROPAGATION', 'true')
+    actions.updateFrame(main.id, { html: html(main.id).replace('<span', '<i data-tondo-part="zz">★</i><span') }, human)
     expect(markOf(page.id, button.id)).toBe(marked)
     /* its base is a kept state of the span its mark belongs to, long after revision `marked` itself went */
     expect(defOf(canvasId, button.id).history.some((entry) => entry.rev === marked)).toBe(false)
     actions.updateFrame(
       page.id,
-      { html: html(page.id).replace(/(<span data-doop-part="[^"]+")>Go<\/span>/, '$1>Go further</span>') },
+      { html: html(page.id).replace(/(<span data-tondo-part="[^"]+")>Go<\/span>/, '$1>Go further</span>') },
       human,
     )
     expect(html(page.id)).toContain('Go further')

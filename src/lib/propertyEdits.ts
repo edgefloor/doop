@@ -12,7 +12,7 @@ import { push } from './history/push'
 import type { Command } from './history/entries'
 import { t } from './i18n'
 import { queueInstanceEdit } from './instanceEdits'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 import { elementPath, readDocument, rootPartKey } from './layers'
 import { isLayerLocked } from './layerTargets'
 import { hasLocalEdit } from './localEdits'
@@ -151,7 +151,7 @@ function editablePartOrInstance(
   const root = readDocument(frame.html).querySelector(elementIdSelector(instanceId))
   if (!root) return false
   if (part === null) {
-    if (root.querySelector(`[${DOOP_ATTR.locked}]`)) return false
+    if (root.querySelector(`[${TONDO_ATTR.locked}]`)) return false
     // Block existing drafts before submitting. A later queued draft waits
     // on us, so it must not prevent recovery of an already committed receipt.
     if (attempt > 0) return true
@@ -162,12 +162,12 @@ function editablePartOrInstance(
         (command.instanceId === instanceId || root.querySelector(elementIdSelector(command.instanceId))),
     )
   }
-  const def = useStore.getState().canvas?.components?.find((d) => d.id === root.getAttribute(DOOP_ATTR.instance))
-  if (def && rootPartKey(def) === part) return !root.closest('[' + DOOP_ATTR.locked + ']')
-  const matches = [...root.querySelectorAll(`[${DOOP_ATTR.part}]`)].filter(
-    (el) => el.getAttribute(DOOP_ATTR.part) === part && el.closest(`[${DOOP_ATTR.instance}]`) === root,
+  const def = useStore.getState().canvas?.components?.find((d) => d.id === root.getAttribute(TONDO_ATTR.instance))
+  if (def && rootPartKey(def) === part) return !root.closest('[' + TONDO_ATTR.locked + ']')
+  const matches = [...root.querySelectorAll(`[${TONDO_ATTR.part}]`)].filter(
+    (el) => el.getAttribute(TONDO_ATTR.part) === part && el.closest(`[${TONDO_ATTR.instance}]`) === root,
   )
-  return matches.length === 1 && !matches[0]!.closest(`[${DOOP_ATTR.locked}]`)
+  return matches.length === 1 && !matches[0]!.closest(`[${TONDO_ATTR.locked}]`)
 }
 
 /** Layer selectors include the tag name. Keep a single selected root on
@@ -351,7 +351,7 @@ async function resolvePriority({ command, priority }: Pending): Promise<Pending>
   if (!priority || !('field' in command) || command.field === 'text' || command.next.kind !== 'literal')
     return { command }
   const value = command.next.value
-  const result = await requestFrame(command.frameId, 'doop:style-priority', {
+  const result = await requestFrame(command.frameId, 'tondo:style-priority', {
     selector: priority.selector,
     instanceId: command.instanceId,
     part: command.part,

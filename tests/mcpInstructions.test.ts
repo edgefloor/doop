@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { describe, expect, it, vi } from 'vitest'
-import { DOOP_GUIDE, GUIDE_TOPICS, guideFor } from '../server/guide.ts'
+import { TONDO_GUIDE, GUIDE_TOPICS, guideFor } from '../server/guide.ts'
 import { buildMcpServer, INSTRUCTIONS } from '../server/mcp.ts'
 
 vi.mock('../server/db/persist.ts', () => ({ saveCanvas: () => {}, saveFrame: () => {}, saveActivity: () => {} }))
@@ -37,24 +37,24 @@ describe('server instructions', () => {
 })
 
 describe('get_guide', () => {
-  it('still serves the main guide to clients with the original topic saved', async () => {
+  it('serves the Tondo guide through MCP', async () => {
     const client = await connect()
     const get = (topic: string) => client.callTool({ name: 'get_guide', arguments: { topic } })
-    expect(await get('doop-instructions')).toEqual(await get('tondo-instructions'))
+    expect(JSON.stringify(await get('tondo-instructions'))).toContain('Tondo')
     await client.close()
   })
 
   it('keeps the main guide within its budget and points at every other topic', () => {
-    expect(DOOP_GUIDE.length).toBeLessThanOrEqual(MAIN_GUIDE_BUDGET)
+    expect(TONDO_GUIDE.length).toBeLessThanOrEqual(MAIN_GUIDE_BUDGET)
     for (const topic of GUIDE_TOPICS.filter((t) => t !== 'tondo-instructions')) {
-      expect(DOOP_GUIDE).toContain(`**${topic}**`)
+      expect(TONDO_GUIDE).toContain(`**${topic}**`)
     }
   })
 
   it('lists the public Orbit handle in the team guide', () => {
     const guide = guideFor('comments-and-agents')
     expect(guide).toContain('**Orbit** (@orbit)')
-    expect(guide).not.toContain('@doop')
+    expect(guide).not.toContain('@tondo')
   })
 
   it('serves every topic, and its description names them', async () => {

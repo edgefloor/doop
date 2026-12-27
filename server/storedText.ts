@@ -1,6 +1,6 @@
 import { placedCounts } from '../shared/componentCommands.ts'
 import { USE_TAG, type ComponentDef } from '../shared/components.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import type { Frame } from '../shared/types.ts'
 import { styleIn } from './authoredCss.ts'
 import { htmlKey, htmlLoaded, residentSource } from './frameHtml.ts'
@@ -104,7 +104,7 @@ export function outlineToFile(
   }
 }
 
-const NAMES_COMPONENT = new RegExp(`<${USE_TAG}\\b|\\s${DOOP_ATTR.instance}=`)
+const NAMES_COMPONENT = new RegExp(`<${USE_TAG}\\b|\\s${TONDO_ATTR.instance}=`)
 
 /** The frame as it stands now has this outline: its row said so, or was just written with it. */
 export function keepOutline(frame: Frame, outline: FrameOutline) {
@@ -136,7 +136,7 @@ const textOf = (frame: Frame): string => standingMap(frame)?.source ?? residentS
 /** Is the component's main in this frame? Its marker is always in the frame's own text: a main is never written as a
  *  reference, and no component renders one. */
 export const holdsMain = (frame: Frame, componentId: string): boolean =>
-  textOf(frame).includes(`${DOOP_ATTR.component}="${componentId}"`)
+  textOf(frame).includes(`${TONDO_ATTR.component}="${componentId}"`)
 
 function part<K extends 'length' | 'placed' | 'colors' | 'fonts'>(
   frame: Frame,

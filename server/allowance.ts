@@ -12,7 +12,7 @@ import type { LocalProvider } from '../shared/localAgent.ts'
  * Free-tier metering for the resident design team. Anything that triggers
  * resident work consumes one of RESIDENT_TASK_LIMIT free tasks: a board card,
  * an element comment that @mentions a resident, feedback on a task, and every
- * retry. Connecting a model account lifts the meter entirely — the Doop Agent
+ * retry. Connecting a model account lifts the meter entirely — the Orbit
  * itself then runs on the user's ChatGPT subscription or OpenAI key,
  * immediately, without spending remaining free tasks first.
  *
@@ -21,7 +21,7 @@ import type { LocalProvider } from '../shared/localAgent.ts'
  * bill a credential, and an OAuth token ever issued must not turn into
  * unlimited runs on the server's key.
  *
- * The default is 0: the Doop Agent runs on an account the user connects, from
+ * The default is 0: the Orbit runs on an account the user connects, from
  * the first task. Self-hosters footing their own model bill can grant an
  * allowance via RESIDENT_TASK_LIMIT.
  */
@@ -33,7 +33,7 @@ export interface Allowance {
   limit: number
   /** the user has completed the MCP OAuth flow with their own agent */
   connected: boolean
-  /** the user connected a model account the Doop Agent can run on */
+  /** the user connected a model account the Orbit can run on */
   byoModel: boolean
   /** which kind, for the UI copy */
   byoKind?: AccountKind | LocalProvider | 'gemini-cloud'
@@ -59,7 +59,7 @@ async function hasOwnAgent(userId: string): Promise<boolean> {
 }
 
 /** The client of the agent this person connected most recently ("Claude
- *  Code (doop)", "Cursor"…), from its OAuth client, for opening that
+ *  Code (tondo)", "Cursor"…), from its OAuth client, for opening that
  *  agent with a prompt. Undefined when none ever connected. */
 export async function latestAgentClient(userId: string): Promise<string | undefined> {
   const [row] = await db
@@ -114,7 +114,7 @@ export async function getAllowance(userId: string): Promise<Allowance> {
 }
 
 /** Spend one resident task. ok:false = the free tier is used up and the user
- *  has no model account for the Doop Agent to run on. */
+ *  has no model account for the Orbit to run on. */
 export async function consumeResidentTask(userId: string): Promise<Allowance & { ok: boolean }> {
   const current = await getAllowance(userId)
   if (current.byoModel) return { ...current, ok: true }

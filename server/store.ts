@@ -765,7 +765,7 @@ class Store {
         canvasId,
         id,
         stored,
-        limits: { maxChars: env.DOOP_WORK_BUDGET_PARSE_MB * 1024 * 1024, maxMs: env.DOOP_WORK_BUDGET_MS },
+        limits: { maxChars: env.TONDO_WORK_BUDGET_PARSE_MB * 1024 * 1024, maxMs: env.TONDO_WORK_BUDGET_MS },
         defs: withHistory ? snapshot : snapshot.map((def) => ({ ...wireComponent(def), history: [] })),
       },
       { signal: AbortSignal.timeout(TURN_TIMEOUT_MS) },
@@ -2228,7 +2228,7 @@ class Store {
     >,
     by: string,
     opts: {
-      /** the html change only marks elements up (a `data-doop-id` stamp):
+      /** the html change only marks elements up (a `data-tondo-id` stamp):
        *  nothing a reviewer signed off on moved, so sign-off stands */
       annotation?: boolean
       /** Take the committed stamp. A server property edit also stored the complete row. */

@@ -10,7 +10,7 @@ import { loadCanvas } from '../middleware/canvasLoading.ts'
 
 export function mountIngestRoutes(app: express.Express): void {
   /* ------------------------------------------------------------------ */
-  /* Design sync ingest: the doop-sync snippet on a foreign origin posts */
+  /* Design sync ingest: the tondo-sync snippet on a foreign origin posts */
   /* DOM snapshots here. The canvas-scoped write-only secret in the path */
   /* is the whole credential (no cookies), so this stays outside the     */
   /* /api session gate and answers its own CORS preflight. The route-    */

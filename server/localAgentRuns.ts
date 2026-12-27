@@ -101,7 +101,7 @@ export class LocalAgentRuns {
     if (Buffer.byteLength(request.prompt) + Buffer.byteLength(request.system) > 1_000_000)
       return Promise.resolve({
         success: false,
-        fromDoop: true,
+        fromTondo: true,
         text: 'Tondo could not start this request. The request and its canvas context exceed the desktop limit of 1 MB.',
       })
     const id = randomUUID()
@@ -128,7 +128,7 @@ export class LocalAgentRuns {
       this.runs.set(id, run)
       request.signal?.addEventListener(
         'abort',
-        () => void this.close(run, { success: false, text: 'Task stopped.', fromDoop: true }),
+        () => void this.close(run, { success: false, text: 'Task stopped.', fromTondo: true }),
         {
           once: true,
         },
@@ -179,7 +179,7 @@ export class LocalAgentRuns {
     await Promise.all(
       [...this.runs.values()]
         .filter((r) => r.userId === userId && !r.closing && (!agent || agentOf(r.job) === agent))
-        .map((r) => this.close(r, { success: false, text: `Local ${agentName(r.job)} run stopped.`, fromDoop: true })),
+        .map((r) => this.close(r, { success: false, text: `Local ${agentName(r.job)} run stopped.`, fromTondo: true })),
     )
   }
 
@@ -207,9 +207,9 @@ function agentName(job: LocalAgentJob): string {
 /** Why an expired run ended. A run past its 30 minutes reached its limit and
  *  is judged by its work, like any run a limit stopped. */
 function expiry(run: Run, away: boolean): LocalAgentResult {
-  if (run.request.isCanceled?.()) return { success: false, text: 'Task stopped.', fromDoop: true }
-  if (away) return { success: false, text: 'Desktop disconnected. Retry the task.', fromDoop: true }
-  return { success: false, text: 'The run reached its 30-minute limit.', fromDoop: true, limitReached: true }
+  if (run.request.isCanceled?.()) return { success: false, text: 'Task stopped.', fromTondo: true }
+  if (away) return { success: false, text: 'Desktop disconnected. Retry the task.', fromTondo: true }
+  return { success: false, text: 'The run reached its 30-minute limit.', fromTondo: true, limitReached: true }
 }
 
 /** What older desktop shells send when Claude Code's result has no text: they
@@ -227,7 +227,7 @@ export function shellResult(result: LocalAgentResult): LocalAgentResult {
     return {
       success: false,
       text: 'The Tondo desktop app on this device is too old for that model. Update it, or pick a pinned model id in Settings.',
-      fromDoop: true,
+      fromTondo: true,
     }
   if (result.limitReached === undefined && result.text.trim() === NO_RESULT_TEXT)
     return { ...result, limitReached: true }

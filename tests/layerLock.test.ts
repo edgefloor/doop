@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
-import { DOOP_ATTR } from '../shared/doopAttrs'
+import { TONDO_ATTR } from '../shared/tondoAttrs'
 
 const updateFrame = vi.fn((_id: string, _patch: Partial<Frame>) => Promise.resolve())
 vi.mock('../src/lib/api', () => ({
@@ -44,12 +44,12 @@ function liveHtml(): string {
 }
 
 describe('the layer lock attribute', () => {
-  it('toggles data-doop-locked on the element and nothing else', () => {
+  it('toggles data-tondo-locked on the element and nothing else', () => {
     const html = page('<section><p>A</p></section><p>B</p>')
     const locked = setElementLocked(html, SECTION, true)
-    expect(locked).toContain(`<section ${DOOP_ATTR.locked}="true"><p>A</p></section>`)
+    expect(locked).toContain(`<section ${TONDO_ATTR.locked}="true"><p>A</p></section>`)
     expect(locked).toContain('<p>B</p>')
-    expect(setElementLocked(locked!, SECTION, false)).not.toContain(DOOP_ATTR.locked)
+    expect(setElementLocked(locked!, SECTION, false)).not.toContain(TONDO_ATTR.locked)
     expect(setElementLocked(html, 'body > nav:nth-of-type(9)', true)).toBeNull()
   })
 
@@ -98,7 +98,7 @@ describe('edits on a locked layer', () => {
 
   it('resume once the layer is unlocked', () => {
     expect(setLayerLocked(frame(html), SECTION, false)).toBe(true)
-    expect(liveHtml()).not.toContain(DOOP_ATTR.locked)
+    expect(liveHtml()).not.toContain(TONDO_ATTR.locked)
     expect(deleteLayer(frame(liveHtml()), SECTION)).toBe(true)
     expect(liveHtml()).not.toContain('<section')
   })
@@ -118,17 +118,17 @@ describe('setLayerLocked', () => {
     expect(setLayerLocked(frame(liveHtml()), SECTION, true)).toBe(true)
     expect(isElementLocked(liveHtml(), SECTION, true)).toBe(true)
     expect(updateFrame).toHaveBeenCalledWith('f1', { html: liveHtml() })
-    expect(requestFrame).toHaveBeenCalledWith('f1', 'doop:lock', { selector: SECTION, locked: true })
+    expect(requestFrame).toHaveBeenCalledWith('f1', 'tondo:lock', { selector: SECTION, locked: true })
 
     expect(setLayerLocked(frame(liveHtml()), SECTION, false)).toBe(true)
-    expect(requestFrame).toHaveBeenLastCalledWith('f1', 'doop:lock', { selector: SECTION, locked: false })
+    expect(requestFrame).toHaveBeenLastCalledWith('f1', 'tondo:lock', { selector: SECTION, locked: false })
   })
 
   it('can clear a legacy child lock that prevents detach without allowing new child locks', () => {
-    const linked = frame(page('<section data-doop-instance="card"><p data-doop-locked="true">A</p></section>'))
+    const linked = frame(page('<section data-tondo-instance="card"><p data-tondo-locked="true">A</p></section>'))
     useStore.setState({ canvas: { ...useStore.getState().canvas!, propertyWriter: 'server', frames: [linked] } })
     expect(setLayerLocked(linked, INNER, false)).toBe(true)
-    expect(liveHtml()).not.toContain(DOOP_ATTR.locked)
+    expect(liveHtml()).not.toContain(TONDO_ATTR.locked)
     expect(setLayerLocked(frame(liveHtml()), INNER, true)).toBe(false)
     expect(updateFrame).toHaveBeenCalledTimes(1)
   })

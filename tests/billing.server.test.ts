@@ -20,7 +20,7 @@ import {
  * this machine (stripeStandIn.ts), so nothing touches the network.
  */
 
-const WEBHOOK_SECRET = 'whsec_test_doop'
+const WEBHOOK_SECRET = 'whsec_test_tondo'
 
 let server: Server
 let stripe: StripeStandIn
@@ -29,7 +29,7 @@ beforeAll(async () => {
   stripe = await startStripe()
   server = await startServer({
     STRIPE_API_URL: stripe.url,
-    STRIPE_SECRET_KEY: 'sk_test_doop_fake',
+    STRIPE_SECRET_KEY: 'sk_test_tondo_fake',
     STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
     STRIPE_PRICE_TEAM_MONTHLY: 'price_month',
     STRIPE_PRICE_TEAM_YEARLY: 'price_year',
@@ -101,7 +101,7 @@ function subscriptionEvent(
 
 /** Send the webhook a payload, signed with the test secret. */
 function deliver(payload: string) {
-  const signature = new Stripe('sk_test_doop_fake').webhooks.generateTestHeaderString({
+  const signature = new Stripe('sk_test_tondo_fake').webhooks.generateTestHeaderString({
     payload,
     secret: WEBHOOK_SECRET,
   })

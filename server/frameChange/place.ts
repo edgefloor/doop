@@ -1,5 +1,5 @@
 import { fail } from '../../shared/componentCommands.ts'
-import { DOOP_ATTR } from '../../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../../shared/tondoAttrs.ts'
 import { isElementId } from '../../shared/elementId.ts'
 import { namesByPlace } from '../../shared/elementIds.ts'
 import type { Frame } from '../../shared/types.ts'
@@ -24,5 +24,5 @@ function isIdIn(frame: Frame, word: string): boolean {
   if (!isElementId(word)) return false
   const document = frameSnapshots()(frame)
   const text = 'html' in document ? document.html : document.source
-  return new RegExp(`\\s${DOOP_ATTR.id}\\s*=\\s*["']?${word}\\b`).test(text)
+  return new RegExp(`\\s${TONDO_ATTR.id}\\s*=\\s*["']?${word}\\b`).test(text)
 }

@@ -5,10 +5,10 @@ import type { ComponentCode, ComponentProp } from './components.ts'
 import type { DesignTokenInput } from './designTokens.ts'
 import type { ComponentCapture, CapturedProp } from './storybookAcquire.ts'
 import type { StoryCapture } from './storybookCapture.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 
 /**
- * Captures of a Storybook component made into what Doop's component and token tools take.
+ * Captures of a Storybook component made into what Tondo's component and token tools take.
  * Pure: no store, no browser. Spec: .context/specs/storybook-import.md, "Building a component".
  */
 
@@ -39,7 +39,7 @@ export interface Kit {
 
 const ROOT_CLASS = 'sb-root'
 const MAX_COMPONENT_CSS = 400_000
-const DARK = `[${DOOP_ATTR.theme}="dark"]`
+const DARK = `[${TONDO_ATTR.theme}="dark"]`
 
 /* ------------------------------------------------------------------ */
 /* Markup                                                              */
@@ -211,8 +211,8 @@ const DARK_GROUP = new RegExp(
 const DARK_COMPOUND = new RegExp(String.raw`(^|[\s>+~])(?:html|:root|body)?${DARK_MARKER}\s*([>+~]\s*)?`, 'g')
 const DARK_ANY = new RegExp(DARK_MARKER)
 
-/** A selector conditioned on the app's dark switch, conditioned on Doop's instead:
- *  `.x:is(.dark *)`, `.dark .x`, `html.dark .x` → `[data-doop-theme="dark"] .x`. */
+/** A selector conditioned on the app's dark switch, conditioned on Tondo's instead:
+ *  `.x:is(.dark *)`, `.dark .x`, `html.dark .x` → `[data-tondo-theme="dark"] .x`. */
 export function darkSelector(selector: string): string {
   if (!DARK_ANY.test(selector)) return selector
   let rest = selector.replace(DARK_GROUP, '').replace(DARK_COMPOUND, '$1')
@@ -223,7 +223,7 @@ export function darkSelector(selector: string): string {
 const JUNK =
   /scrollbar-color|::-webkit-search|-webkit-date|calendar-picker|spin-button|::-webkit-scrollbar|#storybook|\.sb-show|\.sb-main/
 
-/** The captured rules as a component's stylesheet: one rule a block, desktop pointer, Doop's
+/** The captured rules as a component's stylesheet: one rule a block, desktop pointer, Tondo's
  *  dark, Tailwind's defaults trimmed, duplicates out. */
 export function cleanRules(rules: string[]): string[] {
   const seen = new Set<string>()
@@ -463,7 +463,7 @@ function bindTexts(root: Element, texts: ComponentCapture['texts']): string[] {
     marks.set(found, [...(marks.get(found) ?? []), text.name])
     bound.push(text.name)
   }
-  for (const [el, names] of marks) setAttr(el, DOOP_ATTR.prop, names.join(','))
+  for (const [el, names] of marks) setAttr(el, TONDO_ATTR.prop, names.join(','))
   return bound
 }
 

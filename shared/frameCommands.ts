@@ -46,7 +46,7 @@ export interface CanvasSupplies {
   tokens: readonly DesignToken[]
   themes: readonly string[]
   fonts: readonly CustomFont[]
-  /** where Doop serves its copies of Iconify icons (shared/hostedIcons.ts): a write points the
+  /** where Tondo serves its copies of Iconify icons (shared/hostedIcons.ts): a write points the
    *  frame's hotlinks there. Left out, hotlinks stay as written */
   iconOrigin?: string
 }
@@ -76,7 +76,7 @@ export function composeWithSupplies(
 
 /** A frame's HTML in each form an agent may have read it in: as memory holds it (`stored`:
  *  its source, instances written out), the compact form a plain read shows (instances as
- *  `<doop-use>`, nothing the canvas supplies), and the composed document (`get_frame` with
+ *  `<tondo-use>`, nothing the canvas supplies), and the composed document (`get_frame` with
  *  `expand_components`). */
 export interface FrameForms {
   stored: string
@@ -297,7 +297,7 @@ function createFrame(
   if (found.length) return { ok: false, inline: found }
   if (store.frame(command.frameId)) return { ok: false, exists: true }
   /* no id yet as the pass sees it: a main marker arriving in a new frame is a copy of that main */
-  /* an agent's write (it names its surface) is refused for a <doop-use> it leaves open */
+  /* an agent's write (it names its surface) is refused for a <tondo-use> it leaves open */
   const written =
     input.html === undefined ? undefined : prepare(store, '', input.html, command.by, '', true, !!command.inline)
   const pages = store.pages()
@@ -351,7 +351,7 @@ function writeFrame(
     if (found.length) return { ok: false, inline: found }
   }
   if (!before) return { ok: false, missing: true }
-  /* an agent's whole document is refused for a <doop-use> it leaves open; a find-and-replace is
+  /* an agent's whole document is refused for a <tondo-use> it leaves open; a find-and-replace is
      held to its balance before it runs (server/canvasWrites.ts `unbalancedEdit`) */
   return applyWrite(store, before, command.patch, command.by, now, { refuseUnclosed: !!command.inline })
 }

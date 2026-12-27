@@ -19,7 +19,7 @@ import { store } from '../server/store.ts'
 import { indexOfAscii, lastIndexOfAscii } from '../shared/asciiSearch.ts'
 import { USE_TAG } from '../shared/components.ts'
 import type { Actor } from '../shared/types.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 /* "İ" (U+0130) lowercases to two code units: offsets found in a lowercased copy of a frame
    pointed one character past every match after it (agent reports, 2026-11-11, Turkish UI) */
@@ -33,29 +33,29 @@ function canvasWithButton() {
   const main = actions.createFrame(canvas.id, { name: 'Buton main', html: '' }, actor)!
   actions.updateFrame(
     main.id,
-    { html: doc(`<button ${DOOP_ATTR.component}="${def.id}"><span data-doop-prop="label">Aç</span></button>`) },
+    { html: doc(`<button ${TONDO_ATTR.component}="${def.id}"><span data-tondo-prop="label">Aç</span></button>`) },
     actor,
   )
   return { canvas, def }
 }
 
 describe('a frame with a Turkish capital dotted I', () => {
-  it('expands every <doop-use>, those after the character included', () => {
+  it('expands every <tondo-use>, those after the character included', () => {
     const { canvas, def } = canvasWithButton()
     const page = actions.createFrame(canvas.id, { name: 'Sayfa', html: '' }, actor)!
     actions.updateFrame(
       page.id,
       {
         html: doc(
-          '<doop-use component="Buton" label="Önce"></doop-use><p>İş bulma</p>' +
-            '<doop-use component="Buton" label="İş emrini aç"></doop-use><doop-use component="Buton" label="İptal"></doop-use>',
+          '<tondo-use component="Buton" label="Önce"></tondo-use><p>İş bulma</p>' +
+            '<tondo-use component="Buton" label="İş emrini aç"></tondo-use><tondo-use component="Buton" label="İptal"></tondo-use>',
         ),
       },
       actor,
     )
     const html = store.getFrame(page.id)!.html
     expect(html).not.toContain(`<${USE_TAG}`)
-    expect(html.split(`${DOOP_ATTR.instance}="${def.id}"`)).toHaveLength(4)
+    expect(html.split(`${TONDO_ATTR.instance}="${def.id}"`)).toHaveLength(4)
     expect(html).toContain('İş emrini aç')
     expect(html).toContain('İptal')
     expect(html).not.toContain('&lt;')
@@ -69,17 +69,17 @@ describe('a frame with a Turkish capital dotted I', () => {
 
 describe('the ASCII search', () => {
   it('ignores case and gives offsets into the string it was given', () => {
-    const text = 'İİ<DOOP-USE x></Doop-Use>'
-    expect(indexOfAscii(text, '<doop-use')).toBe(2)
-    expect(indexOfAscii(text, '</doop-use')).toBe(text.indexOf('</Doop-Use'))
-    expect(lastIndexOfAscii(text, '<doop-use')).toBe(2)
-    expect(indexOfAscii(text, '<doop-use', 3)).toBe(-1)
+    const text = 'İİ<TONDO-USE x></Tondo-Use>'
+    expect(indexOfAscii(text, '<tondo-use')).toBe(2)
+    expect(indexOfAscii(text, '</tondo-use')).toBe(text.indexOf('</Tondo-Use'))
+    expect(lastIndexOfAscii(text, '<tondo-use')).toBe(2)
+    expect(indexOfAscii(text, '<tondo-use', 3)).toBe(-1)
   })
 
   it('folds an ASCII letter to its other case only', () => {
     /* "ſ" uppercases to S and the Kelvin sign lowercases to k: neither is the ASCII letter */
     expect(indexOfAscii('<ſcript><script>', '<script')).toBe(8)
-    expect(indexOfAscii('<doop-uKe>', '<doop-uke')).toBe(-1)
+    expect(indexOfAscii('<tondo-uKe>', '<tondo-uke')).toBe(-1)
     expect(lastIndexOfAscii('<script><ſcript>', '<script')).toBe(0)
   })
 
@@ -104,11 +104,11 @@ describe('the ASCII search', () => {
       '<script',
       '<<SCRIPT',
       'İ<ScRiPt>a</script><script>',
-      '<doop-use<DOOP-USE></doop-use></Doop-Use>',
-      'text <style>p{}</STYLE> <doop-user-chip>',
+      '<tondo-use<TONDO-USE></tondo-use></Tondo-Use>',
+      'text <style>p{}</STYLE> <tondo-user-chip>',
     ]
     for (const text of texts)
-      for (const needle of ['<script', '</script', '<style', '<doop-use', '</doop-use', '<'])
+      for (const needle of ['<script', '</script', '<style', '<tondo-use', '</tondo-use', '<'])
         for (let from = -2; from <= text.length + 2; from++) {
           expect(indexOfAscii(text, needle, from), `${text} ${needle} ${from}`).toBe(slowIndexOf(text, needle, from))
           expect(lastIndexOfAscii(text, needle, from), `${text} ${needle} ${from}`).toBe(

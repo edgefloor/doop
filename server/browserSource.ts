@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeleted, isHollow, wireComponent, type ComponentDef } from '../shared/components.ts'
 import { packSpans } from '../shared/compactSave.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { usedComponentIds } from '../shared/frameCompose.ts'
 import { definitionSerial } from '../shared/frameRest.ts'
 import type { SourceHtml } from '../shared/frameHtml.ts'
@@ -32,7 +32,7 @@ function stamp(canvasId: string, id: string, updatedAt: number, rendered = 0) {
 // so the worker can skip reconstructing it from megabytes of expanded HTML.
 // A hit still has to pass the exact same expansion check as a reconstructed source.
 export function rememberBrowserSource(frame: Frame, stored: string) {
-  if (stored.length > maxWorkerSourceChars || !stored.includes('<doop-use ')) return
+  if (stored.length > maxWorkerSourceChars || !stored.includes('<tondo-use ')) return
   sources.read(stamp(frame.canvasId, frame.id, frame.updatedAt, frame.rendered), () => stored)
 }
 
@@ -81,7 +81,7 @@ export async function compactBrowserPage(canvasId: string, views: FrameView[], d
     if (signal.aborted) return
     if (view.kind !== 'expanded' || view.html.length < WORKER_THRESHOLD) continue
     const { frameId, html, updatedAt, rendered } = view
-    if (!html.includes(DOOP_ATTR.instance) || html.includes(DOOP_ATTR.lostUse)) continue
+    if (!html.includes(TONDO_ATTR.instance) || html.includes(TONDO_ATTR.lostUse)) continue
     try {
       const used = dependencies(html, definitions)
       if (!used) continue
@@ -148,4 +148,4 @@ function currentStanding(frame: Frame, defs: readonly ComponentDef[]) {
 const digestOf = (map: FrameMap) => map.digest ?? digests.get(map)
 
 const sendable = ({ exact, source }: FrameMap) =>
-  exact && source.length <= maxWorkerSourceChars && !source.includes(DOOP_ATTR.component)
+  exact && source.length <= maxWorkerSourceChars && !source.includes(TONDO_ATTR.component)

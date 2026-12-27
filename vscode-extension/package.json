@@ -1,14 +1,14 @@
 {
-  "name": "doop",
-  "displayName": "Doop",
-  "description": "Your Doop canvases inside your editor: design live with your coding agents next to the code.",
+  "name": "tondo",
+  "displayName": "Tondo",
+  "description": "Your Tondo canvases inside your editor: design live with your coding agents next to the code.",
   "version": "0.1.1",
-  "publisher": "doop",
+  "publisher": "edgefloor",
   "license": "AGPL-3.0-only",
-  "homepage": "https://doop.design",
+  "homepage": "https://github.com/edgefloor/tondo",
   "repository": {
     "type": "git",
-    "url": "https://github.com/kgoedecke/doop"
+    "url": "https://github.com/edgefloor/tondo"
   },
   "icon": "media/icon.png",
   "galleryBanner": {
@@ -21,7 +21,7 @@
     "Other"
   ],
   "keywords": [
-    "doop",
+    "tondo",
     "design",
     "canvas",
     "mcp",
@@ -36,7 +36,7 @@
   "activationEvents": [
     "onStartupFinished",
     "onUri",
-    "onWebviewPanel:doop.canvas"
+    "onWebviewPanel:tondo.canvas"
   ],
   "scripts": {
     "build": "node ../scripts/build-vscode-extension.mjs",
@@ -46,219 +46,219 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "doop",
-          "title": "Doop",
-          "icon": "media/doop.svg"
+          "id": "tondo",
+          "title": "Tondo",
+          "icon": "media/tondo.svg"
         }
       ]
     },
     "views": {
-      "doop": [
+      "tondo": [
         {
-          "id": "doop.canvases",
+          "id": "tondo.canvases",
           "name": "Canvases",
-          "icon": "media/doop.svg"
+          "icon": "media/tondo.svg"
         }
       ]
     },
     "viewsWelcome": [
       {
-        "view": "doop.canvases",
-        "when": "!doop.signedIn",
-        "contents": "Design on your Doop canvases right here, next to your code, while your coding agents work on them live.\n[Sign in to Doop](command:doop.signIn)\nOr [use an agent key](command:doop.useAgentKey) from Settings \u2192 Connect AI.\nWorking on a self-hosted server? Set it in [settings](command:workbench.action.openSettings?%5B%22doop.serverUrl%22%5D)."
+        "view": "tondo.canvases",
+        "when": "!tondo.signedIn",
+        "contents": "Design on your Tondo canvases right here, next to your code, while your coding agents work on them live.\n[Sign in to Tondo](command:tondo.signIn)\nOr [use an agent key](command:tondo.useAgentKey) from Settings \u2192 Connect AI.\nWorking on a self-hosted server? Set it in [settings](command:workbench.action.openSettings?%5B%22tondo.serverUrl%22%5D)."
       },
       {
-        "view": "doop.canvases",
-        "when": "doop.signedIn && doop.empty",
-        "contents": "No canvases yet.\n[New canvas](command:doop.newCanvas)"
+        "view": "tondo.canvases",
+        "when": "tondo.signedIn && tondo.empty",
+        "contents": "No canvases yet.\n[New canvas](command:tondo.newCanvas)"
       }
     ],
     "commands": [
       {
-        "command": "doop.signIn",
+        "command": "tondo.signIn",
         "title": "Sign In",
-        "category": "Doop",
+        "category": "Tondo",
         "icon": "$(account)"
       },
       {
-        "command": "doop.useAgentKey",
+        "command": "tondo.useAgentKey",
         "title": "Sign In with an Agent Key",
-        "category": "Doop"
+        "category": "Tondo"
       },
       {
-        "command": "doop.signOut",
+        "command": "tondo.signOut",
         "title": "Sign Out",
-        "category": "Doop"
+        "category": "Tondo"
       },
       {
-        "command": "doop.refresh",
+        "command": "tondo.refresh",
         "title": "Refresh",
-        "category": "Doop",
+        "category": "Tondo",
         "icon": "$(refresh)"
       },
       {
-        "command": "doop.newCanvas",
+        "command": "tondo.newCanvas",
         "title": "New Canvas",
-        "category": "Doop",
+        "category": "Tondo",
         "icon": "$(add)"
       },
       {
-        "command": "doop.openCanvas",
+        "command": "tondo.openCanvas",
         "title": "Open Canvas\u2026",
-        "category": "Doop",
+        "category": "Tondo",
         "icon": "$(search)"
       },
       {
-        "command": "doop.openCanvasUrl",
+        "command": "tondo.openCanvasUrl",
         "title": "Open Canvas from Link\u2026",
-        "category": "Doop"
+        "category": "Tondo"
       },
       {
-        "command": "doop.openInBrowser",
+        "command": "tondo.openInBrowser",
         "title": "Open in Browser",
-        "category": "Doop",
+        "category": "Tondo",
         "icon": "$(link-external)"
       },
       {
-        "command": "doop.copyLink",
+        "command": "tondo.copyLink",
         "title": "Copy Link",
-        "category": "Doop"
+        "category": "Tondo"
       },
       {
-        "command": "doop.copyAgentPrompt",
+        "command": "tondo.copyAgentPrompt",
         "title": "Copy Prompt for Your Agent",
-        "category": "Doop",
+        "category": "Tondo",
         "icon": "$(copilot)"
       },
       {
-        "command": "doop.reloadCanvas",
+        "command": "tondo.reloadCanvas",
         "title": "Reload Canvas",
-        "category": "Doop",
+        "category": "Tondo",
         "icon": "$(refresh)"
       },
       {
-        "command": "doop.connectAgents",
+        "command": "tondo.connectAgents",
         "title": "Connect Coding Agents\u2026",
-        "category": "Doop",
+        "category": "Tondo",
         "icon": "$(plug)"
       },
       {
-        "command": "doop.openDoop",
-        "title": "Open Doop in Browser",
-        "category": "Doop"
+        "command": "tondo.openTondo",
+        "title": "Open Tondo in Browser",
+        "category": "Tondo"
       }
     ],
     "menus": {
       "view/title": [
         {
-          "command": "doop.newCanvas",
-          "when": "view == doop.canvases && doop.signedIn",
+          "command": "tondo.newCanvas",
+          "when": "view == tondo.canvases && tondo.signedIn",
           "group": "navigation@1"
         },
         {
-          "command": "doop.openCanvas",
-          "when": "view == doop.canvases && doop.signedIn",
+          "command": "tondo.openCanvas",
+          "when": "view == tondo.canvases && tondo.signedIn",
           "group": "navigation@2"
         },
         {
-          "command": "doop.refresh",
-          "when": "view == doop.canvases && doop.signedIn",
+          "command": "tondo.refresh",
+          "when": "view == tondo.canvases && tondo.signedIn",
           "group": "navigation@3"
         },
         {
-          "command": "doop.connectAgents",
-          "when": "view == doop.canvases && doop.signedIn",
+          "command": "tondo.connectAgents",
+          "when": "view == tondo.canvases && tondo.signedIn",
           "group": "1_agents"
         },
         {
-          "command": "doop.openCanvasUrl",
-          "when": "view == doop.canvases && doop.signedIn",
+          "command": "tondo.openCanvasUrl",
+          "when": "view == tondo.canvases && tondo.signedIn",
           "group": "2_open"
         },
         {
-          "command": "doop.openDoop",
-          "when": "view == doop.canvases",
+          "command": "tondo.openTondo",
+          "when": "view == tondo.canvases",
           "group": "2_open"
         },
         {
-          "command": "doop.signOut",
-          "when": "view == doop.canvases && doop.signedIn",
+          "command": "tondo.signOut",
+          "when": "view == tondo.canvases && tondo.signedIn",
           "group": "9_account"
         }
       ],
       "view/item/context": [
         {
-          "command": "doop.copyAgentPrompt",
-          "when": "view == doop.canvases && viewItem == canvas",
+          "command": "tondo.copyAgentPrompt",
+          "when": "view == tondo.canvases && viewItem == canvas",
           "group": "inline"
         },
         {
-          "command": "doop.openInBrowser",
-          "when": "view == doop.canvases && viewItem == canvas",
+          "command": "tondo.openInBrowser",
+          "when": "view == tondo.canvases && viewItem == canvas",
           "group": "1_open"
         },
         {
-          "command": "doop.copyLink",
-          "when": "view == doop.canvases && viewItem == canvas",
+          "command": "tondo.copyLink",
+          "when": "view == tondo.canvases && viewItem == canvas",
           "group": "2_copy@1"
         },
         {
-          "command": "doop.copyAgentPrompt",
-          "when": "view == doop.canvases && viewItem == canvas",
+          "command": "tondo.copyAgentPrompt",
+          "when": "view == tondo.canvases && viewItem == canvas",
           "group": "2_copy@2"
         }
       ],
       "editor/title": [
         {
-          "command": "doop.copyAgentPrompt",
-          "when": "activeWebviewPanelId == doop.canvas",
+          "command": "tondo.copyAgentPrompt",
+          "when": "activeWebviewPanelId == tondo.canvas",
           "group": "navigation@1"
         },
         {
-          "command": "doop.reloadCanvas",
-          "when": "activeWebviewPanelId == doop.canvas",
+          "command": "tondo.reloadCanvas",
+          "when": "activeWebviewPanelId == tondo.canvas",
           "group": "navigation@2"
         },
         {
-          "command": "doop.openInBrowser",
-          "when": "activeWebviewPanelId == doop.canvas",
+          "command": "tondo.openInBrowser",
+          "when": "activeWebviewPanelId == tondo.canvas",
           "group": "navigation@3"
         }
       ],
       "commandPalette": [
         {
-          "command": "doop.reloadCanvas",
-          "when": "activeWebviewPanelId == doop.canvas"
+          "command": "tondo.reloadCanvas",
+          "when": "activeWebviewPanelId == tondo.canvas"
         },
         {
-          "command": "doop.copyLink",
-          "when": "activeWebviewPanelId == doop.canvas"
+          "command": "tondo.copyLink",
+          "when": "activeWebviewPanelId == tondo.canvas"
         },
         {
-          "command": "doop.signOut",
-          "when": "doop.signedIn"
+          "command": "tondo.signOut",
+          "when": "tondo.signedIn"
         }
       ]
     },
     "configuration": {
-      "title": "Doop",
+      "title": "Tondo",
       "properties": {
-        "doop.serverUrl": {
+        "tondo.serverUrl": {
           "type": "string",
-          "default": "https://doop.design",
-          "markdownDescription": "The Doop server your canvases live on. Change it for a self-hosted Doop; you sign in again afterwards."
+          "default": "http://localhost:4400",
+          "markdownDescription": "The Tondo server your canvases live on. Change it for a self-hosted Tondo; you sign in again afterwards."
         },
-        "doop.registerMcpServer": {
+        "tondo.registerMcpServer": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Offer Doop's MCP server to this editor's own agent mode (GitHub Copilot and other agents that read VS Code's MCP servers), signed in as you."
+          "markdownDescription": "Offer Tondo's MCP server to this editor's own agent mode (GitHub Copilot and other agents that read VS Code's MCP servers), signed in as you."
         }
       }
     },
     "mcpServerDefinitionProviders": [
       {
-        "id": "doop.mcp",
-        "label": "Doop"
+        "id": "tondo.mcp",
+        "label": "Tondo"
       }
     ]
   }

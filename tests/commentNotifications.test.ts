@@ -371,7 +371,7 @@ describe('@mentions', () => {
     mocks.sendMail.mockClear()
     await actions.replyToComment(root.id, 'Done. @alice', 'Doop', 'alice', 'agent', tagged(['alice'], 'Done. @alice'))
     await vi.advanceTimersByTimeAsync(0)
-    expect(mails().find((m) => m.to === 'alice@example.com')?.subject).toBe('Doop mentioned you on “Landing”')
+    expect(mails().find((m) => m.to === 'alice@example.com')?.subject).toBe('Orbit mentioned you on “Landing”')
   })
 
   it('queues the digest at once, so a reply never lands before its parent', async () => {

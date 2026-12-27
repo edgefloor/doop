@@ -3,12 +3,12 @@ import { isLoopbackHost, localSignInTarget } from '../src/lib/localSignIn'
 
 describe('local sign-in link', () => {
   it('acts only on this machine', () => {
-    for (const host of ['localhost', 'perf.doop.localhost', '127.0.0.1', '[::1]'])
+    for (const host of ['localhost', 'perf.tondo.localhost', '127.0.0.1', '[::1]'])
       expect(isLoopbackHost(host), host).toBe(true)
     for (const host of [
-      'doop.design',
-      'app.doop.design',
-      'localhost.doop.design',
+      'tondo.example.org',
+      'app.tondo.example.org',
+      'localhost.tondo.example.org',
       'evil-localhost',
       'perf.127.0.0.1.nip.io',
       '127.0.0.2',

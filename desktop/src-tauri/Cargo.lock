@@ -813,7 +813,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "doop-desktop"
+name = "tondo-desktop"
 version = "0.17.1"
 dependencies = [
  "block2",

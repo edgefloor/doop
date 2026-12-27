@@ -27,7 +27,7 @@ src/               React + Vite + zustand client on :4300
 desktop/           Tauri desktop app (macOS, Windows)
 ios/               SwiftUI iPhone and iPad app
 claude-extension/  Claude Desktop extension (.mcpb); cursor-plugin/ and chatgpt-plugin/ beside it
-public/doop-sync.js  The design-sync snippet
+public/tondo-sync.js  The design-sync snippet
 ```
 
 ### Styling

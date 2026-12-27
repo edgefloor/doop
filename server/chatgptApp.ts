@@ -24,12 +24,12 @@ import type { Frame } from '../shared/types.ts'
    that holds a retired URI fails with "Failed to fetch template", so a
    bumped version is ADDED to RETIRED_PREVIEW_URIS, never replaced. */
 const PREVIEW_VERSION = 5
-export const FRAME_PREVIEW_URI = `ui://doop/frame-preview-${PREVIEW_VERSION}.html`
+export const FRAME_PREVIEW_URI = `ui://tondo/frame-preview-${PREVIEW_VERSION}.html`
 const RETIRED_PREVIEW_URIS: readonly string[] = [
-  'ui://doop/frame-preview-1.html',
-  'ui://doop/frame-preview-2.html',
-  'ui://doop/frame-preview-3.html',
-  'ui://doop/frame-preview-4.html',
+  'ui://tondo/frame-preview-1.html',
+  'ui://tondo/frame-preview-2.html',
+  'ui://tondo/frame-preview-3.html',
+  'ui://tondo/frame-preview-4.html',
 ]
 const PREVIEW_MIME = 'text/html;profile=mcp-app'
 
@@ -101,14 +101,14 @@ const EMBEDDING_CLIENTS: ReadonlySet<string> = new Set([
   'claude',
   'claude-ai',
   'tondo for claude desktop',
-  'doop for claude desktop',
+  'tondo for claude desktop',
 ])
 const BRIDGE_SUFFIX = / \(via mcp-remote [^)]*\)$/
 
 /** Whether the connecting client is told about the card. Only a listed client
  *  is: any other one may support MCP Apps with nowhere to embed a card, as Pi
  *  does, whose adapter opened one browser tab per get_canvas, edit and
- *  screenshot, with "Open in Doop" landing a signed-out browser on the sign-in
+ *  screenshot, with "Open in Tondo" landing a signed-out browser on the sign-in
  *  page. Everyone else keeps the text results, which are the same either way. */
 export function embedsPreview(clientName: string | undefined): boolean {
   if (!clientName) return false
@@ -126,7 +126,7 @@ export function registerFramePreview(server: McpServer): void {
 
 function registerPreviewResource(server: McpServer, uri: string): void {
   server.registerResource(
-    `doop-frame-preview-${uri.replace(/\W+/g, '-')}`,
+    `tondo-frame-preview-${uri.replace(/\W+/g, '-')}`,
     uri,
     { title: 'Tondo frame preview', description: WIDGET_DESCRIPTION, mimeType: PREVIEW_MIME },
     async () => ({

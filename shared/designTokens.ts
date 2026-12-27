@@ -9,7 +9,7 @@ import { placeInHead } from './htmlSlots.ts'
  * Tailwind v4's `@theme` namespaces, so the Tailwind export is a pass-through.
  *
  * A frame stays self-contained: the values of the tokens it names live in its
- * own HTML, in one managed `<style data-doop-tokens>` block, so every renderer
+ * own HTML, in one managed `<style data-tondo-tokens>` block, so every renderer
  * that reads frame HTML (the canvas, screenshots, PDF export, the iOS app)
  * resolves them without knowing about the canvas. `withTokenBlock` writes
  * that block. It is composed in wherever a frame is rendered or handed on
@@ -18,7 +18,7 @@ import { placeInHead } from './htmlSlots.ts'
  */
 
 import { DependencyIndex } from './dependencyIndex.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 
 export const TOKEN_TYPES = [
   'color',
@@ -206,7 +206,7 @@ export function tokensNamed<T extends { name: string }>(tokens: readonly T[], pa
 }
 
 /** What marks the `<style>` holding token values. */
-export const TOKEN_BLOCK = new RegExp(`\\b${DOOP_ATTR.tokens}\\b`, 'i')
+export const TOKEN_BLOCK = new RegExp(`\\b${TONDO_ATTR.tokens}\\b`, 'i')
 
 /** Whether the design names a token, through `var(--name)` or `var(--name,`. */
 export function usesToken(html: string, name: string): boolean {
@@ -297,7 +297,7 @@ function declarations(pairs: readonly (readonly [string, string])[]): string {
 
 /** `:root{--a:1px;--b:var(--a)}` for a token list in display order, then
  *  one block per theme with the values that differ there, scoped to the
- *  `data-doop-theme` attribute on the root or on any subtree. */
+ *  `data-tondo-theme` attribute on the root or on any subtree. */
 export function tokensCss(tokens: readonly DesignToken[], themeOrder: readonly string[] = []): string {
   if (!tokens.length) return ''
   const sorted = sortTokens(tokens)
@@ -308,7 +308,7 @@ export function tokensCss(tokens: readonly DesignToken[], themeOrder: readonly s
        theme set, and an alias (substituted where it is declared) resolves
        there; a theme with no overrides still gets its block for the same reason */
     const pairs = sorted.map((t) => [t.name, effectiveValue(t, theme)] as const)
-    blocks.push(`:root[${DOOP_ATTR.theme}="${theme}"],[${DOOP_ATTR.theme}="${theme}"]{${declarations(pairs)}}`)
+    blocks.push(`:root[${TONDO_ATTR.theme}="${theme}"],[${TONDO_ATTR.theme}="${theme}"]{${declarations(pairs)}}`)
   }
   return blocks.join('\n')
 }
@@ -319,7 +319,7 @@ function allThemes(tokens: readonly DesignToken[], order: readonly string[]): st
 }
 
 /** The HTML with the values of the tokens it names in its own
- *  `<style data-doop-tokens>` block, replaced when they differ and removed
+ *  `<style data-tondo-tokens>` block, replaced when they differ and removed
  *  when it names none. Returns the input itself when nothing changes, so
  *  callers can compare by identity. */
 export function withTokenBlock(
@@ -335,7 +335,7 @@ export function withTokenBlock(
 export function placeTokenBlock(html: string, css: string): string {
   const existing = firstBlock(html, 'style', TOKEN_BLOCK)
   if (!css) return withoutBlock(html, existing)
-  const tag = `<style ${DOOP_ATTR.tokens}>${css}</style>`
+  const tag = `<style ${TONDO_ATTR.tokens}>${css}</style>`
   if (existing) {
     const { start, end } = existing
     return html.slice(start, end) === tag ? html : `${html.slice(0, start)}${tag}${html.slice(end)}`
@@ -367,18 +367,18 @@ export function nextTokenName(tokens: readonly Pick<DesignToken, 'name'>[], type
   }
 }
 
-/** The HTML (or CSS) with every `data-doop-theme="from"` switched to `to`, an unquoted one in
- *  an attribute selector (`[data-doop-theme=from]`) too. */
+/** The HTML (or CSS) with every `data-tondo-theme="from"` switched to `to`, an unquoted one in
+ *  an attribute selector (`[data-tondo-theme=from]`) too. */
 export function renameThemeAttrs(html: string, from: string, to: string): string {
   const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return html
-    .replace(new RegExp(`(${DOOP_ATTR.theme}\\s*=\\s*)(["'])${escaped}\\2`, 'g'), `$1$2${to}$2`)
-    .replace(new RegExp(`(${DOOP_ATTR.theme}\\s*=\\s*)${escaped}(?=[\\s/>\\]])`, 'g'), `$1"${to}"`)
+    .replace(new RegExp(`(${TONDO_ATTR.theme}\\s*=\\s*)(["'])${escaped}\\2`, 'g'), `$1$2${to}$2`)
+    .replace(new RegExp(`(${TONDO_ATTR.theme}\\s*=\\s*)${escaped}(?=[\\s/>\\]])`, 'g'), `$1"${to}"`)
 }
 
 const ROOT_TAG_RE = /<(html|body)\b([^>]*)>/i
 /* a quoted value, or an unquoted one up to the next space or tag end */
-const THEME_ATTR_RE = new RegExp(`\\s*${DOOP_ATTR.theme}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`, 'i')
+const THEME_ATTR_RE = new RegExp(`\\s*${TONDO_ATTR.theme}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`, 'i')
 
 /** The theme a frame's root switches to, or null for the default. */
 export function frameTheme(html: string): string | null {
@@ -394,7 +394,7 @@ export function withFrameTheme(html: string, theme: string | null): string {
   const root = ROOT_TAG_RE.exec(html)
   if (!root) return html
   const attrs = root[2]!.replace(THEME_ATTR_RE, '')
-  const tag = `<${root[1]}${attrs}${theme ? ` ${DOOP_ATTR.theme}="${theme}"` : ''}>`
+  const tag = `<${root[1]}${attrs}${theme ? ` ${TONDO_ATTR.theme}="${theme}"` : ''}>`
   return `${html.slice(0, root.index)}${tag}${html.slice(root.index + root[0].length)}`
 }
 
@@ -437,7 +437,7 @@ export function tokensTailwind(tokens: readonly DesignToken[], themeOrder: reado
   const blocks = [`@theme {\n${lines.join('\n')}\n}`]
   for (const theme of allThemes(sorted, themeOrder)) {
     const lines = sorted.map((t) => `  ${renamed.get(t.name)}: ${rewrite(effectiveValue(t, theme))};`)
-    blocks.push(`[${DOOP_ATTR.theme}="${theme}"] {\n${lines.join('\n')}\n}`)
+    blocks.push(`[${TONDO_ATTR.theme}="${theme}"] {\n${lines.join('\n')}\n}`)
   }
   return blocks.join('\n\n')
 }
@@ -503,9 +503,9 @@ export function tokensBrief(tokens: readonly DesignToken[], themeOrder: readonly
   return (
     `Design tokens (${names}): use one by writing var(--name) in CSS — background: var(--color-primary) — ` +
     `never the literal value, so a token change restyles every frame at once. Tondo supplies the values to ` +
-    `every frame by itself (a <style ${DOOP_ATTR.tokens}> block in what is rendered); do not define them yourself. ` +
+    `every frame by itself (a <style ${TONDO_ATTR.tokens}> block in what is rendered); do not define them yourself. ` +
     (themes.length
-      ? `Themes (${themes.join(', ')}) give some tokens a different value: put ${DOOP_ATTR.theme}="${themes[0]}" on a frame's <html> (or on one subtree) to switch it there. `
+      ? `Themes (${themes.join(', ')}) give some tokens a different value: put ${TONDO_ATTR.theme}="${themes[0]}" on a frame's <html> (or on one subtree) to switch it there. `
       : '') +
     `Breakpoint tokens describe responsive variants, which on a canvas are separate frames. ` +
     `Add a value the design needs and no token holds with create_tokens, rather than writing it into a frame.`

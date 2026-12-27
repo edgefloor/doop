@@ -10,19 +10,18 @@
     "mcp",
     "ai-agents"
   ],
-  "homepage": "https://github.com/edgefloor/doop/blob/main/docs/cli.md",
+  "homepage": "https://github.com/edgefloor/tondo/blob/main/docs/cli.md",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/edgefloor/doop.git"
+    "url": "git+https://github.com/edgefloor/tondo.git"
   },
   "bugs": {
-    "url": "https://github.com/edgefloor/doop/issues"
+    "url": "https://github.com/edgefloor/tondo/issues"
   },
   "license": "AGPL-3.0-only",
   "type": "module",
   "bin": {
-    "tondo": "tondo.mjs",
-    "doop": "tondo.mjs"
+    "tondo": "tondo.mjs"
   },
   "files": [
     "tondo.mjs",

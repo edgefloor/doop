@@ -62,7 +62,7 @@ export const Settings: Story = {
         <CardRow
           label="Webhook URL"
           controlWidth="lg"
-          control={<Input placeholder="https://hooks.example.com/doop" />}
+          control={<Input placeholder="https://hooks.example.com/tondo" />}
         />
         <CardRow label="Created">
           <span className="text-body text-ink-soft">2d ago</span>

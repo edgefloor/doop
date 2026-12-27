@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Actor, Canvas, Frame, FrameVersion, ServerMessage } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { comparableMarkup } from '../shared/attrAngles.ts'
 
 /* The database, as far as this file needs one: a frame's row holds it at rest, as the real
@@ -72,7 +72,7 @@ rows.atRest = (canvasId, html) => restingHtml(html, store.getComponents(canvasId
 /**
  * Compact frame storage (server/frameRest.ts): what a frame is stored as, and what
  * reading it back gives. In memory a frame holds every instance written out; at rest
- * an instance is a `<doop-use>` reference, rendered from its component when read.
+ * an instance is a `<tondo-use>` reference, rendered from its component when read.
  */
 
 const human: Actor = { name: 'Kevin', kind: 'user', color: '#2743ee' }
@@ -97,9 +97,9 @@ function upToDate(canvas: Canvas, frameId: string, source: string): string {
   return transaction(() => sourceHtml(canvas.id, prepareFrameHtml(canvas, frameId, source, 'Tester', source).html))
 }
 
-const BUTTON = '<button class="btn"><span data-doop-prop="label">Buy</span><i class="ico">→</i></button>'
+const BUTTON = '<button class="btn"><span data-tondo-prop="label">Buy</span><i class="ico">→</i></button>'
 const CARD =
-  '<div class="card"><h2 data-doop-prop="title">Title</h2><div class="body" data-doop-slot="body"><p>Default</p></div><doop-use component="Button" label="Inside"></doop-use></div>'
+  '<div class="card"><h2 data-tondo-prop="title">Title</h2><div class="body" data-tondo-slot="body"><p>Default</p></div><tondo-use component="Button" label="Inside"></tondo-use></div>'
 
 function setup(name = 'at rest') {
   const canvas = store.createCanvas(name, 'kevin')
@@ -113,7 +113,7 @@ function setup(name = 'at rest') {
 const instanceIds = (source: string, componentId: string) =>
   [
     ...source.matchAll(
-      new RegExp(`${DOOP_ATTR.instance}="${componentId}" data-doop-rev="\\d+" ${DOOP_ATTR.id}="([^"]+)"`, 'g'),
+      new RegExp(`${TONDO_ATTR.instance}="${componentId}" data-tondo-rev="\\d+" ${TONDO_ATTR.id}="([^"]+)"`, 'g'),
     ),
   ].map((match) => match[1]!)
 
@@ -141,38 +141,38 @@ describe('a frame at rest', () => {
     const { canvas, frame } = setup()
     const page = frame(
       [
-        '  <!-- a comment <doop-use component="Button"></doop-use> stays a comment -->',
+        '  <!-- a comment <tondo-use component="Button"></tondo-use> stays a comment -->',
         '  <main  class="wrap">',
-        '    <doop-use component="Button" label="One"></doop-use>',
-        '    <p>between &amp; around</p>   <doop-use component="Button"></doop-use>',
-        '    <doop-use component="Card" title="Hello"><p>Mine</p><doop-use component="Button" label="In slot"></doop-use></doop-use>',
+        '    <tondo-use component="Button" label="One"></tondo-use>',
+        '    <p>between &amp; around</p>   <tondo-use component="Button"></tondo-use>',
+        '    <tondo-use component="Card" title="Hello"><p>Mine</p><tondo-use component="Button" label="In slot"></tondo-use></tondo-use>',
         '  </main>',
-        '  <script>const text = \'<doop-use component="Button"></doop-use>\'</script>',
+        '  <script>const text = \'<tondo-use component="Button"></tondo-use>\'</script>',
       ].join('\n'),
     )
     const stored = expectLossless(page.id)
     const button = def(canvas.id, 'Button')
     const card = def(canvas.id, 'Card')
 
-    expect(stored).not.toContain(DOOP_ATTR.instance)
+    expect(stored).not.toContain(TONDO_ATTR.instance)
     expect(stored.length).toBeLessThan(html(page.id).length / 2)
-    expect(stored).toMatch(new RegExp(`<doop-use component="${button.id}" id="[a-z0-9]+" label="One"></doop-use>`))
-    expect(stored).toContain(`<doop-use component="${card.id}"`)
+    expect(stored).toMatch(new RegExp(`<tondo-use component="${button.id}" id="[a-z0-9]+" label="One"></tondo-use>`))
+    expect(stored).toContain(`<tondo-use component="${card.id}"`)
     /* the rest of the document is the frame's own, byte for byte */
     expect(stored).toContain('<main  class="wrap">')
-    expect(stored).toContain('<p>between &amp; around</p>   <doop-use')
-    expect(stored).toContain('<!-- a comment <doop-use component="Button"></doop-use> stays a comment -->')
-    expect(stored).toContain('<script>const text = \'<doop-use component="Button"></doop-use>\'</script>')
+    expect(stored).toContain('<p>between &amp; around</p>   <tondo-use')
+    expect(stored).toContain('<!-- a comment <tondo-use component="Button"></tondo-use> stays a comment -->')
+    expect(stored).toContain('<script>const text = \'<tondo-use component="Button"></tondo-use>\'</script>')
   })
 
   it('keeps overrides of every kind: a prop, a part’s style and attribute, a hidden part, rewritten children', () => {
     const { canvas, frame } = setup()
     const page = frame(
-      '<doop-use component="Button" label="A"></doop-use><doop-use component="Button"></doop-use><doop-use component="Card"></doop-use>',
+      '<tondo-use component="Button" label="A"></tondo-use><tondo-use component="Button"></tondo-use><tondo-use component="Card"></tondo-use>',
     )
     const button = def(canvas.id, 'Button')
     const [first, second] = instanceIds(html(page.id), button.id)
-    const parts = [...button.template.matchAll(new RegExp(`${DOOP_ATTR.part}="([^"]+)"`, 'g'))].map(
+    const parts = [...button.template.matchAll(new RegExp(`${TONDO_ATTR.part}="([^"]+)"`, 'g'))].map(
       (match) => match[1]!,
     )
     const [rootPart, labelPart, iconPart] = parts
@@ -184,7 +184,7 @@ describe('a frame at rest', () => {
           instanceId: first!,
           props: { label: 'Changed' },
           overrides: {
-            [rootPart!]: { style: { color: 'red' }, attrs: { title: 'mine', 'data-doop-on': 'click' } },
+            [rootPart!]: { style: { color: 'red' }, attrs: { title: 'mine', 'data-tondo-on': 'click' } },
             [iconPart!]: { hidden: true },
           },
         },
@@ -200,9 +200,9 @@ describe('a frame at rest', () => {
       human,
     )
     expect(html(page.id)).toContain('title="mine"')
-    expect(html(page.id)).toContain(DOOP_ATTR.overrides)
+    expect(html(page.id)).toContain(TONDO_ATTR.overrides)
     const stored = expectLossless(page.id)
-    expect(stored).not.toContain(DOOP_ATTR.instance)
+    expect(stored).not.toContain(TONDO_ATTR.instance)
     expect(stored).toContain(`component="${card.id}"`)
     expect(awake(canvas.id, stored)).toContain('<em>Re</em>written')
     expect(awake(canvas.id, stored)).not.toMatch(new RegExp(`${first}"[^>]*>.*?class="ico"[^<]*<\\/i>.*?${second}`))
@@ -210,7 +210,7 @@ describe('a frame at rest', () => {
 
   it('keeps slot content, nested instances with their derived ids, and an override inside a nested one', () => {
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Card" title="T"><ul><li>one</li></ul></doop-use>')
+    const page = frame('<tondo-use component="Card" title="T"><ul><li>one</li></ul></tondo-use>')
     const button = def(canvas.id, 'Button')
     const nestedId = instanceIds(html(page.id), button.id)[0]!
     changeInstances(canvas.id, page.id, [{ instanceId: nestedId, props: { label: 'Nested changed' } }], human)
@@ -226,7 +226,7 @@ describe('a frame at rest', () => {
     /* a canvas actor reads a frame from storage while a command runs, the server reads it from
        memory: what a read mints must not move the command's stream along */
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Card" title="T"></doop-use>')
+    const page = frame('<tondo-use component="Card" title="T"></tondo-use>')
     const stored = atRest(page.id)
     const first = (read?: () => unknown) =>
       withIdStream('seed', () => {
@@ -242,16 +242,16 @@ describe('a frame at rest', () => {
   })
 
   it('derives a keyless nested instance’s id from where it sits, drawing nothing', () => {
-    /* a main saved before nested uses were keyed: its <doop-use> wears no part key */
+    /* a main saved before nested uses were keyed: its <tondo-use> wears no part key */
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Card" title="T"></doop-use>')
+    const page = frame('<tondo-use component="Card" title="T"></tondo-use>')
     const stored = atRest(page.id)
     const keyless = defsOf(canvas.id).map((each) =>
       each.name === 'Card'
-        ? { ...each, template: each.template.replace(/(<doop-use\b[^>]*?) data-doop-part="[a-z]{4}"/g, '$1') }
+        ? { ...each, template: each.template.replace(/(<tondo-use\b[^>]*?) data-tondo-part="[a-z]{4}"/g, '$1') }
         : each,
     )
-    expect(keyless.find((each) => each.name === 'Card')!.template).toMatch(/<doop-use(?![^>]*data-doop-part)/)
+    expect(keyless.find((each) => each.name === 'Card')!.template).toMatch(/<tondo-use(?![^>]*data-tondo-part)/)
     const read = () =>
       withIdStream('seed', () => {
         const woken = wakingHtml(stored, keyless, 'test')
@@ -265,37 +265,37 @@ describe('a frame at rest', () => {
 
   it('leaves a reference alone that is text of an attribute: rewritten children holding a nested instance', () => {
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Card" title="T"></doop-use>')
+    const page = frame('<tondo-use component="Card" title="T"></tondo-use>')
     /* the Card's children reordered: an `html` override on its root, kept in the marker as
-       markup, with the nested Button in it as <doop-use> */
+       markup, with the nested Button in it as <tondo-use> */
     const reordered = html(page.id).replace(/(<h2[^>]*>T<\/h2>)(<div class="body"[\s\S]*?<\/div>)/, '$2$1')
     actions.updateFrame(page.id, { html: reordered }, human)
     const rendered = html(page.id)
-    expect(rendered).toMatch(new RegExp(`${DOOP_ATTR.overrides}="[^"]*&lt;doop-use component=`))
+    expect(rendered).toMatch(new RegExp(`${TONDO_ATTR.overrides}="[^"]*&lt;tondo-use component=`))
     /* up to parse5 8.0 the attribute held it unescaped, as frames stored then still do
-       (shared/attrAngles.ts): `<doop-use` standing in the source, and still an attribute's text */
+       (shared/attrAngles.ts): `<tondo-use` standing in the source, and still an attribute's text */
     const older = comparableMarkup(rendered)
-    expect(older).toMatch(new RegExp(`${DOOP_ATTR.overrides}="[^"]*<doop-use component=`))
+    expect(older).toMatch(new RegExp(`${TONDO_ATTR.overrides}="[^"]*<tondo-use component=`))
     for (const source of [rendered, older]) {
       /* read as stored written out: nothing in it is a reference to expand */
       expect(awake(canvas.id, source)).toBe(source)
       expect(upToDate(canvas, page.id, source)).toBe(source)
     }
     const stored = expectLossless(page.id)
-    expect(stored).not.toContain(DOOP_ATTR.instance)
+    expect(stored).not.toContain(TONDO_ATTR.instance)
   })
 
   it('keeps element ids stamped inside an instance, where comments and links point', async () => {
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Button" label="A"></doop-use><doop-use component="Card"></doop-use>')
+    const page = frame('<tondo-use component="Button" label="A"></tondo-use><tondo-use component="Card"></tondo-use>')
     const inButton = await actions.ensureElementId(page.id, 'body > button > span', 'Kevin')
     const inNested = await actions.ensureElementId(page.id, 'body > div > button > i', 'Kevin')
     expect(inButton && inNested).toBeTruthy()
     const stored = atRest(page.id)
-    expect(stored).not.toContain(DOOP_ATTR.instance)
+    expect(stored).not.toContain(TONDO_ATTR.instance)
     const back = awake(canvas.id, stored)
-    expect(back).toMatch(new RegExp(`<span [^>]*${DOOP_ATTR.id}="${inButton!.id}"[^>]*>A</span>`))
-    expect(back).toMatch(new RegExp(`<i [^>]*${DOOP_ATTR.id}="${inNested!.id}"`))
+    expect(back).toMatch(new RegExp(`<span [^>]*${TONDO_ATTR.id}="${inButton!.id}"[^>]*>A</span>`))
+    expect(back).toMatch(new RegExp(`<i [^>]*${TONDO_ATTR.id}="${inNested!.id}"`))
     /* a stamp is an annotation that passes no reconcile: read back, the instance is what the
        next write of the frame would have made of it (the id held as an override), no more */
     expect(back).toBe(upToDate(canvas, page.id, html(page.id)))
@@ -307,36 +307,38 @@ describe('a frame at rest', () => {
     const card = def(canvas.id, 'Card')
     const button = def(canvas.id, 'Button')
     const main = store.getFrame(card.mainFrameId!)!
-    expect(main.html).toContain(`${DOOP_ATTR.component}="${card.id}"`)
+    expect(main.html).toContain(`${TONDO_ATTR.component}="${card.id}"`)
     const nested = instanceIds(main.html, button.id)[0]!
     const stored = expectLossless(main.id)
     /* the main itself is the component: written out. The Button in it is a reference */
-    expect(stored).toContain(`${DOOP_ATTR.component}="${card.id}"`)
+    expect(stored).toContain(`${TONDO_ATTR.component}="${card.id}"`)
     expect(stored).toMatch(
-      new RegExp(`<doop-use component="${button.id}" ${DOOP_ATTR.part}="[a-z]+" id="${nested}" label="Inside">`),
+      new RegExp(`<tondo-use component="${button.id}" ${TONDO_ATTR.part}="[a-z]+" id="${nested}" label="Inside">`),
     )
   })
 
   it('leaves a detached element and its frozen stylesheet as they are', () => {
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Button" label="Kept"></doop-use><doop-use component="Button"></doop-use>')
+    const page = frame(
+      '<tondo-use component="Button" label="Kept"></tondo-use><tondo-use component="Button"></tondo-use>',
+    )
     const [first] = instanceIds(html(page.id), def(canvas.id, 'Button').id)
     changeInstances(canvas.id, page.id, [{ instanceId: first!, detach: true }], human)
-    expect(html(page.id)).toContain(DOOP_ATTR.detachedFrom)
+    expect(html(page.id)).toContain(TONDO_ATTR.detachedFrom)
     const stored = expectLossless(page.id)
-    expect(stored).toContain(DOOP_ATTR.detachedFrom)
+    expect(stored).toContain(TONDO_ATTR.detachedFrom)
     expect(stored).toContain('>Kept</span>')
   })
 
   it('reads back at the component’s current markup, as a propagation would have rewritten it', async () => {
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Button" label="A"></doop-use><doop-use component="Card"></doop-use>')
+    const page = frame('<tondo-use component="Button" label="A"></tondo-use><tondo-use component="Card"></tondo-use>')
     const [first] = instanceIds(html(page.id), def(canvas.id, 'Button').id)
     changeInstances(canvas.id, page.id, [{ instanceId: first!, props: { label: 'Mine' } }], human)
     const storedBefore = atRest(page.id)
     const renderedBefore = html(page.id)
 
-    stubEnv('DOOP_DEFER_COMPONENT_PROPAGATION', 'true')
+    stubEnv('TONDO_DEFER_COMPONENT_PROPAGATION', 'true')
     updateComponent(canvas.id, 'Button', { find: 'class="btn"', replace: 'class="btn big"' }, human)
     await propagation.whenIdle()
     expect(html(page.id)).toBe(renderedBefore)
@@ -350,17 +352,17 @@ describe('a frame at rest', () => {
     expect(awake(canvas.id, renderedBefore)).toBe(expected)
     /* and a document holding both forms */
     const mixed = renderedBefore.replace(/<div class="card"[\s\S]*<\/div>(?=\s*<\/body>)/, () => {
-      const cardReference = /<doop-use component="[^"]+" id="[^"]+"><\/doop-use>(?=\s*<\/body>)/.exec(storedBefore)
+      const cardReference = /<tondo-use component="[^"]+" id="[^"]+"><\/tondo-use>(?=\s*<\/body>)/.exec(storedBefore)
       return cardReference![0]
     })
-    expect(mixed).toContain(DOOP_ATTR.instance)
-    expect(mixed).toContain('<doop-use')
+    expect(mixed).toContain(TONDO_ATTR.instance)
+    expect(mixed).toContain('<tondo-use')
     expect(awake(canvas.id, mixed)).toBe(expected)
   })
 
   it('takes a frame that needs nothing as it is stored, without parsing it', () => {
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Button"></doop-use><p>text</p>')
+    const page = frame('<tondo-use component="Button"></tondo-use><p>text</p>')
     const rendered = html(page.id)
     const plain = doc('<p>no components</p>')
     const used = runOperation('read', canvas.id, () => {
@@ -393,19 +395,19 @@ describe('the round trip, for frames made at random through the real write paths
       Array.from({ length: 1 + Math.floor(next() * 6) }, () => {
         const kind = next()
         const label = pick(words).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
-        if (kind < 0.4) return `<doop-use component="Button" label="${label}"></doop-use>`
-        if (kind < 0.55) return '<doop-use component="Button" class="wide" style="margin: 4px"></doop-use>'
+        if (kind < 0.4) return `<tondo-use component="Button" label="${label}"></tondo-use>`
+        if (kind < 0.55) return '<tondo-use component="Button" class="wide" style="margin: 4px"></tondo-use>'
         if (kind < 0.8)
-          return `<doop-use component="Card" title="${label}"><p>${label}</p>${next() < 0.5 ? '<doop-use component="Button" label="deep"></doop-use>' : ''}</doop-use>`
+          return `<tondo-use component="Card" title="${label}"><p>${label}</p>${next() < 0.5 ? '<tondo-use component="Button" label="deep"></tondo-use>' : ''}</tondo-use>`
         if (kind < 0.9) return `<section>\n  <h3>${label}</h3>\n</section>`
-        return '<table><tbody><tr><td><doop-use component="Button"></doop-use></td></tr></tbody></table>'
+        return '<table><tbody><tr><td><tondo-use component="Button"></tondo-use></td></tr></tbody></table>'
       }).join(next() < 0.5 ? '\n' : '')
 
     const frames = Array.from({ length: 24 }, () => frame(uses()))
     for (const page of frames) {
       const button = def(canvas.id, 'Button')
       const ids = instanceIds(html(page.id), button.id)
-      const parts = [...button.template.matchAll(new RegExp(`${DOOP_ATTR.part}="([^"]+)"`, 'g'))].map(
+      const parts = [...button.template.matchAll(new RegExp(`${TONDO_ATTR.part}="([^"]+)"`, 'g'))].map(
         (match) => match[1]!,
       )
       for (const instanceId of ids) {
@@ -441,7 +443,7 @@ describe('the round trip, for frames made at random through the real write paths
 
     /* the components move on, and no frame hears of it: what was stored reads back as the
        pipeline would have brought each frame up to date */
-    stubEnv('DOOP_DEFER_COMPONENT_PROPAGATION', 'true')
+    stubEnv('TONDO_DEFER_COMPONENT_PROPAGATION', 'true')
     updateComponent(canvas.id, 'Button', { find: 'class="ico"', replace: 'class="ico arrow" hidden' }, human)
     updateComponent(canvas.id, 'Card', { find: 'class="card"', replace: 'class="card raised"' }, human)
     await propagation.whenIdle()
@@ -464,7 +466,7 @@ describe('a definition that is damaged or gone', () => {
 
   it('never becomes a reference at rest: unknown, deleted, hollow, not stored yet, or without an element id', () => {
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Button" label="A"></doop-use><doop-use component="Card"></doop-use>')
+    const page = frame('<tondo-use component="Button" label="A"></tondo-use><tondo-use component="Card"></tondo-use>')
     const rendered = html(page.id)
     const all = defsOf(canvas.id)
     const button = def(canvas.id, 'Button')
@@ -479,45 +481,45 @@ describe('a definition that is damaged or gone', () => {
     forgetKeptReferences()
     expect(restingHtml(rendered, all, { stored: (each) => each.name !== 'Button' })).toBe(rendered)
     const onlyButton = restingHtml(rendered, all, { stored: (each) => each.name !== 'Card' })
-    expect(onlyButton).toContain(`<doop-use component="${button.id}"`)
-    expect(onlyButton).toContain(`${DOOP_ATTR.instance}="${def(canvas.id, 'Card').id}"`)
+    expect(onlyButton).toContain(`<tondo-use component="${button.id}"`)
+    expect(onlyButton).toContain(`${TONDO_ATTR.instance}="${def(canvas.id, 'Card').id}"`)
     /* no element id: read back it would get a new one, and whatever named the old one lose it */
     forgetKeptReferences()
-    const anonymous = rendered.replace(new RegExp(` ${DOOP_ATTR.id}="[^"]+"`), '')
-    expect(restingHtml(anonymous, all).split(DOOP_ATTR.instance).length).toBe(2)
+    const anonymous = rendered.replace(new RegExp(` ${TONDO_ATTR.id}="[^"]+"`), '')
+    expect(restingHtml(anonymous, all).split(TONDO_ATTR.instance).length).toBe(2)
     /* deleted: its instances keep their markup byte for byte, at rest too. The Card built
        from it keeps rendering as it did, so the Card's instance is still a reference */
     deleteComponent(canvas.id, 'Button', human)
     const afterDelete = restingHtml(rendered, defsOf(canvas.id))
-    const buttonInstance = /<button class="btn" data-doop-instance[\s\S]*?<\/button>/.exec(rendered)![0]
+    const buttonInstance = /<button class="btn" data-tondo-instance[\s\S]*?<\/button>/.exec(rendered)![0]
     expect(afterDelete).toContain(buttonInstance)
-    expect(afterDelete).toContain(`<doop-use component="${def(canvas.id, 'Card').id}"`)
+    expect(afterDelete).toContain(`<tondo-use component="${def(canvas.id, 'Card').id}"`)
     expect(awake(canvas.id, afterDelete)).toBe(rendered)
   })
 
   it('keeps a reference it cannot render as a visible placeholder, stores it back as it was, and renders it once repaired', () => {
     const { canvas, frame } = setup()
-    const page = frame('<p>before</p><doop-use component="Button" label="Kept"></doop-use><p>after</p>')
+    const page = frame('<p>before</p><tondo-use component="Button" label="Kept"></tondo-use><p>after</p>')
     const stored = atRest(page.id)
-    const reference = /<doop-use [^>]*><\/doop-use>/.exec(stored)![0]
+    const reference = /<tondo-use [^>]*><\/tondo-use>/.exec(stored)![0]
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     const report = { lost: 0, revived: [] as string[] }
     const broken = wakingHtml(stored, without(canvas, 'Button'), 'canvas c frame f', report)
     expect(report.lost).toBe(1)
     expect(logged.mock.calls.join('\n')).toContain('could not be rendered')
-    expect(broken).toContain(DOOP_ATTR.lostUse)
+    expect(broken).toContain(TONDO_ATTR.lostUse)
     expect(broken).toContain('Missing component')
     expect(broken).toContain('<p>before</p>')
-    expect(broken).not.toContain('<doop-use')
+    expect(broken).not.toContain('<tondo-use')
     expect(reviveLostUses(broken)).toBe(stored)
 
     /* saved while broken, by the server or after a browser sent the document back: the row
        holds the reference again, never the placeholder and never nothing */
     expect(restingHtml(broken, without(canvas, 'Button'))).toBe(stored)
     const roundTripped = broken.replace(
-      `<div ${DOOP_ATTR.lostUse}=`,
-      `<div data-doop-id="abc123" ${DOOP_ATTR.lostUse}=`,
+      `<div ${TONDO_ATTR.lostUse}=`,
+      `<div data-tondo-id="abc123" ${TONDO_ATTR.lostUse}=`,
     )
     expect(restingHtml(roundTripped, without(canvas, 'Button'))).toContain(reference)
 
@@ -531,7 +533,7 @@ describe('a definition that is damaged or gone', () => {
   it('renders a hollow definition’s references from its newest kept revision, and says so', () => {
     const { canvas, frame } = setup()
     updateComponent(canvas.id, 'Button', { find: 'class="btn"', replace: 'class="btn v2"' }, human)
-    const page = frame('<doop-use component="Button" label="Kept"></doop-use>')
+    const page = frame('<tondo-use component="Button" label="Kept"></tondo-use>')
     const stored = atRest(page.id)
     const button = def(canvas.id, 'Button')
     expect(button.history.length).toBeGreaterThan(0)
@@ -544,19 +546,19 @@ describe('a definition that is damaged or gone', () => {
     expect(report).toEqual({ lost: 0, revived: [button.id] })
     expect(logged.mock.calls.join('\n')).toContain('has lost its markup')
     expect(back).toContain('>Kept</span>')
-    expect(back).toContain(`${DOOP_ATTR.instance}="${button.id}"`)
+    expect(back).toContain(`${TONDO_ATTR.instance}="${button.id}"`)
     /* written out from then on: a hollow component's instance is never a reference */
     expect(restingHtml(back, hollowed(button.history))).toBe(back)
 
     /* nothing kept to render from: the placeholder */
     const lost = wakingHtml(stored, hollowed([]), 'canvas c frame f')
-    expect(lost).toContain(DOOP_ATTR.lostUse)
+    expect(lost).toContain(TONDO_ATTR.lostUse)
     expect(restingHtml(lost, hollowed([]))).toBe(stored)
   })
 
   it('renders a reference to a component deleted since the frame was stored, frozen as it was', () => {
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Button" label="Kept"></doop-use>')
+    const page = frame('<tondo-use component="Button" label="Kept"></tondo-use>')
     const stored = atRest(page.id)
     const rendered = html(page.id)
     deleteComponent(canvas.id, 'Button', human)
@@ -565,23 +567,23 @@ describe('a definition that is damaged or gone', () => {
 
   it('keeps a reference whole when a component its template is built from is missing', () => {
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Card" title="Outer"><p>slot</p></doop-use>')
+    const page = frame('<tondo-use component="Card" title="Outer"><p>slot</p></tondo-use>')
     const stored = atRest(page.id)
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const broken = wakingHtml(stored, without(canvas, 'Button'), 'canvas c frame f')
-    expect(broken).toContain(DOOP_ATTR.lostUse)
-    expect(broken).not.toContain(DOOP_ATTR.instance)
+    expect(broken).toContain(TONDO_ATTR.lostUse)
+    expect(broken).not.toContain(TONDO_ATTR.instance)
     expect(restingHtml(broken, without(canvas, 'Button'))).toBe(stored)
     expect(awake(canvas.id, broken)).toBe(html(page.id))
     /* a reference lost inside slot content is kept there, and the instance around it renders */
     const inSlot = stored.replace(
       '<p>slot</p>',
-      `<p>slot</p>${lostUsePlaceholder('<doop-use component="Gone"></doop-use>', 'Gone')}`,
+      `<p>slot</p>${lostUsePlaceholder('<tondo-use component="Gone"></tondo-use>', 'Gone')}`,
     )
     const back = awake(canvas.id, inSlot)
-    expect(back).toContain(`${DOOP_ATTR.instance}="${def(canvas.id, 'Card').id}"`)
-    expect(back).toContain(DOOP_ATTR.lostUse)
-    expect(reviveLostUses(restingHtml(back, defsOf(canvas.id)))).toContain('<doop-use component="Gone"></doop-use>')
+    expect(back).toContain(`${TONDO_ATTR.instance}="${def(canvas.id, 'Card').id}"`)
+    expect(back).toContain(TONDO_ATTR.lostUse)
+    expect(reviveLostUses(restingHtml(back, defsOf(canvas.id)))).toContain('<tondo-use component="Gone"></tondo-use>')
   })
 })
 
@@ -589,7 +591,7 @@ describe('what reading and storing cost', () => {
   it('parses a template once however many instances are read, and nothing again for an unchanged save', () => {
     const { canvas, frame } = setup()
     const page = frame(
-      Array.from({ length: 200 }, (_, index) => `<doop-use component="Button" label="No ${index}"></doop-use>`).join(
+      Array.from({ length: 200 }, (_, index) => `<tondo-use component="Button" label="No ${index}"></tondo-use>`).join(
         '',
       ),
     )
@@ -615,24 +617,24 @@ describe('what reading and storing cost', () => {
   it('opens the page with placeholders, loudly, for a frame it could not render within its budget', async () => {
     const { canvas, frame } = setup()
     const big = `<p>${'x'.repeat(1_200_000)}</p>`
-    const page = frame(`<doop-use component="Card" title="Big">${big}</doop-use>`)
+    const page = frame(`<tondo-use component="Card" title="Big">${big}</tondo-use>`)
     await propagation.whenIdle()
     const row = rows.frames.get(page.id)!
-    expect(row).toContain('<doop-use')
+    expect(row).toContain('<tondo-use')
     store.evictIdle(0, Date.now() + 1)
     expect(store.isLoaded(canvas.id)).toBe(false)
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    stubEnv('DOOP_WORK_BUDGET_PARSE_MB', '1')
+    stubEnv('TONDO_WORK_BUDGET_PARSE_MB', '1')
     await store.load(canvas.id)
     unstubAllEnvs()
     /* the page is read, the frame's reference kept as a placeholder, and nothing is stored for it */
     expect(logged.mock.calls.join('\n')).toContain('component_render_failed')
-    expect(html(page.id)).toContain(DOOP_ATTR.lostUse)
+    expect(html(page.id)).toContain(TONDO_ATTR.lostUse)
     expect(rows.frames.get(page.id)).toBe(row)
     expect(restingHtml(html(page.id), defsOf(canvas.id))).toBe(row)
     store.evictIdle(0, Date.now() + 1)
     await store.load(canvas.id)
-    expect(html(page.id)).toContain(DOOP_ATTR.instance)
+    expect(html(page.id)).toContain(TONDO_ATTR.instance)
   })
 })
 
@@ -642,8 +644,8 @@ describe('a main that changes its markup', () => {
     const { canvas, frame } = setup('two pages')
     const first = canvasPages(canvas)[0]!
     const second = actions.createCanvasPage(canvas.id, 'Second', human)!.page
-    const open = frame('<doop-use component="Button" label="Open"></doop-use><p>open</p>', first.id)
-    const closed = frame('<doop-use component="Button" label="Closed"></doop-use>', second.id)
+    const open = frame('<tondo-use component="Button" label="Open"></tondo-use><p>open</p>', first.id)
+    const closed = frame('<tondo-use component="Button" label="Closed"></tondo-use>', second.id)
     const plain = frame('<p>plain</p>', first.id)
     await propagation.whenIdle()
     /* someone has the first page up: the second leaves memory */
@@ -712,9 +714,9 @@ describe('a main that changes its markup', () => {
 
   it('writes the frame, as before, where what it stores changed too: an instance kept written out', async () => {
     const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Button" label="A"></doop-use>')
+    const page = frame('<tondo-use component="Button" label="A"></tondo-use>')
     /* without an element id the instance is not a reference at rest */
-    const anonymous = html(page.id).replace(new RegExp(` ${DOOP_ATTR.id}="[^"]+"`), '')
+    const anonymous = html(page.id).replace(new RegExp(` ${TONDO_ATTR.id}="[^"]+"`), '')
     store.updateFrame(page.id, { html: anonymous }, 'Kevin', { annotation: true })
     await propagation.whenIdle()
     const before = store.getFrame(page.id)!.updatedAt
@@ -739,9 +741,9 @@ describe('a main that changes its markup', () => {
     await propagation.whenIdle()
     expect(rows.saved).toEqual(expect.arrayContaining([open.id, closed.id]))
     for (const id of [open.id, closed.id]) {
-      expect(html(id)).toContain(DOOP_ATTR.detachedFrom)
-      expect(rows.frames.get(id)).toContain(DOOP_ATTR.detachedFrom)
-      expect(rows.frames.get(id)).not.toContain('<doop-use')
+      expect(html(id)).toContain(TONDO_ATTR.detachedFrom)
+      expect(rows.frames.get(id)).toContain(TONDO_ATTR.detachedFrom)
+      expect(rows.frames.get(id)).not.toContain('<tondo-use')
     }
     release()
   })
@@ -750,25 +752,25 @@ describe('a main that changes its markup', () => {
 describe('what a review of compact storage found', () => {
   const without = (canvas: Canvas, name: string): ComponentDef[] =>
     (canvas.components ?? []).filter((each) => each.name !== name)
-  const CHIP = '<span class="chip" data-doop-prop="label">Chip</span>'
+  const CHIP = '<span class="chip" data-tondo-prop="label">Chip</span>'
 
   it('keeps an instance written out while a component placed in its slot is not stored yet', () => {
     const { canvas, frame } = setup('slot durability')
     createComponentFromHtml(canvas.id, { name: 'Chip', html: CHIP }, human)
     const page = frame(
-      '<doop-use component="Card"><div slot="body"><doop-use component="Chip" label="New"></doop-use></div></doop-use>',
+      '<tondo-use component="Card"><div slot="body"><tondo-use component="Chip" label="New"></tondo-use></div></tondo-use>',
     )
     const rendered = html(page.id)
     const card = def(canvas.id, 'Card')
     const chip = def(canvas.id, 'Chip')
-    expect(rendered).toContain(`${DOOP_ATTR.instance}="${chip.id}"`)
+    expect(rendered).toContain(`${TONDO_ATTR.instance}="${chip.id}"`)
     forgetKeptReferences()
     const waiting = restingHtml(rendered, defsOf(canvas.id), { stored: (each) => each.name !== 'Chip' })
-    expect(waiting).not.toContain(`<doop-use component="${card.id}"`)
+    expect(waiting).not.toContain(`<tondo-use component="${card.id}"`)
     expect(waiting).toBe(rendered)
     forgetKeptReferences()
     expect(restingHtml(rendered, defsOf(canvas.id), { stored: () => true })).toContain(
-      `<doop-use component="${card.id}"`,
+      `<tondo-use component="${card.id}"`,
     )
   })
 
@@ -776,17 +778,17 @@ describe('what a review of compact storage found', () => {
     const { canvas, frame } = setup('deleted frozen')
     createComponentFromHtml(
       canvas.id,
-      { name: 'Tile', html: '<div class="tile"><doop-use component="Button" label="Go"></doop-use></div>' },
+      { name: 'Tile', html: '<div class="tile"><tondo-use component="Button" label="Go"></tondo-use></div>' },
       human,
     )
-    const page = frame('<doop-use component="Tile"></doop-use>')
+    const page = frame('<tondo-use component="Tile"></tondo-use>')
     const tile = def(canvas.id, 'Tile')
-    expect(rows.frames.get(page.id)).toContain(`<doop-use component="${tile.id}"`)
+    expect(rows.frames.get(page.id)).toContain(`<tondo-use component="${tile.id}"`)
     rows.saved.length = 0
     transaction(() => deleteComponent(canvas.id, 'Tile', human))
     expect(rows.saved).toContain(page.id)
     const stored = rows.frames.get(page.id)!
-    expect(stored).not.toContain(`<doop-use component="${tile.id}"`)
+    expect(stored).not.toContain(`<tondo-use component="${tile.id}"`)
     const frozen = html(page.id)
     /* the Button it was built from changes: the deleted Tile's instance does not follow, in
        memory or read back from its row */
@@ -800,20 +802,20 @@ describe('what a review of compact storage found', () => {
     const { canvas, frame } = setup('deleted in a slot')
     createComponentFromHtml(canvas.id, { name: 'Chip', html: CHIP }, human)
     const page = frame(
-      '<doop-use component="Card"><div slot="body"><doop-use component="Chip" label="Old"></doop-use></div></doop-use>',
+      '<tondo-use component="Card"><div slot="body"><tondo-use component="Chip" label="Old"></tondo-use></div></tondo-use>',
     )
     transaction(() => deleteComponent(canvas.id, 'Chip', human))
     const stored = rows.frames.get(page.id)!
-    expect(stored).not.toContain(`<doop-use component="${def(canvas.id, 'Card').id}"`)
+    expect(stored).not.toContain(`<tondo-use component="${def(canvas.id, 'Card').id}"`)
     expect(awake(canvas.id, stored)).toBe(html(page.id))
   })
 
   it('counts a frame’s instances again once its page is read back rendering something else', async () => {
     const { usageOf } = await import('../server/componentUsage.ts')
     const { canvas, frame } = setup('usage after reload')
-    const page = frame('<doop-use component="Button" label="A"></doop-use>')
+    const page = frame('<tondo-use component="Button" label="A"></tondo-use>')
     const two = frame(
-      '<doop-use component="Button" label="B"></doop-use><doop-use component="Button" label="C"></doop-use>',
+      '<tondo-use component="Button" label="B"></tondo-use><tondo-use component="Button" label="C"></tondo-use>',
     )
     const button = def(canvas.id, 'Button')
     const counted = () => usageOf(canvas, button.id).frames.find((each) => each.id === page.id)?.instances
@@ -829,18 +831,18 @@ describe('what a review of compact storage found', () => {
 
   it('keeps a placeholder through a write while a component its reference nests is still missing', () => {
     const { canvas, frame } = setup('placeholder through a write')
-    const page = frame('<doop-use component="Card" title="Kept"></doop-use>')
+    const page = frame('<tondo-use component="Card" title="Kept"></tondo-use>')
     const whole = html(page.id)
     const all = canvas.components!
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const broken = wakingHtml(atRest(page.id), without(canvas, 'Button'), 'canvas c frame f')
-    expect(broken).toContain(DOOP_ATTR.lostUse)
+    expect(broken).toContain(TONDO_ATTR.lostUse)
     /* the Card is there, the Button its template nests is not: a write leaves the placeholder
        alone, where rendering the rest would record the Button as hidden for good */
     canvas.components = without(canvas, 'Button')
     const written = transaction(() => prepareFrameHtml(canvas, page.id, broken, 'Tester', broken).html)
     canvas.components = all
-    expect(written).toContain(DOOP_ATTR.lostUse)
+    expect(written).toContain(TONDO_ATTR.lostUse)
     expect(written).not.toContain('hidden')
     /* repaired: the same document renders whole on its next write */
     const repaired = transaction(() => prepareFrameHtml(canvas, page.id, written, 'Tester', written).html)
@@ -849,7 +851,7 @@ describe('what a review of compact storage found', () => {
 
   it('brings a re-rendered frame’s asset references up to date, though no row is written', async () => {
     const { canvas, frame } = setup('assets after a re-render')
-    const page = frame('<doop-use component="Button" label="A"></doop-use>')
+    const page = frame('<tondo-use component="Button" label="A"></tondo-use>')
     rows.saved.length = 0
     rows.refreshed.length = 0
     updateComponent(canvas.id, 'Button', { html: BUTTON.replace('→', '<img src="/a/new.png">') }, human)
@@ -860,9 +862,9 @@ describe('what a review of compact storage found', () => {
 
   it('still expands a reference that follows text a stray `<` and an apostrophe make look like an open tag', () => {
     const { frame } = setup('stray tag')
-    const page = frame(`<pre>if (a<b) print('don't')</pre><doop-use component="Button" label="After"></doop-use>`)
-    expect(html(page.id)).toContain(DOOP_ATTR.instance)
-    expect(html(page.id)).not.toContain('<doop-use')
+    const page = frame(`<pre>if (a<b) print('don't')</pre><tondo-use component="Button" label="After"></tondo-use>`)
+    expect(html(page.id)).toContain(TONDO_ATTR.instance)
+    expect(html(page.id)).not.toContain('<tondo-use')
     expectLossless(page.id)
   })
 })

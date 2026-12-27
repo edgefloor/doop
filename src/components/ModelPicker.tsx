@@ -111,7 +111,7 @@ export function ModelPicker({ disabled = false }: { disabled?: boolean }) {
 
   const label = resolved
     ? modelName(modelsOf(resolved.runner), resolved.pick.model ?? '')
-    : t('panels.activityDoopAgent')
+    : t('panels.activityTondoAgent')
   const mark = resolved ? PROVIDER_MARK[resolved.runner.provider] : undefined
   /* the effort reads after the model, lighter, as in Settings */
   const efforts = resolved ? runnerEfforts(resolved.runner, resolved.pick.model ?? resolved.runner.model) : undefined

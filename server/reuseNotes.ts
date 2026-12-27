@@ -4,7 +4,7 @@ import { canvasPages, COMPONENTS_PAGE, framePageId } from '../shared/pages.ts'
 import { resolveToken, type DesignToken } from '../shared/designTokens.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 import { findComponentCandidates, type CandidateFrame } from './componentCandidates.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { firstBlock, withoutBlock } from '../shared/htmlBlocks.ts'
 import { authoredCss, declarationsOnly, hexesIn, normalHex } from './authoredCss.ts'
 
@@ -130,7 +130,7 @@ function bodyMarkup(html: string): string {
 /** A screen of a product, as opposed to a component's main, a shape on the canvas or a demo. */
 function isScreen(canvas: ReviewedCanvas, frame: ReviewedFrame): boolean {
   if (frame.demo) return false
-  if (frame.html.includes(DOOP_ATTR.component)) return false
+  if (frame.html.includes(TONDO_ATTR.component)) return false
   if (isCanvasElementHtml(frame.html)) return false
   const page = canvasPages(canvas).find((candidate) => candidate.id === framePageId(canvas, frame))
   if (page?.name === COMPONENTS_PAGE) return false
@@ -148,20 +148,20 @@ function namedComponents(defs: readonly ComponentDef[]): string {
 export function componentSystemPlan(canvas: Canvas): string {
   const defs = activeComponents(canvas.components)
   if (!defs.length)
-    return 'COMPONENT SYSTEM: this canvas has no components yet. Before you write this screen, set up its component system the way a designer sets up a Figma file: create_components with the primitives and patterns it is built from (a Button with its variants, inputs, a badge; the nav, a card, a list row), styled with the canvas tokens. Then compose the screen from them with <doop-use>. One-off layout (a hero composition, section wrappers) stays plain HTML.'
-  return `COMPONENT SYSTEM: compose this screen from the canvas's components (${namedComponents(defs)}; list_components shows their props) with <doop-use>. When it needs a reusable piece the system lacks, add it to the system first (create_component) rather than drawing it inline.`
+    return 'COMPONENT SYSTEM: this canvas has no components yet. Before you write this screen, set up its component system the way a designer sets up a Figma file: create_components with the primitives and patterns it is built from (a Button with its variants, inputs, a badge; the nav, a card, a list row), styled with the canvas tokens. Then compose the screen from them with <tondo-use>. One-off layout (a hero composition, section wrappers) stays plain HTML.'
+  return `COMPONENT SYSTEM: compose this screen from the canvas's components (${namedComponents(defs)}; list_components shows their props) with <tondo-use>. When it needs a reusable piece the system lacks, add it to the system first (create_component) rather than drawing it inline.`
 }
 
 /** After a screen is written: built without any component, on a canvas with or without a system. */
 export function componentSystemNotes(canvas: ReviewedCanvas, frame: ReviewedFrame): string[] {
-  if (frame.html.includes(DOOP_ATTR.instance) || !isScreen(canvas, frame)) return []
+  if (frame.html.includes(TONDO_ATTR.instance) || !isScreen(canvas, frame)) return []
   const defs = activeComponents(canvas.components)
   if (!defs.length)
     return [
-      `COMPONENT SYSTEM: this screen is built without components, and the canvas has no component system yet. Set one up the way a designer would in Figma: make the screen's reusable parts (buttons, inputs, nav, cards, rows) components, with create_components, or create_component with frame_id "${frame.id}" and an element's data-doop-id to turn one in place. Then use them through <doop-use>. One-off layout stays plain HTML.`,
+      `COMPONENT SYSTEM: this screen is built without components, and the canvas has no component system yet. Set one up the way a designer would in Figma: make the screen's reusable parts (buttons, inputs, nav, cards, rows) components, with create_components, or create_component with frame_id "${frame.id}" and an element's data-tondo-id to turn one in place. Then use them through <tondo-use>. One-off layout stays plain HTML.`,
     ]
   return [
-    `COMPONENT SYSTEM: this canvas's components are ${namedComponents(defs)}, and this screen uses none of them. Where it draws one of those, write <doop-use> instead; where it needs a reusable piece the system lacks, add it (create_component) and use that.`,
+    `COMPONENT SYSTEM: this canvas's components are ${namedComponents(defs)}, and this screen uses none of them. Where it draws one of those, write <tondo-use> instead; where it needs a reusable piece the system lacks, add it (create_component) and use that.`,
   ]
 }
 
@@ -171,7 +171,7 @@ export function frameReuseNotes(canvas: ReviewedCanvas, frame: ReviewedFrame): s
   const notes = componentSystemNotes(canvas, frame)
   const repeats = repeatsIn(frame).map(
     (repeat) =>
-      `REUSE: ${repeat.occurrences} blocks in this frame share one structure (“${repeat.suggested_name}”${repeat.sample_text ? `, e.g. “${repeat.sample_text.slice(0, 40)}”` : ''}). Make it a component: create_component with frame_id "${frame.id}" and element "${repeat.example.element}", then replace each other copy with <doop-use component="${repeat.suggested_name}" …> in edit_frame_html, its own text and links as props.`,
+      `REUSE: ${repeat.occurrences} blocks in this frame share one structure (“${repeat.suggested_name}”${repeat.sample_text ? `, e.g. “${repeat.sample_text.slice(0, 40)}”` : ''}). Make it a component: create_component with frame_id "${frame.id}" and element "${repeat.example.element}", then replace each other copy with <tondo-use component="${repeat.suggested_name}" …> in edit_frame_html, its own text and links as props.`,
   )
   return [...notes, ...repeats, ...tokenNotes(canvas, frame)]
 }
@@ -183,7 +183,7 @@ export function componentReuseNotes(canvas: Canvas, def: ComponentDef, autoProps
   const repeats = repeatsIn({ id: main.id, name: main.name, demo: main.demo, html: def.template })
   const notes = repeats.map(
     (repeat) =>
-      `REUSE: ${repeat.occurrences} elements inside “${def.name}” share one structure (“${repeat.suggested_name}”${repeat.sample_text ? `, e.g. “${repeat.sample_text.slice(0, 40)}”` : ''}). Make one of them a component of its own (create_component with its html and css), then update_component “${def.name}” with a <doop-use> for each: components nest, and a change to the inner one reaches every main and instance using it.`,
+      `REUSE: ${repeat.occurrences} elements inside “${def.name}” share one structure (“${repeat.suggested_name}”${repeat.sample_text ? `, e.g. “${repeat.sample_text.slice(0, 40)}”` : ''}). Make one of them a component of its own (create_component with its html and css), then update_component “${def.name}” with a <tondo-use> for each: components nest, and a change to the inner one reaches every main and instance using it.`,
   )
   if (repeats.length && autoProps === false)
     notes.push(

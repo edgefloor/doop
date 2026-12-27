@@ -28,7 +28,7 @@ function inlineFile(canvasId: string, mime: string, payload: string) {
   const type = font ?? imageType(buf)
   if (!type || buf.length > (font ? MAX_FONT_BYTES : MAX_ASSET_BYTES)) return
   const id = createHmac('sha256', env.BETTER_AUTH_SECRET)
-    .update('doop:frame-asset\0')
+    .update('tondo:frame-asset\0')
     .update(canvasId)
     .update('\0')
     .update(buf)

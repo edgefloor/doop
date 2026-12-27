@@ -31,7 +31,7 @@ page: [INDEX.md](INDEX.md).
   `store.duplicateCanvas` / `duplicatePage` are durable first and not undone (a page copy of a canvas
   kept in an actor is the actor's commit instead: actor-writes.md). Every store write
   calls `requireBoundary`: outside a transaction and not marked with `outsideOperation(reason, …)`
-  it does what `DOOP_WRITE_BOUNDARY` says (`warn` in development, `throw` in the integration
+  it does what `TONDO_WRITE_BOUNDARY` says (`warn` in development, `throw` in the integration
   harness, `off` in production). Tests: `journal.test.ts`, `storeJournal.test.ts`, the
   fault-injection sweep `workBudgetCommit.test.ts` (memory, a modelled database and a viewer's
   replayed copy, for every write operation) and `writeBoundary.server.test.ts` (the real server: a
@@ -58,7 +58,7 @@ page: [INDEX.md](INDEX.md).
   the write, and only then does the caller change memory and tell the room. One that fails is reported under `where`
   and rejects with `NotSaved` ("Couldn't save that change. Try again."): over REST a 503 with `code: 'not_saved'` (the
   `notSaved` handler in `server/middleware/errors.ts`, import routes included; no `Retry-After`, which would make the
-  browser send it again), to an agent the same sentence as its tool call's error, over MCP and in a Doop Agent run. It
+  browser send it again), to an agent the same sentence as its tool call's error, over MCP and in a Orbit run. It
   comes last in its operation: the journal undoes memory, not a stored row. Shutdown and `settleWrites` wait for it.
   Billing uses it, and access writes through `accessWrite`, whose `AccessNotSaved` keeps the code `access_not_saved`
   ([accounts-and-billing.md](accounts-and-billing.md)). Tests: `notSaved.test.ts`, `routeRejections.test.ts`,
@@ -105,7 +105,7 @@ page: [INDEX.md](INDEX.md).
   asks (`view: true`: the agent tools; REST never asks, and pays nothing for it), and reuse notes
   are read where they always were. Instances go through it too (`insert-instance`, `change-instances`,
   from `insert_instance`, `update_instances` and REST `/api/frames/:id/instances`). A component
-  made from an element links nothing else: the agent replaces other copies with `<doop-use>`
+  made from an element links nothing else: the agent replaces other copies with `<tondo-use>`
   itself (edit_frame_html), as the tool's note says (`COPIES_STAY_PLAIN`); REST answers the
   touched frame as `frames`.
   Imports and ingest go
@@ -164,7 +164,7 @@ page: [INDEX.md](INDEX.md).
   `src/lib/api.ts`). A save sent again leaves out the fields a later save of the frame took (`src/lib/saveOrder.ts`),
   and names the version it was made on if someone else has saved the frame meanwhile, so it gets a conflict instead
   of overwriting them. Tests in `busySaves.test.ts`.
-  The job matches, checks inline data, refuses an open `<doop-use>` from an agent and prepares the write. What
+  The job matches, checks inline data, refuses an open `<tondo-use>` from an agent and prepares the write. What
   it lacks it asks for (`needs`) and is run again with: components from the workspace library, and whether a main
   still stands in another frame, read from that frame's own text (`holdsMain`, `server/storedText.ts`).
   A stream into a large frame takes the same way (`server/frameStream.ts`, job `server/frameChange/streamFrame.ts`):
@@ -207,7 +207,7 @@ page: [INDEX.md](INDEX.md).
   without a requested version; an agent's or an import's without one overwrites what is there. The server checks
   the destination page and commits the HTML and metadata together.
   Agents' whole documents are saved by `saveDocument` and `createDocument` (`server/agentDocuments.ts`) for the
-  agent API, MCP and the Doop Agent. They answer the frame and a promise of its review (`server/frameReview.ts`):
+  agent API, MCP and the Orbit. They answer the frame and a promise of its review (`server/frameReview.ts`):
   what it should have reused, and whether it reads back as it was sent. A large frame is reviewed on the worker
   too, after the save, which a failed review leaves standing.
   The workers report parse costs to the same operation. Only the server saves revisions, records issues,

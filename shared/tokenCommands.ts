@@ -29,7 +29,7 @@ import { usesFamily } from './fonts.ts'
 import { bumpRevision } from './framePipeline.ts'
 import { INSTANCE_MARK } from './frameWake.ts'
 import { WEB_FONTS } from './webFonts.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 
 /**
  * The design token commands of the canvas write entry (server/canvasWrites.ts:
@@ -42,7 +42,7 @@ import { DOOP_ATTR } from './doopAttrs.ts'
  * A token's value is not in a frame where frames are stored lean (it is composed in where
  * the frame is rendered, shared/frameCompose.ts), so a value change writes a frame only when
  * its source changes (a font face that comes or goes). A rename of a token or a theme
- * rewrites the frames naming it (`var(--old)`, `data-doop-theme`), as an annotation: the
+ * rewrites the frames naming it (`var(--old)`, `data-tondo-theme`), as an annotation: the
  * store keeps sign-off and files no version. It reaches the canvas's own component
  * definitions first (`renameInComponents`), since their markup and rules are composed into
  * every frame using them: each one naming it gets a revision with the new name, and the
@@ -205,7 +205,7 @@ function advanceInstanceMarks(html: string, marks: readonly MarkAdvance[]): stri
 }
 
 /** What a frame's restyle reads of its canvas: the definitions, what the canvas supplies to
- *  every frame, and whether frames are stored lean (the server's `DOOP_LEAN_FRAME_STORAGE`). */
+ *  every frame, and whether frames are stored lean (the server's `TONDO_LEAN_FRAME_STORAGE`). */
 export interface RestyleSource {
   components: readonly ComponentDef[]
   supplies: CanvasSupplies
@@ -238,12 +238,12 @@ export function restyledHtml(html: string, renames: readonly RenameStep[], sourc
  *  head tags, the token block, the hosted fonts' link). */
 const RESTYLE_MARKERS = [
   'var(',
-  '<doop-use',
-  DOOP_ATTR.lostUse,
-  DOOP_ATTR.instance,
-  DOOP_ATTR.component,
-  DOOP_ATTR.tokens,
-  DOOP_ATTR.webfonts,
+  '<tondo-use',
+  TONDO_ATTR.lostUse,
+  TONDO_ATTR.instance,
+  TONDO_ATTR.component,
+  TONDO_ATTR.tokens,
+  TONDO_ATTR.webfonts,
 ]
 
 /**
@@ -253,7 +253,7 @@ const RESTYLE_MARKERS = [
  * in but fonts and nothing is stripped out; a rename needs an old name in the text; and a
  * font face or link is added only for a family the text names (shared/fonts.ts `usesFamily`:
  * its words, whatever their case, apart by any run of whitespace). A frame at rest with
- * neither a `<doop-use`, a placeholder nor an instance needs no waking, so its stored text is
+ * neither a `<tondo-use`, a placeholder nor an instance needs no waking, so its stored text is
  * the text memory holds.
  */
 export function mayRestyle(text: string, renames: readonly TokenRename[], supplies: CanvasSupplies): boolean {

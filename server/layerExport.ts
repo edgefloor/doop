@@ -8,7 +8,7 @@ import { env } from './env.ts'
  * One layer of a frame as an image: the frame rendered whole, then cut to
  * the layer's box, so what it inherits and what paints behind it stay in
  * the picture (the editor's element export does the same in the browser).
- * Served as `/i/<frameId>.<ext>?element=<data-doop-id>` or `?selector=<css>`,
+ * Served as `/i/<frameId>.<ext>?element=<data-tondo-id>` or `?selector=<css>`,
  * which re-renders when the frame changes, like a frame's image URL.
  */
 
@@ -60,11 +60,11 @@ export type LayerExport =
 export async function layerExport(frame: Frame, ref: LayerRef, req: LayerExportRequest = {}): Promise<LayerExport> {
   if ('elementId' in ref) {
     if (!isElementId(ref.elementId))
-      return { ok: false, error: `element_id must be a data-doop-id value ([a-z0-9]{6}), got "${ref.elementId}"` }
+      return { ok: false, error: `element_id must be a data-tondo-id value ([a-z0-9]{6}), got "${ref.elementId}"` }
     if (!(await frameHoldsElement(frame, ref.elementId, 'agent')))
       return {
         ok: false,
-        error: `no element in frame ${frame.id} carries data-doop-id="${ref.elementId}"; read the frame with get_frame, or pass a CSS selector instead`,
+        error: `no element in frame ${frame.id} carries data-tondo-id="${ref.elementId}"; read the frame with get_frame, or pass a CSS selector instead`,
       }
   } else if (!ref.selector.trim() || ref.selector.length > MAX_LAYER_SELECTOR_CHARS) {
     return { ok: false, error: `selector must be a CSS selector of 1-${MAX_LAYER_SELECTOR_CHARS} characters` }

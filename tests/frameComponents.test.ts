@@ -31,7 +31,7 @@ const { RetryLaterError } = await import('../server/retryLater.ts')
 const user: Actor = { name: 'Ada', kind: 'user', color: '#2743ee' }
 const agent: Actor = { name: 'Bot', kind: 'agent', color: '#2743ee' }
 const FILLER = 'plain text '.repeat(3500)
-const LARGE = `<!doctype html><html><head><style>.card{color:red}</style></head><body><div class="card" data-doop-id="card01"><h2>Title</h2></div>${FILLER}</body></html>`
+const LARGE = `<!doctype html><html><head><style>.card{color:red}</style></head><body><div class="card" data-tondo-id="card01"><h2>Title</h2></div>${FILLER}</body></html>`
 const JOBS = ['componentFromElement', 'updateComponent', 'restoreRevision', 'undeleteComponent']
 const ALL_JOBS = ['componentFromHtml', ...JOBS]
 let run: MockInstance<typeof Piscina.prototype.run>
@@ -88,7 +88,7 @@ function meanwhile(happens: () => void, times = 1) {
 }
 
 const REDRAWN = {
-  html: '<div class="card wide"><h2 data-doop-prop="title">New</h2></div>',
+  html: '<div class="card wide"><h2 data-tondo-prop="title">New</h2></div>',
   css: '.card{color:blue}.gone{color:red}',
   name: 'Wide card',
   props: [{ name: 'title', type: 'text' as const }],
@@ -99,7 +99,7 @@ it('leaves what the same commands on this thread leave, and tells the room the s
   async function outcome(commands: ((frame: Frame) => unknown)[]) {
     newCanvas()
     const frame = screen()
-    const user = screen('<doop-use component="Card" id="inst01"></doop-use>')
+    const user = screen('<tondo-use component="Card" id="inst01"></tondo-use>')
     sent = []
     const answers = []
     for (const command of commands) {
@@ -271,7 +271,7 @@ it('is refused as on this thread, with nothing written', async () => {
   await expect(update({ css: '.card{}', expectedRev: 7 })).rejects.toThrow('is at revision 1, not 7')
   await expect(restoreRevision(9)).rejects.toThrow('revision 9 of “Card” is not kept')
   await expect(undelete()).rejects.toThrow('is not deleted, so there is nothing to restore')
-  await expect(update({ html: '<div><doop-use component="Card"></div>' }, agent)).rejects.toThrow(
+  await expect(update({ html: '<div><tondo-use component="Card"></div>' }, agent)).rejects.toThrow(
     'is opened and never closed',
   )
   expect(frame).toMatchObject({ html, updatedAt })

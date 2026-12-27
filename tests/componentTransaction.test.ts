@@ -22,14 +22,14 @@ vi.mock('../server/db/index.ts', async () => {
 const button = {
   ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
   rev: 1,
-  template: '<button data-doop-part="root">Buy</button>',
+  template: '<button data-tondo-part="root">Buy</button>',
 }
 const card = {
   ...blankComponent(() => 'ccard00001', { name: 'Card', by: 'Ada', now: 1 }),
   rev: 1,
-  template: '<div data-doop-part="root"><doop-use data-doop-part="action" component="cbutton001"></doop-use></div>',
+  template: '<div data-tondo-part="root"><tondo-use data-tondo-part="action" component="cbutton001"></tondo-use></div>',
 }
-const source = '<doop-use component="ccard00001" id="abc123"></doop-use>'
+const source = '<tondo-use component="ccard00001" id="abc123"></tondo-use>'
 const deps = (canvasId: string) => ({
   canvasId,
   frameId: canvasId + '-frame',
@@ -208,12 +208,12 @@ it('commits a prepared edit once and reopens the changed frame and its previous 
   const canvasId = 'prepared'
   const editable = {
     ...button,
-    template: '<button data-doop-part="root" data-doop-prop="label">Buy</button>',
+    template: '<button data-tondo-part="root" data-tondo-prop="label">Buy</button>',
     props: [{ name: 'label', type: 'text' as const }],
   }
   // The card contains another button. Only its sibling is being edited.
   const components = [editable, card]
-  const before = restingHtml(source + '<doop-use component="cbutton001" id="def456"></doop-use>', components)
+  const before = restingHtml(source + '<tondo-use component="cbutton001" id="def456"></tondo-use>', components)
   const frame = await seed(canvasId, before)
   const target = { canvasId, frameId: frame.id }
   const host = {

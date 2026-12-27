@@ -5,10 +5,10 @@
   "description": "Create and edit HTML frames on a shared Tondo canvas.",
   "author": {
     "name": "Tondo",
-    "url": "https://github.com/edgefloor/doop"
+    "url": "https://github.com/edgefloor/tondo"
   },
-  "homepage": "https://github.com/edgefloor/doop",
-  "repository": "https://github.com/edgefloor/doop",
+  "homepage": "https://github.com/edgefloor/tondo",
+  "repository": "https://github.com/edgefloor/tondo",
   "license": "AGPL-3.0",
   "keywords": ["design", "canvas", "mockup", "landing page", "ui", "multiplayer"],
   "extensions": {
@@ -20,8 +20,8 @@
         "developerName": "Tondo",
         "category": "Productivity",
         "capabilities": ["Read", "Write"],
-        "websiteURL": "https://github.com/edgefloor/doop",
-        "supportURL": "https://github.com/edgefloor/doop/issues",
+        "websiteURL": "https://github.com/edgefloor/tondo",
+        "supportURL": "https://github.com/edgefloor/tondo/issues",
         "defaultPrompt": [
           "Design a landing page hero for a coffee subscription on my Tondo canvas. Dark, editorial.",
           "Create a mobile onboarding screen for a budgeting app in Tondo and show me the preview.",

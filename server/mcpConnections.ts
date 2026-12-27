@@ -7,7 +7,7 @@ import { oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken } from '
 /** One MCP client a person authorized over OAuth, as Settings lists it. */
 export interface McpConnection {
   clientId: string
-  /** the OAuth client's registered name ("Claude Code (doop)", "Cursor") */
+  /** the OAuth client's registered name ("Claude Code (tondo)", "Cursor") */
   name: string
   /** when the person first authorized it (their approval, else the oldest token row still kept) */
   connectedAt: number
@@ -134,7 +134,7 @@ export async function disconnectMcpClient(userId: string, clientId: string, now 
 
 /* lastUsedAt is display metadata ("is this still in use?"): one design task
    is dozens of MCP calls, so a token row is touched at most once a minute,
-   as agent keys are. `last_used_at` is Doop's own column on the provider's
+   as agent keys are. `last_used_at` is Tondo's own column on the provider's
    access-token table; the provider neither reads nor writes it. */
 const touched = new Map<string, number>()
 const TOUCH_INTERVAL_MS = 60_000

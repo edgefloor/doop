@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import type { Actor } from '../shared/types'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 /* Frame writes mirror into Postgres and broadcast; only the saved HTML and
    what the room is sent matter here. */
@@ -66,9 +66,9 @@ function setup() {
 }
 
 /* These cases follow the token block as it is written into the stored document, which
-   is what DOOP_LEAN_FRAME_STORAGE=false still does. With lean storage (the default) the
+   is what TONDO_LEAN_FRAME_STORAGE=false still does. With lean storage (the default) the
    block is composed in on read and a value change writes no frame: leanFrameStorage.test.ts. */
-beforeEach(() => stubEnv('DOOP_LEAN_FRAME_STORAGE', 'false'))
+beforeEach(() => stubEnv('TONDO_LEAN_FRAME_STORAGE', 'false'))
 afterEach(() => unstubAllEnvs())
 
 describe('design tokens on frame writes', () => {
@@ -133,7 +133,7 @@ describe('design tokens on frame writes', () => {
     )!
     expect(actions.setTokenThemes(canvasId, ['night'], human, [{ from: 'dark', to: 'night' }])).toEqual(['night'])
     expect(store.getTokens(canvasId).find((t) => t.name === '--color-ink')!.themes).toEqual({ night: '#eee' })
-    expect(store.getFrame(frame.id)!.html).toContain('[data-doop-theme="night"]{--color-ink:#eee}')
+    expect(store.getFrame(frame.id)!.html).toContain('[data-tondo-theme="night"]{--color-ink:#eee}')
     expect(() => actions.setTokenThemes(canvasId, ['default'], human)).toThrow(/invalid theme name/)
     expect(() => actions.setTokenThemes(canvasId, ['night'], human, [{ from: 'nope', to: 'x' }])).toThrow(/no theme/)
   })
@@ -145,7 +145,7 @@ describe('design tokens on frame writes', () => {
       canvasId,
       {
         name: 'Dark',
-        html: '<html data-doop-theme="dark"><head></head><body style="color:var(--color-ink)"></body></html>',
+        html: '<html data-tondo-theme="dark"><head></head><body style="color:var(--color-ink)"></body></html>',
       },
       human,
     )!
@@ -154,8 +154,8 @@ describe('design tokens on frame writes', () => {
     expect(store.getTokenThemes(canvasId)).toEqual(['dark'])
     actions.setTokenThemes(canvasId, ['night'], human, [{ from: 'dark', to: 'night' }])
     const html = store.getFrame(frame.id)!.html
-    expect(html).toContain('<html data-doop-theme="night">')
-    expect(html).toContain('[data-doop-theme="night"]{--color-ink:#eee}')
+    expect(html).toContain('<html data-tondo-theme="night">')
+    expect(html).toContain('[data-tondo-theme="night"]{--color-ink:#eee}')
   })
 
   it('declares no theme for an edit it refuses', () => {
@@ -202,14 +202,14 @@ describe('design tokens on frame writes', () => {
     )
     /* what a mid-stream screenshot renders: the stored document, and what viewers are sent */
     const first = store.getFrame(frame.id)!.html
-    expect(first).toContain(`<head><style ${DOOP_ATTR.tokens}>:root{--color-ink:#111}</style>`)
-    expect(sent.at(-1)?.html).toContain(DOOP_ATTR.tokens)
+    expect(first).toContain(`<head><style ${TONDO_ATTR.tokens}>:root{--color-ink:#111}</style>`)
+    expect(sent.at(-1)?.html).toContain(TONDO_ATTR.tokens)
     actions.appendFrameHtml(frame.id, '<section style="padding:var(--spacing-4)">Hero</section>', agent)
     const second = store.getFrame(frame.id)!.html
-    expect(second.split(DOOP_ATTR.tokens)).toHaveLength(2)
+    expect(second.split(TONDO_ATTR.tokens)).toHaveLength(2)
     expect(second).toContain('--spacing-4:16px')
     actions.appendFrameHtml(frame.id, '</body></html>', agent, { done: true })
-    expect(store.getFrame(frame.id)!.html.split(DOOP_ATTR.tokens)).toHaveLength(2)
+    expect(store.getFrame(frame.id)!.html.split(TONDO_ATTR.tokens)).toHaveLength(2)
   })
 
   it('waits for a complete head or body tag before writing into a stream', () => {
@@ -220,7 +220,7 @@ describe('design tokens on frame writes', () => {
     expect(store.getFrame(frame.id)!.html).toBe('<!doctype html><ht')
     actions.appendFrameHtml(frame.id, 'ml><head></head><body style="color:var(--color-ink)">', agent)
     expect(store.getFrame(frame.id)!.html).toContain(
-      `<!doctype html><html><head><style ${DOOP_ATTR.tokens}>:root{--color-ink:#111}</style></head>`,
+      `<!doctype html><html><head><style ${TONDO_ATTR.tokens}>:root{--color-ink:#111}</style></head>`,
     )
   })
 
@@ -232,14 +232,14 @@ describe('design tokens on frame writes', () => {
       start: true,
     })
     const first = store.getFrame(frame.id)!.html
-    expect(first.startsWith(`<style ${DOOP_ATTR.tokens}>:root{--color-ink:#111}</style><style>h1`)).toBe(true)
-    expect(sent.at(-1)?.html).toContain(DOOP_ATTR.tokens)
+    expect(first.startsWith(`<style ${TONDO_ATTR.tokens}>:root{--color-ink:#111}</style><style>h1`)).toBe(true)
+    expect(sent.at(-1)?.html).toContain(TONDO_ATTR.tokens)
     actions.appendFrameHtml(frame.id, '<p style="padding:var(--spacing-4)">Body</p>', agent)
     const second = store.getFrame(frame.id)!.html
-    expect(second.split(DOOP_ATTR.tokens)).toHaveLength(2)
+    expect(second.split(TONDO_ATTR.tokens)).toHaveLength(2)
     expect(second).toContain('--spacing-4:16px')
     actions.appendFrameHtml(frame.id, '</section>', agent, { done: true })
-    expect(store.getFrame(frame.id)!.html.split(DOOP_ATTR.tokens)).toHaveLength(2)
+    expect(store.getFrame(frame.id)!.html.split(TONDO_ATTR.tokens)).toHaveLength(2)
   })
 
   it('waits while a stream may still turn out to be a document', () => {
@@ -260,7 +260,7 @@ describe('design tokens on frame writes', () => {
       human,
     )
     const { html } = previewDocument(canvasId, def)
-    expect(html).toContain(DOOP_ATTR.tokens)
+    expect(html).toContain(TONDO_ATTR.tokens)
     expect(html).toContain('--color-primary:var(--color-ink)')
   })
 
@@ -377,7 +377,7 @@ describe('design tokens on frame writes', () => {
     )!
     const results = actions.setTokens(canvasId, [{ name: '--spacing-4', delete: true }], human)!
     expect(results).toEqual([{ name: '--spacing-4', result: 'deleted' }])
-    expect(store.getFrame(frame.id)!.html).not.toContain(DOOP_ATTR.tokens)
+    expect(store.getFrame(frame.id)!.html).not.toContain(TONDO_ATTR.tokens)
     expect(store.getFrame(frame.id)!.html).toContain('gap:var(--spacing-4)')
   })
 
@@ -399,14 +399,14 @@ describe('renames reach component definitions', () => {
       canvasId,
       {
         name: 'Chip',
-        html: '<span class="chip" data-doop-theme="dark" style="padding:var(--spacing-4)">New</span>',
-        css: '.chip{color:var(--color-ink)} [data-doop-theme=dark] .chip{border-color:var(--color-ink)}',
+        html: '<span class="chip" data-tondo-theme="dark" style="padding:var(--spacing-4)">New</span>',
+        css: '.chip{color:var(--color-ink)} [data-tondo-theme=dark] .chip{border-color:var(--color-ink)}',
       },
       human,
     )
     const screen = actions.createFrame(
       canvasId,
-      { name: 'Screen', html: '<html><head></head><body><doop-use component="Chip"></doop-use></body></html>' },
+      { name: 'Screen', html: '<html><head></head><body><tondo-use component="Chip"></tondo-use></body></html>' },
       human,
     )!
     return { canvasId, def: component, screen }
@@ -435,16 +435,16 @@ describe('renames reach component definitions', () => {
     expect(store.getFrame(after.mainFrameId!)!.html).toContain('padding:var(--space-4)')
     /* the instance's mark moved through both revisions in the one pass: no override */
     const html = store.getFrame(screen.id)!.html
-    expect(html).toContain(`data-doop-rev="${after.renderRev ?? after.rev}"`)
-    expect(html).not.toContain('data-doop-overrides')
+    expect(html).toContain(`data-tondo-rev="${after.renderRev ?? after.rev}"`)
+    expect(html).not.toContain('data-tondo-overrides')
   })
 
   it('follows a theme rename into a definition’s markup and rules', () => {
     const { canvasId, def } = withChip()
     actions.setTokenThemes(canvasId, ['night'], human, [{ from: 'dark', to: 'night' }])
     const after = definition(canvasId, def.id)
-    expect(after.template).toContain('data-doop-theme="night"')
-    expect(after.rawCss).toContain('[data-doop-theme="night"] .chip')
+    expect(after.template).toContain('data-tondo-theme="night"')
+    expect(after.rawCss).toContain('[data-tondo-theme="night"] .chip')
     expect(`${after.template}${after.css}${after.rawCss}`).not.toContain('dark')
   })
 
@@ -454,8 +454,8 @@ describe('renames reach component definitions', () => {
     actions.setTokenThemes(canvasId, ['night'], human, [{ from: 'dark', to: 'night' }])
     const renamed = definition(canvasId, def.id)
     let html = store.getFrame(screen.id)!.html
-    expect(html).toContain(`data-doop-rev="${renamed.renderRev ?? renamed.rev}"`)
-    expect(html).not.toContain('data-doop-overrides')
+    expect(html).toContain(`data-tondo-rev="${renamed.renderRev ?? renamed.rev}"`)
+    expect(html).not.toContain('data-tondo-overrides')
     /* a later change to the component still reaches the instance */
     updateComponent(canvasId, def.id, { css: '.chip{color:red}' }, human)
     const main = store.getFrame(renamed.mainFrameId!)!
@@ -464,9 +464,9 @@ describe('renames reach component definitions', () => {
     html = store.getFrame(screen.id)!.html
     expect(html).toContain('>Fresh<')
     expect(html).toContain('padding:var(--space-4)')
-    expect(html).not.toContain('data-doop-overrides')
+    expect(html).not.toContain('data-tondo-overrides')
     /* and the definition kept the new names through the main's write */
-    expect(definition(canvasId, def.id).template).toContain('data-doop-theme="night"')
+    expect(definition(canvasId, def.id).template).toContain('data-tondo-theme="night"')
   })
 
   it('leaves a definition linked to a library, and one that names nothing renamed, alone', () => {

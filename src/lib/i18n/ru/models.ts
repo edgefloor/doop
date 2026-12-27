@@ -101,9 +101,9 @@ export const models: Catalog['models'] = {
   planDesktopOffline: 'Приложение не в сети · задачи ждут подключения',
   planModelOnDesktop: 'Смените модель в приложении',
   cliAgentShort: 'Локальный {agent} с настроенными провайдерами',
-  cliAgentOnlyDoopTools:
+  cliAgentOnlyTondoTools:
     'У {agent} есть только инструменты холста Tondo без доступа к файлам и терминалу. Провайдеры и данные входа остаются на компьютере.',
-  cliAgentUpdateDoop: 'Для подключения {agent} обновите приложение Tondo.',
+  cliAgentUpdateTondo: 'Для подключения {agent} обновите приложение Tondo.',
   cliAgentNotFound: 'На компьютере нет {agent}. Установите и нажмите «Обновить».',
   cliAgentOutdated:
     'Версия {agent} {version} ниже требуемой {min}. Обновите программу в терминале и нажмите «Обновить».',
@@ -138,7 +138,7 @@ export const models: Catalog['models'] = {
   pinAria: 'Закрепить ID модели',
   pinPlaceholder: 'Укажите ID, например claude-opus-5-20260901',
   pin: 'Закрепить',
-  updateDoop: 'Обновите Tondo для подключения Claude.',
+  updateTondo: 'Обновите Tondo для подключения Claude.',
   outdatedBefore: 'Версия Claude Code {version} по пути ',
   outdatedMiddle: ' ниже требуемой {min}. Выполните ',
   outdatedAfter: ' в терминале или {fix}, затем нажмите «Обновить».',

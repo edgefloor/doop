@@ -1,7 +1,7 @@
 import { indexOfAscii } from './asciiSearch.ts'
 import { attrOf, compactEdits, escapeAttr, findMarked, readInstance, type EngineContext } from './componentEngine.ts'
 import { USE_TAG, isDeleted, type ComponentDef } from './components.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 import { componentClosure } from './frameCompose.ts'
 import type { FrameForm, FrameMap } from './frameMap.ts'
 
@@ -43,7 +43,9 @@ export function agentFrame(map: FrameMap, ctx: EngineContext): AgentFrame | unde
 
 function readInstances({ view, spans, defs }: FrameMap, source: string, ctx: EngineContext) {
   if (
-    [DOOP_ATTR.component, DOOP_ATTR.componentHead, DOOP_ATTR.tokens].some((attr) => indexOfAscii(source, attr) !== -1)
+    [TONDO_ATTR.component, TONDO_ATTR.componentHead, TONDO_ATTR.tokens].some(
+      (attr) => indexOfAscii(source, attr) !== -1,
+    )
   )
     return undefined
   const plain = plainComponents(defs)
@@ -74,7 +76,7 @@ export function describeInstance(
   el: Parameters<typeof readInstance>[0],
   ctx: EngineContext,
 ): AgentInstance | undefined {
-  const id = attrOf(el, DOOP_ATTR.instance) ?? ''
+  const id = attrOf(el, TONDO_ATTR.instance) ?? ''
   const def = ctx.find(id)
   const state = readInstance(el, def, ctx)
   if (!state) return undefined
@@ -90,12 +92,12 @@ export function describeInstance(
 
 /** Every instance in a document, as `describeInstance` puts it. */
 export function describeInstances(html: string, ctx: EngineContext): AgentInstance[] {
-  return findMarked(html, DOOP_ATTR.instance).flatMap(({ el }) => describeInstance(el, ctx) ?? [])
+  return findMarked(html, TONDO_ATTR.instance).flatMap(({ el }) => describeInstance(el, ctx) ?? [])
 }
 
 /** The names of the components with no slot in them, at any depth, by id. */
 function plainComponents(defs: readonly ComponentDef[]): Map<string, string> {
-  const slotted = (def: ComponentDef) => def.slots.length > 0 || def.template.includes(DOOP_ATTR.slot)
+  const slotted = (def: ComponentDef) => def.slots.length > 0 || def.template.includes(TONDO_ATTR.slot)
   return new Map(defs.filter((def) => !componentClosure([def.id], defs).some(slotted)).map((def) => [def.id, def.name]))
 }
 

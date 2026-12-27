@@ -62,7 +62,7 @@ export const automations = {
   examplePosthogWeeklyBlurb: 'Read a page’s PostHog insights every Monday, then draft what the numbers ask for.',
 
   /* agent roles' one-liners */
-  roleBlurbDoop: 'Generalist designer — makes the thing',
+  roleBlurbTondo: 'Generalist designer — makes the thing',
   roleBlurbUx: 'Flow, hierarchy, states, affordances',
   roleBlurbCopy: 'Headlines, microcopy, labels, CTAs',
   roleBlurbBrand: 'Palette, type, logo, tone of voice',
@@ -242,7 +242,7 @@ export const automations = {
   linearConnectFailed: 'Could not connect Linear.',
   linearKeyReplaced: 'Linear key replaced.',
   linearConnected: 'Linear connected.',
-  doopAgentIn: 'Tondo agent · {workspace}',
+  tondoAgentIn: 'Tondo agent · {workspace}',
   linearAccount: 'Linear account',
   linearPitch: 'Delegate tickets to the Tondo design agent',
   automaticPickup: 'Automatic design pickup',

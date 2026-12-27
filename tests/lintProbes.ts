@@ -4,7 +4,7 @@
  * laid out like the repo, its source, and every report expected in it as `line: message`. ESLint reported exactly
  * these on exactly these files before it was removed, so a probe that changes its answer is a change in coverage.
  * Two things differ from ESLint's run, both marked where they are probed: a disable comment names a rule as oxlint
- * knows it (`eslint-js/no-restricted-syntax`, `doop/isolated-functions`), and a `global` comment declares nothing.
+ * knows it (`eslint-js/no-restricted-syntax`, `tondo/isolated-functions`), and a `global` comment declares nothing.
  */
 export type LintProbe = [file: string, source: string, reports: string[]]
 
@@ -88,8 +88,8 @@ const BUILTIN_REPORTS = [
 
 /* the names each folder's scripts are given, one a line, then two no folder has */
 const NODE_SCRIPT = `process.exitCode = 0
-console.log(Buffer.from('a'), new URL('https://doop.design'))
-await fetch('https://doop.design')
+console.log(Buffer.from('a'), new URL('https://tondo.example.org'))
+await fetch('https://tondo.example.org')
 clearTimeout(setTimeout(() => {}, 1))
 clearInterval(setInterval(() => {}, 1))
 window.close()
@@ -97,7 +97,7 @@ document.title = 'x'
 `
 const NODE_SCRIPT_REPORTS = [undef(6, 'window'), undef(7, 'document')]
 
-const PUBLIC_SCRIPT = `window.doop = { document, location, history, localStorage, fetch, console }
+const PUBLIC_SCRIPT = `window.tondo = { document, location, history, localStorage, fetch, console }
 clearTimeout(setTimeout(function () {}, 1))
 matchMedia('(min-width: 1px)')
 new URL(location.href)
@@ -163,7 +163,7 @@ export const NO_UNDEF_PROBES: LintProbe[] = [
     'new DOMParser()\nnew XMLSerializer()\n',
     [undef(2, 'XMLSerializer')],
   ],
-  ['ios/Doop/SelectionDOM.js', 'new DOMParser()\nnew XMLSerializer()\n', [undef(2, 'XMLSerializer')]],
+  ['ios/Tondo/SelectionDOM.js', 'new DOMParser()\nnew XMLSerializer()\n', [undef(2, 'XMLSerializer')]],
   /* and switch the rule off, for the whole file or a line */
   ['tools/off.mjs', '/* eslint-disable no-undef */\nmissing()\n', []],
   ['tools/offLine.mjs', '// eslint-disable-next-line no-undef\nmissing()\nmissing()\n', [undef(3, 'missing')]],
@@ -399,7 +399,7 @@ other.scripting.executeScript({ func: () => LIMIT })
 
 /** @isolated - what it may not reach */
 export function reach(this: unknown, n: number) {
-  location = 'https://doop.design' as unknown as Location
+  location = 'https://tondo.example.org' as unknown as Location
   onload = null
   document = null as unknown as Document
   const arrow = () => this
@@ -454,7 +454,7 @@ export const ISOLATED_PROBES: LintProbe[] = [
   ['cli/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
   ['server/isolatedMarks.ts', ISOLATED_MARKS, ISOLATED_MARK_REPORTS],
   ['shared/isolatedMarks.ts', ISOLATED_MARKS, ISOLATED_MARK_REPORTS],
-  ['cli/doop/isolatedMarks.ts', ISOLATED_MARKS, ISOLATED_MARK_REPORTS],
+  ['cli/tondo/isolatedMarks.ts', ISOLATED_MARKS, ISOLATED_MARK_REPORTS],
   /* only those three folders, and only their TypeScript */
   ['src/lib/isolatedCalls.ts', ISOLATED_CALLS, []],
   ['src/lib/isolatedMarks.ts', ISOLATED_MARKS, []],
@@ -462,7 +462,7 @@ export const ISOLATED_PROBES: LintProbe[] = [
   ['scripts/isolatedMarks.ts', ISOLATED_MARKS, []],
   [
     'server/isolatedOff.ts',
-    'declare const page: { evaluate(fn: () => number): Promise<number> }\nconst LIMIT = 3\n// eslint-disable-next-line doop/isolated-functions\nexport const a = page.evaluate(() => LIMIT)\nexport const b = page.evaluate(() => LIMIT)\n',
+    'declare const page: { evaluate(fn: () => number): Promise<number> }\nconst LIMIT = 3\n// eslint-disable-next-line tondo/isolated-functions\nexport const a = page.evaluate(() => LIMIT)\nexport const b = page.evaluate(() => LIMIT)\n',
     [outside(5, 'LIMIT', PAGE_EVALUATE)],
   ],
 ]

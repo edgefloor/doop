@@ -31,11 +31,11 @@ import { onOperation } from '../server/workBudget.ts'
 const def: ComponentDef = {
   ...blankComponent(() => 'cpicture01', { name: 'Picture', by: 'Ada', now: 1 }),
   rev: 1,
-  template: `<figure data-doop-part="root"><b data-doop-part="name" data-doop-prop="label">Name</b><i data-doop-part="fill">${'x'.repeat(40_000)}</i></figure>`,
+  template: `<figure data-tondo-part="root"><b data-tondo-part="name" data-tondo-prop="label">Name</b><i data-tondo-part="fill">${'x'.repeat(40_000)}</i></figure>`,
   props: [{ name: 'label', type: 'text' }],
 }
 const source = (id: string, copies = 3) =>
-  `<html><body><p>Before ${id}</p>${Array.from({ length: copies }, (_, at) => `<doop-use component="cpicture01" id="p${String(at).padStart(5, '0')}" label="Row ${at}"></doop-use>`).join('')}</body></html>`
+  `<html><body><p>Before ${id}</p>${Array.from({ length: copies }, (_, at) => `<tondo-use component="cpicture01" id="p${String(at).padStart(5, '0')}" label="Row ${at}"></tondo-use>`).join('')}</body></html>`
 
 function frameOf(id: string, copies?: number): Frame {
   const { view, map } = wakingMap(source(id, copies), [def], id)

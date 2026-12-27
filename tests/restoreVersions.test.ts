@@ -73,7 +73,7 @@ function screen(html: string) {
   return { frame, version }
 }
 const EARLIER = doc(
-  `<style>p{color:var(--ink)}</style><p>then</p>${FILLER}<doop-use component="Badge" id="b1"></doop-use>`,
+  `<style>p{color:var(--ink)}</style><p>then</p>${FILLER}<tondo-use component="Badge" id="b1"></tondo-use>`,
 )
 const restore = (frame: Frame) =>
   runCanvasWrite(canvasId, {
@@ -103,7 +103,7 @@ it('leaves what a restore on this thread leaves, and tells the room the same', a
     const versions = filed.filter((v) => v.frameId === frame.id && v !== version)
     return JSON.stringify({ answer, frame, sent, versions }, null, 1)
       .replaceAll(frame.id, 'FRAME')
-      .replace(/(data-doop-(?:id|part-key|key)=\\?")[\w-]+/g, '$1ID')
+      .replace(/(data-tondo-(?:id|part-key|key)=\\?")[\w-]+/g, '$1ID')
       .replace(/"(id|at|savedAt|createdAt|updatedAt|x|z)": ("[^"]*"|-?\d+)/g, '"$1": 0')
   }
   const here = await outcome((frame, version) => actions.restoreFrameVersion(frame.id, version, user))
@@ -161,7 +161,7 @@ it('shows a large version as this thread would', async () => {
   const { frame, version } = screen(EARLIER)
   const shown = await versionAsShown(frame, version.html)
   expect(jobsRun()).toEqual(['showVersion'])
-  const ids = /(data-doop-(?:id|part-key|key)=")[\w-]+/g
+  const ids = /(data-tondo-(?:id|part-key|key)=")[\w-]+/g
   const here = composedHtml(canvasId, store.wakeHtml(canvasId, version.html, frame.id))
   expect(shown.replace(ids, '$1ID')).toBe(here.replace(ids, '$1ID'))
   expect(shown).toContain('#123456')

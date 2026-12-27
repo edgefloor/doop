@@ -48,7 +48,7 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
     const cursor = getComputedStyle(surface).cursor || 'default'
     if (cursor === sentCursor.current) return
     sentCursor.current = cursor
-    postToFrame(win, { type: 'doop:cursor', cursor })
+    postToFrame(win, { type: 'tondo:cursor', cursor })
   }, [iframeRef, surfaceRef])
 
   /* the frame's box, which a relayed wheel's point is mapped through */
@@ -138,7 +138,7 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
     const frameWindow = () => iframeRef.current?.contentWindow
     const unsubscribe = onFrameMessage(frameWindow, (message) => {
       const win = frameWindow()
-      if (message.type === 'doop:frame-ready' && win) {
+      if (message.type === 'tondo:frame-ready' && win) {
         /* a fresh document wears no canvas cursor yet: forget what the last
            one was sent, and send it once the first render has settled (the
            effect below sends it too on the first boot; the second is a no-op) */
@@ -151,11 +151,11 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
           const channel = new MessageChannel()
           channel.port1.onmessage = onRuntimeMessage
           runtimePort.current = channel.port1
-          postToFrame(win, { type: 'doop:runtime-port' }, [channel.port2])
+          postToFrame(win, { type: 'tondo:runtime-port' }, [channel.port2])
         }
         setRuntimeReady(true)
       }
-      if (message.type === 'doop:bleed-want') {
+      if (message.type === 'tondo:bleed-want') {
         /* the document's own number, kept to what an iframe can grow by */
         const px = Number(message.px)
         setBleed(Number.isFinite(px) ? Math.min(1024, Math.max(0, px)) : 0)
@@ -169,7 +169,7 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
   }, [iframeRef, syncCursor])
   /* the runtime insets its body by the margin once the iframe has grown by it */
   useLayoutEffect(() => {
-    if (runtimeReady) postToFrame(iframeRef.current?.contentWindow, { type: 'doop:bleed', px: bleed })
+    if (runtimeReady) postToFrame(iframeRef.current?.contentWindow, { type: 'tondo:bleed', px: bleed })
   }, [runtimeReady, bleed, iframeRef])
   /* once the runtime answers, the element panel may talk to this document */
   useEffect(() => {

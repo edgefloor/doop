@@ -156,7 +156,7 @@
     },
     {
       // The selection script the iOS and Android apps run against an inert DOMParser document.
-      "files": ["ios/Doop/*.js", "android/app/src/main/assets/*.js"],
+      "files": ["ios/Tondo/*.js", "android/app/src/main/assets/*.js"],
       "globals": {
         "DOMParser": "readonly"
       }
@@ -245,7 +245,7 @@
       "files": ["server/**/*.ts", "shared/**/*.ts", "cli/**/*.ts"],
       "jsPlugins": ["./scripts/lint-isolated-functions.mjs"],
       "rules": {
-        "doop/isolated-functions": "error"
+        "tondo/isolated-functions": "error"
       }
     },
     {

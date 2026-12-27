@@ -146,7 +146,7 @@ export async function cropRaster(
 }
 
 interface InlineOptions {
-  /** Automatic previews can only fetch public Doop assets. */
+  /** Automatic previews can only fetch public Tondo assets. */
   preview?: boolean
   width: number
   height: number

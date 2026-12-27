@@ -37,8 +37,8 @@ const sent: Sent[] = []
 const nativeFetch = globalThis.fetch
 let webhookServer: Server
 let base: string
-const userId = 'doop-owner'
-const teamId = 'T0DOOP'
+const userId = 'tondo-owner'
+const teamId = 'T0TONDO'
 const botUserId = 'U0BOT'
 const channelId = 'C0DESIGN'
 let eventId = ''
@@ -98,7 +98,7 @@ beforeEach(async () => {
   stubEnv('SLACK_CLIENT_SECRET', 'slack-secret')
   stubEnv('SLACK_SIGNING_SECRET', 'signing-secret')
   stubEnv('SLACK_API_URL', 'https://slack.test/api')
-  stubEnv('BETTER_AUTH_URL', 'https://doop.example')
+  stubEnv('BETTER_AUTH_URL', 'https://tondo.example')
   await db.delete(slackSessions)
   await db.delete(slackInstallations)
   await db.delete(slackOAuthStates)
@@ -168,7 +168,7 @@ describe('Slack app installation', () => {
     expect(target.searchParams.get('scope')).toBe(
       'app_mentions:read,chat:write,commands,files:write,channels:history,groups:history,im:history,mpim:history',
     )
-    expect(target.searchParams.get('redirect_uri')).toBe('https://doop.example/api/integrations/slack/callback')
+    expect(target.searchParams.get('redirect_uri')).toBe('https://tondo.example/api/integrations/slack/callback')
     const state = target.searchParams.get('state')!
     await expect(finishInstall('stranger', state, 'code')).rejects.toThrow('handoff expired')
     await finishInstall(userId, state, 'code')
@@ -185,7 +185,7 @@ describe('Slack app installation', () => {
     )
   })
 
-  it('does not transfer installation or billing to another Doop user', async () => {
+  it('does not transfer installation or billing to another Tondo user', async () => {
     const { url } = await startInstall('stranger')
     await expect(finishInstall('stranger', new URL(url).searchParams.get('state')!, 'code')).rejects.toThrow(
       'already has a Tondo installer',
@@ -203,10 +203,10 @@ describe('prompt building', () => {
   it('reads mrkdwn mentions, channels and links as text and drops the bot mention', () => {
     expect(
       plainText(
-        `<@${botUserId}> make <#C1|design-reviews> happy: use <https://doop.design|our site> &amp; <https://x.y> for <@U9|sam>`,
+        `<@${botUserId}> make <#C1|design-reviews> happy: use <https://tondo.example.org|our site> &amp; <https://x.y> for <@U9|sam>`,
         botUserId,
       ),
-    ).toBe('make #design-reviews happy: use our site (https://doop.design) & https://x.y for @sam')
+    ).toBe('make #design-reviews happy: use our site (https://tondo.example.org) & https://x.y for @sam')
     expect(plainText('<@U9> and <!here>', botUserId)).toBe('@someone and @here')
   })
 
@@ -245,7 +245,7 @@ describe('design jobs', () => {
     await tickSlack()
     const linked = sent.find((request) => request.method === 'chat.update')!
     expect(linked.body.ts).toBe(row.ackTs)
-    expect(String(linked.body.text)).toContain(`https://doop.example/c/${row.canvasId}|Open design in Tondo`)
+    expect(String(linked.body.text)).toContain(`https://tondo.example/c/${row.canvasId}|Open design in Tondo`)
     expect((await session()).linked).toBe(true)
     await receiveRequest(mention())
     await tickSlack()
@@ -266,8 +266,8 @@ describe('design jobs', () => {
     expect((await session()).status).toBe('complete')
     expect((await session()).reported).toBe(true)
     const result = sent.filter((request) => request.method === 'chat.postMessage').at(-1)!
-    expect(String(result.body.text)).toContain(`https://doop.example/c/${row.canvasId}`)
-    expect(JSON.stringify(result.body.blocks)).toContain(`https://doop.example/i/${frame.id}.png`)
+    expect(String(result.body.text)).toContain(`https://tondo.example/c/${row.canvasId}`)
+    expect(JSON.stringify(result.body.blocks)).toContain(`https://tondo.example/i/${frame.id}.png`)
     expect(JSON.stringify(result.body.blocks)).not.toContain(unrelated.id)
     const before = sent.length
     await tickSlack()
@@ -351,7 +351,7 @@ describe('design jobs', () => {
     expect(onFeedback).not.toHaveBeenCalled()
   })
 
-  it('ignores unknown workspaces and Doop’s own messages', async () => {
+  it('ignores unknown workspaces and Tondo’s own messages', async () => {
     await receiveRequest(mention({ teamId: 'T0OTHER' }))
     await receiveRequest(mention({ requesterId: botUserId }))
     expect(await db.select().from(slackSessions)).toHaveLength(0)
@@ -455,7 +455,7 @@ describe('design jobs', () => {
 
   it('answers a slash command in the channel and threads under its own message', async () => {
     await receiveRequest(
-      mention({ threadTs: undefined, responseUrl: 'https://hooks.slack.test/commands/T0DOOP/1/abc' }),
+      mention({ threadTs: undefined, responseUrl: 'https://hooks.slack.test/commands/T0TONDO/1/abc' }),
     )
     await tickSlack()
     const row = await session()
@@ -465,7 +465,7 @@ describe('design jobs', () => {
     expect(row.status).toBe('running')
   })
 
-  it('falls back to the response URL when Doop is not in the channel', async () => {
+  it('falls back to the response URL when Tondo is not in the channel', async () => {
     const fetcher = vi.mocked(fetch)
     const working = fetcher.getMockImplementation()!
     fetcher.mockImplementation(async (url, options) => {
@@ -473,7 +473,7 @@ describe('design jobs', () => {
       return working(url, options)
     })
     await receiveRequest(
-      mention({ threadTs: undefined, responseUrl: 'https://hooks.slack.test/commands/T0DOOP/1/abc' }),
+      mention({ threadTs: undefined, responseUrl: 'https://hooks.slack.test/commands/T0TONDO/1/abc' }),
     )
     await tickSlack()
     await tickSlack()
@@ -628,15 +628,15 @@ describe('signed webhook boundary', () => {
     expect(await db.select().from(slackSessions)).toHaveLength(0)
   })
 
-  it('takes the /doop slash command as a form and acks in the channel', async () => {
+  it('takes the /tondo slash command as a form and acks in the channel', async () => {
     const raw = new URLSearchParams({
-      command: '/doop',
+      command: '/tondo',
       text: 'design a pricing page',
       team_id: teamId,
       channel_id: channelId,
       user_id: 'U0HUMAN',
       trigger_id: '123.456.abc',
-      response_url: 'https://hooks.slack.test/commands/T0DOOP/1/abc',
+      response_url: 'https://hooks.slack.test/commands/T0TONDO/1/abc',
     }).toString()
     const response = await nativeFetch(`${base}/webhooks/slack`, {
       method: 'POST',
@@ -647,9 +647,9 @@ describe('signed webhook boundary', () => {
     expect(await response.json()).toMatchObject({ response_type: 'in_channel' })
     const row = await session('cmd:123.456.abc')
     expect(row.prompt).toContain('design a pricing page')
-    expect(row.responseUrl).toBe('https://hooks.slack.test/commands/T0DOOP/1/abc')
+    expect(row.responseUrl).toBe('https://hooks.slack.test/commands/T0TONDO/1/abc')
     const empty = new URLSearchParams({
-      command: '/doop',
+      command: '/tondo',
       text: '',
       team_id: teamId,
       channel_id: channelId,

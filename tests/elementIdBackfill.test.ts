@@ -138,7 +138,7 @@ describe('backfillElementIds', () => {
     expect(k2!.elementId).not.toBe(k1!.elementId)
     expect(k5!.elementId).toBe(k4!.elementId)
     expect(store.getFrame('f1')!.html).toBe(
-      `<h1>Hi</h1><p data-doop-id="${k1!.elementId}">One</p><p data-doop-id="${k2!.elementId}">Two</p>`,
+      `<h1>Hi</h1><p data-tondo-id="${k1!.elementId}">One</p><p data-tondo-id="${k2!.elementId}">Two</p>`,
     )
     /* sign-off would have stood: an annotation, not a design change */
     expect(broadcast).toHaveBeenCalledWith('c1', expect.objectContaining({ type: 'frame:updated' }))
@@ -206,7 +206,7 @@ describe('stamping an element for a new comment', () => {
     const c = (await actions.addElementComment('f1', { selector: 'body > p:nth-of-type(1)', text: 'Bigger' }, 'bob'))!
     expect(c.elementId).toMatch(/^[a-z0-9]{6}$/)
     expect(writes).toEqual(['frame:f1', `comment:${c.id}`])
-    expect(store.getFrame('f1')!.html).toContain(`data-doop-id="${c.elementId}"`)
+    expect(store.getFrame('f1')!.html).toContain(`data-tondo-id="${c.elementId}"`)
   })
 
   it('pins the comment to the frame at its point when the stamped frame cannot be written', async () => {
@@ -244,7 +244,7 @@ describe('stamping an element for a new comment', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     mocks.frameFails = true
     expect(await actions.ensureElementId('f1', 'body > p:nth-of-type(1)', 'bob')).toBeUndefined()
-    const id = /data-doop-id="(\w+)"/.exec(store.getFrame('f1')!.html)![1]!
+    const id = /data-tondo-id="(\w+)"/.exec(store.getFrame('f1')!.html)![1]!
     /* still failing: neither path names the id */
     expect(await actions.ensureElementId('f1', 'body > p:nth-of-type(1)', 'bob')).toBeUndefined()
     const c = (await actions.addElementComment('f1', { elementId: id, text: 'Bigger', x: 1, y: 2 }, 'bob'))!
@@ -303,7 +303,7 @@ describe('an element of a large frame, which a worker reads', () => {
   it('is stamped once for a comment, which is written after its frame', async () => {
     const input = { selector: 'body > p:nth-of-type(1)', snippet: '<p>One</p>', text: 'Bigger' }
     const c = (await actions.addElementComment('f1', input, 'bob'))!
-    expect(html()).toContain(`<p data-doop-id="${c.elementId}">One</p>`)
+    expect(html()).toContain(`<p data-tondo-id="${c.elementId}">One</p>`)
     expect(writes).toEqual(['frame:f1', `comment:${c.id}`])
     /* it has its id now: the next comment only asks whether it is there */
     const again = await actions.addElementComment('f1', { elementId: c.elementId, text: 'And bolder' }, 'bob')
@@ -335,7 +335,7 @@ describe('an element of a large frame, which a worker reads', () => {
     meanwhile(() => actions.updateFrame('f1', { html: `<p>Uno</p>${FILLER}<p>Dos</p>` }, user))
     const stamped = (await actions.ensureElementId('f1', 'body > p:nth-of-type(2)', 'bob'))!
     expect(jobsRun()).toEqual(['stampElement', 'stampElement'])
-    expect(html()).toBe(`<p>Uno</p>${FILLER}<p data-doop-id="${stamped.id}">Dos</p>`)
+    expect(html()).toBe(`<p>Uno</p>${FILLER}<p data-tondo-id="${stamped.id}">Dos</p>`)
     meanwhile(() => actions.updateFrame('f1', { html: `<h1>None left</h1>${FILLER}` }, user))
     const seen = html()
     expect(await actions.ensureElementId('f1', 'body > p:nth-of-type(1)', 'bob')).toBeUndefined()
@@ -350,7 +350,7 @@ describe('an element of a large frame, which a worker reads', () => {
       canvas.components = [blankComponent(() => 'cbadge0000', { name: 'Badge', by: 'carol', now: 1 })]
     })
     const { id } = (await actions.ensureElementId('f1', 'body > h1', 'bob'))!
-    expect(html()).toContain(`<h1 data-doop-id="${id}">`)
+    expect(html()).toContain(`<h1 data-tondo-id="${id}">`)
     expect(jobsRun()).toEqual(['stampElement'])
   })
 
@@ -360,7 +360,7 @@ describe('an element of a large frame, which a worker reads', () => {
       actions.ensureElementId('f1', 'body > p:nth-of-type(1)', 'dora'),
     ])
     expect(a!.id).toBe(b!.id)
-    expect(html().match(/data-doop-id/g)).toHaveLength(1)
+    expect(html().match(/data-tondo-id/g)).toHaveLength(1)
   })
 
   it('is stamped by the backfill, a few to a write where the frame is very large', async () => {
@@ -374,6 +374,6 @@ describe('an element of a large frame, which a worker reads', () => {
     )
     expect(counts).toEqual({ stamped: 2, lost: 1, failed: 0 })
     expect(jobsRun()).toEqual(['stampElements', 'stampElements'])
-    expect(html().slice(0, 200)).toMatch(/<p data-doop-id="\w{6}">One<\/p><p data-doop-id="\w{6}">Two<\/p>/)
+    expect(html().slice(0, 200)).toMatch(/<p data-tondo-id="\w{6}">One<\/p><p data-tondo-id="\w{6}">Two<\/p>/)
   })
 })

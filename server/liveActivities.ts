@@ -163,7 +163,7 @@ export async function deliverLiveActivities(send = sendLiveActivityPush) {
       // Revocations send no private canvas/task content; then discard the token.
       const content = state ?? {
         canvasName: 'Tondo',
-        agentName: 'Tondo',
+        agentName: 'Orbit',
         status: 'Activity ended',
         phase: 'finished',
         activeCount: 0,

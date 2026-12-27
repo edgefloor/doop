@@ -38,18 +38,18 @@ const ACTORS = !!process.env.DURABLE_ACTORS_CONTROL_PLANE_URL
 const human: Actor = { name: 'Ada', kind: 'user', color: '#2743ee' }
 
 const BADGE =
-  '<span class="badge"><i class="badge-dot"></i><b class="badge-label" data-doop-prop="label">New</b></span>'
+  '<span class="badge"><i class="badge-dot"></i><b class="badge-label" data-tondo-prop="label">New</b></span>'
 const CARD =
-  '<article class="card"><h3 class="card-title" data-doop-prop="title">Title</h3><div class="card-body" data-doop-slot="body"><p>Body</p></div><footer><doop-use component="Badge" label="Open"></doop-use></footer></article>'
+  '<article class="card"><h3 class="card-title" data-tondo-prop="title">Title</h3><div class="card-body" data-tondo-slot="body"><p>Body</p></div><footer><tondo-use component="Badge" label="Open"></tondo-use></footer></article>'
 const NESTED =
-  '<main><doop-use component="Card" title="One"><p>Slot copy</p><doop-use component="Badge" label="In the slot"></doop-use></doop-use><doop-use component="Badge" label="Alone"></doop-use><p>Plain markup</p></main>'
+  '<main><tondo-use component="Card" title="One"><p>Slot copy</p><tondo-use component="Badge" label="In the slot"></tondo-use></tondo-use><tondo-use component="Badge" label="Alone"></tondo-use><p>Plain markup</p></main>'
 const UNKNOWN =
-  '<main><doop-use component="cgone00000" id="abc123" label="Nobody home"></doop-use><p>Kept beside it</p></main>'
+  '<main><tondo-use component="cgone00000" id="abc123" label="Nobody home"></tondo-use><p>Kept beside it</p></main>'
 const STUCK =
-  '<main><span class="badge" data-doop-instance="cbroken000" data-doop-rev="0" data-doop-id="ghi789"><b>Old</b></span></main>'
-const BROKEN = '<main><doop-use component="cbroken000" id="def456" label="Trips the engine"></doop-use></main>'
+  '<main><span class="badge" data-tondo-instance="cbroken000" data-tondo-rev="0" data-tondo-id="ghi789"><b>Old</b></span></main>'
+const BROKEN = '<main><tondo-use component="cbroken000" id="def456" label="Trips the engine"></tondo-use></main>'
 const cards = (count: number, frame: number) =>
-  `<main>${Array.from({ length: count }, (_, at) => `<doop-use component="Card" title="Card ${frame}.${at}"><p>Item ${at}</p></doop-use>`).join('')}</main>`
+  `<main>${Array.from({ length: count }, (_, at) => `<tondo-use component="Card" title="Card ${frame}.${at}"><p>Item ${at}</p></tondo-use>`).join('')}</main>`
 
 describe.skipIf(!ACTORS)('frames rendered inside the canvas actor', { timeout: 120_000 }, () => {
   const canvasId = `rendered-${Date.now()}`
@@ -145,8 +145,8 @@ describe.skipIf(!ACTORS)('frames rendered inside the canvas actor', { timeout: 1
   }, 120_000)
 
   it('writes nested references out as the server does', async () => {
-    expect(nested.resting).toContain('<doop-use')
-    expect(nested.resting).not.toContain('data-doop-instance')
+    expect(nested.resting).toContain('<tondo-use')
+    expect(nested.resting).not.toContain('data-tondo-instance')
     const answer = await actor.renderedFrames([nested.id, 'no-such-frame'])
     expect(answer).toMatchObject({ remaining: [], failed: [], lost: [], components: before.length })
     expect(answer.frames.map((frame) => frame.id)).toEqual([nested.id])
@@ -170,7 +170,7 @@ describe.skipIf(!ACTORS)('frames rendered inside the canvas actor', { timeout: 1
     expect(answer.lost).toEqual(['unknown'])
     expect(answer.components).toBe(before.length)
     expect(answer.frames[0]!.html).toBe(wakingHtml(UNKNOWN, before, 'test'))
-    expect(answer.frames[0]!.html).toContain('data-doop-lost-use')
+    expect(answer.frames[0]!.html).toContain('data-tondo-lost-use')
     expect(answer.frames[0]!.html).toContain('Kept beside it')
   })
 
@@ -243,7 +243,7 @@ describe.skipIf(!ACTORS)('frames rendered inside the canvas actor', { timeout: 1
     const badge = before.find((def) => def.name === 'Badge')!
     /* a large frame of references with one instance written out on an older revision: writing
        the references out parses little, bringing the instance up to date parses the whole frame */
-    const old = `<span class="badge" data-doop-instance="${badge.id}" data-doop-rev="0" data-doop-id="old111"><b>Old</b></span>`
+    const old = `<span class="badge" data-tondo-instance="${badge.id}" data-tondo-rev="0" data-tondo-id="old111"><b>Old</b></span>`
     const withHalf = await seeded([stored('half', large[2]!.resting.replace('</main>', `${old}</main>`))])
     const ids = [large[0]!.id, large[1]!.id, 'half']
     /* on half a megabyte of parsing the first two render, and the third only its first step:

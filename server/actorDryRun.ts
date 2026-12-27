@@ -26,11 +26,11 @@ export function dryRunSettingsFor(canvas: Canvas): DryRunSettings {
  *  in that mode are the actor's own (and are not worked out for it). */
 export function browserEditSettingsFor(canvas: Canvas): DryRunSettings {
   return {
-    leanFrames: env.DOOP_LEAN_FRAME_STORAGE,
+    leanFrames: env.TONDO_LEAN_FRAME_STORAGE,
     /* always so; still sent, since an actor on older code refuses settings without it */
     compactFrames: true,
-    parseMb: env.DOOP_WORK_BUDGET_PARSE_MB,
-    parseMs: env.DOOP_WORK_BUDGET_MS,
+    parseMb: env.TONDO_WORK_BUDGET_PARSE_MB,
+    parseMs: env.TONDO_WORK_BUDGET_MS,
     fonts: fontsForCanvas(canvas),
     pages: canvasPages(canvas).map((page) => page.id),
     ...componentsPageOf(canvas),
@@ -240,7 +240,7 @@ export function dryRunOf(command: CanvasWrite, before: Known): DryRunCommand | u
         actor: { name: string; kind?: string }
         view?: boolean
       }
-      /* an agent's templates and override markup are refused for a <doop-use> left open */
+      /* an agent's templates and override markup are refused for a <tondo-use> left open */
       return { ...rest, by: actor.name, ...(actor.kind === 'agent' ? { agent: true } : {}) } as DryRunCommand
     }
   }

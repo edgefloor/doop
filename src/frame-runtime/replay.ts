@@ -1,6 +1,6 @@
 import type { EditorMessageOf } from './protocol'
 import { clearTimeout, setTimeout } from './timers'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 /* Session replay inside the opaque-origin frame. Only the parent can enable
    capture; the bundled rrweb recorder forwards into the parent's replay via
@@ -18,7 +18,7 @@ interface ReplayWindow {
   __PosthogExtensions__?: { rrweb?: Recorder }
 }
 
-type ReplayCommand = EditorMessageOf<'doop:replay'>
+type ReplayCommand = EditorMessageOf<'tondo:replay'>
 
 let replayStop: (() => void) | null = null
 let replayOptions: ReplayOptions | null = null
@@ -59,7 +59,7 @@ function loadReplay(): void {
   replayAttempts++
   const script = document.createElement('script')
   replayScript = script
-  script.setAttribute(DOOP_ATTR.replay, '')
+  script.setAttribute(TONDO_ATTR.replay, '')
   script.src = replayUrl
   script.onload = () => {
     script.remove()
@@ -86,7 +86,7 @@ function loadReplay(): void {
 export function installReplay(): void {
   window.addEventListener('message', (ev) => {
     const data = ev.data as Partial<ReplayCommand> | null
-    if (ev.source !== parent || !data || data.type !== 'doop:replay') return
+    if (ev.source !== parent || !data || data.type !== 'tondo:replay') return
     const d = data as ReplayCommand
     if (d.generation !== replayGeneration || !d.options) {
       if (replayStop) replayStop()

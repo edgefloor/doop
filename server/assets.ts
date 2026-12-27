@@ -6,7 +6,7 @@ import * as t from './db/schema.ts'
 import * as storage from './storage.ts'
 import type { FrameImage } from '../shared/imageDescriptions.ts'
 import { emitCanvasEvent } from './events.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 /**
  * Uploaded assets (images, and the files of font libraries): bytes in object storage (server/storage.ts), one
@@ -211,13 +211,13 @@ async function writeAsset(buf: Buffer, asset: AssetMeta, meta: Upload, inline = 
 }
 
 /** Only a standalone image layer is reference material; detached designs also
- * carry data-doop-canvas-element, so the marker alone is not enough. */
+ * carry data-tondo-canvas-element, so the marker alone is not enough. */
 export function isStandaloneImage(html: string): boolean {
   const isElement = (node: Tree.ChildNode): node is Tree.Element => 'tagName' in node
   const doc = parse(html)
   const root = doc.childNodes.filter(isElement).find((node) => node.tagName === 'html')
   const body = root?.childNodes.filter(isElement).find((node) => node.tagName === 'body')
-  if (!body?.attrs.some((attr) => attr.name === DOOP_ATTR.canvasElement)) return false
+  if (!body?.attrs.some((attr) => attr.name === TONDO_ATTR.canvasElement)) return false
   const content = body.childNodes.filter(
     (node) => node.nodeName !== '#comment' && !(node.nodeName === '#text' && 'value' in node && !node.value.trim()),
   )
@@ -227,7 +227,7 @@ export function isStandaloneImage(html: string): boolean {
     !!image &&
     isElement(image) &&
     image.tagName === 'img' &&
-    image.attrs.some((attr) => attr.name === DOOP_ATTR.drawing && attr.value === 'image')
+    image.attrs.some((attr) => attr.name === TONDO_ATTR.drawing && attr.value === 'image')
   )
 }
 
@@ -281,7 +281,7 @@ export async function fetchRemote(rawUrl: string, maxBytes: number = MAX_ASSET_B
   for (let hop = 0; hop < 4; hop++) {
     const res = await fetchPinnedPublicUrl(url, {
       redirect: 'manual',
-      headers: { accept: 'image/*,*/*;q=0.8', 'user-agent': 'DoopAssets/1.0' },
+      headers: { accept: 'image/*,*/*;q=0.8', 'user-agent': 'TondoAssets/1.0' },
       signal: AbortSignal.timeout(20_000),
     })
     if (res.status >= 300 && res.status < 400) {

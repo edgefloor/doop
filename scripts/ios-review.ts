@@ -4,14 +4,13 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { changelogSection } from './discord-release.ts'
 
-const appId = '6820090720' // Doop Design, design.doop.ios
 type Resource = {
   type: string
   id: string
   attributes?: Record<string, unknown>
   relationships?: Record<string, { data?: { id: string } | null }>
 }
-type Release = { version: string; build: string; notes: string }
+type Release = { appId: string; version: string; build: string; notes: string }
 type Request = (path: string, method?: 'POST' | 'PATCH', data?: object) => Promise<Resource[]>
 
 export function releaseNotes(markdown: string, version: string) {
@@ -27,7 +26,7 @@ export function releaseNotes(markdown: string, version: string) {
 function release(): Release {
   const version = readFileSync('ios/version.txt', 'utf8').trim()
   const build = process.env.GITHUB_RUN_NUMBER
-  const project = readFileSync('ios/Doop.xcodeproj/project.pbxproj', 'utf8')
+  const project = readFileSync('ios/Tondo.xcodeproj/project.pbxproj', 'utf8')
   const versions = [...project.matchAll(/MARKETING_VERSION = ([^;]+);/g)]
   if (
     !/^\d+\.\d+\.\d+$/.test(version) ||
@@ -39,7 +38,12 @@ function release(): Release {
     JSON.parse(readFileSync('.release-please-manifest.json', 'utf8')).ios !== version
   )
     throw new Error('Check the iOS release tag, build number, manifest and Xcode target versions')
-  return { version, build, notes: releaseNotes(readFileSync('ios/CHANGELOG.md', 'utf8'), version) }
+  return {
+    appId: process.env.TONDO_IOS_APP_ID ?? '',
+    version,
+    build,
+    notes: releaseNotes(readFileSync('ios/CHANGELOG.md', 'utf8'), version),
+  }
 }
 
 function token() {
@@ -82,7 +86,7 @@ function unique(rows: Resource[]) {
   return rows[0]
 }
 
-async function processedBuild({ version, build }: Release, api: Request, pause: () => Promise<void>) {
+async function processedBuild({ appId, version, build }: Release, api: Request, pause: () => Promise<void>) {
   const query = new URLSearchParams({
     'filter[app]': appId,
     'filter[preReleaseVersion.platform]': 'IOS',
@@ -109,7 +113,8 @@ export async function submit(
   api: Request = request,
   pause: () => Promise<void> = () => delay(30000),
 ) {
-  const { version, notes } = release
+  const { appId, version, notes } = release
+  if (!/^\d+$/.test(appId)) throw new Error('Set TONDO_IOS_APP_ID to the Tondo App Store Connect ID')
   const build = await processedBuild(release, api, pause)
   const versions = 'apps/' + appId + '/appStoreVersions?filter[platform]=IOS&filter[versionString]=' + version
   let target = unique(await api(versions))

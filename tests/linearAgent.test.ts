@@ -42,9 +42,9 @@ const sent: { query: string; variables: Record<string, unknown>; authorization: 
 const nativeFetch = globalThis.fetch
 let webhookServer: Server
 let base: string
-const userId = 'doop-owner'
+const userId = 'tondo-owner'
 const organizationId = 'linear-org'
-const appUserId = 'doop-app'
+const appUserId = 'tondo-app'
 let sessionId = ''
 
 function event(overrides: Partial<z.infer<typeof sessionEvent>> = {}): z.infer<typeof sessionEvent> {
@@ -89,7 +89,7 @@ beforeEach(async () => {
   stubEnv('LINEAR_CLIENT_ID', 'linear-client')
   stubEnv('LINEAR_CLIENT_SECRET', 'linear-secret')
   stubEnv('LINEAR_WEBHOOK_SECRET', 'webhook-secret')
-  stubEnv('BETTER_AUTH_URL', 'https://doop.example')
+  stubEnv('BETTER_AUTH_URL', 'https://tondo.example')
   await db.delete(linearSessions)
   await db.delete(linearInstallations)
   await db.delete(linearOAuthStates)
@@ -129,15 +129,15 @@ beforeEach(async () => {
         variables,
         authorization: (options?.headers as Record<string, string> | undefined)?.Authorization ?? '',
       })
-      if (query.includes('DoopAgentIdentity'))
+      if (query.includes('TondoAgentIdentity'))
         return Response.json({
           data: {
             viewer: { id: appUserId, name: 'Doop' },
             organization: { id: organizationId, name: 'Design workspace' },
           },
         })
-      if (query.includes('DoopSessionLink')) return Response.json({ data: { agentSessionUpdate: { success: true } } })
-      if (query.includes('DoopActivityExists')) return Response.json({ data: { agentActivity: { id: variables.id } } })
+      if (query.includes('TondoSessionLink')) return Response.json({ data: { agentSessionUpdate: { success: true } } })
+      if (query.includes('TondoActivityExists')) return Response.json({ data: { agentActivity: { id: variables.id } } })
       return Response.json({ data: { agentActivityCreate: { success: true } } })
     }),
   )
@@ -171,7 +171,7 @@ describe('Linear agent installation', () => {
     )
   })
 
-  it('does not transfer installation or billing to another Doop user', async () => {
+  it('does not transfer installation or billing to another Tondo user', async () => {
     const { url } = await startInstall('stranger')
     await expect(finishInstall('stranger', new URL(url).searchParams.get('state')!, 'code')).rejects.toThrow(
       'already has a Tondo installer',
@@ -210,14 +210,14 @@ describe('delegation jobs', () => {
     await receiveSession(event())
     await tickLinear()
     await tickLinear()
-    expect(sent.some((request) => request.query.includes('DoopSessionLink'))).toBe(true)
+    expect(sent.some((request) => request.query.includes('TondoSessionLink'))).toBe(true)
     expect((await session()).reported).toBe(false)
     const row = await session()
     await actions.completeCard(row.canvasId!, row.taskId!)
     await tickLinear()
     expect((await session()).status).toBe('complete')
     expect((await session()).reported).toBe(true)
-    expect(JSON.stringify(sent)).toContain(`https://doop.example/c/${row.canvasId}`)
+    expect(JSON.stringify(sent)).toContain(`https://tondo.example/c/${row.canvasId}`)
     const before = sent.length
     await tickLinear()
     expect(sent).toHaveLength(before)

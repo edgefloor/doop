@@ -860,7 +860,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "doopblitz"
+name = "tondoblitz"
 version = "0.1.0"
 dependencies = [
  "anyrender 0.14.0",

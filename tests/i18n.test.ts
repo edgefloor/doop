@@ -123,12 +123,12 @@ describe('locale', () => {
 
     i18n.setLocale('en')
     expect(i18n.getLocale()).toBe('en')
-    expect(store.get('doop-locale')).toBe('en')
+    expect(store.get('tondo-locale')).toBe('en')
     expect(document.documentElement.lang).toBe('en')
   })
 
   it('does not ask the server when the browser already picked', async () => {
-    store.set('doop-locale', 'pt-BR')
+    store.set('tondo-locale', 'pt-BR')
     serverSays({ defaultLocale: 'en' })
     await i18n.initLocale()
     expect(fetch).not.toHaveBeenCalled()
@@ -166,11 +166,10 @@ describe('locale', () => {
   })
 })
 
-it('keeps upstream branding out of translated copy while preserving wire names', () => {
+it('keeps upstream branding out of translated copy and wire names', () => {
   for (const catalog of [en, ptBR, ru, zhCN]) {
     for (const [key, message] of entries(catalog)) {
-      const copy = JSON.stringify(message).replaceAll('X-Doop-Timestamp', '').replaceAll('data-doop-mask', '')
-      expect(copy, key).not.toMatch(/doop/i)
+      expect(JSON.stringify(message), key).not.toMatch(/doop/i)
     }
   }
 })

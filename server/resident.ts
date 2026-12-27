@@ -76,7 +76,7 @@ export { execTool } from './resident/execTool.ts'
 
 /**
  * The resident design team: a server-side Claude tool loop, run once per
- * agent role that has work waiting. Doop builds; the specialists (UX, copy,
+ * agent role that has work waiting. Tondo builds; the specialists (UX, copy,
  * brand, accessibility, polish) each own one pass. A board card names an
  * ordered pipeline of roles and moves down it one stage at a time, so a
  * single card can go design → copy → brand → a11y without a human in between.
@@ -87,7 +87,7 @@ export { execTool } from './resident/execTool.ts'
  *
  * Which model each run uses is server/agentModel.ts's decision: the server
  * tier (Anthropic by default, or an Azure OpenAI deployment via
- * DOOP_AGENT_PROVIDER) covers the free tasks, and past that the run moves onto
+ * TONDO_AGENT_PROVIDER) covers the free tasks, and past that the run moves onto
  * the model account the requesting human connected (their ChatGPT
  * subscription or OpenAI key). With neither, the queue behaves as it always
  * did — the work waits for the next agent to connect over MCP.
@@ -98,7 +98,7 @@ export { execTool } from './resident/execTool.ts'
    ends is time, the same 30 minutes the desktop relay gives a run
    (localAgentRuns.ts). */
 const RUN_TIME_LIMIT_MS = 30 * 60_000
-/* A run on Doop's own key keeps a turn backstop, so no runaway is billed to
+/* A run on Tondo's own key keeps a turn backstop, so no runaway is billed to
    us: a model that calls one tool per turn (ChatGPT's) spends a dozen turns
    reading the canvas and searching before it writes anything. At 24, ordinary
    runs finished at 20-23 and verified work was failed. */
@@ -413,7 +413,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
         ? ' For questions about the design or a review, inspect the relevant frames first. If the person only wants a review, an answer, a discussion or a pause, you MUST call finish_without_changes last with your full reply (up to 4000 characters). Text alone leaves the task failed. Never use it for a requested edit.'
         : '') +
       (comments.length > 0
-        ? ` For element comments, find the element by its data-doop-id attribute in the frame's HTML (get_frame_html); the HTML excerpt shows it as it was when the comment was left. Keep every data-doop-* attribute on the elements you rewrite — comments and links point at them. A canvas comment is about the frames around its point, not about one element.`
+        ? ` For element comments, find the element by its data-tondo-id attribute in the frame's HTML (get_frame_html); the HTML excerpt shows it as it was when the comment was left. Keep every data-tondo-* attribute on the elements you rewrite — comments and links point at them. A canvas comment is about the frames around its point, not about one element.`
         : '')
 
     console.log(
@@ -451,7 +451,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
         if (!reply.fromUserId || !runState.signals?.corrections.has(n + 1)) return
         userReaction('correction', {
           /* a failed or stopped run's replies are retried and would be heard twice */
-          id: `doop-reply-${reply.id}`,
+          id: `tondo-reply-${reply.id}`,
           canvasId,
           userId: reply.fromUserId,
           message: reply.text,
@@ -469,7 +469,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     const connectionErrors = new WeakSet<object>()
     /* a harness failure the relay itself worded (the desktop went away, the
        cloud worker is down): already a sentence for the card */
-    let doopReason: string | undefined
+    let tondoReason: string | undefined
     let unavailableModel = false
     let finished = false
     let mutationNudgeSent = false
@@ -542,7 +542,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
         /* a run stopped at its turn limit is judged by its work below
            (cappedDone), as the API loop's is, never called a crash */
         crashed = !result.success && !result.limitReached
-        if (crashed && result.fromDoop) doopReason = result.text
+        if (crashed && result.fromTondo) tondoReason = result.text
         else if (crashed) crashDetail = result.text
         messages.push({ role: 'assistant', content: [{ type: 'text', text: result.text }] })
         if (crashed) actions.agentSummary(canvasId, actor, result.text)
@@ -816,7 +816,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       } else if (refused) {
         reason = `${roleDisplayName(role)} could not take this request. Retry when you are ready.`
       } else if (crashed) {
-        reason = doopReason ?? crashReason(roleDisplayName(role), model.label, crashDetail)
+        reason = tondoReason ?? crashReason(roleDisplayName(role), model.label, crashDetail)
         if (crashDetail)
           console.log(
             `[resident] crash detail canvas=${canvasId} provider=${model.provider} ${failureDetail(crashDetail)}`,

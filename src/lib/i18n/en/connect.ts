@@ -136,5 +136,5 @@ export const connect = {
   vibeSetupTitle: 'Open the matching Tondo server',
   vibeSetupBody:
     'This setup link is for a different Tondo server or is incomplete. Open Connect AI in the desktop app for that server, or use the manual Vibe setup in your browser.',
-  backToDoop: 'Back to Tondo',
+  backToTondo: 'Back to Tondo',
 } as const

@@ -5,7 +5,7 @@ import { COMPOSES_HEADER } from '../shared/frameCompose.ts'
 import { findBrowserPath } from '../server/screenshot.ts'
 import type { Canvas, Frame, ServerMessage, WireFrame } from '../shared/types.ts'
 import { Client, startServer, type Server } from './harness.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 /**
  * Lean frame storage against the real server, under both settings of its switch.
@@ -18,19 +18,19 @@ import { DOOP_ATTR } from '../shared/doopAttrs.ts'
  */
 
 const BODY =
-  '<h1 style="margin:0;height:40px;background:var(--brand)">Title</h1><doop-use component="Badge" label="New"></doop-use>'
+  '<h1 style="margin:0;height:40px;background:var(--brand)">Title</h1><tondo-use component="Badge" label="New"></tondo-use>'
 const PAGE = `<!doctype html><html><head><style>body{margin:0}</style></head><body>${BODY}</body></html>`
-const BADGE = '<span class="badge" style="display:block;height:40px"><b data-doop-prop="label">Hi</b></span>'
+const BADGE = '<span class="badge" style="display:block;height:40px"><b data-tondo-prop="label">Hi</b></span>'
 const BADGE_CSS = '.badge { background: var(--accent); color: white }'
 
 const shared = (html: string | undefined) => ({
-  tokens: !!html?.includes(`<style ${DOOP_ATTR.tokens}>`),
-  component: !!html?.includes(`<style ${DOOP_ATTR.componentCss}=`),
+  tokens: !!html?.includes(`<style ${TONDO_ATTR.tokens}>`),
+  component: !!html?.includes(`<style ${TONDO_ATTR.componentCss}=`),
 })
 
 describe.each([
   ['lean storage (the default)', {}, true],
-  ['DOOP_LEAN_FRAME_STORAGE=false', { DOOP_LEAN_FRAME_STORAGE: 'false' }, false],
+  ['TONDO_LEAN_FRAME_STORAGE=false', { TONDO_LEAN_FRAME_STORAGE: 'false' }, false],
 ] as const)('%s', (_name, env, lean) => {
   let server: Server
   let owner: Client
@@ -290,7 +290,7 @@ describe.each([
     }
     expect(shared(version.html)).toEqual({ tokens: true, component: true })
     expect(version.html).toContain('--brand:#00aa00')
-    expect(version.html.match(new RegExp(DOOP_ATTR.tokens, 'g'))).toHaveLength(1)
+    expect(version.html.match(new RegExp(TONDO_ATTR.tokens, 'g'))).toHaveLength(1)
   })
 
   describe.skipIf(!findBrowserPath())('with a renderer', () => {

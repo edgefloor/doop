@@ -11,7 +11,7 @@ const read = `process.env.${ACTOR_SETTING}CONTROL_PLANE_URL`
 
 /** What `actorTestFiles` answers for a repository holding `files`, each a path and its source. */
 function found(files: Record<string, string>): string[] {
-  const root = mkdtempSync(path.join(tmpdir(), 'doop-test-actor-files-'))
+  const root = mkdtempSync(path.join(tmpdir(), 'tondo-test-actor-files-'))
   try {
     for (const [file, source] of Object.entries(files)) {
       mkdirSync(path.dirname(path.join(root, file)), { recursive: true })

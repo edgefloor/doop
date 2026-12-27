@@ -1169,7 +1169,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     run: () => h()?.contactSupport(),
   },
   {
-    /* a short note to the Doop team, where the server has an inbox for it */
+    /* a short note to the Tondo team, where the server has an inbox for it */
     id: 'feedback',
     label: 'actions.sendFeedback',
     menu: 'help',

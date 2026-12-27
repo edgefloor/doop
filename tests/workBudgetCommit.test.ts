@@ -113,7 +113,7 @@ import { parse, runOperation, WorkBudgetError } from '../server/workBudget.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { restingHtml, wakingHtml } from '../server/frameRest.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 
 /** The modelled database's own parsing (a row made compact, a row read back) is not part of
  *  the operation under test: it is not counted, and never the parse that is made slow. */
@@ -172,7 +172,7 @@ async function setup() {
   const badgeMain = actions.createFrame(library.id, { name: 'Badge', html: '' }, actor)!
   actions.updateFrame(
     badgeMain.id,
-    { html: doc(`<b class="badge" ${DOOP_ATTR.component}="${badge.id}">New</b>`, '.badge { color: green }') },
+    { html: doc(`<b class="badge" ${TONDO_ATTR.component}="${badge.id}">New</b>`, '.badge { color: green }') },
     actor,
   )
   publishLibrary(library, undefined, 'Tester')
@@ -183,7 +183,7 @@ async function setup() {
     mainFrame.id,
     {
       html: doc(
-        `<button class="btn" ${DOOP_ATTR.component}="${def.id}"><span data-doop-prop="label">Buy</span></button>`,
+        `<button class="btn" ${TONDO_ATTR.component}="${def.id}"><span data-tondo-prop="label">Buy</span></button>`,
         '.btn { padding: 8px }',
       ),
     },
@@ -194,7 +194,7 @@ async function setup() {
     page.id,
     {
       html: doc(
-        `<doop-use component="Button" label="Go" id="inst01"></doop-use><p class="tag" data-doop-id="tagone">One</p><p class="tag">Two</p>`,
+        `<tondo-use component="Button" label="Go" id="inst01"></tondo-use><p class="tag" data-tondo-id="tagone">One</p><p class="tag">Two</p>`,
       ),
     },
     actor,
@@ -203,7 +203,9 @@ async function setup() {
   actions.updateFrame(
     more.id,
     {
-      html: doc(`<doop-use component="Button" label="Next"></doop-use><p class="tag">Three</p><p class="tag">Four</p>`),
+      html: doc(
+        `<tondo-use component="Button" label="Next"></tondo-use><p class="tag">Three</p><p class="tag">Four</p>`,
+      ),
     },
     actor,
   )
@@ -211,10 +213,10 @@ async function setup() {
   const source = store.createCanvas('commit order source')
   const sourceMains = new Map<string, Frame>()
   for (const [name, markup] of [
-    ['Chip', `<span class="chip" ${DOOP_ATTR.component}="ID">Chip</span>`],
+    ['Chip', `<span class="chip" ${TONDO_ATTR.component}="ID">Chip</span>`],
     [
       'Panel',
-      `<div class="panel" ${DOOP_ATTR.component}="ID"><h2>Panel</h2><doop-use component="Chip"></doop-use></div>`,
+      `<div class="panel" ${TONDO_ATTR.component}="ID"><h2>Panel</h2><tondo-use component="Chip"></tondo-use></div>`,
     ],
   ] as const) {
     const made = blankComponent({ name, by: 'Tester' })
@@ -362,7 +364,7 @@ const idle = () => propagation.whenIdle()
 async function behindItsLibrary({ page, library, badgeMain }: Made) {
   actions.updateFrame(
     page.id,
-    { html: framed(page.id).replace('</body>', '<doop-use component="Badge"></doop-use></body>') },
+    { html: framed(page.id).replace('</body>', '<tondo-use component="Badge"></tondo-use></body>') },
     actor,
   )
   await idle()
@@ -392,7 +394,10 @@ const OPERATIONS: Record<string, Case> = {
     run: ({ canvas }) =>
       actions.createFrame(
         canvas.id,
-        { name: 'New', html: doc('<doop-use component="Button"></doop-use><doop-use component="Badge"></doop-use>') },
+        {
+          name: 'New',
+          html: doc('<tondo-use component="Button"></tondo-use><tondo-use component="Badge"></tondo-use>'),
+        },
         actor,
       ),
   },
@@ -408,7 +413,7 @@ const OPERATIONS: Record<string, Case> = {
     run: ({ page }) =>
       actions.updateFrame(
         page.id,
-        { html: framed(page.id).replace('</body>', '<doop-use component="Badge"></doop-use></body>') },
+        { html: framed(page.id).replace('</body>', '<tondo-use component="Badge"></tondo-use></body>') },
         actor,
       ),
   },
@@ -426,13 +431,13 @@ const OPERATIONS: Record<string, Case> = {
   /* ---- streams ---- */
   'a stream chunk that uses a canvas component': {
     run: ({ page }) =>
-      actions.appendFrameHtml(page.id, `${STREAM_HEAD}<doop-use component="Button"></doop-use>`, actor, {
+      actions.appendFrameHtml(page.id, `${STREAM_HEAD}<tondo-use component="Button"></tondo-use>`, actor, {
         start: true,
       }),
   },
   'a stream chunk that takes up a library component': {
     run: ({ page }) =>
-      actions.appendFrameHtml(page.id, `${STREAM_HEAD}<doop-use component="Badge"></doop-use>`, actor, {
+      actions.appendFrameHtml(page.id, `${STREAM_HEAD}<tondo-use component="Badge"></tondo-use>`, actor, {
         start: true,
       }),
   },
@@ -441,7 +446,7 @@ const OPERATIONS: Record<string, Case> = {
     run: ({ page }) =>
       actions.appendFrameHtml(
         page.id,
-        '<doop-use component="Badge"></doop-use><doop-use component="Button"></doop-use></body></html>',
+        '<tondo-use component="Badge"></tondo-use><tondo-use component="Button"></tondo-use></body></html>',
         actor,
         { done: true },
       ),
@@ -458,7 +463,7 @@ const OPERATIONS: Record<string, Case> = {
     prepare: ({ page }) =>
       actions.appendFrameHtml(
         page.id,
-        `${STREAM_HEAD}<doop-use component="Badge"></doop-use><doop-use component="Button"></doop-use>`,
+        `${STREAM_HEAD}<tondo-use component="Badge"></tondo-use><tondo-use component="Button"></tondo-use>`,
         actor,
         { start: true },
       ),
@@ -486,7 +491,7 @@ const OPERATIONS: Record<string, Case> = {
             { name: 'Chip', html: '<span class="chip">New</span>', css: '.chip { padding: 2px 6px }' },
             {
               name: 'Row',
-              html: '<div class="row"><b>Title</b><doop-use component="Chip"></doop-use></div>',
+              html: '<div class="row"><b>Title</b><tondo-use component="Chip"></tondo-use></div>',
               css: '.row { display: flex }',
             },
           ],
@@ -534,7 +539,7 @@ const OPERATIONS: Record<string, Case> = {
       updateComponent(
         canvas.id,
         'Button',
-        { html: '<button class="btn later"><span data-doop-prop="label">Buy</span></button>' },
+        { html: '<button class="btn later"><span data-tondo-prop="label">Buy</span></button>' },
         actor,
       ),
     run: ({ canvas }) => tool('restore_component_version', { component: 'Button', rev: 1 }, canvas),
@@ -590,7 +595,7 @@ const OPERATIONS: Record<string, Case> = {
         canvas.id,
         'Button',
         {
-          html: '<button class="btn wide"><span data-doop-prop="label">Buy</span></button>',
+          html: '<button class="btn wide"><span data-tondo-prop="label">Buy</span></button>',
           css: '.btn { padding: 4px } .gone { color: red }',
           props: [{ name: 'tone', type: 'enum', options: ['a', 'b'] }],
         },
@@ -637,7 +642,7 @@ const OPERATIONS: Record<string, Case> = {
         'create_frame',
         {
           name: 'Hero',
-          html: doc('<doop-use component="Button"></doop-use><doop-use component="Badge"></doop-use>'),
+          html: doc('<tondo-use component="Button"></tondo-use><tondo-use component="Badge"></tondo-use>'),
           width: 640,
           height: 480,
         },
@@ -839,7 +844,7 @@ describe('what the write boundary closed', () => {
 describe('a refusal while a main is being updated', () => {
   it('saves no props, name or revision when the template cannot be read within budget', async () => {
     const { canvas, def } = await setup()
-    stubEnv('DOOP_WORK_BUDGET_PARSE_MB', '1')
+    stubEnv('TONDO_WORK_BUDGET_PARSE_MB', '1')
     const before = await memory(canvas)
     /* all but a few bytes of the budget are gone before the update begins */
     const filler = `<p>${'x'.repeat(1024 * 1024 - 20)}</p>`.slice(0, 1024 * 1024 - 4)

@@ -9,7 +9,7 @@ import { reviewWrittenFrame, type FrameReview } from './frameReview.ts'
 
 /**
  * A whole document an agent wrote, saved into a frame or as a new one, with what the agent should hear of it. The
- * agent API, the MCP tools and the Doop Agent all save documents here and only word the answer their own way.
+ * agent API, the MCP tools and the Orbit all save documents here and only word the answer their own way.
  */
 
 interface Written {

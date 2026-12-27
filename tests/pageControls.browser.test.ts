@@ -225,14 +225,14 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
       (button) => getComputedStyle(button.parentElement!).backgroundColor,
     )
     await page.click('button[aria-label="New frame"]')
-    await page.waitForSelector('iframe[data-doop-frame]')
+    await page.waitForSelector('iframe[data-tondo-frame]')
     await page.waitForSelector('[role="treeitem"][aria-selected="true"]')
     expect(selectedColor).toBe(
       await page.$eval('[role="treeitem"][aria-selected="true"]', (row) => getComputedStyle(row).backgroundColor),
     )
     await page.keyboard.press('Delete')
-    await page.waitForFunction(() => document.querySelectorAll('iframe[data-doop-frame]').length === 0)
-    await page.screenshot({ path: screenshotPath('doop-pages-controls.png') })
+    await page.waitForFunction(() => document.querySelectorAll('iframe[data-tondo-frame]').length === 0)
+    await page.screenshot({ path: screenshotPath('tondo-pages-controls.png') })
     await page.click('[data-page-id] button[aria-current="page"]', { button: 'right' })
     await page.waitForSelector('[role="menuitem"]')
     await page.click('[role="menuitem"]:last-child')
@@ -240,12 +240,12 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     await shortcut()
     await page.waitForFunction(() => document.querySelector('[data-page-id]')?.textContent?.includes('Ideas'))
     expect(await page.$eval('[data-page-id]', (row) => row.textContent)).toContain('Ideas')
-    expect(await page.$('iframe[data-doop-frame]')).toBeNull()
+    expect(await page.$('iframe[data-tondo-frame]')).toBeNull()
     await shortcut()
-    await page.waitForSelector('iframe[data-doop-frame]')
+    await page.waitForSelector('iframe[data-tondo-frame]')
     expect(await page.$eval('[aria-current="page"]', (button) => button.textContent)).toBe('Ideas')
     await shortcut(true)
-    await page.waitForFunction(() => document.querySelectorAll('iframe[data-doop-frame]').length === 0)
+    await page.waitForFunction(() => document.querySelectorAll('iframe[data-tondo-frame]').length === 0)
     await shortcut(true)
     await page.waitForFunction(() => document.querySelectorAll('[data-page-id]').length === 1)
     await page.click('[data-page-id] button[aria-current="page"]', { button: 'right' })
@@ -276,7 +276,7 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
       (button) => button.textContent!,
     )
     await page.click('button[aria-label="New frame"]')
-    await page.waitForSelector('iframe[data-doop-frame]')
+    await page.waitForSelector('iframe[data-tondo-frame]')
     /* the room's broadcast can paint the frame before the create response
        selects it, and the picker only shows for a selection */
     await page.waitForSelector('[aria-label="Move selection to page"]:not([disabled])')
@@ -288,36 +288,36 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
        moved, nor a letter switch the canvas tool */
     await page.keyboard.press('Backspace')
     await page.keyboard.press('r')
-    expect(await page.$$('iframe[data-doop-frame]')).toHaveLength(1)
+    expect(await page.$$('iframe[data-tondo-frame]')).toHaveLength(1)
     expect(await page.$eval('button[aria-label="Rectangle"]', (b) => b.getAttribute('aria-pressed'))).toBe('false')
     expect(await page.$('[role="option"]')).not.toBeNull()
-    await page.screenshot({ path: screenshotPath('doop-page-move.png') })
+    await page.screenshot({ path: screenshotPath('tondo-page-move.png') })
     await page.click('[role="option"]')
     await page.waitForFunction(
       (name) => document.querySelector('[aria-current="page"]')?.textContent === name,
       {},
       destination,
     )
-    await page.waitForSelector('iframe[data-doop-frame]')
+    await page.waitForSelector('iframe[data-tondo-frame]')
     await shortcut()
     await page.waitForFunction(
       (id) => document.querySelector(`[data-page-id="${id}"] [aria-current="page"]`),
       {},
       source,
     )
-    await page.waitForSelector('iframe[data-doop-frame]')
+    await page.waitForSelector('iframe[data-tondo-frame]')
     await shortcut(true)
     await page.waitForFunction(
       (name) => document.querySelector('[aria-current="page"]')?.textContent === name,
       {},
       destination,
     )
-    await page.waitForSelector('iframe[data-doop-frame]')
+    await page.waitForSelector('iframe[data-tondo-frame]')
   }, 20_000)
 
   it('claims Backspace on the canvas: deletes the selection, never leaves the page', async () => {
     await page.keyboard.press('Escape')
-    const before = (await page.$$('iframe[data-doop-frame]')).length
+    const before = (await page.$$('iframe[data-tondo-frame]')).length
     const url = page.url()
     await page.evaluate(() => {
       window.addEventListener('keydown', (e) => {
@@ -328,7 +328,7 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     /* nothing selected: the key does nothing, and the browser never sees an
        unhandled Backspace (some engines take one as "back") */
     await page.keyboard.press('Backspace')
-    expect(await page.$$('iframe[data-doop-frame]')).toHaveLength(before)
+    expect(await page.$$('iframe[data-tondo-frame]')).toHaveLength(before)
     expect(page.url()).toBe(url)
     expect(await page.evaluate(() => (window as unknown as { prevented: boolean[] }).prevented)).toEqual([true])
     /* a selected frame goes */
@@ -336,14 +336,18 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     // Selection and paged HTML can arrive in either order. Wait for both
     // before testing keyboard deletion of the visible frame.
     await page.waitForSelector('[role="treeitem"][aria-selected="true"]')
-    await page.waitForFunction((n) => document.querySelectorAll('iframe[data-doop-frame]').length === n, {}, before + 1)
+    await page.waitForFunction(
+      (n) => document.querySelectorAll('iframe[data-tondo-frame]').length === n,
+      {},
+      before + 1,
+    )
     const deleted = page.waitForResponse(
       (response) =>
         response.request().method() === 'DELETE' && new URL(response.url()).pathname.startsWith('/api/frames/'),
     )
     await page.keyboard.press('Backspace')
     expect((await deleted).ok()).toBe(true)
-    await page.waitForFunction((n) => document.querySelectorAll('iframe[data-doop-frame]').length === n, {}, before)
+    await page.waitForFunction((n) => document.querySelectorAll('iframe[data-tondo-frame]').length === n, {}, before)
     expect(page.url()).toBe(url)
     expect(await page.evaluate(() => (window as unknown as { prevented: boolean[] }).prevented)).toEqual([true, true])
   }, 20_000)

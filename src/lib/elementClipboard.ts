@@ -21,7 +21,7 @@ import type { Bounds } from './elementRotate'
 import { canEditOpenCanvas, useStore } from './store'
 import { ELEMENT_CLIP_KEY, ELEMENT_CLIP_STYLE_KEY, FRAME_CLIP_KEY } from './clipboardKeys'
 import { carriedCss, newScope, renameInCss, withCarriedCss } from './styleCarry'
-import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 type LayerBox = Bounds & { rotation?: number }
 
@@ -40,7 +40,7 @@ export function writePickedClipboard(
       if (isStandalonePick(frame, selectors)) return
       // Measure before a cut removes the originals. An immediate paste waits on this same copy.
       const measure = selectors.map(async (selector) => {
-        const hit = await requestFrame(frame.id, 'doop:locate', { selector }).catch(() => null)
+        const hit = await requestFrame(frame.id, 'tondo:locate', { selector }).catch(() => null)
         if (!hit?.rect) return
         const { rect, rotation } = hit
         const { width, height } = rotation && hit.box ? hit.box : rect
@@ -87,7 +87,7 @@ export function copyLayers(frame: Frame, selectors: string[], boxes?: Map<string
   const sheets: string[] = []
   children.forEach((child, i) => {
     const scope = newScope()
-    child.setAttribute(DOOP_ATTR.carriedScope, scope)
+    child.setAttribute(TONDO_ATTR.carriedScope, scope)
     scopes.push(scope)
     sheets.push(carriedCss(frame.html, roots[i]!, scope))
   })
@@ -141,7 +141,7 @@ export function hasElementClip(): boolean {
 export function pasteLayersOnCanvas(canvasId: string, at?: { x: number; y: number }) {
   const tpl = document.createElement('template')
   tpl.innerHTML = localStorage.getItem(ELEMENT_CLIP_KEY) ?? ''
-  for (const el of tpl.content.querySelectorAll(`[${DOOP_ATTR.id}]`)) el.removeAttribute(DOOP_ATTR.id)
+  for (const el of tpl.content.querySelectorAll(`[${TONDO_ATTR.id}]`)) el.removeAttribute(TONDO_ATTR.id)
   const styles = clipStyles()
   // If the source couldn't measure a layer, put it after the others in the row.
   const measured = styles?.boxes?.filter((b) => b !== null) ?? []
@@ -204,7 +204,7 @@ export function pasteFrameClip(canvasId: string, target?: Frame, at?: { x: numbe
       const el = new DOMParser().parseFromString(shape.html, 'text/html').querySelector(selector)
       if (!(el instanceof HTMLElement || el instanceof SVGSVGElement)) return onCanvas()
       const scope = newScope()
-      el.setAttribute(DOOP_ATTR.carriedScope, scope)
+      el.setAttribute(TONDO_ATTR.carriedScope, scope)
       const layer = el instanceof HTMLImageElement ? clippedPicture(el, shape) : el
       const x = live.x + (left + shape.x) / origin.scale.x
       const y = live.y + (top + shape.y) / origin.scale.y

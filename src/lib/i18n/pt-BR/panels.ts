@@ -139,7 +139,7 @@ export const panels: Catalog['panels'] = {
   activityClosePanel: 'Fechar painel',
   activityYourAgent: 'Seu agente',
   activityAgentOf: 'Agente de {name}',
-  activityDoopAgent: 'Orbit',
+  activityTondoAgent: 'Orbit',
   activityWaiting: 'esperando',
   activityRecentTasks: 'Tarefas recentes',
   chatResize: 'Arraste para redimensionar a conversa · clique duas vezes para redefinir',

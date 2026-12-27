@@ -4,7 +4,7 @@ import type { Canvas, Frame } from '../shared/types.ts'
 import { Client, startServer, type Server } from './harness.ts'
 
 /* Saving and creating large frames, from every place that does. The harness makes it an error for one of these to
-   write out or parse a large frame on the main thread (DOOP_WRITE_OUT_GUARD, server/writeOutGuard.ts), where it
+   write out or parse a large frame on the main thread (TONDO_WRITE_OUT_GUARD, server/writeOutGuard.ts), where it
    would hold up everyone else on the server. */
 
 let server: Server
@@ -12,7 +12,7 @@ let owner: Client
 let canvas: Canvas
 let key: string
 
-const ROW = '<doop-use component="Row"></doop-use>'
+const ROW = '<tondo-use component="Row"></tondo-use>'
 /** A few KB of references that stand for about 640,000 characters. */
 const screen = (title: string, more = '') =>
   `<!doctype html><html><head></head><body><h1>${title}</h1>${more}${ROW.repeat(190)}</body></html>`
@@ -22,13 +22,13 @@ const plain = (title: string) =>
 
 beforeAll(async () => {
   /* making a component of an element parses its large frame against the clock, which a busy machine runs down */
-  server = await startServer({ SYNC_PAGE_INTERVAL_MS: '0', DOOP_WORK_BUDGET_MS: '0' })
+  server = await startServer({ SYNC_PAGE_INTERVAL_MS: '0', TONDO_WORK_BUDGET_MS: '0' })
   owner = await new Client(server).signUp('large-saves@test.dev', 'Ada')
   canvas = (await (await owner.post('/api/canvases', { name: 'Large' })).json()) as Canvas
   key = ((await (await owner.post('/api/agent-keys', { name: 'saves' })).json()) as { secret: string }).secret
-  await component('Tag', '<b class="tag"><i class="dot"></i><span data-doop-prop="label">New</span></b>')
-  await component('Cell', '<div class="cell"><p>Title</p><doop-use component="Tag" label="in cell"></doop-use></div>')
-  await component('Row', `<section>${'<doop-use component="Cell"></doop-use>'.repeat(8)}</section>`)
+  await component('Tag', '<b class="tag"><i class="dot"></i><span data-tondo-prop="label">New</span></b>')
+  await component('Cell', '<div class="cell"><p>Title</p><tondo-use component="Tag" label="in cell"></tondo-use></div>')
+  await component('Row', `<section>${'<tondo-use component="Cell"></tondo-use>'.repeat(8)}</section>`)
 }, 70_000)
 
 afterAll(() => server?.stop())
@@ -57,7 +57,7 @@ async function api(method: string, path: string, body?: string, headers: Record<
   const response = await fetch(`${server.base}/api/v1${path}`, {
     method,
     body,
-    headers: { Authorization: `Bearer ${key}`, 'Doop-Agent': 'Tester', 'Content-Type': 'text/html', ...headers },
+    headers: { Authorization: `Bearer ${key}`, 'Tondo-Agent': 'Tester', 'Content-Type': 'text/html', ...headers },
   })
   return { status: response.status, text: await response.text() }
 }
@@ -116,7 +116,7 @@ describe('over the agent API', () => {
 
   it('refuses a tag left open and inline data, and writes nothing', async () => {
     const { id, html } = await made(screen('Refused'))
-    const open = await api('PUT', `/frames/${id}/html`, screen('Open', '<doop-use component="Tag">'))
+    const open = await api('PUT', `/frames/${id}/html`, screen('Open', '<tondo-use component="Tag">'))
     expect(open.status).toBe(422)
     const inline = await api(
       'PUT',
@@ -145,7 +145,7 @@ describe('over the agent API', () => {
   })
 
   it('carries a change to a component’s main to its definition', async () => {
-    const { id } = await made(screen('Main', '<nav class="top" data-doop-id="mainnav"><p>Menu</p></nav>'))
+    const { id } = await made(screen('Main', '<nav class="top" data-tondo-id="mainnav"><p>Menu</p></nav>'))
     const from = { name: 'Nav', frameId: id, element: 'mainnav' }
     expect((await owner.post(`/api/canvases/${canvas.id}/components`, from)).status).toBe(200)
     const { text } = await api('GET', `/frames/${id}/html`)
@@ -156,7 +156,7 @@ describe('over the agent API', () => {
     const { id: second } = await made(screen('Second'))
     await save(second, text)
     expect(named((await read()).components).mainFrameId).toBe(id)
-    expect((await frameNow(second)).html).not.toContain('data-doop-component="')
+    expect((await frameNow(second)).html).not.toContain('data-tondo-component="')
   })
 })
 
@@ -206,7 +206,7 @@ it('comments on its elements, links to them and layer exports', async () => {
   const link = async (selector: string, snippet: string) =>
     (await (await owner.post(`/api/frames/${id}/element-id`, { selector, snippet })).json()) as { elementId?: string }
   const { elementId } = await link('body > p:nth-of-type(1)', '<p class="lead">First</p>')
-  expect((await frameNow(id)).html).toContain(`<p class="lead" data-doop-id="${elementId}">`)
+  expect((await frameNow(id)).html).toContain(`<p class="lead" data-tondo-id="${elementId}">`)
   /* another element by now, as the client saw it */
   expect((await link('body > p:nth-of-type(2)', '<p class="lead">First</p>')).elementId).toBeUndefined()
   const comment = async (input: object) => {
@@ -216,14 +216,14 @@ it('comments on its elements, links to them and layer exports', async () => {
   }
   expect(await comment({ elementId, snippet: '<p class="lead">' })).toMatchObject({ elementId })
   const note = await comment({ selector: 'body > p:nth-of-type(2)', snippet: '<p class="note">Second</p>' })
-  expect((await frameNow(id)).html).toContain(`<p class="note" data-doop-id="${note.elementId}">`)
+  expect((await frameNow(id)).html).toContain(`<p class="note" data-tondo-id="${note.elementId}">`)
   const moved = await owner.patch(`/api/comments/${note.id}/anchor`, { frameId: id, elementId, x: 1, y: 1 })
   expect(await moved.json()).toMatchObject({ elementId })
   expect(await tool('export_layer', { frame_id: id, element_id: elementId })).toContain(`element=${elementId}`)
 })
 
 it('instances placed in it, changed and cut loose', async () => {
-  const { id } = await made(screen('Composed', '<p data-doop-id="para01">Text</p>'))
+  const { id } = await made(screen('Composed', '<p data-tondo-id="para01">Text</p>'))
   const path = `/api/frames/${id}/instances`
   const placed = await owner.post(path, {
     component: 'Tag',
@@ -252,7 +252,7 @@ it.each([
 ])(
   'properties of instances set in the editor, and one cut loose: %s',
   async (_kind, html) => {
-    const { id } = await made(html.replace('</h1>', '</h1><p data-doop-id="para02">Text</p>'))
+    const { id } = await made(html.replace('</h1>', '</h1><p data-tondo-id="para02">Text</p>'))
     const place = async (label: string) => {
       const props = { label }
       const at = { target: 'para02', position: 'after' }
@@ -306,7 +306,7 @@ it.each([
 
     const cut = await send({ ...(await instance(first)), type: 'detach-component-instance' })
     expect(cut.answer).toMatchObject(committed)
-    expect((await frameNow(id)).html).toContain(`data-doop-detached-from="${tag.id}.${tag.rev}"`)
+    expect((await frameNow(id)).html).toContain(`data-tondo-detached-from="${tag.id}.${tag.rev}"`)
     /* the document is no longer lined up with its source */
     expect((await send(await label(second, 'second', 'after'))).answer).toMatchObject(committed)
     expect(await labels()).toEqual(['first', 'after'])
@@ -315,7 +315,7 @@ it.each([
 )
 
 it('an element of it made a component, which is changed, put back, deleted and brought back', async () => {
-  const hero = '<header class="hero" data-doop-id="hero01"><h2>Hello</h2></header>'
+  const hero = '<header class="hero" data-tondo-id="hero01"><h2>Hello</h2></header>'
   const { id } = await made(plain('Hero').replace('</h1>', `</h1>${hero}`))
   const path = `/api/canvases/${canvas.id}/components`
   const answered = async (response: Promise<Response>) => {
@@ -326,7 +326,7 @@ it('an element of it made a component, which is changed, put back, deleted and b
   }
   const { component, frames } = await answered(owner.post(path, { name: 'Hero', frameId: id, element: 'hero01' }))
   expect(component).toMatchObject({ name: 'Hero', mainFrameId: id, rev: 1 })
-  expect(frames![0]!.html).toContain(`data-doop-component="${component.id}"`)
+  expect(frames![0]!.html).toContain(`data-tondo-component="${component.id}"`)
   const heading = async () => /<h2[^>]*>([^<]*)</.exec((await frameNow(id)).html)?.[1]
   const own = `${path}/${component.id}`
   await answered(owner.patch(own, { html: '<header class="hero"><h2>Changed</h2></header>' }))
@@ -351,8 +351,8 @@ it('an element of it made a component, which is changed, put back, deleted and b
 it('every instance of a component cut loose, in every frame', async () => {
   await component('Stamp', '<em class="stamp">Paid</em>')
   const stamp = (await read()).components!.find((def) => def.name === 'Stamp')!
-  const { id } = await made(screen('Paid', '<doop-use component="Stamp"></doop-use>'))
-  const marked = `data-doop-instance="${stamp.id}"`
+  const { id } = await made(screen('Paid', '<tondo-use component="Stamp"></tondo-use>'))
+  const marked = `data-tondo-instance="${stamp.id}"`
   expect((await frameNow(id)).html).toContain(marked)
   const asked = await owner.post(`/api/canvases/${canvas.id}/components/${stamp.id}/detach-instances`)
   expect(await asked.json()).toMatchObject({ queued: true, instances: 1, frames: 1 })

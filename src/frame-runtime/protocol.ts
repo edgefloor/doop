@@ -1,11 +1,11 @@
-/* What the editor and a frame's runtime say to each other: every `doop:*`
+/* What the editor and a frame's runtime say to each other: every `tondo:*`
    message, in both directions, with the fields it carries. Both sides
    compile against these maps (src/lib/frameBridge.ts sends and listens for
    the editor, commands.ts and the other runtime modules answer), so a
    misspelt name or a renamed field is a type error on the side that got it
    wrong, not a reply that is quietly undefined.
 
-   - FrameRequests: the editor asks, the runtime answers `doop:<name>-result`
+   - FrameRequests: the editor asks, the runtime answers `tondo:<name>-result`
      with the request's reqId (frameBridge's `askFrameWindow`).
    - FrameCommands: the editor tells the runtime, nothing comes back.
    - FrameEvents: the runtime tells the editor on its own.
@@ -47,162 +47,162 @@ export type ReqId = number | string
 
 export interface FrameRequests {
   /** the element summary the Design panel shows */
-  'doop:inspect': { send: { selector: string }; reply: { info: ElementInfo | null } }
+  'tondo:inspect': { send: { selector: string }; reply: { info: ElementInfo | null } }
   /** the frame's own fill: what its root paints */
-  'doop:root-fill': { send: NoFields; reply: { fill: FrameFill | null } }
+  'tondo:root-fill': { send: NoFields; reply: { fill: FrameFill | null } }
   /** computed values, a text run's own where asked (what ⌥⌘C copies) */
-  'doop:computed': {
+  'tondo:computed': {
     send: { selector: string; properties: string[]; fromTextRun: boolean }
     reply: { values: Record<string, string> | null }
   }
   /** every pending save sent; answered over the private port, after those saves */
-  'doop:settle': { send: NoFields; reply: NoFields }
+  'tondo:settle': { send: NoFields; reply: NoFields }
   /** Read the cascade without modifying the live layer or scheduling a save. */
-  'doop:style-priority': {
+  'tondo:style-priority': {
     send: { selector: string; instanceId: string; part: string; name: string; value: string }
     reply: { important: boolean | null }
   }
-  'doop:part-preview': {
+  'tondo:part-preview': {
     send: { targets: PickedLayerEdit[]; phase: Exclude<PanelEditPhase, 'read'> }
     reply: { info?: ElementInfo | null; patches?: StylePatch[] }
   }
-  'doop:style': {
+  'tondo:style': {
     send: { selector: string; styles: StylePatch; uniformText: boolean }
     reply: { ok: boolean; info: ElementInfo | null }
   }
-  'doop:replace-image': {
+  'tondo:replace-image': {
     send: { selector: string; image: NonNullable<ElementInfo['image']>; url: string }
     reply: { ok: boolean; info: ElementInfo | null }
   }
-  'doop:nudge': { send: { selectors: string[]; dx: number; dy: number }; reply: { ok: boolean } }
+  'tondo:nudge': { send: { selectors: string[]; dx: number; dy: number }; reply: { ok: boolean } }
   /** a Design panel edit across every picked layer, read back per layer except on begin and preview */
-  'doop:design-selection': {
+  'tondo:design-selection': {
     send: { targets: PickedLayerEdit[]; phase: PanelEditPhase }
     reply: { layers?: InspectedLayer[] }
   }
-  'doop:geometry': { send: { selector: string; edit: GeometryEdit }; reply: { ok: boolean; info: ElementInfo | null } }
+  'tondo:geometry': { send: { selector: string; edit: GeometryEdit }; reply: { ok: boolean; info: ElementInfo | null } }
   /** a scrub previewed locally, then saved once or put back */
-  'doop:style-gesture': {
+  'tondo:style-gesture': {
     send: { selector: string; phase: 'begin' | 'commit' | 'cancel'; followers: string[] }
     reply: { info: ElementInfo | null }
   }
   /** show this document; `basis` is the edit a document built from one of the runtime's own was made from */
-  'doop:html': { send: { html: string; basis?: number }; reply: { outdated?: true } }
+  'tondo:html': { send: { html: string; basis?: number }; reply: { outdated?: true } }
   /** with `selectors`, whole layers (answered with their selectors afterwards); without, the edited text's selection */
-  'doop:text-format': {
+  'tondo:text-format': {
     send: { command: TextFormatCommand; selectors?: string[] }
     reply: { selectors: string[] | null }
   }
   /** a wheel over a cover laid on the frame: the document scrolls as if it had it */
-  'doop:scroll-by': { send: { dx: number; dy: number }; reply: NoFields }
+  'tondo:scroll-by': { send: { dx: number; dy: number }; reply: NoFields }
   /** the Layers panel's rename; `elementId` stamps the id the saved document gave it, null takes it off */
-  'doop:rename': {
+  'tondo:rename': {
     send: { selector: string; name: string | null; elementId?: string | null }
     reply: { ok: boolean }
   }
-  'doop:visibility': { send: { selector: string; hidden: boolean }; reply: { ok: boolean } }
-  'doop:lock': { send: { selector: string; locked: boolean }; reply: { ok: boolean } }
+  'tondo:visibility': { send: { selector: string; hidden: boolean }; reply: { ok: boolean } }
+  'tondo:lock': { send: { selector: string; locked: boolean }; reply: { ok: boolean } }
   /** what a click at (x, y) picks; `grouped` picks a group as a whole */
-  'doop:probe': { send: { x: number; y: number; grouped?: boolean } & Picked; reply: { hit: HitInfo | null } }
-  'doop:link-hit': { send: { x: number; y: number }; reply: { href: string | null } }
+  'tondo:probe': { send: { x: number; y: number; grouped?: boolean } & Picked; reply: { hit: HitInfo | null } }
+  'tondo:link-hit': { send: { x: number; y: number }; reply: { href: string | null } }
   /** a double-click: the layer one level into a picked group */
-  'doop:enter-group': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
-  'doop:context-hit': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
-  'doop:drawing-hit': {
+  'tondo:enter-group': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
+  'tondo:context-hit': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
+  'tondo:drawing-hit': {
     send: { x: number; y: number; standalone?: boolean } & Picked
     reply: { hit: DrawingHit | null }
   }
-  'doop:move-hit': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
-  'doop:placement-origin': { send: NoFields; reply: { origin: PlacementOrigin } }
-  'doop:layer-placement': { send: { selector: string; target: DropTarget }; reply: { styles: FlowPlacement | null } }
+  'tondo:move-hit': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
+  'tondo:placement-origin': { send: NoFields; reply: { origin: PlacementOrigin } }
+  'tondo:layer-placement': { send: { selector: string; target: DropTarget }; reply: { styles: FlowPlacement | null } }
   /** where a drop at (x, y) puts the layer; `at` is where a drag draws its copy */
-  'doop:move-target': {
+  'tondo:move-target': {
     send: { selector: string; x: number; y: number; at?: Rect }
     reply: { result: { free: boolean; drop: LayoutDrop | null } }
   }
   /** the editable path at a selector, or under a point */
-  'doop:path': { send: PathQuery; reply: { hit: PathInfo | null } }
+  'tondo:path': { send: PathQuery; reply: { hit: PathInfo | null } }
   /** the path editor draws its own copy: the original stays laid out, unpainted (null: painted again) */
-  'doop:path-editing': { send: { selector: string | null }; reply: NoFields }
+  'tondo:path-editing': { send: { selector: string | null }; reply: NoFields }
   /** the image crop target at a selector or under a double-click point */
-  'doop:image-crop-target': { send: ImageCropQuery; reply: { hit: ImageCropTarget | null } }
+  'tondo:image-crop-target': { send: ImageCropQuery; reply: { hit: ImageCropTarget | null } }
   /** the crop editor draws its own copy: hide the underlying image/background while cropping */
-  'doop:crop-editing': { send: { selector: string | null; kind?: 'img' | 'background' }; reply: NoFields }
-  'doop:drawing-moving': { send: { selector: string | null }; reply: NoFields }
+  'tondo:crop-editing': { send: { selector: string | null; kind?: 'img' | 'background' }; reply: NoFields }
+  'tondo:drawing-moving': { send: { selector: string | null }; reply: NoFields }
   /** `text`: the Text tool's hover, text layers only */
-  'doop:hover': { send: { x: number; y: number; text?: boolean } & Picked; reply: { hit: HoverHit | null } }
-  'doop:measure': {
+  'tondo:hover': { send: { x: number; y: number; text?: boolean } & Picked; reply: { hit: HoverHit | null } }
+  'tondo:measure': {
     send: { selector: string; x: number; y: number; selected: string[] }
     reply: { measure: ElementMeasure | null }
   }
   /** the element behind a selector, as a click on it would pick it */
-  'doop:select': { send: { selector: string }; reply: { hit: HitInfo | null } }
+  'tondo:select': { send: { selector: string }; reply: { hit: HitInfo | null } }
   /** where a selector's element is now: comment pins, outlines of a pick */
-  'doop:locate': {
+  'tondo:locate': {
     send: { selector: string }
     reply: { selector: string; rect: Rect | null; sizable: boolean; rotation: number; box: Size | null }
   }
   /** the live document with what an image export needs captured in; null when it could not be read */
-  'doop:snapshot': { send: NoFields; reply: { html: string | null } }
+  'tondo:snapshot': { send: NoFields; reply: { html: string | null } }
   /** two current animation frames after the editor stopped moving the camera */
-  'doop:zoom-ready': { send: { since: number; timeout: number }; reply: NoFields }
+  'tondo:zoom-ready': { send: { since: number; timeout: number }; reply: NoFields }
   /** the prototype player's switch; answered once it has taken */
-  'doop:proto': { send: { on: boolean; hints?: boolean }; reply: { on: boolean } }
+  'tondo:proto': { send: { on: boolean; hints?: boolean }; reply: { on: boolean } }
   /** a key offered to the screen's own key interactions */
-  'doop:proto-key': { send: { key: string }; reply: { handled: boolean } }
-  'doop:proto-scan': { send: NoFields; reply: { items: ScannedHotspot[] } }
+  'tondo:proto-key': { send: { key: string }; reply: { handled: boolean } }
+  'tondo:proto-scan': { send: NoFields; reply: { items: ScannedHotspot[] } }
 }
 
 interface FrameCommands {
   /** carries the private port (channel.ts) in its transfer list */
-  'doop:runtime-port': NoFields
+  'tondo:runtime-port': NoFields
   /** ⌘Y: draw the document as outlines */
-  'doop:outlines': { on: boolean }
+  'tondo:outlines': { on: boolean }
   /** the canvas zooms: hold the design's animations still (hold.ts) */
-  'doop:hold': { on: boolean }
+  'tondo:hold': { on: boolean }
   /** the margin the iframe grew by, which the body is inset by */
-  'doop:bleed': { px: number }
+  'tondo:bleed': { px: number }
   /** the canvas tool's cursor, worn over the document */
-  'doop:cursor': { cursor: string }
+  'tondo:cursor': { cursor: string }
   /** text editing on or off; on at a point starts there with its text selected */
   /** `caret`: put the caret at the point rather than select the whole text */
-  'doop:edit': { on: boolean; x?: number; y?: number; caret?: boolean; protectInstances?: boolean }
+  'tondo:edit': { on: boolean; x?: number; y?: number; caret?: boolean; protectInstances?: boolean }
   /** a ⌘-clicked #link: scroll to the element it names */
-  'doop:anchor': { id: string }
+  'tondo:anchor': { id: string }
   /** the player's missed click: flash where the hotspots are */
-  'doop:proto-hotspots': NoFields
-  'doop:proto-track-anchor': { anchorId: number; overlayKey: number } | { anchorId: null }
+  'tondo:proto-hotspots': NoFields
+  'tondo:proto-track-anchor': { anchorId: number; overlayKey: number } | { anchorId: null }
   /** session replay inside the frame (replay.ts) */
-  'doop:replay': { generation: number; options: Record<string, unknown> | null; url: string; snapshot: boolean }
+  'tondo:replay': { generation: number; options: Record<string, unknown> | null; url: string; snapshot: boolean }
 }
 
 interface FrameEvents {
   /** the runtime runs; the editor answers with the private port */
-  'doop:frame-ready': NoFields
+  'tondo:frame-ready': NoFields
   /** the document's look changed outside a render: what was measured is stale */
-  'doop:frame-updated': NoFields
+  'tondo:frame-updated': NoFields
   /** the document animates: a zoom holds it still (hold.ts) */
-  'doop:animates': NoFields
+  'tondo:animates': NoFields
   /** the selected run inside an edited element changed */
-  'doop:text-selection': NoFields
+  'tondo:text-selection': NoFields
   /** which formats the edited text's selection wears */
-  'doop:text-state': { state: TextFormatState }
+  'tondo:text-state': { state: TextFormatState }
   /** the element being edited, or null */
-  'doop:active': { hit: HitInfo | null }
+  'tondo:active': { hit: HitInfo | null }
   /** Escape while editing text */
-  'doop:edit-esc': NoFields
+  'tondo:edit-esc': NoFields
   /** Escape the document did not take */
-  'doop:esc': NoFields
+  'tondo:esc': NoFields
   /** a right-click in the document, in design px */
-  'doop:context-menu': { x: number; y: number }
+  'tondo:context-menu': { x: number; y: number }
   /** the margin the document wants drawn outside its box */
-  'doop:bleed-want': { px: number }
+  'tondo:bleed-want': { px: number }
   /** a prototype trigger fired; `press` reverts on release */
-  'doop:proto-action': { interaction: Interaction; press: boolean; rect: Rect; anchorId?: number }
-  'doop:proto-anchor': { overlayKey: number; rect: Rect }
-  'doop:proto-release': NoFields
+  'tondo:proto-action': { interaction: Interaction; press: boolean; rect: Rect; anchorId?: number }
+  'tondo:proto-anchor': { overlayKey: number; rect: Rect }
+  'tondo:proto-release': NoFields
   /** a wheel no box of a playing screen could take, in px: the player's to scroll */
-  'doop:proto-wheel': { deltaX: number; deltaY: number }
+  'tondo:proto-wheel': { deltaX: number; deltaY: number }
 }
 
 /** Messages of a map, each `{ type, ...fields }`, with whatever else every one carries. */
@@ -263,5 +263,5 @@ export type RuntimePortMessage =
   /** a mouse's Back or Forward button let go over a playing screen: the player's step, not the browser's */
   | { event: 'prototype-fullscreen' }
   | { event: 'side-button'; direction: SideButtonStep }
-  /** `doop:settle` answered, after the saves it waited for */
+  /** `tondo:settle` answered, after the saves it waited for */
   | { event: 'settled'; reqId: ReqId | undefined }

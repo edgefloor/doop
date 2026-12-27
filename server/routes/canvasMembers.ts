@@ -15,7 +15,7 @@ import { loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 
 export function mountCanvasMemberRoutes(app: express.Express): void {
   /* ------------------------------------------------------------------ */
-  /* Collaborators: Figma-style invites. The owner invites existing doop */
+  /* Collaborators: Figma-style invites. The owner invites existing tondo */
   /* accounts by email; members get full edit access regardless of the   */
   /* link setting. Management is owner-only (members may remove          */
   /* themselves); the people list is visible to anyone with access.      */

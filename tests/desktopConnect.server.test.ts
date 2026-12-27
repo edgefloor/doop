@@ -58,10 +58,10 @@ describe('desktop connect links', () => {
 
   it('rejects other schemes, hosts, providers and malformed URLs', () => {
     expect(parseDesktopConnectLink('https://integration/slack?state=s')).toBeNull()
-    expect(parseDesktopConnectLink('doop://auth/slack?state=s')).toBeNull()
-    expect(parseDesktopConnectLink('doop://connect/codex?origin=x')).toBeNull()
-    expect(parseDesktopConnectLink('doop://integration/Sl%2Fack?state=s')).toBeNull()
-    expect(parseDesktopConnectLink('doop://integration/?state=s')).toBeNull()
+    expect(parseDesktopConnectLink('tondo://auth/slack?state=s')).toBeNull()
+    expect(parseDesktopConnectLink('tondo://connect/codex?origin=x')).toBeNull()
+    expect(parseDesktopConnectLink('tondo://integration/Sl%2Fack?state=s')).toBeNull()
+    expect(parseDesktopConnectLink('tondo://integration/?state=s')).toBeNull()
     expect(parseDesktopConnectLink('not a url')).toBeNull()
   })
 })
@@ -105,13 +105,13 @@ describe('pending desktop connection', () => {
   it('drops expired entries when a new connection starts', () => {
     rememberPendingConnect('slack', 1_000)
     rememberPendingConnect('linear', 2_000 + PENDING_CONNECT_TTL_MS)
-    expect(JSON.parse(shim.get('doop-desktop-connect') ?? '{}')).toEqual({ linear: 2_000 + PENDING_CONNECT_TTL_MS })
+    expect(JSON.parse(shim.get('tondo-desktop-connect') ?? '{}')).toEqual({ linear: 2_000 + PENDING_CONNECT_TTL_MS })
   })
 
   it('ignores a corrupt record', () => {
-    shim.set('doop-desktop-connect', '{"slack":"yesterday"}')
+    shim.set('tondo-desktop-connect', '{"slack":"yesterday"}')
     expect(isPendingConnect('slack')).toBe(false)
-    shim.set('doop-desktop-connect', 'not json')
+    shim.set('tondo-desktop-connect', 'not json')
     expect(isPendingConnect('slack')).toBe(false)
     expect(rememberPendingConnect('slack')).toBe(true)
   })

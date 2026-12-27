@@ -19,7 +19,7 @@ import { answerWithKey, deleteOwnKey, rememberPending, takePending } from './edi
 import { clientAddress } from './auth.ts'
 import { rateLimiter } from './rateLimit.ts'
 
-/* The server half of the doop CLI's browser sign-in (shared/cliConnect.ts):
+/* The server half of the tondo CLI's browser sign-in (shared/cliConnect.ts):
 
    - POST /api/cli/connect (signed in): the person approved the CLI on the page. Answers a
      two-minute exchange code: as the loopback address to go to when the CLI is listening,
@@ -28,9 +28,9 @@ import { rateLimiter } from './rateLimit.ts'
      machine. It must send the verifier whose hash came with the approval, so the key goes to
      the program that started the sign-in and to nothing that merely saw the code. The key is
      minted there (`answerWithKey`, the editor extension's ending too), not at approval.
-   - POST /cli/sign-out (Bearer agent key): `doop logout` deletes the key it was handed.
+   - POST /cli/sign-out (Bearer agent key): `tondo logout` deletes the key it was handed.
 
-   And its device sign-in (RFC 8628, `doop login --device`):
+   And its device sign-in (RFC 8628, `tondo login --device`):
 
    - POST /cli/device/code: the CLI starts one, naming its machine. Answers the secret device
      code it polls with and the user code the person types.

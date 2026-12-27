@@ -16,8 +16,8 @@
  *
  * With no add-on configured, setup only installs the dependencies.
  *
- * Env: DOOP_ADDONS_REPO overrides the add-on's git URL; DOOP_ADDONS_CLONE overrides the shared
- * add-on clone that worktrees come from (default: <main checkout>/addons); DOOP_ADDONS=off skips
+ * Env: TONDO_ADDONS_REPO overrides the add-on's git URL; TONDO_ADDONS_CLONE overrides the shared
+ * add-on clone that worktrees come from (default: <main checkout>/addons); TONDO_ADDONS=off skips
  * step 1.
  */
 import { existsSync } from 'node:fs'
@@ -28,8 +28,10 @@ import { git, gitOk, run } from './addons-git.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const dir = join(root, 'addons')
 const repo =
-  process.env.DOOP_ADDONS_REPO ??
-  (gitOk(['config', '--get', 'doop.addonsRepo'], root) ? git(['config', '--get', 'doop.addonsRepo'], root).trim() : '')
+  process.env.TONDO_ADDONS_REPO ??
+  (gitOk(['config', '--get', 'tondo.addonsRepo'], root)
+    ? git(['config', '--get', 'tondo.addonsRepo'], root).trim()
+    : '')
 
 /** This checkout's branch, or '' when HEAD is detached. */
 const coreBranch = () => {
@@ -65,7 +67,7 @@ function cloneForMainCheckout() {
 }
 
 function worktreeFromSharedClone(mainCheckout) {
-  const shared = process.env.DOOP_ADDONS_CLONE ?? join(mainCheckout, 'addons')
+  const shared = process.env.TONDO_ADDONS_CLONE ?? join(mainCheckout, 'addons')
   if (!existsSync(join(shared, '.git'))) {
     cloneInto(shared, 'main') // the shared clone every worktree hangs off
   }
@@ -93,8 +95,8 @@ function worktreeFromSharedClone(mainCheckout) {
   console.log(`addons: worktree of ${shared} at addons/, ${note}`)
 }
 
-if (process.env.DOOP_ADDONS === 'off' || (!repo && !process.env.DOOP_ADDONS_CLONE)) {
-  if (process.env.DOOP_ADDONS === 'off' && existsSync(join(dir, 'package.json')))
+if (process.env.TONDO_ADDONS === 'off' || (!repo && !process.env.TONDO_ADDONS_CLONE)) {
+  if (process.env.TONDO_ADDONS === 'off' && existsSync(join(dir, 'package.json')))
     throw Error('An add-on is already installed. Use a clean checkout for a standalone build.')
   console.log('addons: standalone build')
 } else if (existsSync(dir)) {

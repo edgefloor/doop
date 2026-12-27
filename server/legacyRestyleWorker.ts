@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { composeFrame, type ComposeOptions, type FrameResources } from '../shared/frameCompose.ts'
 import type { Actor } from '../shared/types.ts'
 import { readBatchChars, type FrameDocument } from './frameSnapshot.ts'
@@ -37,7 +37,7 @@ function prepare({ resources, changes }: Snapshot) {
       for (const [name, edit] of markers)
         if (css.includes(name) && (components.get(id)?.order ?? 0) < edit.order) components.set(id, edit)
   }
-  for (const [id, edit] of components) markers.push([` ${DOOP_ATTR.instance}="${id}"`, edit])
+  for (const [id, edit] of components) markers.push([` ${TONDO_ATTR.instance}="${id}"`, edit])
   markers.sort((a, b) => b[1].order - a[1].order)
   return { resources, markers }
 }

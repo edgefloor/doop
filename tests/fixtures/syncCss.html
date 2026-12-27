@@ -6,6 +6,10 @@
   </head>
   <body>
     <p>Synced text</p>
+    <p data-doop-mask>Private old</p>
+    <p data-tondo-mask>Private new</p>
+    <p data-doop-sync-ignore>Private ignored</p>
+    <p data-tondo-sync-ignore>Private ignored</p>
     <script>
       /* added at run time so the fixture build leaves both untouched: the
          stylesheet keeps its sheet-relative url()s, an inline <style> keeps its
@@ -19,7 +23,7 @@
       sheet.href = 'syncCss/sheet.css'
       sheet.onload = function () {
         var snippet = document.createElement('script')
-        snippet.src = '/doop-sync.js'
+        snippet.src = '/tondo-sync.js'
         snippet.setAttribute('data-key', 'dk_testtesttesttesttesttest')
         snippet.setAttribute('data-host', location.origin)
         document.body.appendChild(snippet)

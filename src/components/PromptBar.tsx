@@ -147,7 +147,7 @@ async function sendPrompt(args: {
        picker beside the send button shows */
     const runner = currentRunnerPick()
     /* "@copy tighten the hero" goes to the Copywriter, "@copy @a11y …" to
-       both in that order; no mention is Doop's */
+       both in that order; no mention is Tondo's */
     const mentioned = mentionedRoles(text, store.canvas?.team ?? AGENT_ROLES).map((role) => role.id)
     const card = await api.addCard(
       canvasId,

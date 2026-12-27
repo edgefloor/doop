@@ -2,7 +2,7 @@
  * Web fonts: the open families the Design panel's font menu offers, served by
  * Google Fonts. Like a library font (shared/fonts.ts), one is used by naming
  * its family in CSS; the frame then carries the stylesheet link that loads it,
- * in one managed `<link data-doop-webfonts>`, so the canvas, screenshots, PDF
+ * in one managed `<link data-tondo-webfonts>`, so the canvas, screenshots, PDF
  * export and every collaborator's machine render the same glyphs at the same
  * metrics. `withWebFontLinks` adds that link; the browser runs it on its saves,
  * the server on every frame write, next to `withFontFaces`.
@@ -12,7 +12,7 @@
  */
 
 import { decodeQuotes, usesFamily, type CustomFont } from './fonts.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 import { placeInHead } from './htmlSlots.ts'
 
 const WEB_FONTS_ORIGIN = 'https://fonts.googleapis.com'
@@ -85,7 +85,7 @@ export function webFontsUrl(fonts: readonly WebFont[]): string {
   return `${WEB_FONTS_ORIGIN}/css2?${params}&display=swap`
 }
 
-const LINK_RE = new RegExp(`<link\\b[^>]*\\b${DOOP_ATTR.webfonts}\\b[^>]*>`, 'i')
+const LINK_RE = new RegExp(`<link\\b[^>]*\\b${TONDO_ATTR.webfonts}\\b[^>]*>`, 'i')
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -149,7 +149,7 @@ export function withWebFontLinks(
   if (!wanted.length) return existing ? html.replace(LINK_RE, '') : html
   if (!damaged && wanted.length === linked.length && wanted.every((font) => linked.includes(font))) return html
   const href = webFontsUrl(wanted).replace(/&/g, '&amp;')
-  const tag = `<link rel="stylesheet" ${DOOP_ATTR.webfonts} href="${href}">`
+  const tag = `<link rel="stylesheet" ${TONDO_ATTR.webfonts} href="${href}">`
   if (existing) return `${html.slice(0, existing.index)}${tag}${html.slice(existing.index + existing[0].length)}`
   return placeInHead(html, tag)
 }
@@ -170,7 +170,7 @@ export function webFontsBrief(): string {
   return (
     `Hosted fonts, which render identically for every viewer and in every export (${groups.join('; ')}): ` +
     `use one by naming it in CSS (font-family: "Family", sans-serif); Tondo links it from Google Fonts by itself, ` +
-    `so do not add the <link> yourself and keep the <link data-doop-webfonts> it adds. OS fonts such as Georgia, ` +
+    `so do not add the <link> yourself and keep the <link data-tondo-webfonts> it adds. OS fonts such as Georgia, ` +
     `Verdana or Helvetica render differently on each machine and in exports; prefer these or the canvas's custom fonts.`
   )
 }

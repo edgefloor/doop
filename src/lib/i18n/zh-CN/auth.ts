@@ -79,7 +79,7 @@ export const auth: Catalog['auth'] = {
   desktopSignedIn: '你已登录。',
   desktopHandoffFailed: '无法将登录状态传回 Tondo 应用，请返回应用重试。',
   desktopSendingBack: '正在返回 Tondo 应用… 之后你可以关闭此标签页。',
-  openDoop: '打开 Tondo',
+  openTondo: '打开 Tondo',
   desktopConnectTitle: '返回 Tondo 应用。',
   desktopConnectBody: 'Tondo 将在应用中为已登录的账号完成连接，之后你可以关闭此标签页。',
   desktopConnectFailed: '无法将连接传回 Tondo 应用，请返回应用重试。',
@@ -112,7 +112,7 @@ export const auth: Catalog['auth'] = {
   editorConnectOpen: '打开 {editor}',
   editorConnectFailed: '无法连接编辑器，请返回编辑器重试。',
   editorConnectBadLink: '此链接不完整或并非来自 Tondo 编辑器扩展，请从编辑器重新发起。',
-  /* signing the doop CLI in (src/pages/CliConnect.tsx) */
+  /* signing the tondo CLI in (src/pages/CliConnect.tsx) */
   cliConnectTitle: '连接 Tondo CLI',
   cliConnectBody:
     '{name} 上的 Tondo CLI 将以 {email} 的身份打开并在你的画布上设计。仅在你从这台设备发起登录时继续操作。你可以随时在“设置 → 连接 AI”中断开连接。',
@@ -124,7 +124,7 @@ export const auth: Catalog['auth'] = {
   cliConnectCodeBody: '该验证码仅限一次性使用、有效期两分钟，且仅对发起请求的终端有效。',
   cliConnectFailed: '无法连接 CLI，请从终端重新登录。',
   cliConnectBadLink: '此链接不完整或并非来自 Tondo CLI，请从终端重新登录。',
-  /* `doop login --device` (src/pages/CliDevice.tsx) */
+  /* `tondo login --device` (src/pages/CliDevice.tsx) */
   cliDeviceEnterBody: '输入登录时终端上显示的验证码。',
   cliDeviceCodeLabel: '验证码',
   cliDeviceContinue: '继续',

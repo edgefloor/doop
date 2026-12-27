@@ -30,7 +30,7 @@ export interface Inbound {
   id: string
   teamId: string
   channelId: string
-  /** the thread to answer in; a slash command has none until Doop posts */
+  /** the thread to answer in; a slash command has none until Tondo posts */
   threadTs?: string
   requesterId: string
   text: string
@@ -138,7 +138,7 @@ async function resultFrameId(session: Session): Promise<string | undefined> {
 type Message = { text: string; blocks?: Record<string, unknown>[] }
 
 /** Post into the session's thread, or through the slash command's response_url
- *  when Doop is not in that channel. Resolves to the message ts when it has one. */
+ *  when Tondo is not in that channel. Resolves to the message ts when it has one. */
 async function post(installation: Installation, session: Session, message: Message): Promise<string | undefined> {
   const viaResponseUrl = async () => {
     if (!session.responseUrl) throw new SlackError('Invite @Tondo to this channel so it can reply.', 409)
@@ -450,7 +450,7 @@ async function stopPublishedCards(rows: Session[], reason: string) {
   }
 }
 
-/** Remove the installation for a Doop user, cancelling its queued work. */
+/** Remove the installation for a Tondo user, cancelling its queued work. */
 export async function disconnectAgent(userId: string) {
   const reason = 'The Slack agent was disconnected.'
   // Taking the same installation lock as dispatch prevents post-disconnect queueing.

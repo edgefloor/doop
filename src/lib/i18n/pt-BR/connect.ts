@@ -143,5 +143,5 @@ export const connect: Catalog['connect'] = {
   vibeSetupTitle: 'Abra o servidor Tondo correspondente',
   vibeSetupBody:
     'Este link de configuração é de outro servidor Tondo ou está incompleto. Abra o Connect AI no app desktop desse servidor, ou use a configuração manual do Vibe no navegador.',
-  backToDoop: 'Voltar ao Tondo',
+  backToTondo: 'Voltar ao Tondo',
 }

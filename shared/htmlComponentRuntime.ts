@@ -31,7 +31,7 @@ import {
 import { changeSlotText } from './slotText.ts'
 import { slotReferences } from './slotReferences.ts'
 import { staticPropertySlots, staticTemplateFills } from './propertySlots.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { TONDO_ATTR } from './tondoAttrs.ts'
 import { composeFrameHtml, type FrameResources } from './frameCompose.ts'
 import type { ExpandedHtml, SourceHtml } from './frameHtml.ts'
 import { restingHtml } from './frameRest.ts'
@@ -70,7 +70,7 @@ function scanOverrides(el: Tree.Element, dependencies?: Set<string>) {
       if (typeof part.swap === 'string') dependencies?.add(part.swap)
       if (record(part.use) && record(part.use.parts)) stack.push(part.use.parts)
       for (const value of [part.html, part.slot]) {
-        if (typeof value === 'string' && (/<doop-use\b/i.test(value) || value.includes(DOOP_ATTR.instance)))
+        if (typeof value === 'string' && (/<tondo-use\b/i.test(value) || value.includes(TONDO_ATTR.instance)))
           return false
       }
     }
@@ -111,7 +111,7 @@ function requiredDefinitions(
     visiting.add(id)
     let height = 1
     for (const el of elements) {
-      if (attrOf(el, DOOP_ATTR.instance) !== undefined || attrOf(el, DOOP_ATTR.lostUse) !== undefined) return Infinity
+      if (attrOf(el, TONDO_ATTR.instance) !== undefined || attrOf(el, TONDO_ATTR.lostUse) !== undefined) return Infinity
       if (el.tagName !== USE_TAG) continue
       const child = attrOf(el, 'component') ?? ''
       if (
@@ -147,22 +147,22 @@ function keepsSwap(
   const parent = edit.parent!
   const step = parent.through?.at(-1) ?? parent
   const view = wakingHtml(reference, required, 'component swap')
-  const instances = findAllMarked(view, DOOP_ATTR.instance)
-  const matches = instances.filter(({ el }) => attrOf(el, DOOP_ATTR.id) === edit.instanceId)
+  const instances = findAllMarked(view, TONDO_ATTR.instance)
+  const matches = instances.filter(({ el }) => attrOf(el, TONDO_ATTR.id) === edit.instanceId)
   if (matches.length !== 1) return false
   const { el, start, end } = matches[0]!
   // A newly nested slot would keep the readers from targeting this tree again.
   const withSlots = new Set(required.filter((def) => def.slots.length).map((def) => def.id))
   if (
     instances.some(
-      (child) => child.start >= start && child.end <= end && withSlots.has(attrOf(child.el, DOOP_ATTR.instance)!),
+      (child) => child.start >= start && child.end <= end && withSlots.has(attrOf(child.el, TONDO_ATTR.instance)!),
     )
   )
     return false
-  if (attrOf(el, DOOP_ATTR.instance) !== edit.componentId || attrOf(el, DOOP_ATTR.part) !== step.part) return false
+  if (attrOf(el, TONDO_ATTR.instance) !== edit.componentId || attrOf(el, TONDO_ATTR.part) !== step.part) return false
   for (let node = el.parentNode; node && isElement(node); node = node.parentNode) {
-    if (attrOf(node, DOOP_ATTR.instance) === undefined) continue
-    if (attrOf(node, DOOP_ATTR.id) !== step.instanceId || attrOf(node, DOOP_ATTR.instance) !== step.componentId)
+    if (attrOf(node, TONDO_ATTR.instance) === undefined) continue
+    if (attrOf(node, TONDO_ATTR.id) !== step.instanceId || attrOf(node, TONDO_ATTR.instance) !== step.componentId)
       return false
     const compact = restingHtml(view, required)
     const roots = findAllMarked(compact, 'component')
@@ -240,7 +240,7 @@ export const htmlComponentRuntime = {
       tag: info.el.tagName,
       ...(attrOf(info.el, 'class') ? { class: attrOf(info.el, 'class') } : {}),
       ...(info.textProp ? { text_prop: info.textProp } : {}),
-      ...(info.isSlot ? { slot: attrOf(info.el, DOOP_ATTR.slot) } : {}),
+      ...(info.isSlot ? { slot: attrOf(info.el, TONDO_ATTR.slot) } : {}),
       ...(info.isUse ? { component: attrOf(info.el, 'component') } : {}),
     }))
     return {
@@ -348,9 +348,9 @@ export const htmlComponentRuntime = {
         }
       }
       if (
-        attrOf(el, DOOP_ATTR.instance) !== undefined ||
-        (attrOf(el, DOOP_ATTR.component) !== undefined && pathIds.has(attrOf(el, DOOP_ATTR.id) ?? '')) ||
-        attrOf(el, DOOP_ATTR.lostUse) !== undefined
+        attrOf(el, TONDO_ATTR.instance) !== undefined ||
+        (attrOf(el, TONDO_ATTR.component) !== undefined && pathIds.has(attrOf(el, TONDO_ATTR.id) ?? '')) ||
+        attrOf(el, TONDO_ATTR.lostUse) !== undefined
       )
         return { kind: 'unsupported', reason: 'Mixed markup, mains and nested references require a separate edit.' }
       // Slot references have their own ranges, checked within each fill.
@@ -372,13 +372,13 @@ export const htmlComponentRuntime = {
           return { kind: 'unsupported', reason: 'Choose a live placement outside a template.' }
         break
       }
-      if (attrOf(node, DOOP_ATTR.component) !== undefined)
+      if (attrOf(node, TONDO_ATTR.component) !== undefined)
         return { kind: 'unsupported', reason: 'Edit this nested placement through its main.' }
     }
     // Earlier clients also stamped the template root key on standalone references.
-    const rootPart = attrOf(owner, DOOP_ATTR.part)
+    const rootPart = attrOf(owner, TONDO_ATTR.part)
     if (
-      attrOf(owner, DOOP_ATTR.component) !== undefined ||
+      attrOf(owner, TONDO_ATTR.component) !== undefined ||
       (rootPart !== undefined && (!rootPart || rootPart !== templateOf(ownerComponent)?.rootPart))
     )
       return { kind: 'unsupported', reason: 'This instance requires checking its part overrides.' }
@@ -394,7 +394,7 @@ export const htmlComponentRuntime = {
         placement.owner !== target ||
         placement.name !== step.slotName ||
         !slot?.isSlot ||
-        attrOf(slot.el, DOOP_ATTR.slot) !== step.slotName ||
+        attrOf(slot.el, TONDO_ATTR.slot) !== step.slotName ||
         attrOf(placement.el, 'component') !== child.componentId ||
         byId.get(child.componentId)?.rev !== child.revision
       )
@@ -501,7 +501,7 @@ export const htmlComponentRuntime = {
           componentId,
           { componentId, instanceId, rev: revision, overrides: reset.next },
           def,
-          attrOf(target, DOOP_ATTR.part),
+          attrOf(target, TONDO_ATTR.part),
           true,
         )
         return patch(inverse, location.startOffset, location.endOffset, markup.replaceAll('\r', '&#13;'))
