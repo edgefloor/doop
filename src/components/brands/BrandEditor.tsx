@@ -114,7 +114,9 @@ export function BrandEditor({
       <DashContent className="pt-2 md:pt-3">
         <div className="mx-auto max-w-[1080px]">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <DashTitle className="min-w-0 truncate">{base ? initial.name : t('brands.newKit')}</DashTitle>
+            <DashTitle className="min-w-0 truncate font-semibold tracking-tight md:text-workspace">
+              {base ? initial.name : t('brands.newKit')}
+            </DashTitle>
             {base && (
               <Select
                 value={String(base.version)}
@@ -137,7 +139,7 @@ export function BrandEditor({
           </div>
           <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(250px,32%)]">
             <aside className="grid min-w-0 gap-3 lg:sticky lg:top-0 lg:col-start-2 lg:row-start-1">
-              <Tile tone="solid">
+              <Tile tone="solid" className="max-lg:[&>[data-slot=tile-cover]]:max-h-52">
                 <BrandPreview name={name} content={content} assets={available} base={initial.base} />
               </Tile>
               {proposal && <Callout>{t('brands.proposal')}</Callout>}
@@ -179,6 +181,7 @@ export function BrandEditor({
                         required
                         maxLength={80}
                         id="brand-name"
+                        className="max-md:h-11"
                         value={name}
                         onChange={(event) => setDraft({ ...draft, name: event.target.value })}
                       />
@@ -192,7 +195,7 @@ export function BrandEditor({
                             setDraft({ ...draft, visibility: value })
                         }}
                       >
-                        <SelectTrigger id="brand-visibility" className="w-full min-w-36">
+                        <SelectTrigger id="brand-visibility" className="w-full min-w-36 max-md:h-11">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>

@@ -26,7 +26,7 @@ export function TemplateWorkspace({ workspaceId }: { workspaceId: string | null 
   if (hosted) return <span className="max-w-52 truncate text-body text-ink-soft">{hosted.org.name}</span>
   if (!spaces.length && !workspaceId) return null
   return (
-    <div className="w-full min-w-0 sm:w-52">
+    <div className="min-w-0 w-40 max-w-full sm:w-52 max-md:[&_[data-slot=select-trigger]]:h-11">
       <TemplateSelect
         label={t('workspace.workspace')}
         value={workspaceId ? 'ws:' + workspaceId : 'personal'}

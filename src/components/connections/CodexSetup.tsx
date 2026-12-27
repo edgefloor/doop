@@ -1,3 +1,4 @@
+import { setupBody, setupDialog, setupFooter } from './setupLayout'
 import { canAddToCodex } from '../../lib/codexConnection'
 import { useT } from '../../lib/i18n'
 import { useTondo } from '../../lib/tondo'
@@ -15,8 +16,8 @@ export function CodexSetup({ onClose }: { onClose: () => void }) {
   const mcpUrl = hosted?.config.mcp ?? `${location.origin}/mcp`
 
   return (
-    <Modal size="lg" className="flex flex-col overflow-hidden p-0" onClose={onClose}>
-      <div className="min-h-0 overflow-y-auto p-5">
+    <Modal size="lg" className={setupDialog()} onClose={onClose}>
+      <div className={setupBody}>
         <div className="flex items-start gap-3">
           <AppIcon brand="codex" size={40} />
           <div>
@@ -24,7 +25,7 @@ export function CodexSetup({ onClose }: { onClose: () => void }) {
             <ModalLede>{t('connections.codexIntro')}</ModalLede>
           </div>
         </div>
-        <Steps className="mt-5 gap-5 [&>li]:items-start [&>li>span:last-child]:flex-1">
+        <Steps className="mt-5 gap-4 [&>li]:items-start [&>li+li]:border-t [&>li+li]:border-line-soft [&>li+li]:pt-4 [&>li>span:last-child]:flex-1">
           <Step>
             <h3 className="font-medium">{t('connect.codexAddTitle')}</h3>
             <p className="mt-1 text-body text-ink-soft">{t('connections.addRemote')}</p>
@@ -52,7 +53,7 @@ export function CodexSetup({ onClose }: { onClose: () => void }) {
           </Step>
         </Steps>
       </div>
-      <ModalActions className="mt-0 shrink-0 border-t border-line-soft px-5 py-4">
+      <ModalActions className={setupFooter}>
         <Button variant="bare" className="phone:min-h-11" onClick={onClose}>
           {t('connections.skip')}
         </Button>

@@ -8,10 +8,37 @@ import UIKit.UIGestureRecognizerSubclass
 /// document per frame.
 struct BlitzCanvasSurface: UIViewRepresentable {
     @ObservedObject var model: CanvasModel
+    var dockHeight: CGFloat = 52
 
     func makeUIView(context: Context) -> CanvasView { CanvasView(model: model) }
-    func updateUIView(_ view: CanvasView, context: Context) { view.sync() }
+    func updateUIView(_ view: CanvasView, context: Context) {
+        view.dockHeight = dockHeight
+        view.sync()
+    }
     static func dismantleUIView(_ view: CanvasView, coordinator: ()) { view.tearDown() }
+}
+
+/// The paper fills the window independently of the editable viewport. This
+/// keeps the grid continuous through the rounded corners of the iOS keyboard.
+struct BlitzCanvasPaper: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = UIColor { traits in
+            let paper = (UIColor(named: "CanvasPaper") ?? .systemGroupedBackground).resolvedColor(with: traits)
+            let dot = UIColor.label.resolvedColor(with: traits).withAlphaComponent(0.13)
+            let size = CGSize(width: 20, height: 20)
+            let tile = UIGraphicsImageRenderer(size: size).image { context in
+                paper.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                dot.setFill()
+                context.cgContext.fillEllipse(in: CGRect(x: 9.25, y: 9.25, width: 1.5, height: 1.5))
+            }
+            return UIColor(patternImage: tile)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
 @MainActor
@@ -39,6 +66,10 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     private var zoom: CGFloat = 1
     private var offset = CGPoint(x: 40, y: 80)
     private var fitted = false
+    var dockHeight: CGFloat = 52 {
+        didSet { if oldValue != dockHeight { setNeedsLayout() } }
+    }
+    private var automaticFit: (zoom: CGFloat, offset: CGPoint, area: CGRect)?
     private var displayedPageID: String?
     private var fitCommand = 0
     private var drag: (id: String, origin: CGPoint, proposedOrigin: CGPoint)?
@@ -77,7 +108,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     init(model: CanvasModel) {
         self.model = model
         super.init(frame: .zero)
-        backgroundColor = UIColor(named: "CanvasPaper") ?? .systemGroupedBackground
+        isOpaque = false
         // World and chrome are transformed CALayers: without a native mask
         // they draw over the navigation/status bars even outside this view.
         clipsToBounds = true
@@ -166,6 +197,13 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
         if !fitted, model.canvas != nil, displayedPageID == model.activePageID, !bounds.isEmpty {
             fitOrLand(model.pageFrames)
             rerenderVisible()
+        } else if let last = automaticFit, last.area != unobscuredViewport,
+                  isAtPageFit, drag == nil, cameraAnimation == nil,
+                  unobscuredViewport.height >= 120, !model.pageFrames.isEmpty {
+            // Track the keyboard and rotation only while still at Fit. A
+            // gesture or a saved camera always takes priority.
+            fit(model.pageFrames)
+            scheduleRelayout()
         }
         applyTransform()
     }
@@ -217,6 +255,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
                 DispatchQueue.main.async { [model] in model.commentDraft = nil; model.focusedCommentID = nil }
             }
             fitted = false
+            automaticFit = nil
             zoom = 1
             offset = CGPoint(x: 40, y: 80)
             applyTransform()
@@ -472,9 +511,14 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     /// bitmaps cap this; tiles use it as is.
     private var lod: CGFloat { zoom * UIScreen.main.scale }
 
+    private var isAtPageFit: Bool {
+        automaticFit?.zoom == zoom && automaticFit?.offset == offset
+    }
+
     private func applyTransform() {
         if fitted, let pageID = displayedPageID {
-            model.updateCamera(.init(pageID: pageID, zoom: zoom, offset: offset, size: bounds.size))
+            model.updateCamera(.init(pageID: pageID, zoom: zoom, offset: offset,
+                                     size: bounds.size, fitsPage: isAtPageFit))
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -590,6 +634,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
         offset = CGPoint(x: viewport.midX - CGFloat(maxX + minX) * zoom / 2,
                          y: viewport.midY - CGFloat(maxY + minY) * zoom / 2)
         restOnPixels()
+        automaticFit = (zoom, offset, viewport)
         applyTransform()
     }
 
@@ -600,12 +645,13 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
         offset = CGPoint(x: (offset.x * s).rounded() / s, y: (offset.y * s).rounded() / s)
     }
 
-    /// Keep fitted designs clear of the right rail and bottom prompt, with room
-    /// at the top for a title and an agent chip row stacked above it.
+    /// Fit between the safe-area header and the measured Orbit composer.
     private var unobscuredViewport: CGRect {
-        let top = 24 + FrameWorkBadge.rowHeight
-        return CGRect(x: 24, y: top, width: max(1, bounds.width - 100),
-                      height: max(1, bounds.height - safeAreaInsets.bottom - model.composerHeight - 76 - top))
+        let top = safeAreaInsets.top + 84 + FrameWorkBadge.rowHeight
+        let bottom = safeAreaInsets.bottom + dockHeight + 42
+        let margin: CGFloat = bounds.width < 600 ? 18 : 32
+        return CGRect(x: margin, y: top, width: max(1, bounds.width - 2 * margin),
+                      height: max(1, bounds.height - top - bottom))
     }
 
     /// After a zoom change settles, re-render visible frames at the new density.
@@ -892,7 +938,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     /// Landing directly avoids a fit of the whole page followed by a glide to the frame.
     private func fitOrLand(_ current: [DesignFrame]) {
         guard let id = model.flyToFrameID, let frame = current.first(where: { $0.id == id }), bounds.width > 0 else {
-            if !fitted, let saved = model.savedCamera {
+            if !fitted, let saved = model.savedCamera, saved.fitsPage != true {
                 fitted = true
                 zoom = max(Self.minZoom, min(Self.maxZoom, saved.zoom))
                 offset = saved.offset(in: bounds.size)

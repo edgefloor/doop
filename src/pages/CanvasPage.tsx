@@ -19,9 +19,18 @@ import { navigate } from '../lib/navigate'
 import { OrbitMark } from '../components/OrbitMark'
 import { AppIcon } from '../components/ui/brand-mark'
 import { TondoMark } from '../components/Logo'
-import { BarPill, TopBar, TopBarTitle, barPillIconBtn, barPrimaryBtn, barPrimaryCompactBtn } from '../components/TopBar'
 import {
-  CanvasActionPills,
+  BarDivider,
+  BarPill,
+  barPillBtn,
+  TopBar,
+  TopBarTitle,
+  barPillIconBtn,
+  barPrimaryBtn,
+  barPrimaryCompactBtn,
+} from '../components/TopBar'
+import {
+  CanvasActionGroup,
   CanvasActionsMenu,
   CanvasActionsSheet,
   type CanvasAction,
@@ -63,7 +72,13 @@ import { libraryResumeWaits } from '../lib/libraryResume'
 import { authClient } from '../lib/auth'
 import { avatarUrl } from '../../shared/avatar'
 import { openSupportChat, posthog } from '../lib/posthog'
-import { focusComposerOnClick, readCanvasLayout, subscribeCanvasLayout, useCanvasLayout } from '../hooks/use-mobile'
+import {
+  focusComposerOnClick,
+  readCanvasLayout,
+  singleRightColumn,
+  subscribeCanvasLayout,
+  useCanvasLayout,
+} from '../hooks/use-mobile'
 import { cn } from '@/lib/utils'
 import { Button } from '../components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet'
@@ -75,8 +90,8 @@ import {
   ImportIcon,
   LinkIcon,
   PlayIcon,
-  PlusIcon,
   ShareUpIcon,
+  SyncIcon,
   XIcon,
 } from '../components/ui/icons'
 import { Badge, badgeVariants } from '../components/ui/badge'
@@ -101,6 +116,10 @@ import { t as translate, useT } from '../lib/i18n'
 import { NO_INSETS, type StageInsets } from '../lib/viewFit'
 import { usePanelLayout } from '../lib/panelLayout'
 import { ImportModal } from '../components/import/ImportModal'
+
+/* Keep the sheet within the visible viewport as the keyboard opens. */
+const editorSheet =
+  'max-h-[calc(var(--app-height)-16px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 pb-[env(safe-area-inset-bottom)] shadow-pop data-[side=bottom]:h-[min(78dvh,680px)]'
 
 /* The floating chrome's geometry, in px from the canvas area's edges. The
    panels sit 14px in from the edge; on the right the resizable Agents panel
@@ -243,7 +262,8 @@ export function CanvasPage({
       /* Resizing still works when preferences cannot be saved. */
     }
   }, [panelWidths])
-  /* Agents is open on arrival in a wide window for anyone signed in: an editor
+  /* Only open both columns by default when the canvas has room between them.
+     For signed-in users, an editor
      gets the whole panel, a viewer or commenter its Comments tab alone
      (ActivityPanel). A guest has no panel at all. Layers starts as last chosen,
      or closed in a narrow window, and again each time the layout changes. */
@@ -251,7 +271,7 @@ export function CanvasPage({
   const setAgentsOpen = useStore((s) => s.setAgentsOpen)
   useLayoutEffect(() => {
     const s = useStore.getState()
-    s.setAgentsOpen(readCanvasLayout() === 'wide')
+    s.setAgentsOpen(readCanvasLayout() === 'wide' && !singleRightColumn())
     s.resetLayersOpen()
     return subscribeCanvasLayout(s.resetLayersOpen)
   }, [])
@@ -581,10 +601,10 @@ export function CanvasPage({
      selecting a frame by clicking its surface must not slide it in */
   const inspectorOpen = useStore((s) => s.inspectorOpen)
   const layersOpen = useStore((s) => s.layersOpen)
-  /* a narrow window has room for one side panel: the properties wait while
-     Layers or Agents is open, and opening them from the rail closes those (the
-     store's roomForPanel) */
-  const propertiesFit = !isNarrow || (!layersOpen && !agentsOpen)
+  // Split windows have one panel slot. Laptop windows can keep Layers
+  // open while Agents and Properties take turns on the right.
+  const shareRight = isWide && singleRightColumn()
+  const propertiesFit = isNarrow ? !layersOpen && !agentsOpen : !shareRight || !agentsOpen
   /* a right-click that selected the frame keeps the Inspector out until the
      context menu closes — it would slide in right under the open menu */
   const deferPanel = useStore((s) => !!s.ctxMenu?.deferPanel) || !propertiesFit
@@ -683,12 +703,13 @@ export function CanvasPage({
   } as CSSProperties
   /* what the bar and the floating chrome cover of the stage, which spans the
      whole window; phones open their panels as sheets over everything */
-  // Phones stack the panel tabs under the title and zoom above the tool strip.
+  // At tablet widths the two groups fit alongside the drawing tools.
+  const toolsAlongBottom = isPhone && viewportWidth >= 768
   const stageInsets: StageInsets =
     uiHidden || docked || mobileGuest
       ? NO_INSETS
       : isPhone
-        ? { top: 100, bottom: 90, left: 0, right: 0 }
+        ? { top: toolsAlongBottom ? 56 : 100, bottom: 56, left: 0, right: 0 }
         : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
   /* docked, the stage is the gap between the bar and the columns; ⌘. gives
      it the whole window back */
@@ -748,7 +769,7 @@ export function CanvasPage({
         style={rulerInset ? { top: rulerInset, left: rulerInset } : undefined}
       >
         <div className="flex min-w-0 items-center gap-2">
-          <BarPill className="min-w-0 gap-1 pr-3 pl-1">
+          <BarPill className={cn('min-w-0 gap-1 pl-1', !isWide && 'pr-3')}>
             <MainMenu
               trigger={
                 <Button
@@ -772,65 +793,72 @@ export function CanvasPage({
             {connected ? (
               /* nothing to save for someone who can only look */
               !readOnly && (
-                <span className="ml-1 whitespace-nowrap text-ink-faint max-lg:hidden">{t('canvas.autoSaved')}</span>
+                <span className="ml-1 whitespace-nowrap text-ink-faint max-xl:hidden">{t('canvas.autoSaved')}</span>
               )
             ) : (
-              <span className="ml-1 whitespace-nowrap text-accent-ink">{t('canvas.reconnecting')}</span>
+              <span role="status" title={t('canvas.reconnecting')} className="ml-1 whitespace-nowrap text-accent-ink">
+                <SyncIcon className="size-3.5 motion-safe:animate-spin sm:hidden" aria-hidden />
+                <span className="max-sm:sr-only">{t('canvas.reconnecting')}</span>
+              </span>
             )}
+            {isWide && <CanvasActionGroup actions={actions} group="files" />}
           </BarPill>
           {editorReady && <LessonPanel canvasId={canvasId} hidden={uiHidden} onConnect={openConnect} />}
         </div>
-        {/* the presence pill takes the bar's true centre from 1500px; below
-            that the actions need it, so the pill sits in the room between the
-            title and them, its status line truncating. A phone has no room. */}
-        <div
-          className={cn(
-            'flex min-w-0 flex-1 justify-center max-sm:hidden min-[1500px]:absolute min-[1500px]:left-1/2 min-[1500px]:flex-none min-[1500px]:-translate-x-1/2',
-            docked ? 'min-[1500px]:top-1' : 'min-[1500px]:top-3.5',
-          )}
-        >
+        <div className="@container/presence flex min-w-24 flex-1 justify-center max-sm:hidden">
           <LivePresence me={meFace} others={others} onRenameSelf={() => setRenaming(true)} />
         </div>
         {isWide ? (
           <div className="ml-auto flex flex-none items-center gap-2">
-            <CanvasActionPills actions={actions} />
+            <BarPill>
+              <CanvasActionGroup actions={actions} group="sharing" />
+              {editorReady && (
+                <>
+                  <BarDivider />
+                  <Button
+                    variant="bare"
+                    className={cn(barPillBtn, 'max-lg:size-[30px] max-lg:p-0')}
+                    title={t('canvas.connectAi')}
+                    onClick={openConnect}
+                  >
+                    <AppIcon brand="codex" size={18} flat />
+                    <span className="max-lg:sr-only">{t('canvas.connectAi')}</span>
+                  </Button>
+                </>
+              )}
+            </BarPill>
             {editorReady && (
-              <>
-                <Button
-                  variant="default"
-                  className={cn(docked ? barPrimaryCompactBtn : barPrimaryBtn, 'rounded-full gap-1.5')}
-                  onClick={openConnect}
-                >
-                  <AppIcon brand="codex" size={20} flat />
-                  {t('canvas.connectAi')}
-                </Button>
-                <Button
-                  variant="primary"
-                  className={cn(
-                    docked ? barPrimaryCompactBtn : barPrimaryBtn,
-                    'gap-1 rounded-full bg-(--graphite) pl-1 pr-3.5 text-white shadow-ring hover:bg-(--graphite-hover)',
-                  )}
-                  onClick={(e) => openAgent(focusComposerOnClick(e))}
-                >
-                  <OrbitMark active={!uiHidden && agentsOpen && panelTab === 'tasks'} />
-                  {t('panels.promptAria')}
-                </Button>
-              </>
+              <Button
+                variant="primary"
+                className={cn(
+                  docked ? barPrimaryCompactBtn : barPrimaryBtn,
+                  'gap-1 rounded-full bg-(--graphite) pl-1 pr-3.5 text-white shadow-ring hover:bg-(--graphite-hover)',
+                )}
+                onClick={(e) => openAgent(focusComposerOnClick(e))}
+              >
+                <OrbitMark active={!uiHidden && agentsOpen && panelTab === 'tasks'} />
+                {t('panels.promptAria')}
+              </Button>
             )}
           </div>
         ) : (
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 phone:gap-0 phone:rounded-card phone:bg-surface phone:shadow-ring">
             {!readOnly && (
               <Button
-                variant="primary"
-                className={cn(docked ? barPrimaryCompactBtn : barPrimaryBtn, 'shadow-ring')}
+                variant="bare"
+                aria-label={t('canvas.connectAi')}
+                className={cn(
+                  docked ? barPrimaryCompactBtn : barPrimaryBtn,
+                  'gap-1.5 bg-surface text-ink shadow-ring phone:h-10 phone:px-3 phone:shadow-none',
+                )}
                 onClick={openConnect}
               >
-                <PlusIcon className="size-3.5" strokeWidth={1.4} />
+                <AppIcon brand="codex" size={17} flat />
                 <span className="max-sm:hidden">{t('canvas.connectAi')}</span>
                 <span className="sm:hidden">{t('canvas.connectAiShort')}</span>
               </Button>
             )}
+            {!readOnly && isPhone && <BarDivider className="mx-0" />}
             {isNarrow ? (
               <CanvasActionsMenu actions={actions} docked={docked} />
             ) : (
@@ -853,6 +881,22 @@ export function CanvasPage({
           bounds={stageBounds}
           docked={docked}
           panelShortcuts={!isPhone && !layersOpen && <LayersRailToggle docked={docked} />}
+          toolsAlongBottom={toolsAlongBottom}
+          mobileShortcuts={
+            !guest && (
+              <ErrorBoundary>
+                {!readOnly && <Onboarding canvasId={canvasId} compact={toolsAlongBottom} />}
+                {!agentsOpen && (
+                  <MobilePanelTabs
+                    onOpen={(tab) => {
+                      useStore.getState().setPanelTab(tab)
+                      setAgentsOpen(true)
+                    }}
+                  />
+                )}
+              </ErrorBoundary>
+            )
+          }
           hideTools={mobileGuest && !!loadedCanvasId && guestSheetExpanded}
         />
         <div
@@ -870,15 +914,19 @@ export function CanvasPage({
           <ErrorBoundary>
             <div
               className={cn(
-                'pointer-events-none absolute z-30 flex flex-col items-end gap-2 transition-[right] duration-150 [&>*]:pointer-events-auto',
-                isPhone ? 'top-[56px] right-2 left-2' : 'top-3.5 right-[var(--chrome-right)]',
+                'pointer-events-none absolute z-30 flex flex-col items-end gap-2 [&>*]:pointer-events-auto',
+                isPhone
+                  ? toolsAlongBottom
+                    ? 'top-2 right-2 left-2'
+                    : 'top-[56px] right-2 left-2'
+                  : 'top-3.5 right-[var(--chrome-right)] left-[var(--chrome-left)] max-h-[calc(100%-80px)] overflow-y-auto overscroll-contain [scrollbar-width:none] p-1 -m-1',
               )}
             >
               {pendingProposal && mutedProposal !== pendingProposal.id && !(agentsOpen && panelTab === 'memory') && (
-                <div className="flex items-center rounded-pill bg-surface shadow-ring">
+                <div className="flex max-w-full shrink-0 items-center rounded-card bg-surface shadow-ring">
                   <Button
                     variant="bare"
-                    className="h-8 pr-1 pl-3 text-label font-medium text-ink hover:bg-transparent hover:text-ink"
+                    className="min-h-8 min-w-0 pr-1 pl-3 whitespace-normal text-label font-medium text-ink hover:bg-transparent hover:text-ink"
                     onClick={() => {
                       useStore.getState().setPanelTab('memory')
                       setAgentsOpen(true)
@@ -901,7 +949,7 @@ export function CanvasPage({
               {decisionToast && (
                 <Button
                   variant="bare"
-                  className="max-w-full items-center gap-2.5 whitespace-normal rounded-card bg-surface px-3.5 py-2.5 text-left font-normal shadow-pop transition-shadow hover:bg-surface hover:shadow-ring-hover sm:max-w-[320px] [&_svg]:text-ink-soft"
+                  className="h-auto max-w-[min(100%,320px)] shrink-0 items-center gap-2.5 whitespace-normal rounded-card bg-surface px-3.5 py-2.5 text-left font-normal shadow-pop transition-shadow hover:bg-surface hover:shadow-ring-hover [&_svg]:text-ink-soft"
                   title={t('canvas.openMemory')}
                   onClick={() => {
                     useStore.getState().setPanelTab('memory')
@@ -916,13 +964,17 @@ export function CanvasPage({
                   </span>
                 </Button>
               )}
+              {/* The presence pill carries these statuses above 1180px. Below it,
+                  allow a memory notification and live work to share one column. */}
+              {!isPhone && viewportWidth < 1180 && <WorkingNow />}
             </div>
-            {/* the presence pill in the bar already carries each agent's status
-                line; this per-agent stack is only for windows too narrow for it */}
-            <WorkingNow style={{ left: chrome.left }} className="min-[1180px]:hidden" />
-            {!readOnly && (
+            {isPhone && <WorkingNow />}
+            {!isPhone && !readOnly && (
               <ErrorBoundary>
-                <Onboarding canvasId={canvasId} />
+                <Onboarding
+                  canvasId={canvasId}
+                  compact={viewportWidth - chrome.left - chrome.right - rulerInset < 540}
+                />
               </ErrorBoundary>
             )}
             {onboardingAsk.survey}
@@ -941,14 +993,6 @@ export function CanvasPage({
                        one the window had squeezed */
                   onResize: (layers) =>
                     setPanelWidths((widths) => ({ layers, agents: agentsOpen ? panels.agents : widths.agents })),
-                }}
-              />
-            )}
-            {isPhone && !agentsOpen && !guest && (
-              <MobilePanelTabs
-                onOpen={(tab) => {
-                  useStore.getState().setPanelTab(tab)
-                  setAgentsOpen(true)
                 }}
               />
             )}
@@ -1042,7 +1086,7 @@ export function CanvasPage({
                  tooltip would pop on the sheet's auto-focus; the finger is
                  the focus on a phone anyway */
               onOpenAutoFocus={(e) => e.preventDefault()}
-              className="max-h-[calc(var(--app-height)-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78dvh,680px)]"
+              className={editorSheet}
             >
               <SheetTitle className="sr-only">{t('canvas.layers')}</SheetTitle>
               <LayersPanel onAddFrame={addFrame} surface="inline" onClose={() => showLayersSheet(false)} />
@@ -1065,7 +1109,7 @@ export function CanvasPage({
               /* no focus ring on the first tab or field as the sheet rises,
                  as in the Layers sheet: the finger is the focus on a phone */
               onOpenAutoFocus={(e) => e.preventDefault()}
-              className="max-h-[calc(var(--app-height)-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78dvh,680px)]"
+              className={editorSheet}
             >
               <SheetTitle className="sr-only">{t('canvas.frameInspector')}</SheetTitle>
               <SelectedFrame>{(frame) => <Inspector frame={frame} surface="inline" />}</SelectedFrame>
@@ -1078,7 +1122,7 @@ export function CanvasPage({
               /* no focus ring on the first tab or field as the sheet rises,
                  as in the Layers sheet: the finger is the focus on a phone */
               onOpenAutoFocus={(e) => e.preventDefault()}
-              className="max-h-[calc(var(--app-height)-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78dvh,680px)]"
+              className={editorSheet}
             >
               <SheetTitle className="sr-only">{t('canvas.canvasActivity')}</SheetTitle>
               <ActivityPanel canvasId={canvasId} onClose={() => setAgentsOpen(false)} surface="inline" />
@@ -1277,9 +1321,13 @@ function CanvasIdMenu({ canvasId, onCopied }: { canvasId: string; onCopied: (msg
           focus="ring"
           aria-label={t('canvas.canvasIdMenu')}
           title={t('canvas.canvasIdTitle')}
-          className={cn(badgeVariants({ interactive: true }), 'max-md:hidden data-[state=open]:bg-current/10')}
+          className={cn(
+            badgeVariants({ interactive: true }),
+            'max-md:hidden max-xl:size-7 max-xl:justify-center max-xl:border-transparent max-xl:p-0 data-[state=open]:bg-current/10',
+          )}
         >
-          {canvasId}
+          <LinkIcon className="size-3.5 xl:hidden" />
+          <span className="max-xl:sr-only">{canvasId}</span>
         </Pressable>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="bottom" align="start" width="md">
@@ -1290,6 +1338,7 @@ function CanvasIdMenu({ canvasId, onCopied }: { canvasId: string; onCopied: (msg
         <DropdownMenuItem onSelect={() => void copy(canvasId, t('canvas.idCopied'))}>
           <CopyIcon size="rail" />
           {t('canvas.copyId')}
+          <span className="ml-auto truncate font-mono text-caption text-ink-faint">{canvasId}</span>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void copy(`${location.origin}/c/${canvasId}`, t('canvas.linkCopied'))}>
           <LinkIcon size="rail" />

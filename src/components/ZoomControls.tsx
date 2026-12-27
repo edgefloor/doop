@@ -1,11 +1,9 @@
 import { useState, type RefObject } from 'react'
 import { useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
-import { isDrawingTool } from '../lib/tools'
 import { useCanvasLayout } from '../hooks/use-mobile'
 import { ALT_KEY, MOD_KEY } from '../lib/keys'
 import { parseZoomPercent } from '../lib/viewOptions'
-import { cn } from '../lib/utils'
 import { MenuHint } from './ui/menu'
 import {
   DropdownMenu,
@@ -14,19 +12,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
-import { Toolbar, ToolbarButton } from './ui/toolbar'
+import { Toolbar, ToolbarButton, ToolbarDivider } from './ui/toolbar'
 import { Input } from './ui/input'
-import { MinusIcon, PlusIcon } from './ui/icons'
+import { ChevronDownIcon, FullScreenIcon, MinusIcon, PlusIcon } from './ui/icons'
 import { useT } from '../lib/i18n'
 
-/* The zoom pill at the bottom right of the open canvas: step out, the current
+/* The zoom pill in the open canvas: step out, the current
    level, step in. The level doubles as the trigger of a menu with the preset
    zooms, a field to type one, the fits and what the canvas draws over the
    frames. The Stage writes the percentage into `labelRef` straight
    from its viewport subscription, so pan/zoom never re-renders this. */
 export function ZoomControls({
   labelRef,
-  hidden,
   onZoomIn,
   onZoomOut,
   onZoomTo,
@@ -34,8 +31,6 @@ export function ZoomControls({
   onFitSelection,
 }: {
   labelRef: RefObject<HTMLSpanElement | null>
-  /** ⌘. has hidden the chrome: display:none, so the label ref stays mounted */
-  hidden: boolean
   onZoomIn: () => void
   onZoomOut: () => void
   onZoomTo: (zoom: number) => void
@@ -45,7 +40,6 @@ export function ZoomControls({
   const t = useT()
   const isPhone = useCanvasLayout() === 'phone'
   const hasSelection = useStore((s) => s.selectedIds.length > 0)
-  const drawing = useStore((s) => isDrawingTool(s.tool))
   const rulers = useStore((s) => s.rulers)
   const toggleRulers = useStore((s) => s.toggleRulers)
   const viewOptions = useStore((s) => s.viewOptions)
@@ -68,16 +62,8 @@ export function ZoomControls({
 
   return (
     <Toolbar
-      data-canvas-tools=""
-      className={cn(
-        'absolute bottom-[calc(54px+env(safe-area-inset-bottom))] z-[35] h-9 px-1 py-0 transition-[right] duration-150 ease-[ease] desktop:bottom-3.5',
-        /* on phones the tool strip runs along the bottom, with its drawing hint above it */
-        drawing && 'phone:bottom-[calc(114px+env(safe-area-inset-bottom))]',
-        /* beside the account island and whatever panels are open — the page
-           sets --chrome-right as they come and go */
-        isPhone ? 'left-1/2 -translate-x-1/2' : 'right-[var(--chrome-right,12px)]',
-        hidden && 'hidden',
-      )}
+      aria-label={t('canvas.toolZoom')}
+      className="h-9 shrink-0 px-1 py-0 phone:h-10 phone:[&_button]:h-8 phone:[&_button]:min-w-8 max-[360px]:[&_button]:min-w-7"
     >
       {/* − and + are clicked in quick runs to step the zoom (1.25× a click), which
           PostHog would count as rage clicks: `ph-no-rageclick` keeps them out of
@@ -89,22 +75,28 @@ export function ZoomControls({
         <DropdownMenuTrigger asChild>
           <ToolbarButton
             aria-label={t('canvas.zoomLevel')}
-            className="w-auto min-w-[48px] px-1.5 font-mono text-label text-ink desktop:min-w-0"
+            className="flex w-auto items-center justify-center gap-1 px-1.5 font-mono text-label text-ink tabular-nums data-[state=open]:bg-paper-deep max-[360px]:px-1"
           >
             {/* Keep the changing digits off the tiles shared by the floating controls. */}
             <span ref={labelRef} className="will-change-transform">
               100%
             </span>
+            <ChevronDownIcon className="size-3! text-ink-faint max-[360px]:hidden" />
           </ToolbarButton>
         </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="end" width="md">
+        <DropdownMenuContent
+          side={isPhone ? 'bottom' : 'top'}
+          align={isPhone ? 'start' : 'end'}
+          width="md"
+          className="phone:[&_[role=menuitem]]:min-h-10"
+        >
           <div className="p-1.5">
             <Input
               variant="mono"
               inputSize="sm"
               aria-label={t('canvas.zoomLevel')}
               value={draft}
-              autoFocus
+              autoFocus={!isPhone}
               onFocus={(e) => e.currentTarget.select()}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -170,6 +162,14 @@ export function ZoomControls({
       <ToolbarButton aria-label={t('canvas.zoomIn')} className="ph-no-rageclick" onClick={onZoomIn}>
         <PlusIcon />
       </ToolbarButton>
+      {!isPhone && (
+        <>
+          <ToolbarDivider />
+          <ToolbarButton aria-label={t('canvas.zoomToFit')} title={t('canvas.zoomToFit')} onClick={onFit}>
+            <FullScreenIcon />
+          </ToolbarButton>
+        </>
+      )}
     </Toolbar>
   )
 }

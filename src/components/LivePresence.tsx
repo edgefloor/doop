@@ -16,7 +16,7 @@ const ROTATE_MS = 4000
  * Agents that are working wear the silver glaze in place; the 3×3 matrix and
  * a status line ("Claude streaming Canvas editor") follow. With two or more
  * active agents only the status line rotates. With nobody working it reads
- * "N online". Squeezed, the status line truncates and the faces stay.
+ * "N online". In a tight bar the faces scroll and the status gives way first.
  */
 export function LivePresence({
   me,
@@ -42,11 +42,11 @@ export function LivePresence({
 
   return (
     <BarPill
-      className="max-w-full gap-0 pr-3 pl-2"
+      className="max-w-full gap-0 pr-3 pl-2 @max-[155px]/presence:pr-2"
       title={others.map(peerDisplayName).join(', ') || t('canvas.justYou')}
       aria-live="polite"
     >
-      <span className="flex h-6 shrink-0 items-center">
+      <span className="-mx-1 flex min-w-0 items-center overflow-x-auto p-1 [scrollbar-width:none]">
         <Pressable
           layout="inline"
           focus="none"
@@ -57,23 +57,25 @@ export function LivePresence({
           <PresenceFace name={me.name} image={me.image} color={me.color} kind="user" />
         </Pressable>
         {others.length > 0 && (
-          <span className="-ml-[7px] flex items-center">
+          <span className="-ml-[7px] flex shrink-0 items-center">
             <PeerAvatars others={others} />
           </span>
         )}
       </span>
       {speaking ? (
         <>
-          <DotMatrix className="ml-3 shrink-0" />
+          <DotMatrix className="ml-3 shrink-0 @max-[155px]/presence:hidden" />
           <span
             key={speaking.clientId + tick}
-            className="ml-2 max-w-[340px] min-w-0 animate-[status-in_0.35s_ease] truncate leading-4 motion-reduce:animate-none"
+            className="ml-2 max-w-[340px] min-w-0 animate-[status-in_0.35s_ease] truncate leading-4 @max-[155px]/presence:sr-only motion-reduce:animate-none"
           >
             <b className="font-medium text-ink">{peerDisplayName(speaking)}</b> {speaking.status}
           </span>
         </>
       ) : (
-        <span className="ml-2.5 whitespace-nowrap leading-4">{t('canvas.online', { online })}</span>
+        <span className="ml-2.5 truncate leading-4 @max-[155px]/presence:sr-only">
+          {t('canvas.online', { online })}
+        </span>
       )}
     </BarPill>
   )

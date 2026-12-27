@@ -41,6 +41,9 @@ Debug APKs use the local Android debug signing key. Release APKs and AABs are
 unsigned until a distribution signing configuration is supplied. No store upload
 or production signing credentials are part of this project.
 
+On first launch, enter the HTTPS address of your Tondo server, then sign in.
+To switch servers, open Settings. Each server keeps its own session.
+
 ## Features
 
 - Email sign-in and registration; Google, Microsoft, Apple web sign-in and OIDC
@@ -102,11 +105,13 @@ Run the JVM and instrumentation tests and verify release builds, Android lint,
 
 ## Android visual identity and zoom rendering
 
-The Android theme follows Tondo's neutral white/graphite palette, Disc-D mark,
+The Android theme follows Tondo's graphite and silver palette, Dough wordmark,
 variable Inter and Hanken Grotesk fonts, and Lucide icons. Font weights and every
 Material color role are specified so dialogs, sheets, and controls do not fall
-back to the default purple theme. The canvas uses selection blue and the iOS
-composer's blue send action. Selection tools appear only for a selected frame.
+back to the default purple theme. The canvas uses blue for selection and a high-contrast
+send action for Orbit. Selection tools appear only for a selected frame. Windows
+at least 880 dp wide show a floating workspace rail. Smaller windows use the
+library heading as a workspace picker.
 
 Bitmap dimensions use the same double-precision multiplication as the Rust
 renderer. Crops smaller than one physical pixel receive a one-pixel backing

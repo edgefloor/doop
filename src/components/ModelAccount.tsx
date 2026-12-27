@@ -183,15 +183,16 @@ const EFFORT_LABELS: Record<ReasoningEffort, { name: PlainMessageKey; blurb: Pla
 }
 
 const maSteps = 'mb-3 ml-[18px] mt-[10px] text-body/5.25 text-ink-soft [&_code]:font-mono [&_code]:text-label'
-const maWaiting = 'mt-[10px] flex items-center gap-[9px] text-body text-ink-soft'
-const maActions = 'mt-3 flex items-center gap-[10px] max-md:flex-col max-md:items-stretch'
+const maWaiting = 'mt-3 flex items-center gap-2 text-body text-ink-soft'
+const maActions = 'mt-3 flex flex-wrap items-center gap-2.5 max-md:flex-col max-md:items-stretch'
 /* the "or paste the redirect instead" style link under a flow */
-const maToggle = 'mt-4 block px-0 py-0 text-left text-body font-normal text-ink-faint hover:bg-transparent'
+const maToggle =
+  'mt-3 block min-h-8 whitespace-normal px-0 py-0 text-left text-body font-normal text-ink-soft pointer-coarse:min-h-11 hover:bg-transparent'
 /* the paste-your-redirect field: ink-bordered so it reads as the live step */
 const maInput =
-  'rounded-pill border-ink px-3 py-[10px] font-mono focus:ring-0 aria-invalid:border-accent-ink desktop:text-label'
+  'min-h-10 rounded-control border-line px-3 font-mono focus:border-ink focus:ring-2 pointer-coarse:min-h-11 aria-invalid:border-accent-ink desktop:text-label'
 /* buttons in the responsive action rows centre their label once stacked */
-const rowBtn = 'max-md:justify-center'
+const rowBtn = 'min-h-9 max-w-full whitespace-normal pointer-coarse:min-h-11'
 
 /** One provider: a row of the table once connected, a card to connect before. */
 interface Entry {
@@ -650,8 +651,9 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
         </li>
       </ol>
       <CodeBlock text={device.userCode} />
-      <p className={maWaiting}>
-        <Dot className="animate-[arrival-pulse_1.6s_ease-in-out_infinite] bg-brand" /> {t('models.waitingApproval')}
+      <p role="status" className={maWaiting}>
+        <Dot className="motion-safe:animate-[arrival-pulse_1.6s_ease-in-out_infinite] bg-brand" />{' '}
+        {t('models.waitingApproval')}
       </p>
       <div className={maActions}>
         <Button asChild variant="primary" className={rowBtn}>
@@ -668,8 +670,9 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
     <>
       {/* Tondo holds the loopback port itself, so approving is the whole job —
           this row flips on its own. */}
-      <p className={cn(maWaiting, 'mt-0')}>
-        <Dot className="animate-[arrival-pulse_1.6s_ease-in-out_infinite] bg-brand" /> {t('models.waitingOtherTab')}
+      <p role="status" className={cn(maWaiting, 'mt-0')}>
+        <Dot className="motion-safe:animate-[arrival-pulse_1.6s_ease-in-out_infinite] bg-brand" />{' '}
+        {t('models.waitingOtherTab')}
       </p>
       <div className={maActions}>
         <Button asChild variant="ghost" className={rowBtn}>
@@ -697,6 +700,10 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       </ol>
       <Input
         className={maInput}
+        aria-label={t('models.pasteRedirectInstead')}
+        inputMode="url"
+        autoCapitalize="none"
+        autoComplete="off"
         value={redirect}
         onChange={(e) => setRedirect(e.target.value)}
         placeholder="http://localhost:1455/auth/callback?code=…"
@@ -874,8 +881,8 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       <>
         {mWaiting ? (
           <>
-            <p className={cn(maWaiting, 'mt-0')}>
-              <Dot className="animate-[arrival-pulse_1.6s_ease-in-out_infinite] bg-brand" />{' '}
+            <p role="status" className={cn(maWaiting, 'mt-0')}>
+              <Dot className="motion-safe:animate-[arrival-pulse_1.6s_ease-in-out_infinite] bg-brand" />{' '}
               {t('models.waitingOtherTab')}
             </p>
             <div className={maActions}>
@@ -909,6 +916,10 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
             </ol>
             <Input
               className={maInput}
+              aria-label={t('models.pasteRedirectInstead')}
+              inputMode="url"
+              autoCapitalize="none"
+              autoComplete="off"
               value={mRedirect}
               onChange={(e) => setMRedirect(e.target.value)}
               placeholder="http://127.0.0.1:8766/callback?code=…"

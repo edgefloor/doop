@@ -2,7 +2,8 @@ import type { ConnectionOrganization } from '../../shared/agentConnections'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { useTondo } from '../lib/tondo'
 import { useEffect, useState } from 'react'
-import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
+import { AuthPanel, AuthViewport } from '../components/auth/AuthLayout'
+import { AuthCardText } from '../components/ui/screen'
 import { Button } from '../components/ui/button'
 import { Callout } from '../components/ui/callout'
 import { useT, type PlainMessageKey } from '../lib/i18n'
@@ -78,9 +79,13 @@ export function OAuthConsent({ email }: { email: string }) {
   }
 
   return (
-    <AuthScreen>
-      <AuthCard title={client ? t('auth.consentTitle', { name: client.name }) : t('auth.consentTitleGeneric')}>
-        <AuthCardText className="break-all">{t('auth.consentSignedInAs', { email })}</AuthCardText>
+    <AuthViewport>
+      <AuthPanel
+        className="max-w-[464px]"
+        title={client ? t('auth.consentTitle', { name: client.name }) : t('auth.consentTitleGeneric')}
+      >
+        <AuthCardText className="-mt-2 text-body">{t('auth.consentSignedInAs', { email })}</AuthCardText>
+        {!client && !error && <AuthCardText role="status">{t('common.loading')}</AuthCardText>}
         {hosted && organizations && (organizations.length > 1 || !organization) && (
           <Select
             value={organization?.id ?? ''}
@@ -90,7 +95,7 @@ export function OAuthConsent({ email }: { email: string }) {
               setError(null)
             }}
           >
-            <SelectTrigger aria-label={t('connections.chooseOrg')} className="w-full phone:min-h-11">
+            <SelectTrigger aria-label={t('connections.chooseOrg')} className="h-11 w-full">
               <SelectValue placeholder={t('connections.chooseOrg')} />
             </SelectTrigger>
             <SelectContent>
@@ -103,26 +108,32 @@ export function OAuthConsent({ email }: { email: string }) {
           </Select>
         )}
         {organization ? (
-          <AuthCardText className="[overflow-wrap:anywhere]">
+          <AuthCardText className="rounded-card bg-sub p-4 text-ink" aria-live="polite">
             {t('auth.consentOrganization', { name: organization.name })}
           </AuthCardText>
         ) : !hosted ? (
-          <AuthCardText>{t('auth.consentScope')}</AuthCardText>
+          <AuthCardText className="rounded-card bg-sub p-4 text-ink">{t('auth.consentScope')}</AuthCardText>
         ) : null}
-        {error && <Callout tone="error">{'key' in error ? t(error.key) : error.text}</Callout>}
-        <div className="flex justify-end gap-2">
-          <Button disabled={!client || busy} onClick={() => void respond(false)}>
+        {error && (
+          <Callout tone="error" role="alert">
+            {'key' in error ? t(error.key) : error.text}
+          </Callout>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <Button size="lg" disabled={!client || busy} onClick={() => void respond(false)}>
             {t('common.cancel')}
           </Button>
           <Button
-            variant="solid"
+            variant="primary"
+            size="lg"
+            aria-busy={busy}
             disabled={!client || busy || (!!hosted && !organization)}
             onClick={() => void respond(true)}
           >
             {busy ? t('auth.connecting') : t('auth.connect')}
           </Button>
         </div>
-      </AuthCard>
-    </AuthScreen>
+      </AuthPanel>
+    </AuthViewport>
   )
 }

@@ -19,6 +19,16 @@ class BlitzCanvasView(context:Context):View(context) {
     private var requested:Viewport?=null
     private var cameraX=0f;private var cameraY=0f;private var zoom=1f
     private val dp=resources.displayMetrics.density
+    // Compose measures the actual prompt and selection dock, including scaled text.
+    var dockHeight = (144 * dp).toInt()
+    var shortLayout = false
+    private val fitWidth get() = max(1f, width - (if (shortLayout) 48 else 100) * dp)
+    private val fitTop get() = (if (shortLayout) 92 else 36) * dp
+    // A keyboard or long draft can cover the entire drawing area temporarily.
+    // Avoid fitting the whole document down to a single pixel in that state.
+    private val fitHeight get() = max(min(96 * dp, height * .4f), height - dockHeight - fitTop - 16 * dp)
+    private val fitCenterX get() = width / 2f - (if (shortLayout) 0 else if (layoutDirection == LAYOUT_DIRECTION_RTL) -24 else 24) * dp
+    private val fitCenterY get() = fitTop + fitHeight / 2
     private val labelFont=androidx.core.content.res.ResourcesCompat.getFont(context,R.font.inter)
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var command=-1;private var page="";private var fitted=false
@@ -48,10 +58,10 @@ class BlitzCanvasView(context:Context):View(context) {
             val frame=frameAt(e.x,e.y)
             if(frame==null) fit(null) else {
                 model?.select(frame.id)
-                val fitScale=min((width-64*dp)/frame.width,(height-230*dp)/frame.height)
+                val fitScale=canvasFitScale(frame.width, frame.height, fitWidth, fitHeight, dp)
                 if(abs(zoom-fitScale)<fitScale*.12f) {
                     val wx=(e.x-cameraX)/zoom;val wy=(e.y-cameraY)/zoom
-                    zoom=(fitScale*2.5f).coerceAtMost(16*dp);cameraX=width/2f-wx*zoom;cameraY=(height-180*dp)/2-wy*zoom
+                    zoom=(fitScale*2.5f).coerceAtMost(16*dp);cameraX=fitCenterX-wx*zoom;cameraY=fitCenterY-wy*zoom
                 } else fit(frame)
             }
             invalidate();return true
@@ -77,9 +87,8 @@ class BlitzCanvasView(context:Context):View(context) {
         val targets=if(frame!=null) listOf(frame) else frames
         if(targets.isEmpty() || width==0 || height==0) return
         val left=targets.minOf { it.x };val top=targets.minOf { it.y };val right=targets.maxOf { it.x+it.width };val bottom=targets.maxOf { it.y+it.height }
-        val availableW=max(100f,width-72*dp);val availableH=max(100f,height-240*dp)
-        zoom=canvasFitScale(right-left,bottom-top,availableW,availableH,dp)
-        cameraX=width/2f-(left+right)/2*zoom;cameraY=40*dp+availableH/2-(top+bottom)/2*zoom
+        zoom=canvasFitScale(right-left,bottom-top,fitWidth,fitHeight,dp)
+        cameraX=fitCenterX-(left+right)/2*zoom;cameraY=fitCenterY-(top+bottom)/2*zoom
         fitted=true;invalidate()
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) { if(!fitted) fit(null) }
@@ -90,7 +99,7 @@ class BlitzCanvasView(context:Context):View(context) {
     private fun frameAt(x:Float,y:Float)=frames.asReversed().firstOrNull { bounds(it).apply { top-=32*dp }.contains(x,y) }
     override fun onDraw(canvas:Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(if(dark) Color.rgb(20,20,20) else Color.rgb(245,245,245))
+        canvas.drawColor(if(dark) Color.rgb(19,20,22) else Color.rgb(240,241,245))
         val now=android.os.SystemClock.uptimeMillis()
         var animations=0
         for(f in frames) {

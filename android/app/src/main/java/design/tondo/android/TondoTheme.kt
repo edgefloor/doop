@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,12 +42,12 @@ private val TondoTypography = Typography(
 
 @Composable fun TondoTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
-    val ink = if (dark) Color(0xFFF2F2F2) else Color(0xFF111111)
-    val surface = if (dark) Color(0xFF1C1C1C) else Color.White
-    val paper = if (dark) Color(0xFF141414) else Color(0xFFFDFDFD)
-    val inset = if (dark) Color(0xFF242424) else Color(0xFFF7F7F7)
-    val muted = if (dark) Color(0xFFA9A8A5) else Color(0xFF5F5E5B)
-    val line = if (dark) Color(0xFF3A3A3A) else Color(0xFFDCDCDC)
+    val ink = if (dark) Color(0xFFEAEBEE) else Color(0xFF191A1E)
+    val surface = if (dark) Color(0xFF1C1D22) else Color.White
+    val paper = if (dark) Color(0xFF131416) else Color(0xFFF7F8FA)
+    val inset = if (dark) Color(0xFF292B31) else Color(0xFFEEF0F4)
+    val muted = if (dark) Color(0xFFB6BAC5) else Color(0xFF606573)
+    val line = if (dark) Color(0xFF666B78) else Color(0xFF9095A1)
     val base = if (dark) darkColorScheme() else lightColorScheme()
     val palette = base.copy(
         primary = ink, onPrimary = surface, primaryContainer = ink, onPrimaryContainer = surface,
@@ -59,7 +58,7 @@ private val TondoTypography = Typography(
         surfaceBright = surface, surfaceDim = inset, surfaceContainer = surface,
         surfaceContainerLow = surface, surfaceContainerLowest = paper,
         surfaceContainerHigh = inset, surfaceContainerHighest = inset,
-        outline = line, outlineVariant = if (dark) Color(0xFF303030) else Color(0xFFECECEC),
+        outline = line, outlineVariant = if (dark) Color(0xFF383A42) else Color(0xFFDCDFE6),
         inverseSurface = ink, inverseOnSurface = surface, inversePrimary = surface,
         error = if (dark) Color(0xFFFF6B57) else Color(0xFFD0341F),
         errorContainer = if (dark) Color(0xFF3B211E) else Color(0xFFFFEFEC),
@@ -76,10 +75,8 @@ private val TondoTypography = Typography(
 }
 
 @Composable fun Wordmark() {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        TondoLogo()
-        Text("Tondo", fontFamily = Inter, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, letterSpacing = (-.18).sp)
-    }
+    Icon(painterResource(R.drawable.tondo_wordmark), contentDescription = "Tondo",
+        modifier = Modifier.width(106.dp).height(28.dp), tint = MaterialTheme.colorScheme.onSurface)
 }
 
 @Composable fun Tool(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {

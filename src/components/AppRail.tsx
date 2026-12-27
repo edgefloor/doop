@@ -30,6 +30,7 @@ import { AccountMenu } from './DashShell'
 import { offersUpgrade, useMe } from '../lib/me'
 import { openUpgrade } from '../lib/upgrade'
 import { offersFeedback, openFeedback } from '../lib/feedback'
+import { ResourceIcon } from './ResourceIcon'
 import { CanvasSearchModal } from './CanvasSearchModal'
 import { ConnectModal } from './ConnectModal'
 import { Pressable } from './ui/pressable'
@@ -50,9 +51,7 @@ import {
   GridIcon,
   GroupIcon,
   LinkIcon,
-  LayoutTemplateIcon,
   LockIcon,
-  PaletteIcon,
   PanelCollapseIcon,
   PanelExpandIcon,
   SearchIcon,
@@ -62,7 +61,6 @@ import {
   BookOpenIcon,
   UserIcon,
   UsersIcon,
-  WebIcon,
   WorkflowIcon,
   MegaphoneIcon,
   RocketIcon,
@@ -223,7 +221,8 @@ export function AppRail({
     phone.addEventListener('change', onChange)
     return () => phone.removeEventListener('change', onChange)
   }, [setDrawer])
-  const [searching, setSearching] = useState(false)
+  const searching = useRailDrawer((s) => s.searching)
+  const setSearching = useRailDrawer((s) => s.setSearching)
   const [connecting, setConnecting] = useState(false)
   /* a clock the render can read: an agent that just worked shows as live */
   const [now, setNow] = useState(0)
@@ -247,14 +246,10 @@ export function AppRail({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [searchShortcut])
-
-  /* the fade belongs to the collapse toggle, not to arriving on a page */
-  const [toggled, setToggled] = useState(false)
+  }, [searchShortcut, setSearching])
 
   function setRail(next: boolean) {
     setOpen(next)
-    setToggled(true)
     try {
       localStorage.setItem(RAIL_STORAGE_KEY, next ? 'wide' : 'narrow')
     } catch {
@@ -331,17 +326,16 @@ export function AppRail({
   }, [openFolders, activeFolder])
 
   const paneRows = {
-    members: { label: t('rail.workspacePeople'), icon: <UsersIcon size="rail" /> },
-    groups: { label: t('rail.workspaceGroups'), icon: <GroupIcon size="rail" /> },
-    fonts: { label: t('rail.workspaceFonts'), icon: <TextIcon size="rail" /> },
-    agents: { label: t('rail.workspaceAgents'), icon: <BotIcon size="rail" /> },
-    libraries: { label: t('rail.workspaceLibraries'), icon: <BookOpenIcon size="rail" /> },
-    billing: { label: t('rail.workspaceBilling'), icon: <CreditCardIcon size="rail" /> },
-    general: { label: t('rail.workspaceSettings'), icon: <GearIcon size="rail" /> },
+    members: { label: t('rail.workspacePeople'), icon: <UsersIcon size={17} /> },
+    groups: { label: t('rail.workspaceGroups'), icon: <GroupIcon size={17} /> },
+    fonts: { label: t('rail.workspaceFonts'), icon: <TextIcon size={17} /> },
+    agents: { label: t('rail.workspaceAgents'), icon: <BotIcon size={17} /> },
+    libraries: { label: t('rail.workspaceLibraries'), icon: <BookOpenIcon size={17} /> },
+    billing: { label: t('rail.workspaceBilling'), icon: <CreditCardIcon size={17} /> },
+    general: { label: t('rail.workspaceSettings'), icon: <GearIcon size={17} /> },
   } satisfies Record<WorkspacePane, { label: string; icon: ReactNode }>
 
   function openSearch() {
-    setDrawer(false)
     setSearching(true)
   }
 
@@ -385,31 +379,30 @@ export function AppRail({
     </>
   )
 
+  const connectAction = (
+    <DashNavItem density="rail" className="studio-connect" icon={<CirclePlusIcon size={16} />} onClick={connect}>
+      {t('rail.connectAgent')}
+    </DashNavItem>
+  )
+
   const narrow = (
-    <div
-      key="narrow"
-      data-icon-motion
-      className={cn(
-        'flex min-h-full w-full flex-col items-center',
-        toggled && 'animate-[fade-in_0.25s_ease] motion-reduce:animate-none',
-      )}
-    >
+    <div key="narrow" data-icon-motion className="studio-compact flex min-h-full w-full flex-col items-center">
       <DashSidebarBrand onHome={() => go('/')} />
       <IconButton aria-label={t('rail.showSidebar')} onClick={() => setRail(true)}>
-        <PanelExpandIcon width={15} height={15} />
+        <PanelExpandIcon width={17} height={17} strokeWidth={1.6} />
       </IconButton>
       <IconButton aria-label={t('rail.searchCanvasesShortcut')} onClick={openSearch}>
-        <SearchIcon width={15} height={15} />
+        <SearchIcon width={17} height={17} strokeWidth={1.6} />
       </IconButton>
       <Rule />
       <IconButton aria-label={t('rail.allCanvases')} on={active === 'all'} onClick={() => scope('all')}>
-        <GridIcon size="rail" />
+        <GridIcon size={17} />
       </IconButton>
       <IconButton aria-label={t('rail.ownedByMe')} on={active === 'mine'} onClick={() => scope('mine')}>
-        <UserIcon size="rail" />
+        <UserIcon size={17} />
       </IconButton>
       <IconButton aria-label={t('rail.sharedWithMe')} on={active === 'shared'} onClick={() => scope('shared')}>
-        <UsersIcon size="rail" />
+        <UsersIcon size={17} />
       </IconButton>
       <Rule />
       {spaces.map((w) => (
@@ -419,7 +412,7 @@ export function AppRail({
             on={openWorkspace === w.id && !workspacePane}
             onClick={() => scope(`ws:${w.id}`)}
           >
-            <BuildingIcon size="rail" />
+            <BuildingIcon size={17} />
           </IconButton>
           {openWorkspace === w.id &&
             workspacePanesFor(w.role, !!hosted).map((p) => (
@@ -435,38 +428,40 @@ export function AppRail({
         </div>
       ))}
       <IconButton aria-label={hosted ? t('teams.organization') : t('rail.newWorkspace')} onClick={createWorkspace}>
-        {hosted ? <UsersIcon size="rail" /> : <FolderPlusIcon size="rail" />}
+        {hosted ? <UsersIcon size={17} /> : <FolderPlusIcon size={17} />}
       </IconButton>
       <Rule />
-      <IconButton aria-label={t('templates.heading')} on={active === 'templates'} onClick={openTemplates}>
-        <LayoutTemplateIcon size="rail" />
-      </IconButton>
-      <IconButton aria-label={t('rail.brands')} on={active === 'brands'} onClick={openBrands}>
-        <PaletteIcon size="rail" />
-      </IconButton>
-      {learnVisible && (
-        <IconButton aria-label={t('lesson.learn')} on={active === 'learn'} onClick={() => go('/learn')}>
-          <BookOpenIcon size="rail" />
+      <div className="studio-resources flex flex-col items-center">
+        <IconButton aria-label={t('templates.heading')} on={active === 'templates'} onClick={openTemplates}>
+          <ResourceIcon kind="templates" />
         </IconButton>
-      )}
-      {!hosted && (
-        <IconButton aria-label={t('rail.community')} on={active === 'community'} onClick={() => go('/community')}>
-          <WebIcon size="rail" />
+        <IconButton aria-label={t('rail.brands')} on={active === 'brands'} onClick={openBrands}>
+          <ResourceIcon kind="brands" />
         </IconButton>
-      )}
+        {learnVisible && (
+          <IconButton aria-label={t('lesson.learn')} on={active === 'learn'} onClick={() => go('/learn')}>
+            <ResourceIcon kind="learn" />
+          </IconButton>
+        )}
+        {!hosted && (
+          <IconButton aria-label={t('rail.community')} on={active === 'community'} onClick={() => go('/community')}>
+            <ResourceIcon kind="community" />
+          </IconButton>
+        )}
+      </div>
       <Rule />
       <IconButton aria-label={t('connections.title')} on={active === 'connections'} onClick={() => go('/connections')}>
-        <LinkIcon size="rail" />
+        <LinkIcon size={15} />
       </IconButton>
       <IconButton aria-label={t('rail.automations')} on={active === 'automations'} onClick={() => go('/automations')}>
-        <WorkflowIcon size="rail" />
+        <WorkflowIcon size={15} />
       </IconButton>
       <IconButton
         aria-label={t('rail.integrations')}
         on={active === 'integrations'}
         onClick={() => go('/integrations')}
       >
-        <BlocksIcon size="rail" />
+        <BlocksIcon size={15} />
       </IconButton>
       <Rule />
       {agents.map((a) => (
@@ -475,7 +470,7 @@ export function AppRail({
         </span>
       ))}
       <IconButton aria-label={t('rail.connectAgent')} onClick={connect}>
-        <CirclePlusIcon size="rail" />
+        <CirclePlusIcon size={15} />
       </IconButton>
       {children ? (
         <>
@@ -489,19 +484,19 @@ export function AppRail({
       <div className="mt-auto flex flex-col items-center gap-2 pt-4">
         {feedback && (
           <IconButton aria-label={t('shell.sendFeedback')} title={t('shell.sendFeedback')} onClick={feedback}>
-            <MegaphoneIcon size="rail" />
+            <MegaphoneIcon size={17} />
           </IconButton>
         )}
         {upgrade && (
           <IconButton aria-label={t('plans.upgradeToPro')} title={t('plans.upgradeToPro')} onClick={upgrade}>
-            <RocketIcon size="rail" className="text-brand" />
+            <RocketIcon size={17} className="text-brand" />
           </IconButton>
         )}
         <IconButton aria-label={t('rail.trash')} on={active === 'trash'} onClick={() => scope('trash')}>
-          <TrashIcon size="rail" />
+          <TrashIcon size={15} />
         </IconButton>
         <IconButton aria-label={t('shell.settings')} onClick={() => go('/settings')}>
-          <GearIcon size="rail" />
+          <GearIcon size={15} />
         </IconButton>
         <AccountMenu face side="top" align="start" />
       </div>
@@ -511,292 +506,275 @@ export function AppRail({
   /* the full rail; in the phone drawer the hide control closes the drawer
      instead of narrowing the rail */
   const wide = (inDrawer: boolean) => (
-    <div
-      key="wide"
-      data-icon-motion
-      className={cn(
-        'flex min-h-full w-full flex-col',
-        toggled && 'animate-[fade-in_0.25s_ease] motion-reduce:animate-none',
-      )}
-    >
+    <div key="wide" data-icon-motion className="flex h-full min-h-0 w-full flex-col">
       <DashSidebarBrand expanded onHome={() => go('/')}>
-        <span className="ml-auto flex items-center gap-2.5 text-ink-soft">
+        <span className="ml-auto flex items-center gap-1 text-ink-soft">
           <IconButton size="sm" aria-label={t('rail.searchCanvasesShortcut')} onClick={openSearch}>
-            <SearchIcon width={15} height={15} />
+            <SearchIcon width={17} height={17} strokeWidth={1.6} />
           </IconButton>
           <IconButton
             size="sm"
             aria-label={t('rail.hideSidebar')}
             onClick={() => (inDrawer ? setDrawer(false) : setRail(false))}
           >
-            <PanelCollapseIcon width={15} height={15} />
+            <PanelCollapseIcon width={17} height={17} strokeWidth={1.6} />
           </IconButton>
         </span>
       </DashSidebarBrand>
 
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Pressable layout="inline" focus="ring" className="studio-switcher" aria-label={t('rail.workspaces')}>
-            <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" className="shrink-0">
-              <rect width="32" height="32" rx="9" fill="var(--silver)" />
-              {[0, 30, 60, 90, 120, 150].map((angle) => (
-                <rect
-                  key={angle}
-                  x="14.3"
-                  y="5"
-                  width="3.4"
-                  height="22"
-                  rx="1.7"
-                  fill="var(--graphite)"
-                  transform={`rotate(${angle} 16 16)`}
-                />
-              ))}
-            </svg>
-            <span className="flex-1 truncate text-left">
-              {hosted?.org.name ?? currentSpace?.name ?? t('rail.workspaces')}
-            </span>
-            <ChevronDownIcon size="rail" />
-          </Pressable>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" width="md">
-          <DropdownMenuItem onSelect={() => scope('all')}>
-            <GridIcon />
-            {t('rail.allCanvases')}
-          </DropdownMenuItem>
-          {spaces.map((w) => (
-            <DropdownMenuItem key={w.id} onSelect={() => scope(`ws:${w.id}`)}>
-              <BuildingIcon />
-              <span className="truncate">{w.name}</span>
-              {!w.active && <LockIcon aria-label={t('rail.noPlanYet')} />}
+      <div className="studio-links">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Pressable layout="inline" focus="ring" className="studio-switcher" aria-label={t('rail.workspaces')}>
+              <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" className="shrink-0">
+                <rect width="32" height="32" rx="9" fill="var(--silver)" />
+                {[0, 30, 60, 90, 120, 150].map((angle) => (
+                  <rect
+                    key={angle}
+                    x="14.3"
+                    y="5"
+                    width="3.4"
+                    height="22"
+                    rx="1.7"
+                    fill="var(--graphite)"
+                    transform={`rotate(${angle} 16 16)`}
+                  />
+                ))}
+              </svg>
+              <span className="flex-1 truncate text-left">
+                {hosted?.org.name ?? currentSpace?.name ?? t('rail.workspaces')}
+              </span>
+              <ChevronDownIcon size={17} />
+            </Pressable>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" width="md">
+            <DropdownMenuItem onSelect={() => scope('all')}>
+              <GridIcon />
+              {t('rail.allCanvases')}
             </DropdownMenuItem>
-          ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={createWorkspace}>
-            {hosted ? <UsersIcon /> : <FolderPlusIcon />}
-            {hosted ? t('teams.organization') : t('rail.newWorkspace')}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            {spaces.map((w) => (
+              <DropdownMenuItem key={w.id} onSelect={() => scope(`ws:${w.id}`)}>
+                <BuildingIcon />
+                <span className="truncate">{w.name}</span>
+                {!w.active && <LockIcon aria-label={t('rail.noPlanYet')} />}
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={createWorkspace}>
+              {hosted ? <UsersIcon /> : <FolderPlusIcon />}
+              {hosted ? t('teams.organization') : t('rail.newWorkspace')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
-      <nav className="flex flex-col gap-0.5">
-        <DashNavItem
-          density="rail"
-          icon={<GridIcon size="rail" />}
-          active={active === 'all'}
-          count={list.length}
-          onClick={() => scope('all')}
-        >
-          {t('rail.allCanvases')}
-        </DashNavItem>
-        <DashNavItem
-          density="rail"
-          icon={<UserIcon size="rail" />}
-          active={active === 'mine'}
-          onClick={() => scope('mine')}
-        >
-          {t('rail.ownedByMe')}
-        </DashNavItem>
-        <DashNavItem
-          density="rail"
-          icon={<UsersIcon size="rail" />}
-          active={active === 'shared'}
-          onClick={() => scope('shared')}
-        >
-          {t('rail.sharedWithMe')}
-        </DashNavItem>
-      </nav>
+        <nav aria-label={t('rail.allCanvases')}>
+          <DashNavItem
+            density="rail"
+            className="studio-library"
+            icon={<GridIcon size={19} />}
+            active={active === 'all'}
+            count={list.length}
+            onClick={() => scope('all')}
+          >
+            {t('rail.allCanvases')}
+          </DashNavItem>
+          <div className="studio-filters">
+            <DashNavItem density="rail" active={active === 'mine'} onClick={() => scope('mine')}>
+              {t('rail.ownedByMe')}
+            </DashNavItem>
+            <DashNavItem density="rail" active={active === 'shared'} onClick={() => scope('shared')}>
+              {t('rail.sharedWithMe')}
+            </DashNavItem>
+          </div>
+        </nav>
 
-      {pinned.length > 0 && (
-        <DashSection id="pinned" label={t('rail.pinned')}>
-          {pinned.map((canvas) => (
-            <DashNavItem
-              key={canvas.id}
-              density="rail"
-              className="h-11"
-              icon={<FrameThumb frameId={canvas.previewFrameId} fit={canvas.fitPreview} className="h-7 w-10" />}
-              onClick={() => {
-                setDrawer(false)
-                openCanvas(canvas)
-              }}
-            >
-              {canvas.name}
-            </DashNavItem>
-          ))}
-        </DashSection>
-      )}
-      {currentSpace && (
-        <DashSection id="workspaces" label={t('rail.workspaces')}>
-          <div role="group" aria-label={currentSpace.name} className="flex flex-col gap-0.5">
-            <DashNavItem
-              density="rail"
-              icon={<GridIcon size="rail" />}
-              active={!workspacePane && !activeFolder}
-              onClick={() => scope(`ws:${currentSpace.id}`)}
-            >
-              {t('rail.workspaceCanvases')}
-            </DashNavItem>
-            {openFolders
-              .filter((f) => !f.parentId)
-              .map((f) => (
-                <DashNavItem
-                  key={f.id}
-                  density="rail"
-                  icon={<FolderIcon size="rail" />}
-                  active={!workspacePane && activeTop === f.id}
-                  trailing={
-                    f.access === 'none' ? (
-                      <LockIcon width={12} height={12} className="text-ink-faint" aria-hidden />
-                    ) : undefined
-                  }
-                  onClick={() => scope(`ws:${currentSpace.id}/${f.id}`)}
-                >
-                  {f.name}
-                </DashNavItem>
-              ))}
-            {workspacePanesFor(currentSpace.role, !!hosted).map((p) => (
+        {pinned.length > 0 && (
+          <DashSection id="pinned" label={t('rail.pinned')}>
+            {pinned.map((canvas) => (
               <DashNavItem
-                key={p}
+                key={canvas.id}
                 density="rail"
-                icon={paneRows[p].icon}
-                active={workspacePane === p}
-                onClick={() => openPane(currentSpace.id, p)}
+                className="h-11"
+                icon={<FrameThumb frameId={canvas.previewFrameId} fit={canvas.fitPreview} className="h-7 w-10" />}
+                onClick={() => {
+                  setDrawer(false)
+                  openCanvas(canvas)
+                }}
               >
-                {paneRows[p].label}
+                {canvas.name}
               </DashNavItem>
             ))}
-          </div>
-        </DashSection>
-      )}
-
-      <DashSection id="resources" label={t('rail.resources')}>
-        <nav className="flex flex-col gap-0.5">
-          <DashNavItem
-            density="rail"
-            icon={<LayoutTemplateIcon size="rail" />}
-            active={active === 'templates'}
-            onClick={openTemplates}
-          >
-            {t('templates.heading')}
-          </DashNavItem>
-          <DashNavItem
-            density="rail"
-            icon={<PaletteIcon size="rail" />}
-            active={active === 'brands'}
-            onClick={openBrands}
-          >
-            {t('rail.brands')}
-          </DashNavItem>
-          {learnVisible && (
-            <DashNavItem
-              density="rail"
-              icon={<BookOpenIcon size="rail" />}
-              active={active === 'learn'}
-              onClick={() => go('/learn')}
-            >
-              {t('lesson.learn')}
-            </DashNavItem>
-          )}
-          {!hosted && (
-            <DashNavItem
-              density="rail"
-              icon={<WebIcon size="rail" />}
-              active={active === 'community'}
-              onClick={() => go('/community')}
-            >
-              {t('rail.community')}
-            </DashNavItem>
-          )}
-        </nav>
-      </DashSection>
-
-      <DashSection id="tools" label={t('rail.tools')}>
-        <nav className="flex flex-col gap-0.5">
-          <DashNavItem
-            density="rail"
-            icon={<LinkIcon size="rail" />}
-            active={active === 'connections'}
-            onClick={() => go('/connections')}
-          >
-            {t('connections.title')}
-          </DashNavItem>
-          <DashNavItem
-            density="rail"
-            icon={<WorkflowIcon size="rail" />}
-            active={active === 'automations'}
-            onClick={() => go('/automations')}
-          >
-            {t('rail.automations')}
-          </DashNavItem>
-          <DashNavItem
-            density="rail"
-            icon={<BlocksIcon size="rail" />}
-            active={active === 'integrations'}
-            onClick={() => go('/integrations')}
-          >
-            {t('rail.integrations')}
-          </DashNavItem>
-        </nav>
-      </DashSection>
-
-      {/* a page's own group keeps the drawer's contract: a pick puts it away */}
-      <div
-        className="contents"
-        onClick={(e) => {
-          if (e.target instanceof Element && e.target.closest('button, a')) setDrawer(false)
-        }}
-      >
-        {children}
-      </div>
-
-      <DashSection id="agents" label={t('rail.agents')}>
-        <div className="flex flex-col gap-0.5">
-          {agents.map((a) => (
-            <DashNavItem
-              key={a.name}
-              as="div"
-              density="rail"
-              title={t('rail.agentCanvases', { count: a.canvases })}
-              icon={<AgentTile name={a.name} />}
-              trailing={
-                a.lastAt > 0 && (
-                  <span
-                    className="text-caption text-ink-faint"
-                    title={now - a.lastAt < LIVE_WINDOW ? t('rail.workingNow') : undefined}
+          </DashSection>
+        )}
+        {currentSpace && (
+          <DashSection id="workspaces" label={t('rail.workspaces')}>
+            <div role="group" aria-label={currentSpace.name} className="flex flex-col gap-0.5">
+              <DashNavItem
+                density="rail"
+                icon={<GridIcon size={17} />}
+                active={!workspacePane && !activeFolder}
+                onClick={() => scope(`ws:${currentSpace.id}`)}
+              >
+                {t('rail.workspaceCanvases')}
+              </DashNavItem>
+              {openFolders
+                .filter((f) => !f.parentId)
+                .map((f) => (
+                  <DashNavItem
+                    key={f.id}
+                    density="rail"
+                    icon={<FolderIcon size={17} />}
+                    active={!workspacePane && activeTop === f.id}
+                    trailing={
+                      f.access === 'none' ? (
+                        <LockIcon width={12} height={12} className="text-ink-faint" aria-hidden />
+                      ) : undefined
+                    }
+                    onClick={() => scope(`ws:${currentSpace.id}/${f.id}`)}
                   >
-                    {timeAgo(a.lastAt)}
-                  </span>
-                )
-              }
+                    {f.name}
+                  </DashNavItem>
+                ))}
+              {workspacePanesFor(currentSpace.role, !!hosted).map((p) => (
+                <DashNavItem
+                  key={p}
+                  density="rail"
+                  icon={paneRows[p].icon}
+                  active={workspacePane === p}
+                  onClick={() => openPane(currentSpace.id, p)}
+                >
+                  {paneRows[p].label}
+                </DashNavItem>
+              ))}
+            </div>
+          </DashSection>
+        )}
+
+        <DashSection id="resources" label={t('rail.resources')}>
+          <nav className="studio-resources" aria-label={t('rail.resources')}>
+            <DashNavItem
+              density="rail"
+              icon={<ResourceIcon kind="templates" />}
+              active={active === 'templates'}
+              onClick={openTemplates}
             >
-              {agentDisplayName(a.name)}
+              {t('templates.heading')}
             </DashNavItem>
-          ))}
+            <DashNavItem
+              density="rail"
+              icon={<ResourceIcon kind="brands" />}
+              active={active === 'brands'}
+              onClick={openBrands}
+            >
+              {t('rail.brands')}
+            </DashNavItem>
+            {learnVisible && (
+              <DashNavItem
+                density="rail"
+                icon={<ResourceIcon kind="learn" />}
+                active={active === 'learn'}
+                onClick={() => go('/learn')}
+              >
+                {t('lesson.learn')}
+              </DashNavItem>
+            )}
+            {!hosted && (
+              <DashNavItem
+                density="rail"
+                icon={<ResourceIcon kind="community" />}
+                active={active === 'community'}
+                onClick={() => go('/community')}
+              >
+                {t('rail.community')}
+              </DashNavItem>
+            )}
+          </nav>
+        </DashSection>
+
+        <DashSection id="tools" label={t('rail.tools')}>
+          <nav className="studio-tools" aria-label={t('rail.tools')}>
+            <DashNavItem
+              density="rail"
+              icon={<LinkIcon size={15} />}
+              active={active === 'connections'}
+              onClick={() => go('/connections')}
+            >
+              {t('connections.title')}
+            </DashNavItem>
+            <DashNavItem
+              density="rail"
+              icon={<WorkflowIcon size={15} />}
+              active={active === 'automations'}
+              onClick={() => go('/automations')}
+            >
+              {t('rail.automations')}
+            </DashNavItem>
+            <DashNavItem
+              density="rail"
+              icon={<BlocksIcon size={15} />}
+              active={active === 'integrations'}
+              onClick={() => go('/integrations')}
+            >
+              {t('rail.integrations')}
+            </DashNavItem>
+          </nav>
+        </DashSection>
+
+        {/* a page's own group keeps the drawer's contract: a pick puts it away */}
+        <div
+          className="contents"
+          onClick={(e) => {
+            if (e.target instanceof Element && e.target.closest('button, a')) setDrawer(false)
+          }}
+        >
+          {children}
+        </div>
+
+        {agents.length ? (
+          <DashSection id="agents" label={t('rail.agents')}>
+            <div className="flex flex-col gap-0.5">
+              {agents.map((a) => (
+                <DashNavItem
+                  key={a.name}
+                  as="div"
+                  density="rail"
+                  title={t('rail.agentCanvases', { count: a.canvases })}
+                  icon={<AgentTile name={a.name} />}
+                  trailing={
+                    a.lastAt > 0 && (
+                      <span
+                        className="text-caption text-ink-faint"
+                        title={now - a.lastAt < LIVE_WINDOW ? t('rail.workingNow') : undefined}
+                      >
+                        {timeAgo(a.lastAt)}
+                      </span>
+                    )
+                  }
+                >
+                  {agentDisplayName(a.name)}
+                </DashNavItem>
+              ))}
+              {connectAction}
+            </div>
+          </DashSection>
+        ) : (
+          connectAction
+        )}
+      </div>
+      <RailFooter>
+        <div className="studio-utilities">
           <DashNavItem
             density="rail"
-            icon={
-              <span className="grid size-[18px] flex-none place-items-center">
-                <CirclePlusIcon size="rail" />
-              </span>
-            }
-            onClick={connect}
+            icon={<TrashIcon size={15} />}
+            active={active === 'trash'}
+            onClick={() => scope('trash')}
           >
-            {t('rail.connectAgent')}
+            {t('rail.trash')}
+          </DashNavItem>
+          <DashNavItem density="rail" icon={<GearIcon size={15} />} onClick={() => go('/settings')}>
+            {t('shell.settings')}
           </DashNavItem>
         </div>
-      </DashSection>
-
-      <RailFooter>
-        <DashNavItem
-          density="rail"
-          icon={<TrashIcon size="rail" />}
-          active={active === 'trash'}
-          onClick={() => scope('trash')}
-        >
-          {t('rail.trash')}
-        </DashNavItem>
-        <DashNavItem density="rail" icon={<GearIcon size="rail" />} onClick={() => go('/settings')}>
-          {t('shell.settings')}
-        </DashNavItem>
       </RailFooter>
     </div>
   )
@@ -804,7 +782,7 @@ export function AppRail({
   return (
     <>
       {/* one aside whose width glides between the two sizes; the layout's
-          column follows it (railLayout), and each state fades in over it */}
+          column follows it (railLayout) */}
       <DashSidebar
         variant="rail"
         className={cn(
@@ -819,7 +797,7 @@ export function AppRail({
         <SheetContent
           side="left"
           showCloseButton={false}
-          className="studio-rail m-2.5 rounded-rail data-[side=left]:h-auto data-[side=left]:w-[244px] data-[side=left]:border-r-0 max-w-[85vw] gap-0 overflow-y-auto px-3 pb-3 pt-5 md:hidden"
+          className="studio-rail m-2.5 rounded-rail data-[side=left]:h-auto data-[side=left]:w-[292px] data-[side=left]:border-r-0 max-w-[85vw] gap-0 overflow-hidden px-3 pb-3 pt-5 md:hidden"
         >
           <SheetTitle className="sr-only">{t('rail.navigation')}</SheetTitle>
           {wide(true)}
@@ -863,9 +841,9 @@ export function RailFooter({ children }: { children?: ReactNode }) {
   const { feedback, upgrade } = useRailOffers()
   const hosted = useTondo()
   return (
-    <div className="mt-auto flex flex-col pt-4">
+    <div className="mt-auto flex shrink-0 flex-col pt-1">
       {feedback && (
-        <DashNavItem density="rail" className="mb-3" icon={<MegaphoneIcon size="rail" />} onClick={feedback}>
+        <DashNavItem density="rail" className="mb-3" icon={<MegaphoneIcon size={17} />} onClick={feedback}>
           {t('shell.feedback')}
         </DashNavItem>
       )}
@@ -873,11 +851,11 @@ export function RailFooter({ children }: { children?: ReactNode }) {
           and found only "Create workspace" */}
       {upgrade && (
         <Button size="bar" className="mb-3 w-full justify-center" onClick={upgrade}>
-          <RocketIcon size="rail" className="text-brand" /> {t('plans.upgradeToPro')}
+          <RocketIcon size={17} className="text-brand" /> {t('plans.upgradeToPro')}
         </Button>
       )}
       {children}
-      <div className="mt-2 border-t border-line-soft pt-3">
+      <div className="border-t border-line-soft pt-2">
         {hosted && (
           <div className="mb-2 flex items-center justify-between px-2 text-caption text-ink-soft">
             <a href="/organization">{t('teams.organization')}</a>

@@ -145,13 +145,13 @@ export function Community() {
         </DashHeader>
 
         <DashContent>
-          <div className="flex items-start gap-4 md:items-end">
+          <div className="flex flex-wrap items-start gap-4 md:items-end">
             <div>
               <DashTitle>{t('community.title')}</DashTitle>
               <DashSubtitle>{items === null ? '…' : t('community.subtitle', { count: items.length })}</DashSubtitle>
             </div>
             <Segmented
-              className="ml-auto flex-none"
+              className="flex-none xs:ml-auto"
               aria-label={t('community.sort')}
               value={sort}
               onValueChange={(next) => setSort(next as Sort)}

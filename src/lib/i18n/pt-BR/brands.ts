@@ -1,7 +1,7 @@
 import type { Catalog } from '..'
 
 export const brands: Catalog['brands'] = {
-  title: 'Marcas',
+  title: 'Kits de marca',
   intro: 'Reúna logotipos, estilos e componentes reutilizáveis. Aplique uma versão específica a uma tela.',
   newKit: 'Novo kit de marca',
   empty: 'Crie seu primeiro kit de marca',

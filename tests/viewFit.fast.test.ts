@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FIT_PAD, NO_INSETS, fitBox } from '../src/lib/viewFit'
+import { FIT_PAD, NO_INSETS, fitBox, fitColumnStart } from '../src/lib/viewFit'
 
 const stage = { width: 1600, height: 1000 }
 const limits = { min: 0.08, max: 16 }
@@ -46,4 +46,13 @@ describe('fitBox', () => {
     const r = onScreen(cam)
     expect((r.left + r.right) / 2).toBeCloseTo(800)
   })
+})
+
+it('keeps ordinary artboards whole in landscape and opens long pages at the top', () => {
+  const size = { width: 844, height: 320 }
+  const insets = { ...NO_INSETS, top: 56, bottom: 56 }
+  const slide = { x: 0, y: 0, width: 700, height: 540 }
+  const bounds = { min: 0.08, max: 1 }
+  expect(fitColumnStart(slide, size, insets, bounds, 24)).toBeNull()
+  expect(fitColumnStart({ ...slide, height: 2400 }, size, insets, bounds, 24)).toMatchObject({ y: 80, zoom: 1 })
 })

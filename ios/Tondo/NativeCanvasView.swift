@@ -5,21 +5,23 @@ struct NativeCanvasView: View {
     @StateObject private var model: CanvasModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    /// The canvas tools' width, so a comment card stays clear of them.
-    @State private var toolsWidth: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var composerHeight: CGFloat = 52
+    @State private var composing = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var sheet: Panel?
     @State private var prompt = ""
     @State private var agentAssignment = AgentAssignment.automatic
     /// The connections a task may run on (`GET /api/agent-runners`).
     @State private var runners: AgentRunners?
     /// This phone's pick, sent with every task as the card's `runner`, as the web composer does.
-    @State private var storedPick: RunnerPick? = Self.loadPick()
+    @State private var storedPick: RunnerPick? = RunnerPick.saved
     @State private var modelPickerOpen = false
     @State private var loadingModels = false
     @State private var modelError: String?
     @State private var contextReferences: [PromptContextReference] = []
     @State private var contextPickerOpen = false
-    @State private var pagePickerOpen = false
     @State private var peoplePickerOpen = false
     /// The full-screen frame behind the canvas and the frame of the safe-area-bound content,
     /// in global coordinates; together they give the size of a system side rail.
@@ -76,25 +78,31 @@ struct NativeCanvasView: View {
                 VStack(spacing: 10) {
                     if peoplePickerOpen {
                         peoplePicker
-                    } else if pagePickerOpen {
-                        pagePicker
                     } else if modelPickerOpen {
                         modelPicker
                     } else if showContextPicker {
                         contextPicker
-                    } else if !commentCardOpen && (model.selected != nil || (clipboardAvailable && !model.editingDisabled)) {
-                        // An open comment card floats at its pin (below); the selection bar
-                        // steps aside so the two do not crowd the composer.
-                        selectionActions
+                    } else if let frame = model.selected, !frame.editableDocument && !commentCardOpen && !composing {
+                        Text(frame.unavailable ? "Preview unavailable" : (frame.hasPreview ? "Read-only preview" : "Loading preview…"))
+                            .font(.caption).padding(8).background(.regularMaterial, in: Capsule())
                     }
-                    composer
-                }.frame(maxWidth: 620).padding(12)
+                    if sideRailWidth > 0 && canvasToolsVisible && model.selected != nil && !commentCardOpen {
+                        selectionDock
+                    }
+                    if composing || sideRailWidth > 0 {
+                        if !pickerReplacesDraft { composer }
+                    } else if !peoplePickerOpen {
+                        canvasDock
+                    }
+                }
+                .frame(maxWidth: 620).padding(12)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .overlay {
-                // Clear of the tools over the canvas's trailing edge (a side rail holds them apart).
-                CommentPopover(model: model, anchor: model.commentAnchor,
-                               trailingInset: sideRailWidth == 0 && canvasToolsVisible ? toolsWidth + 12 : 0)
+                if showsStarter { frameStarter.padding(.bottom, 76) }
+            }
+            .overlay {
+                CommentPopover(model: model, anchor: model.commentAnchor, trailingInset: 0)
             }
             .padding(.top, headerInset)
             .background(GeometryReader { proxy in
@@ -105,8 +113,13 @@ struct NativeCanvasView: View {
             .background {
                 // Extend only the artwork behind the status bar and camera cutout.
                 // Controls and the keyboard keep their normal safe areas.
-                BlitzCanvasSurface(model: model)
-                    .ignoresSafeArea(.container, edges: edgeToEdgeCanvas ? .all : .bottom)
+                BlitzCanvasSurface(model: model, dockHeight: composerHeight)
+                    .overlay {
+                        // Above a landscape keyboard there's only room for the draft.
+                        // Keep the live canvas mounted and shield it from stray touches.
+                        if compactDraft { Color("CanvasPaper") }
+                    }
+                    .ignoresSafeArea(.container)
                     .background {
                         GeometryReader { proxy in
                             Color.clear
@@ -116,29 +129,17 @@ struct NativeCanvasView: View {
                     }
             }
             .overlay(alignment: .top) {
-                if usesFloatingHeader { canvasHeader }
+                if showCanvasHeader { canvasHeader }
             }
             .overlay(alignment: .bottomTrailing) {
                 if sideRailWidth > 0 && canvasToolsVisible {
                     // Extend into the rail horizontally. The composer and tools share the
                     // same bottom safe area, including while the keyboard is visible.
-                    canvasTools.frame(width: max(sideRailWidth - 12, 0))
+                    canvasToolRail.frame(width: max(sideRailWidth - 12, 0))
                         .padding(.trailing, 12)
                         .padding(.bottom, 12)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                         .ignoresSafeArea(.container, edges: .trailing)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if sideRailWidth == 0 && canvasToolsVisible {
-                    canvasTools
-                        .background(GeometryReader { proxy in
-                            Color.clear
-                                .onAppear { toolsWidth = proxy.size.width }
-                                .onChange(of: proxy.size.width) { toolsWidth = $0 }
-                        })
-                        .padding(12)
-                        .padding(.top, headerInset)
                 }
             }
             .overlay(alignment: .trailing) {
@@ -161,29 +162,34 @@ struct NativeCanvasView: View {
                         .accessibilityIdentifier("canvas.sidePanel")
                 }
             }
-            .animation(.snappy(duration: 0.25), value: sidePanel?.id)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: sidePanel?.id)
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
                     // A live connection needs no badge; say so only while it is not.
-                    if !model.connected {
+                    if !model.connected && !compactDraft {
                         Label(model.connecting ? "Connecting…" : "Offline", systemImage: model.connecting ? "arrow.triangle.2.circlepath" : "wifi.slash")
                             .font(.caption).foregroundStyle(.secondary)
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(.regularMaterial, in: Capsule())
                             .accessibilityIdentifier("canvas.connectionStatus")
                     }
-                    // Agents at work, as the web's WorkingNow pills: tap for the task list.
+                    // Keep a single live status visible even with several agents at work.
                     // With a side rail they sit beside the canvas name instead.
-                    ForEach(sideRailWidth > 0 ? [] : model.workingAgents) { agent in
-                        Button { model.goToWork(of: agent) } label: { WorkingAgentPill(agent: agent) }
-                            .buttonStyle(.plain)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                    if sideRailWidth == 0, !compactDraft, let agent = model.workingAgents.first {
+                        Button {
+                            if model.workingAgents.count > 1 { sheet = .tasks }
+                            else { model.goToWork(of: agent) }
+                        } label: {
+                            WorkingAgentLabel(agent: agent, others: model.workingAgents.count - 1)
+                                .padding(.horizontal, 14).frame(minHeight: 44).modifier(FloatingGlass())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .frame(maxWidth: 420)
                 .padding(.horizontal, 64)
                 .padding(.top, 12 + headerInset)
-                .animation(.snappy(duration: 0.25), value: model.workingAgents)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: model.workingAgents)
             }
             .overlay(alignment: .topLeading) {
                 // With a side rail the bar's title is hidden, and items placed in the bar are
@@ -229,45 +235,29 @@ struct NativeCanvasView: View {
                     }
                     .padding(.leading, 16)
                     .padding(.trailing, sidePanel == nil ? 0 : sidePanelWidth + 4)
-                    .animation(.snappy(duration: 0.25), value: model.workingAgents)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: model.workingAgents)
                 }
             }
+        }
+        .background {
+            BlitzCanvasPaper().ignoresSafeArea().allowsHitTesting(false)
         }
         .background(CanvasBackSwipeGuard())
-        .navigationTitle(sideRailWidth > 0 ? "" : model.canvas?.name ?? initialName).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("")
         .toolbar(usesFloatingHeader ? .hidden : .automatic, for: .navigationBar)
-        .toolbarBackground(edgeToEdgeCanvas ? .hidden : .automatic, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                // The bar's own title, with the lock in front while editing is disabled;
-                // a tap opens Pages, where editing is switched back on.
-                if !edgeToEdgeCanvas {
-                    // Not .disabled: that would draw the title grey while the canvas loads.
-                    Button { if model.canvas != nil { openPagePicker() } } label: { canvasTitle.font(.headline) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(canvasTitleAccessibilityLabel)
-                        .accessibilityIdentifier("canvas.title")
-                }
-            }
-            // With a side rail these sit in a capsule of our own by the camera (`railActions`):
-            // in the bar the system stacks them in the rail, under the back button.
-            if !edgeToEdgeCanvas {
-                ToolbarItem(placement: .primaryAction) {
-                    if !model.presences.isEmpty {
-                        Button { openPeoplePicker() } label: { Image(systemName: "person.2") }
-                            .accessibilityLabel(presenceLabel)
-                            .accessibilityIdentifier("canvas.presence")
-                    }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu { canvasActions } label: { Image(systemName: "ellipsis.circle") }
-                        .accessibilityLabel("Canvas actions")
-                }
-            }
-        }
+        .toolbarBackground(.hidden, for: .navigationBar)
         // With a side rail, panels open beside the canvas instead of as sheets.
         .sheet(item: Binding(get: { sideRailWidth > 0 ? nil : sheet }, set: { sheet = $0 })) { panel in
-            panelContent(panel)
+            switch panel {
+            case .pages:
+                panelContent(panel)
+                    .presentationDetents([.height(min(420, CGFloat(model.pages.count) * 62 + 162)), .large])
+                    .presentationDragIndicator(.visible)
+            case .frames, .tasks, .comments:
+                panelContent(panel).presentationDetents([.medium, .large])
+            default:
+                panelContent(panel)
+            }
         }
         .task { await loadModels() }
         .onAppear {
@@ -304,11 +294,19 @@ struct NativeCanvasView: View {
         }
         .onChange(of: model.promptScope?.key) { _ in copiedSelection = false }
         .onChange(of: model.deleted) { deleted in if deleted { dismiss() } }
-        // A picker the composer opens takes the space above it: the comment card closes.
-        .onChange(of: peoplePickerOpen || pagePickerOpen || modelPickerOpen || showContextPicker) { open in
+        .onChange(of: verticalSize == .compact && promptFocused && showContextPicker) { needsRoom in
+            // A typed @ needs the same room as opening Mention from the button.
+            if needsRoom { contextPickerOpen = true; promptFocused = false }
+        }
+        // A picker and a comment card share the space above the composer.
+        .onChange(of: peoplePickerOpen || modelPickerOpen || showContextPicker) { open in
             if open { model.focusedCommentID = nil; model.commentDraft = nil }
         }
-        .onChange(of: promptFocused) { focused in if focused { pagePickerOpen = false; peoplePickerOpen = false } }
+        .onChange(of: promptFocused) { focused in
+            if focused {
+                peoplePickerOpen = false
+            }
+        }
         .onChange(of: model.presences.isEmpty) { empty in if empty { peoplePickerOpen = false } }
         // Editing can be disabled while Frame properties is open (from another window): close it.
         .onChange(of: model.editingDisabled) { locked in if locked && sheet?.id == "inspector" { sheet = nil } }
@@ -336,7 +334,7 @@ struct NativeCanvasView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if case .specialist(let agent) = agentAssignment {
-                            ComposerContextChip(label: agent.name, symbol: "", brand: "tondo") {
+                            ComposerContextChip(label: agent.name, symbol: agent.symbol) {
                                 agentAssignment = .automatic
                             }
                         }
@@ -355,16 +353,20 @@ struct NativeCanvasView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 16).padding(.bottom, 8)
             }
-            TextField(promptPlaceholder, text: $prompt, axis: .vertical)
-                .lineLimit(1...5).textFieldStyle(.plain)
+            TextField(promptPlaceholder, text: $prompt,
+                      prompt: Text(promptPlaceholder).foregroundColor(ComposerColors.muted.opacity(0.88)),
+                      axis: .vertical)
+                .lineLimit(1...(contentFrame.height < 360 ? 2 : 5)).textFieldStyle(.plain)
                 .font(.callout).padding(.horizontal, 16)
                 .focused($promptFocused)
+                .frame(minHeight: compactDraft && !hasComposerContext ? 60 : nil, alignment: .top)
                 .accessibilityIdentifier("canvas.prompt")
+                .onAppear { if composing { promptFocused = true } }
                 .onChange(of: promptFocused) { focused in if focused { modelPickerOpen = false } }
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 Button {
                     if showContextPicker { closeContextPicker() }
-                    else { modelPickerOpen = false; pagePickerOpen = false; peoplePickerOpen = false; contextPickerOpen = true; dismissedMention = nil; promptFocused = false }
+                    else { modelPickerOpen = false; peoplePickerOpen = false; contextPickerOpen = true; dismissedMention = nil; promptFocused = false }
                 } label: {
                     Image(systemName: "at").font(.system(size: 18, weight: .regular))
                         .foregroundStyle(ComposerColors.action)
@@ -373,58 +375,74 @@ struct NativeCanvasView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Mention agents or context")
                 .accessibilityIdentifier("canvas.addContext")
+                if sideRailWidth == 0 {
+                    Button {
+                        closeContextPicker()
+                        modelPickerOpen = false
+                        promptFocused = false
+                        composing = false
+                    } label: {
+                        Image(systemName: "keyboard").font(.system(size: 17))
+                            .foregroundStyle(ComposerColors.muted)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Minimize Orbit")
+                }
                 Spacer(minLength: 0)
                 Button {
                     closeContextPicker()
                     promptFocused = false
-                    pagePickerOpen = false
                     peoplePickerOpen = false
                     modelPickerOpen.toggle()
                     if modelPickerOpen { Task { await loadModels() } }
                 } label: {
                     HStack(spacing: 6) {
-                        ComposerBrandMark(name: runnerBrand, color: ComposerColors.muted)
-                            .frame(width: 14, height: 14)
+                        if resolved == nil { Image(systemName: "slider.horizontal.3").font(.footnote) }
+                        else { AgentIdentity(name: runnerBrand, color: ComposerColors.muted).frame(width: 14, height: 14) }
                         Text(runnerLabel)
-                            .font(.subheadline)
+                            .font(.subheadline.weight(.medium))
                             .lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    .foregroundStyle(ComposerColors.muted).padding(.horizontal, 8).frame(minHeight: 44)
+                    .foregroundStyle(ComposerColors.muted).padding(.horizontal, 6).frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).disabled(sending)
                 .accessibilityLabel("Choose model")
                 .accessibilityValue(runnerLabel)
                 .accessibilityIdentifier("canvas.modelPicker")
-                Button(action: sendPrompt) {
-                    Group {
-                        if sending { ProgressView().tint(.white) }
-                        else { Image(systemName: "arrow.up").font(.system(size: 18, weight: .medium)) }
-                    }
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(ComposerColors.send.opacity(canSend || sending ? 1 : 0.35), in: Circle())
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).disabled(!canSend)
-                .accessibilityLabel("Send design task")
+                ComposerSendButton(enabled: canSend, sending: sending, label: "Send design task", action: sendPrompt)
             }
+            .padding(.leading, 2).padding(.trailing, 9)
         }
-        // Pills already have 6 pt of space inside their taller touch target.
         .padding(.top, hasComposerContext ? 4 : 16)
         .padding(.bottom, 4)
         .disabled(sending)
+        .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.90), in: RoundedRectangle(cornerRadius: 24))
         .modifier(ComposerGlass())
         .background(GeometryReader { proxy in Color.clear.preference(key: ComposerHeightKey.self, value: proxy.size.height) })
-        .onPreferenceChange(ComposerHeightKey.self) { model.composerHeight = $0 }
+        .onPreferenceChange(ComposerHeightKey.self) {
+            composerHeight = $0
+            model.composerHeight = $0
+        }
+    }
+
+    // A short landscape window fits the picker or the draft. The draft stays
+    // in the parent and regains focus when the picker closes.
+    private var pickerReplacesDraft: Bool {
+        verticalSize == .compact && (contextPickerOpen || modelPickerOpen)
+    }
+
+    private func pickerHeight(_ preferred: CGFloat, footer: CGFloat = 0) -> CGFloat {
+        let draftHeight = pickerReplacesDraft || peoplePickerOpen ? 0 : composerHeight
+        return min(preferred, max(52, contentFrame.height - headerInset - draftHeight - 106 - footer))
     }
 
     private func openPeoplePicker() {
         modelPickerOpen = false
-        pagePickerOpen = false
         contextPickerOpen = false
         dismissedMention = prompt
         promptFocused = false
+        composing = false
         peoplePickerOpen = true
     }
 
@@ -435,7 +453,10 @@ struct NativeCanvasView: View {
                 Text("On this canvas").font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
                 Button { peoplePickerOpen = false } label: {
-                    Image(systemName: "xmark").font(.caption).foregroundStyle(ComposerColors.action).frame(width: 44, height: 44)
+                    Image(systemName: "xmark").font(.footnote.weight(.medium))
+                        .foregroundStyle(ComposerColors.action)
+                        .frame(width: 32, height: 32).background(Color.primary.opacity(0.055), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Close people")
             }.padding(.leading, 12)
             ScrollView {
@@ -456,7 +477,7 @@ struct NativeCanvasView: View {
                         .accessibilityElement(children: .combine)
                     }
                 }.padding(.bottom, 12)
-            }.frame(height: min(CGFloat(max(model.presences.count, 1)) * 60 + 12, 300))
+            }.frame(height: pickerHeight(min(CGFloat(max(model.presences.count, 1)) * 60 + 12, 300)))
         }
         .padding(8).modifier(ComposerGlass())
         .accessibilityIdentifier("canvas.people")
@@ -478,28 +499,10 @@ struct NativeCanvasView: View {
         contextPickerOpen = false
         dismissedMention = prompt
         promptFocused = false
-        if sideRailWidth > 0 { sheet = .pages } else { pagePickerOpen = true }
-    }
-
-    /// The canvas's pages, in the composer's glass card like the mention and model pickers.
-    private var pagePicker: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Pages").font(.subheadline).foregroundStyle(.secondary)
-                Spacer()
-                Button { pagePickerOpen = false } label: {
-                    Image(systemName: "xmark").font(.caption).foregroundStyle(ComposerColors.action).frame(width: 44, height: 44)
-                }.buttonStyle(.plain).accessibilityLabel("Close pages")
-            }.padding(.leading, 12)
-            PageList(model: model, showsToggle: false) { id in
-                model.selectPage(id)
-                pagePickerOpen = false
-            }.frame(height: min(CGFloat(model.pages.count) * 60 + 12, 300))
-            Divider().padding(.horizontal, 12)
-            EditingDisabledToggle(model: model)
-        }
-        .padding(8).modifier(ComposerGlass())
-        .accessibilityIdentifier("canvas.pageOptions")
+        composing = false
+        model.focusedCommentID = nil
+        model.commentDraft = nil
+        sheet = .pages
     }
 
     /// The canvas name as the title shows it, behind a lock while editing is disabled.
@@ -509,22 +512,32 @@ struct NativeCanvasView: View {
                 Image(systemName: "lock.fill").font(.subheadline.weight(.semibold))
                     .foregroundStyle(ComposerColors.muted)
             }
-            Text(model.canvas?.name ?? initialName).lineLimit(1)
+            VStack(spacing: 0) {
+                Text(model.canvas?.name ?? initialName).lineLimit(1)
+                if model.pages.count > 1 {
+                    Text(model.activePage.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            Image(systemName: "list.bullet.rectangle").font(.footnote).foregroundStyle(.secondary)
         }
         .contentShape(Rectangle())
     }
 
     private var canvasTitleAccessibilityLabel: String {
-        "Canvas \(model.canvas?.name ?? initialName)\(model.editingDisabled ? ", editing disabled" : ""), pages"
+        "Canvas \(model.canvas?.name ?? initialName)\(model.editingDisabled ? ", editing disabled" : ""), pages, \(model.activePage.name)"
     }
 
     private var modelPicker: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Orbit model").font(.subheadline).foregroundStyle(.secondary)
+                Text("Orbit model").font(.headline)
                 Spacer()
                 Button { modelPickerOpen = false } label: {
-                    Image(systemName: "xmark").font(.caption).foregroundStyle(ComposerColors.action).frame(width: 44, height: 44)
+                    Image(systemName: "xmark").font(.footnote.weight(.medium))
+                        .foregroundStyle(ComposerColors.action)
+                        .frame(width: 32, height: 32).background(Color.primary.opacity(0.055), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Close model picker")
             }.padding(.leading, 12)
             ScrollView {
@@ -567,7 +580,7 @@ struct NativeCanvasView: View {
                         }
                     }
                 }
-            }.frame(height: runners?.runners.isEmpty == false ? 240 : 100)
+            }.frame(height: pickerHeight(runners?.runners.isEmpty == false ? 240 : 100, footer: 56))
             Divider().padding(.horizontal, 12)
             Link(runners?.runners.isEmpty == false ? "Model settings…" : "Connect a model…",
                  destination: modelSettingsURL)
@@ -608,13 +621,8 @@ struct NativeCanvasView: View {
     private func choose(_ modelID: String, on runner: AgentRunner) {
         let effort = resolved?.pick.provider == runner.provider ? resolved?.pick.effort : runner.effort
         storedPick = RunnerPick(provider: runner.provider, model: modelID, effort: effort)
-        if let data = try? JSONEncoder().encode(storedPick) { UserDefaults.standard.set(data, forKey: Self.pickKey) }
+        if let data = try? JSONEncoder().encode(storedPick) { UserDefaults.standard.set(data, forKey: RunnerPick.storageKey) }
         modelPickerOpen = false
-    }
-
-    private static let pickKey = "agentRunnerPick"
-    private static func loadPick() -> RunnerPick? {
-        UserDefaults.standard.data(forKey: pickKey).flatMap { try? JSONDecoder().decode(RunnerPick.self, from: $0) }
     }
 
     private var mentionQuery: String? { PromptContextReference.mentionQuery(in: prompt) }
@@ -634,10 +642,13 @@ struct NativeCanvasView: View {
     private var contextPicker: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Mention").font(.caption).foregroundStyle(.secondary)
+                Text("Mention").font(.headline)
                 Spacer()
                 Button(action: closeContextPicker) {
-                    Image(systemName: "xmark").font(.caption).foregroundStyle(ComposerColors.action).frame(width: 44, height: 44)
+                    Image(systemName: "xmark").font(.footnote.weight(.medium))
+                        .foregroundStyle(ComposerColors.action)
+                        .frame(width: 32, height: 32).background(Color.primary.opacity(0.055), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Close context picker")
             }.padding(.leading, 12)
             ScrollView {
@@ -649,8 +660,8 @@ struct NativeCanvasView: View {
                             ForEach(availableAgents, id: \.self) { assignment in
                                 Button { selectAgent(assignment) } label: {
                                     HStack(spacing: 12) {
-                                        ComposerBrandMark(name: "tondo").frame(width: 20, height: 20)
-                                        Text(assignment == .automatic ? "Tondo" : assignment.label)
+                                        AgentIdentity(name: assignment == .automatic ? "Orbit" : assignment.label).frame(width: 20, height: 20)
+                                        Text(assignment == .automatic ? "Orbit" : assignment.label)
                                             .lineLimit(2).multilineTextAlignment(.leading)
                                         Spacer(minLength: 0)
                                         if assignment == agentAssignment { Image(systemName: "checkmark").font(.caption).foregroundStyle(ComposerColors.action) }
@@ -659,7 +670,7 @@ struct NativeCanvasView: View {
                                     .frame(minHeight: 48).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain).disabled(sending)
-                                .accessibilityLabel("Assign to " + (assignment == .automatic ? "Tondo" : assignment.label))
+                                .accessibilityLabel("Assign to " + (assignment == .automatic ? "Orbit" : assignment.label))
                             }
                         }
                     }
@@ -699,7 +710,7 @@ struct NativeCanvasView: View {
                         Text("No matching context").foregroundStyle(.secondary).padding(12)
                     }
                 }.padding(.bottom, 12)
-            }.frame(height: promptFocused ? 180 : 260)
+            }.frame(height: pickerHeight(promptFocused ? 180 : 344))
         }
         .padding(8).modifier(ComposerGlass())
         .accessibilityIdentifier("canvas.contextPicker")
@@ -709,7 +720,7 @@ struct NativeCanvasView: View {
     private var availableAgents: [AgentAssignment] {
         let query = mentionQuery ?? ""
         return ([AgentAssignment.automatic] + SpecialistAgent.allCases.map { .specialist($0) }).filter {
-            query.isEmpty || ($0 == .automatic ? "Tondo" : $0.label).localizedCaseInsensitiveContains(query)
+            query.isEmpty || ($0 == .automatic ? "Orbit" : $0.label).localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -748,11 +759,14 @@ struct NativeCanvasView: View {
                 .disabled(model.canvas == nil)
                 .accessibilityIdentifier("canvas.pagePicker")
         }
-        Button { sheet = .tasks } label: { Label("Agent tasks", systemImage: "sparkles") }
+        Button { sheet = .tasks } label: { Label("Agent tasks", systemImage: "checklist") }
         Button { sheet = .comments } label: { Label("Comments", systemImage: "bubble.left.and.bubble.right") }
         ShareLink(item: model.client.server.origin.appendingPathComponent("c/\(model.id)")) { Label("Share canvas link", systemImage: "square.and.arrow.up") }
         if model.selected != nil {
             Button { openExport() } label: { Label("Export selection", systemImage: "square.and.arrow.up.on.square") }
+            if sideRailWidth == 0 { canvasCommands }
+        } else if clipboardAvailable && !model.editingDisabled {
+            pasteAction
         }
     }
 
@@ -802,9 +816,13 @@ struct NativeCanvasView: View {
         case .comments: CommentsPanel(model: model)
         case .pages:
             // Beside the canvas the list stays open, so a pick shows at once and the next is a tap away.
-            PanelNavigation("Pages") {
-                PageList(model: model, showsToggle: true) { model.selectPage($0) }
-                    .padding(.horizontal, 8)
+            PanelNavigation("Pages", inline: true) {
+                PageList(model: model, showsToggle: true) { id in
+                    model.selectPage(id)
+                    if sideRailWidth == 0 { sheet = nil }
+                }
+                .padding(.horizontal, 8)
+                .accessibilityIdentifier("canvas.pageOptions")
             }
         case .export(let selection):
             SelectionExportPanel(selection: selection, origin: model.client.server.origin)
@@ -812,43 +830,37 @@ struct NativeCanvasView: View {
     }
 
     private var canvasToolsVisible: Bool {
-        !showContextPicker && !modelPickerOpen && !pagePickerOpen && !peoplePickerOpen
+        !promptFocused && !showContextPicker && !modelPickerOpen && !peoplePickerOpen
     }
 
-    private var usesFloatingHeader: Bool { UIDevice.current.userInterfaceIdiom == .phone && sideRailWidth == 0 }
-    private var edgeToEdgeCanvas: Bool { usesFloatingHeader || sideRailWidth > 0 }
-    private var headerInset: CGFloat { usesFloatingHeader ? 60 : 0 }
+    private var usesFloatingHeader: Bool { sideRailWidth == 0 }
+    private var compactDraft: Bool { promptFocused && contentFrame.height < 270 && contentFrame.height > 0 }
+    private var showCanvasHeader: Bool { usesFloatingHeader && !compactDraft }
+    private var headerInset: CGFloat { showCanvasHeader ? 60 : 0 }
 
     // A transparent navigation bar still intercepts touches across its entire width.
     // Give only the controls a hit area so drags in the gaps start on the canvas.
     private var canvasHeader: some View {
-        ZStack {
-            HStack {
+        HStack(spacing: 12) {
+            HStack(spacing: 0) {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.backward")
-                        .font(.system(size: 20, weight: .semibold))
-                        .frame(width: 48, height: 48)
-                        .modifier(FloatingGlass())
-                        .contentShape(Circle())
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 46, height: 48).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .accessibilityLabel("Back")
-                Spacer()
-                railActions
-            }
-            Button { if model.canvas != nil { openPagePicker() } } label: {
-                canvasTitle.font(.headline)
-                    .padding(.horizontal, 14).frame(height: 44)
-                    .modifier(FloatingGlass())
-                    .contentShape(Capsule())
+                Button { if model.canvas != nil { openPagePicker() } } label: {
+                    canvasTitle.font(.headline)
+                        .padding(.trailing, 16).frame(height: 48)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(canvasTitleAccessibilityLabel)
+                .accessibilityIdentifier("canvas.title")
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(canvasTitleAccessibilityLabel)
-            .accessibilityIdentifier("canvas.title")
-            // Keep the title centered when possible, allowing it to shift left on
-            // narrow phones when the people button joins the menu.
-            .padding(.leading, model.presences.isEmpty ? 60 : min(116, max(60, contentFrame.width - 310)))
-            .padding(.trailing, model.presences.isEmpty ? 60 : 116)
+            .modifier(FloatingGlass())
+            Spacer(minLength: 0)
+            railActions
         }
         .padding(.horizontal, 12)
         .padding(.top, 12)
@@ -863,7 +875,120 @@ struct NativeCanvasView: View {
         return trailing > 44 && leading < 1 ? trailing : 0
     }
 
-    private var canvasTools: some View {
+    private var showsStarter: Bool {
+        model.canvas != nil && model.pageFrames.isEmpty && model.canEdit && model.workingAgents.isEmpty &&
+        canvasToolsVisible && !composing && !commentCardOpen && sheet == nil && sideRailWidth == 0 &&
+        contentFrame.height > 420 && !typeSize.isAccessibilitySize
+    }
+
+    private func presetSymbol(_ preset: CanvasModel.FramePreset) -> String {
+        switch preset {
+        case .phone: return "iphone"
+        case .desktop: return "desktopcomputer"
+        case .square: return "square"
+        }
+    }
+
+    private var frameStarter: some View {
+        VStack(spacing: 20) {
+            Text("Choose a frame").font(.title2.bold()).tracking(-0.45).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 10) {
+                ForEach(CanvasModel.FramePreset.allCases, id: \.self) { preset in
+                    Button { Task { await model.addFrame(preset) } } label: {
+                        VStack(spacing: 5) {
+                            Image(systemName: presetSymbol(preset))
+                                .font(.system(size: 26, weight: .light)).frame(height: 40)
+                            Text(preset.rawValue).font(.subheadline.weight(.semibold))
+                            Text(verbatim: "\(preset.size.width) × \(preset.size.height)")
+                                .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity).padding(.vertical, 16)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19))
+                        .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(.primary.opacity(0.1)))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(maxWidth: 420).padding(.horizontal, 18)
+    }
+
+    private var framePresets: some View {
+        ForEach(CanvasModel.FramePreset.allCases, id: \.self) { preset in
+            Button { Task { await model.addFrame(preset) } } label: {
+                Label("\(preset.rawValue) · \(preset.size.width) × \(preset.size.height)", systemImage: presetSymbol(preset))
+            }
+        }
+    }
+
+    private var addFrameMenu: some View {
+        Menu {
+            framePresets
+        } label: {
+            Image(systemName: "plus").font(.system(size: 19))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Add frame").disabled(!model.canEdit)
+    }
+
+    // The tools and Orbit share the thumb zone. On small screens the label
+    // yields before any button loses its tap target.
+    private var orbitButtonIcon: some View {
+        Group {
+            if prompt.isEmpty { OrbitSymbol() }
+            else { Image(systemName: "square.and.pencil").font(.body) }
+        }.frame(width: 21, height: 21)
+    }
+
+    private var canvasDock: some View {
+        HStack(spacing: 10) {
+            if model.selected != nil && !commentCardOpen {
+                selectionDock
+            } else if !showsStarter || model.canUndo {
+                GlassDock {
+                    if !model.editingDisabled {
+                        GlassDockButton(label: "Undo", symbol: "arrow.uturn.backward") { Task { await model.undo() } }
+                            .disabled(!model.canUndo).accessibilityIdentifier("canvas.undo")
+                            .keyboardShortcut("z", modifiers: .command)
+                        addFrameMenu
+                        Divider().frame(height: 20)
+                    }
+                    GlassDockButton(label: "Fit canvas", symbol: "viewfinder") { model.viewportCommand += 1 }
+                    GlassDockButton(label: "Frames", symbol: "square.3.layers.3d") { sheet = .frames }
+                    if contentFrame.width >= 650 {
+                        Divider().frame(height: 20)
+                        GlassDockButton(label: "Comments", symbol: "bubble.left") { sheet = .comments }
+                        GlassDockButton(label: "Agent tasks", symbol: "checklist") { sheet = .tasks }
+                    }
+                }
+                .fixedSize()
+            }
+            Button {
+                composing = true
+                model.focusedCommentID = nil
+                model.commentDraft = nil
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) { orbitButtonIcon; Text(prompt.isEmpty ? "Ask Orbit" : "Draft") }
+                        .fixedSize().padding(.horizontal, 17)
+                    HStack(spacing: 6) { orbitButtonIcon; Text(prompt.isEmpty ? "Orbit" : "Draft") }
+                        .fixedSize().padding(.horizontal, 12)
+                    orbitButtonIcon
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minWidth: 52, minHeight: 52)
+                .foregroundStyle(Color(uiColor: .systemBackground))
+                .background(ComposerColors.action, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(prompt.isEmpty ? "Ask Orbit" : "Resume draft")
+            .accessibilityIdentifier("canvas.askOrbit")
+        }
+        .onAppear { composerHeight = 52; model.composerHeight = 52 }
+    }
+
+    private var canvasToolRail: some View {
         VStack(spacing: 2) {
             // Read-only keeps only the tools that look: no undo, no new frame, no properties.
             if !model.editingDisabled {
@@ -871,10 +996,9 @@ struct NativeCanvasView: View {
                     .disabled(!model.canUndo).accessibilityIdentifier("canvas.undo")
                     .keyboardShortcut("z", modifiers: .command)
                 Divider().frame(width: 24).padding(.vertical, 2)
-                GlassDockButton(label: "Add frame", symbol: "plus") { Task { await model.addFrame() } }
-                    .disabled(!model.canEdit)
+                addFrameMenu
             }
-            GlassDockButton(label: "Fit canvas", symbol: "arrow.up.left.and.arrow.down.right") { model.viewportCommand += 1 }
+            GlassDockButton(label: "Fit canvas", symbol: "viewfinder") { model.viewportCommand += 1 }
             GlassDockButton(label: "Frames", symbol: "square.3.layers.3d") { sheet = .frames }
             if !model.editingDisabled {
                 GlassDockButton(label: "Frame properties", symbol: "slider.horizontal.3") { sheet = .inspector }
@@ -890,8 +1014,9 @@ struct NativeCanvasView: View {
     }
 
     private var promptPlaceholder: String {
-        guard let scope = promptScope else { return "Ask your agent to design…" }
-        return scope.isElement ? "Ask your agent to change this element…" : "Ask your agent to change this frame…"
+        let agent = agentAssignment == .automatic ? "Orbit" : agentAssignment.label
+        guard let scope = promptScope else { return "Ask \(agent) to design…" }
+        return scope.isElement ? "Ask \(agent) to change this element…" : "Ask \(agent) to change this frame…"
     }
 
     private func sendPrompt() {
@@ -919,6 +1044,7 @@ struct NativeCanvasView: View {
                 agentAssignment = .automatic
                 contextPickerOpen = false
                 promptFocused = false
+                composing = false
                 sheet = .tasks
             }
             catch { model.error = error.localizedDescription }
@@ -945,63 +1071,75 @@ struct NativeCanvasView: View {
             }
         }
     }
-    private var selectionActions: some View {
-        VStack(spacing: 2) {
-            if let frame = model.selected, !frame.editableDocument {
-                Text(frame.unavailable ? "Preview unavailable" : (frame.hasPreview ? "Read-only preview" : "Loading preview…"))
-                    .font(.caption)
+    // A selection replaces the tool group in the same position. Clipboard
+    // and destructive commands live in its menu, away from frequent taps.
+    private var selectionDock: some View {
+        GlassDock {
+            GlassDockButton(label: "Deselect", symbol: "xmark") { model.select(nil) }
+            if !model.editingDisabled {
+                GlassDockButton(label: "Frame properties", symbol: "slider.horizontal.3") { sheet = .inspector }
+                    .disabled(model.selection == nil || !model.canEdit)
             }
-            actionButtons
+            GlassDockButton(label: "Comment", symbol: "bubble.left") { model.startCommentOnSelection() }
+                .accessibilityIdentifier("canvas.comment")
+            GlassDockButton(label: "Export", symbol: "square.and.arrow.up") { openExport() }
+                .disabled(model.selection == nil).accessibilityIdentifier("canvas.export")
+            Menu {
+                Section(model.selected?.name ?? "Selection") {
+                    Button {
+                        guard let selection = model.selection else { return }
+                        runSelectionAction { try await model.copySelection(selection); clipboardAvailable = true; copiedSelection = true }
+                    } label: { Label(copiedSelection ? "Copied" : "Copy", systemImage: copiedSelection ? "checkmark" : "doc.on.doc") }
+                    .disabled(model.selection == nil).accessibilityIdentifier("canvas.copy")
+                    if !model.editingDisabled {
+                        pasteAction
+                        Button {
+                            guard let selection = model.selection else { return }
+                            runSelectionAction { try await model.duplicateSelection(selection) }
+                        } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                        .disabled(!canEditSelection).accessibilityIdentifier("canvas.duplicate")
+                    }
+                }
+                if !model.editingDisabled {
+                    Button(role: .destructive) {
+                        guard let selection = model.selection else { return }
+                        runSelectionAction { try await model.deleteSelection(selection) }
+                    } label: { Label("Delete", systemImage: "trash") }
+                    .disabled(!canEditSelection).accessibilityIdentifier("canvas.delete")
+                }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Selection actions").accessibilityIdentifier("canvas.selectionActions")
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .modifier(FloatingGlass())
-        .frame(maxWidth: 360)
-        .padding(.horizontal, 12)
+        .fixedSize()
         .disabled(actionBusy)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Selection actions")
-        .accessibilityIdentifier("canvas.selectionActions")
     }
 
-    private var actionButtons: some View {
-        HStack(spacing: 0) {
-            selectionAction(copiedSelection ? "Copied" : "Copy", symbol: copiedSelection ? "checkmark" : "doc.on.doc", id: "copy", disabled: model.selection == nil) {
-                guard let selection = model.selection else { return }
-                runSelectionAction { try await model.copySelection(selection); clipboardAvailable = true; copiedSelection = true }
-            }
+    private var pasteAction: some View {
+        Button {
+            let selection = model.selection
+            runSelectionAction { try await model.pasteSelection(selection) }
+        } label: { Label("Paste", systemImage: "doc.on.clipboard") }
+        .disabled(!clipboardAvailable || !model.canEdit || actionBusy).accessibilityIdentifier("canvas.paste")
+    }
+
+    @ViewBuilder private var canvasCommands: some View {
+        Section {
             if !model.editingDisabled {
-                selectionAction("Paste", symbol: "doc.on.clipboard", id: "paste", disabled: !clipboardAvailable || !model.canEdit) {
-                    let selection = model.selection
-                    runSelectionAction { try await model.pasteSelection(selection) }
-                }
-                selectionAction("Duplicate", symbol: "plus.square.on.square", id: "duplicate", disabled: !canEditSelection) {
-                    guard let selection = model.selection else { return }
-                    runSelectionAction { try await model.duplicateSelection(selection) }
-                }
-                selectionAction("Delete", symbol: "trash", id: "delete", disabled: !canEditSelection) {
-                    guard let selection = model.selection else { return }
-                    runSelectionAction { try await model.deleteSelection(selection) }
-                }
+                Button { Task { await model.undo() } } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                    .disabled(!model.canUndo).keyboardShortcut("z", modifiers: .command)
+                Menu {
+                    framePresets
+                } label: { Label("Add frame", systemImage: "plus") }
+                .disabled(!model.canEdit)
             }
-            selectionAction("Comment", symbol: "bubble.left", id: "comment", disabled: model.selected == nil) { model.startCommentOnSelection() }
-            selectionAction("Export", symbol: "square.and.arrow.up", id: "export", disabled: model.selection == nil) { openExport() }
-        }.padding(.horizontal, 4).padding(.vertical, 1)
+            Button { model.viewportCommand += 1 } label: { Label("Fit canvas", systemImage: "viewfinder") }
+            Button { sheet = .frames } label: { Label("Frames", systemImage: "square.3.layers.3d") }
+        }
     }
 
     private var canEditSelection: Bool { model.canEdit && model.selection != nil && model.selected?.locked != true }
-
-    private func selectionAction(_ title: String, symbol: String, id: String, disabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 19))
-            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("canvas." + id)
-        .help(title)
-    }
 
     private func runSelectionAction(_ action: @escaping () async throws -> Void) {
         actionBusy = true
@@ -1020,13 +1158,11 @@ private struct ComposerContextChip: View {
     @ScaledMetric(relativeTo: .subheadline) private var pillHeight = 32.0
     let label: String
     let symbol: String
-    var brand: String? = nil
     let dismiss: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
-            if let brand { ComposerBrandMark(name: brand, color: ComposerColors.muted).frame(width: 14, height: 14) }
-            else { Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(ComposerColors.muted) }
+            Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(ComposerColors.muted)
             Text(label).lineLimit(1).truncationMode(.tail)
             Button(action: dismiss) {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
@@ -1048,9 +1184,8 @@ private struct ComposerContextChip: View {
 /// Opaque neutral colors avoid compounding SwiftUI's secondary-style opacity
 /// inside brand paths. The light/dark roles follow the composer reference.
 enum ComposerColors {
-    static let action = adaptive(light: 0x383836, dark: 0xE6E5E3)
-    static let muted = adaptive(light: 0x7C7A74, dark: 0xADA9A3)
-    static let send = Color(red: 38 / 255, green: 131 / 255, blue: 222 / 255)
+    static let action = adaptive(light: 0x292A30, dark: 0xE8E9ED)
+    static let muted = adaptive(light: 0x595B66, dark: 0xC2C5D0)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
@@ -1181,7 +1316,7 @@ private struct PresenceAvatar: View {
         ZStack {
             Circle().fill(color.opacity(presence.kind == "agent" ? 0.12 : 0.22))
             if presence.kind == "agent" {
-                ComposerBrandMark(name: presence.name, color: color).padding(6)
+                AgentIdentity(name: presence.name, color: color).padding(6)
             } else {
                 Text(presence.name.split(separator: " ").prefix(2).compactMap { $0.first.map(String.init) }.joined())
                     .font(.caption.weight(.medium)).foregroundStyle(color)
@@ -1192,18 +1327,6 @@ private struct PresenceAvatar: View {
 
 /// One agent at work and what it is doing: its brand mark, its name and its status,
 /// and the web's twinkling dot matrix, which says the work is underway.
-private struct WorkingAgentPill: View {
-    let agent: WorkingAgent
-    var body: some View {
-        WorkingAgentLabel(agent: agent)
-            .padding(.leading, 16).padding(.trailing, 18).frame(height: 32)
-            .modifier(ComposerGlass(cornerRadius: 16))
-            .contentShape(Capsule())
-            .accessibilityIdentifier("canvas.workingAgent")
-    }
-}
-
-/// What a working pill says; in the bar (side rail) the system draws the glass around it.
 private struct WorkingAgentLabel: View {
     let agent: WorkingAgent
     /// Further agents at work, shown as "+N" when the bar has room for one pill only.
@@ -1211,7 +1334,7 @@ private struct WorkingAgentLabel: View {
     var body: some View {
         let color = Color(UIColor(hex: agent.color) ?? .systemBlue)
         HStack(spacing: 7) {
-            ComposerBrandMark(name: agent.name, color: color).frame(width: 14, height: 14)
+            AgentIdentity(name: agent.name, color: color).frame(width: 14, height: 14)
             Text(agent.name).font(.footnote.weight(.semibold)).foregroundStyle(.primary).fixedSize()
             // As wide as its words, truncated to the room it is given; the name, count and
             // matrix keep theirs. (A flexible frame here stretched the pill past short statuses.)
@@ -1260,23 +1383,6 @@ struct DotMatrix: View {
         if p < 0.2 { return 0.3 + 0.7 * ease(p / 0.2) }
         if p < 0.7 { return 1 - 0.7 * ease((p - 0.2) / 0.5) }
         return 0.3
-    }
-}
-
-/// Reuses the exact brand paths already used by native collaborator cursors.
-private struct ComposerBrandMark: View {
-    let name: String
-    var color: Color = ComposerColors.action
-    var body: some View {
-        let source = AgentMark.path(for: name)
-        let bounds = source.boundingBoxOfPath
-        GeometryReader { proxy in
-            let scale = min(proxy.size.width / bounds.width, proxy.size.height / bounds.height)
-            let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
-                tx: (proxy.size.width - bounds.width * scale) / 2 - bounds.minX * scale,
-                ty: (proxy.size.height - bounds.height * scale) / 2 - bounds.minY * scale)
-            Path(source).applying(transform).fill(color)
-        }.accessibilityHidden(true)
     }
 }
 
@@ -1675,11 +1781,11 @@ private struct NewCommentCard: View {
             }
             .font(.caption.weight(.medium)).foregroundStyle(.secondary)
             .padding(.horizontal, 6)
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 TextField("Add a comment…", text: $text, axis: .vertical)
                     .lineLimit(1...5).focused($focused)
                     .padding(.horizontal, 6).padding(.vertical, 7)
-                CommentSendButton(enabled: canPost, sending: sending, label: "Post comment", action: post)
+                ComposerSendButton(enabled: canPost, sending: sending, label: "Post comment", action: post)
             }
             if let error { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 6) }
         }
@@ -1735,12 +1841,12 @@ private struct PinnedThreadCard: View {
                     .frame(width: 28, height: 28).contentShape(Rectangle())
                     .accessibilityLabel("Close thread")
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 TextField("Reply…", text: $text, axis: .vertical)
                     .lineLimit(1...5)
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-                CommentSendButton(enabled: canPost, sending: sending, label: "Post reply", action: post)
+                ComposerSendButton(enabled: canPost, sending: sending, label: "Post reply", action: post)
             }
             if let error { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 6) }
         }
@@ -1755,26 +1861,5 @@ private struct PinnedThreadCard: View {
             do { try await model.reply(text, to: rootID); text = "" } catch { self.error = error.localizedDescription }
             sending = false
         }
-    }
-}
-
-/// The round send button under a comment field.
-private struct CommentSendButton: View {
-    let enabled: Bool
-    let sending: Bool
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Group {
-                if sending { ProgressView() } else { Image(systemName: "arrow.up").font(.body.weight(.semibold)) }
-            }
-            .frame(width: 34, height: 34)
-            .foregroundStyle(enabled ? Color(uiColor: .systemBackground) : .secondary)
-            .background(enabled ? Color.primary : Color.primary.opacity(0.08), in: Circle())
-        }
-        .disabled(!enabled)
-        .accessibilityLabel(label)
     }
 }

@@ -26,11 +26,11 @@ export function IntegrationCard({
 }) {
   const t = useT()
   return (
-    <div className="flex h-[180px] flex-col gap-3 rounded-panel border border-line bg-surface px-[18px] pb-4 pt-[18px] shadow-card">
+    <div className="flex min-w-0 flex-col gap-3 rounded-panel border border-line bg-surface px-[18px] pb-4 pt-[18px] shadow-card">
       <div className="flex items-center gap-[11px]">
         {tile}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-copy font-medium">{name}</span>
             {connected !== null && (
               <StatusLabel tone={connected ? 'done' : 'muted'}>
@@ -38,14 +38,14 @@ export function IntegrationCard({
               </StatusLabel>
             )}
           </div>
-          <div className="mt-0.5 truncate text-label text-ink-soft" title={detail}>
+          <div className="mt-0.5 [overflow-wrap:anywhere] text-label text-ink-soft" title={detail}>
             {detail}
           </div>
         </div>
       </div>
-      {children && <div className="line-clamp-2 min-h-0 text-label">{children}</div>}
-      <div className="mt-auto flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-label text-ink-faint" title={footnote}>
+      {children && <div className="min-w-0 [overflow-wrap:anywhere] text-label">{children}</div>}
+      <div className="mt-auto flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-[1_1_10rem] [overflow-wrap:anywhere] text-label text-ink-faint" title={footnote}>
           {footnote}
         </span>
         {actions}

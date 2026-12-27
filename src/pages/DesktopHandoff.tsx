@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { authClient } from '../lib/auth'
 import { desktopAuthDeepLink, parseDesktopHandoffQuery } from '../lib/desktopAuth'
-import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
+import { AuthPanel, AuthViewport } from '../components/auth/AuthLayout'
+import { AuthCardText } from '../components/ui/screen'
 import { Button } from '../components/ui/button'
 import { Callout } from '../components/ui/callout'
 import { useT } from '../lib/i18n'
@@ -37,21 +38,25 @@ export function DesktopHandoff() {
   }, [request])
 
   return (
-    <AuthScreen>
-      <AuthCard title={failed ? t('auth.somethingWentWrongTitle') : t('auth.desktopSignedIn')}>
+    <AuthViewport>
+      <AuthPanel align="center" title={failed ? t('auth.somethingWentWrongTitle') : t('auth.desktopSignedIn')}>
         {failed ? (
-          <Callout tone="error">{t('auth.desktopHandoffFailed')}</Callout>
+          <Callout tone="error" role="alert">
+            {t('auth.desktopHandoffFailed')}
+          </Callout>
         ) : (
           <>
-            <AuthCardText>{t('auth.desktopSendingBack')}</AuthCardText>
+            <AuthCardText className="-mt-2 text-pretty" role="status">
+              {t('auth.desktopSendingBack')}
+            </AuthCardText>
             {link && (
-              <Button asChild className="mt-1">
+              <Button asChild variant="primary" size="lg" className="mt-1 whitespace-normal">
                 <a href={link}>{t('auth.openTondo')}</a>
               </Button>
             )}
           </>
         )}
-      </AuthCard>
-    </AuthScreen>
+      </AuthPanel>
+    </AuthViewport>
   )
 }

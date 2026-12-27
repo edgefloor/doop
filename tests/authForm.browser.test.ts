@@ -128,6 +128,25 @@ describe.skipIf(!findBrowserPath())('sign-in policy', { timeout: 30_000 }, () =>
     return page.evaluate(() => [...document.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? ''))
   }
 
+  it('keeps every method reachable in a narrow, short viewport', async () => {
+    await page.setViewport({ width: 320, height: 360 })
+    await open({ ...SSO, google: true, github: true, microsoft: true, apple: true, displayName: 'a'.repeat(90) })
+    const screen = '[data-slot="auth-screen"]'
+    expect(await page.$eval(screen, (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.$eval('input[type="email"]', (input) => input.focus())
+    await page.keyboard.press('Tab')
+    expect(await page.$('input[type="password"]:focus')).not.toBeNull()
+    await page.$eval('button[type="submit"]', (button) => button.focus())
+    expect(
+      await page.$eval('button[type="submit"]', (button) => button.getBoundingClientRect().bottom),
+    ).toBeLessThanOrEqual(360)
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('input[autocomplete="name"]:focus')
+    expect(await page.$eval(screen, (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(await page.$$eval('input', (inputs) => inputs.every((input) => input.labels?.length === 1))).toBe(true)
+  })
+
   it('offers sign-up by default', async () => {
     await open({})
     expect(await buttonLabels()).toContain('No account yet? Sign up')

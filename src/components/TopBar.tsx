@@ -3,7 +3,7 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { navigate } from '../lib/navigate'
 import { Logo } from './Logo'
 import { Button } from './ui/button'
-import { Input } from './ui/input'
+import { fieldVariants, Input } from './ui/input'
 import { Tooltip } from './ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
@@ -87,7 +87,7 @@ export function TopBarTitle({
   const shownPlaceholder = placeholder ?? t('canvas.untitled')
   const [draft, setDraft] = useState<string | null>(null)
   const pillCls =
-    'h-7 rounded-row px-1.5 font-sans text-body font-medium hover:border-transparent hover:bg-paper-deep focus:border-transparent focus:bg-surface focus:shadow-elevation-1-focus desktop:text-body'
+    'h-7 rounded-row px-1.5 font-sans font-medium hover:border-transparent hover:bg-paper-deep focus:border-transparent focus:bg-surface focus:shadow-elevation-1-focus desktop:text-body'
   if (loading)
     return (
       <span
@@ -119,7 +119,15 @@ export function TopBarTitle({
   const fieldCls = cn(titleCls, 'max-xs:max-w-[calc(100vw-72px)]', pill && pillCls)
   return (
     <span className="grid min-w-0">
-      <span aria-hidden className={cn(fieldCls, 'invisible col-start-1 row-start-1 whitespace-pre')}>
+      <span
+        aria-hidden
+        className={cn(
+          fieldVariants({ variant: 'title', inputSize: 'sm' }),
+          fieldCls,
+          'invisible col-start-1 row-start-1 overflow-hidden whitespace-pre',
+          pill && 'pr-2',
+        )}
+      >
         {shown || shownPlaceholder}
       </span>
       <Input
@@ -127,6 +135,7 @@ export function TopBarTitle({
         inputSize="sm"
         enterKeyHint="done"
         data-title-input=""
+        size={pill ? 1 : undefined}
         className={cn(fieldCls, 'col-start-1 row-start-1 truncate')}
         value={shown}
         placeholder={shownPlaceholder}

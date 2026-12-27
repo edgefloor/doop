@@ -31,6 +31,7 @@ export const home: Catalog['home'] = {
   /* scopes */
   ownedByMe: '我拥有的',
   sharedWithMe: '与我共享',
+  emptyCanvas: '空白画布',
   allCanvases: '全部画布',
 
   /* a workspace without a plan */

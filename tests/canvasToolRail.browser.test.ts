@@ -68,45 +68,55 @@ describe.skipIf(!findBrowserPath())('desktop canvas tools', () => {
     if (layout === 'docked') expect((await box('.stage')).left).toBe((await box(tools)).right)
   })
 
-  it.each(['floating', 'docked'])('keeps the Inspector separate from the Agents tabs in %s mode', async (layout) => {
-    const { page, box } = await openDesktop(layout)
-    const inspector = '[role="toolbar"]:has(button[aria-label="Page settings"])'
-    const tabs = '[role="toolbar"]:has(button[aria-label="Memory"])'
-    const closeAgents = 'button[aria-label="Close panel"]'
-    const account = '[role="toolbar"][aria-label="Account"]'
-    const top = (await box(inspector)).top
-    const bottom = (await box(account)).bottom
-    await page.click(closeAgents)
-    await page.waitForSelector(tabs)
-    const upper = await box(inspector)
-    const lower = await box(tabs)
-    expect(await page.$$(inspector + ' button')).toHaveLength(1)
-    expect(await page.$$(tabs + ' button')).toHaveLength(4)
-    expect(upper.top).toBe(top)
-    expect(upper.left).toBe(lower.left)
-    expect(upper.width).toBe(lower.width)
-    expect(lower.top - upper.bottom).toBe(layout === 'floating' ? 10 : 0)
-    expect((await box(account)).bottom).toBe(bottom)
+  it.each(['floating', 'docked'])(
+    'groups the Inspector and Agents without moving the palette in %s mode',
+    async (layout) => {
+      const { page, box } = await openDesktop(layout)
+      const inspector = '[role="toolbar"]:has(button[aria-label="Page settings"])'
+      const tabs = '[role="toolbar"]:has(button[aria-label="Memory"])'
+      const closeAgents = 'button[aria-label="Close panel"]'
+      const account = '[role="toolbar"][aria-label="Account"]'
+      const top = (await box(inspector)).top
+      const bottom = (await box(account)).bottom
+      await page.click(closeAgents)
+      await page.waitForSelector(tabs)
+      const upper = await box(inspector)
+      const lower = await box(tabs)
+      expect(await page.$$(inspector + ' button')).toHaveLength(1)
+      expect(await page.$$(tabs + ' button')).toHaveLength(4)
+      expect(upper.top).toBe(top)
+      expect(upper.left).toBe(lower.left)
+      expect(upper.width).toBe(lower.width)
+      expect(lower.top).toBe(upper.bottom)
+      if (layout === 'floating') expect(upper.top).toBeGreaterThan(200)
+      expect((await box(account)).bottom).toBe(bottom)
 
-    await page.click('button[aria-label="Page settings"]')
-    await page.waitForSelector('input[aria-label="Background"]')
-    expect(await page.$(inspector)).toBeNull()
-    expect((await box(tabs)).top).toBe(top)
-    await page.click('[data-slot="panel"]:has(input[aria-label="Background"]) button[aria-label="Close"]')
-    await page.waitForSelector(inspector)
-    expect(await box(tabs)).toEqual(lower)
-    await page.setViewport({ width: 1440, height: 310 })
-    await page.focus(account + ' button[aria-label="Account"]')
-    expect((await box(account)).bottom).toBeLessThanOrEqual(310)
-    await page.click(tabs + ' button[aria-label="Memory"]')
-    await page.waitForSelector(closeAgents)
-    expect(await page.$(tabs)).toBeNull()
-    expect((await box(inspector)).top).toBe(top)
-  })
+      await page.click('button[aria-label="Page settings"]')
+      await page.waitForSelector('input[aria-label="Background"]')
+      expect(await page.$(inspector)).toBeNull()
+      expect((await box(tabs)).top).toBe(top)
+      await page.click('[data-slot="panel"]:has(input[aria-label="Background"]) button[aria-label="Close"]')
+      await page.waitForSelector(inspector)
+      expect(await box(tabs)).toEqual(lower)
+      await page.setViewport({ width: 1440, height: 310 })
+      await page.focus(account + ' button[aria-label="Account"]')
+      expect((await box(account)).bottom).toBeLessThanOrEqual(310)
+      await page.click(tabs + ' button[aria-label="Memory"]')
+      await page.waitForSelector(closeAgents)
+      expect(await page.$(tabs)).toBeNull()
+      const compact = await box(inspector)
+      expect(compact.top).toBeGreaterThanOrEqual(0)
+      expect(compact.bottom).toBeLessThan((await box(account)).top)
+    },
+  )
 
   it('aligns Getting started under the floating tools whenever it fits', async () => {
     const { page, box } = await openDesktop('floating')
     const card = 'aside[aria-label="Getting started"]'
+    const toggle = card + ' button[aria-expanded]'
+    await page.waitForSelector(toggle + '[aria-expanded="false"]')
+    await page.click(toggle)
+    await page.waitForSelector(toggle + '[aria-expanded="true"]')
     const stacked = await box(tools)
     expect((await box(card)).left).toBe(stacked.left)
     await page.setViewport({ width: 1440, height: 670 })

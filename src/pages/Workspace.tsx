@@ -29,7 +29,7 @@ import { Input } from '../components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { PersonRow } from '../components/ui/list'
 import { Skeleton } from '../components/ui/skeleton'
-import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
+import { MobilePaneMenu } from '../components/MobilePaneMenu'
 import { Toast } from '../components/ui/toast'
 import { ChevronRightIcon } from '../components/ui/icons'
 import { FontLibrary } from '../components/FontLibrary'
@@ -226,7 +226,10 @@ export function Workspace({ workspaceId }: { workspaceId: string }) {
 
       <DashMain className="[background:var(--paper)]">
         <DashHeader variant="bare">
-          <nav className="flex items-center gap-2 text-body text-ink-faint" aria-label={t('workspace.breadcrumb')}>
+          <nav
+            className="flex min-w-0 items-center gap-2 text-body text-ink-faint"
+            aria-label={t('workspace.breadcrumb')}
+          >
             <Button
               variant="link"
               size="sm"
@@ -256,15 +259,11 @@ export function Workspace({ workspaceId }: { workspaceId: string }) {
             </div>
           </div>
 
-          <Tabs value={pane} onValueChange={(next) => setPane(next as Pane)} className="mt-4 flex md:hidden">
-            <TabsList variant="card">
-              {panes.map((p) => (
-                <TabsTrigger key={p} value={p}>
-                  {t(TAB_LABEL[p])}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+          <MobilePaneMenu<Pane>
+            value={pane}
+            onChange={setPane}
+            options={panes.map((value) => ({ value, label: t(TAB_LABEL[value]) }))}
+          />
 
           {ws && ws.billing.enabled && !ws.active && (
             <Callout className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">

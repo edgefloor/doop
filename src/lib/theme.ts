@@ -50,6 +50,8 @@ function paint(theme: Theme): void {
   const root = document.documentElement
   root.classList.toggle('dark', resolved === 'dark')
   root.style.colorScheme = resolved
+  const chrome = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (chrome) chrome.content = resolved === 'dark' ? '#141414' : '#ffffff'
 }
 
 type ThemeState = { theme: Theme; resolved: ResolvedTheme }

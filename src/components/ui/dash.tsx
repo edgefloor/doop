@@ -113,18 +113,19 @@ function DashSection({ id, label, children }: { id: string; label: React.ReactNo
   const toggle = useRailSections((s) => s.toggle)
   return (
     <>
-      <div data-slot="dash-section-label" className="flex px-[5px] pb-0.5 pt-2.5">
+      <div data-slot="dash-section-label" className="flex px-[5px] pb-0.5 pt-3">
         <Pressable
           layout="inline"
           focus="ring"
           aria-expanded={open}
-          className="gap-[5px] rounded-tag px-1.5 py-1 text-caption text-ink-faint transition-colors hover:text-ink-soft"
+          className="w-full justify-between rounded-tag px-1.5 py-1 text-label font-medium text-ink-faint transition-colors hover:text-ink-soft"
           onClick={() => toggle(id)}
         >
           {label}
           <ChevronDownIcon
-            width={11}
-            height={11}
+            width={14}
+            height={14}
+            strokeWidth={1.6}
             className={cn(
               'text-ink-ghost transition-transform duration-fast motion-reduce:transition-none',
               !open && '-rotate-90',
@@ -153,7 +154,7 @@ const dashNavItemVariants = cva(
         rail: 'h-[31px] gap-[11px] rounded-row px-[11px] py-0 font-normal',
       },
       interactive: {
-        true: 'border-0 bg-transparent transition-colors hover:text-ink data-[active]:bg-paper-deep data-[active]:text-ink',
+        true: 'border-0 bg-transparent transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current hover:text-ink data-[active]:bg-paper-deep data-[active]:text-ink',
         false: '',
       },
     },
@@ -253,8 +254,8 @@ function DashBrand() {
   if (!mounted) return null
   return (
     <span data-slot="dash-brand" className="flex items-center gap-2 md:hidden">
-      <IconButton aria-label={t('ui.showSidebar')} onClick={() => setOpen(true)}>
-        <PanelLeftIcon width={16} height={16} />
+      <IconButton className="-ml-2 size-10" aria-label={t('ui.showSidebar')} onClick={() => setOpen(true)}>
+        <PanelLeftIcon size={20} strokeWidth={1.65} />
       </IconButton>
       <a
         href="/"

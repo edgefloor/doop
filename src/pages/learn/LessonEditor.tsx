@@ -237,8 +237,10 @@ export function LessonEditor({ entry, dashboard, initialScope, entries, onSaved,
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <DashTitle>{entry ? labels.edit : labels.newLesson}</DashTitle>
-        <Button variant="bare" disabled={busy} onClick={onCancel}>
+        <DashTitle className="font-semibold tracking-tight md:text-workspace">
+          {entry ? labels.edit : labels.newLesson}
+        </DashTitle>
+        <Button className="max-md:min-h-11" variant="bare" disabled={busy} onClick={onCancel}>
           {t('common.cancel')}
         </Button>
       </div>
@@ -319,7 +321,7 @@ export function LessonEditor({ entry, dashboard, initialScope, entries, onSaved,
         </Card>
         <Card className="space-y-4 p-4 sm:p-5">
           <CardTitle>{labels.setup}</CardTitle>
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(150px,1fr)]">
             {field('model')}
             {field('effort')}
             {field('date')}
@@ -329,7 +331,7 @@ export function LessonEditor({ entry, dashboard, initialScope, entries, onSaved,
             <Resources providers={providers} draft={draft} update={update} />
           </div>
         </Card>
-        <Card className="space-y-6 p-4 sm:p-5">
+        <Card className="space-y-5 divide-y divide-line-soft p-4 sm:p-5 [&>section:not(:last-child)]:pb-5">
           {lists.map((name) => (
             <ListEditor key={name} name={name} values={draft[name]} onChange={(values) => update({ [name]: values })} />
           ))}
@@ -341,8 +343,12 @@ export function LessonEditor({ entry, dashboard, initialScope, entries, onSaved,
             {error}
           </Callout>
         )}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button className="mr-auto max-md:min-h-11" disabled={busy} onClick={() => setPreview(true)}>
+        <div className="flex flex-wrap justify-end gap-2 max-xs:[&>button]:flex-1 max-xs:[&>button]:whitespace-normal">
+          <Button
+            className="mr-auto max-md:min-h-11 max-xs:basis-full"
+            disabled={busy}
+            onClick={() => setPreview(true)}
+          >
             {labels.preview}
           </Button>
           <Button type="submit" className="max-md:min-h-11" disabled={busy || (chooseWorkspace && !workspace)}>

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 
 /** Like the theme, dashboard preferences belong to this browser. */
 export const PROMPT_BOX_STORAGE_KEY = 'tondo.home.prompt-box-hidden'
@@ -50,4 +50,30 @@ export function setPromptBoxHidden(value: boolean) {
 
 export function usePromptBoxHidden(): boolean {
   return useSyncExternalStore(subscribe, getHidden)
+}
+
+const VIEW_KEY = 'tondo.home.view'
+type CanvasView = 'grid' | 'list'
+
+function readView(): CanvasView {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid'
+  } catch {
+    return 'grid'
+  }
+}
+
+/** Remember an explicit choice on this device. A phone and a desktop may prefer different layouts. */
+export function useCanvasView() {
+  const [view, setView] = useState(readView)
+  function chooseView(next: string) {
+    if (next !== 'list' && next !== 'grid') return
+    setView(next)
+    try {
+      localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      // The active view still works when browser storage is disabled.
+    }
+  }
+  return [view, chooseView] as const
 }

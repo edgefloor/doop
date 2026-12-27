@@ -68,7 +68,9 @@ export function TemplateDetail({
         if (!busy) onClose()
       }}
     >
-      <ModalTitle className="text-heading font-semibold [overflow-wrap:anywhere]">{item.name}</ModalTitle>
+      <ModalTitle className="pr-6 text-heading font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-title">
+        {item.name}
+      </ModalTitle>
       <ModalLede asChild>
         <MetaLine className="flex-wrap text-ink-soft">
           <span>{t(`templates.${item.visibility}`)}</span>
@@ -77,14 +79,14 @@ export function TemplateDetail({
         </MetaLine>
       </ModalLede>
       <form
-        className="mt-4 grid gap-5 sm:grid-cols-2"
+        className="mt-5 grid gap-5 sm:grid-cols-2 sm:gap-6"
         onSubmit={(event) => {
           event.preventDefault()
           void create()
         }}
       >
         <div className="flex min-w-0 flex-col gap-3">
-          <div className="overflow-hidden rounded-card">
+          <div className="overflow-hidden rounded-card shadow-ring">
             <TemplateCover cover={item.cover} />
           </div>
           {item.description && (
@@ -126,7 +128,7 @@ export function TemplateDetail({
               }}
             />
           </Field>
-          <div key={item.version} className="grid grid-cols-2 gap-3 rounded-card bg-sub p-3">
+          <div key={item.version} className="grid gap-3 rounded-card bg-sub p-3 xs:grid-cols-2">
             <ContentsList
               label={t('templates.pages', { count: item.pages.length })}
               names={item.pages}
@@ -141,6 +143,7 @@ export function TemplateDetail({
           <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
             <Field label={t('templates.canvasName')} labelVariant="form" htmlFor={nameId}>
               <Input
+                className="max-md:h-11"
                 maxLength={MAX_CANVAS_NAME}
                 id={nameId}
                 variant="well"
@@ -173,7 +176,7 @@ function ContentsList({ label, names, icon: Icon }: { label: string; names: stri
     <Disclosure
       defaultOpen={names.length <= 3}
       className="min-w-0 text-body"
-      triggerClassName="w-full gap-1.5 font-medium max-md:min-h-9"
+      triggerClassName="w-full gap-1.5 font-medium max-md:min-h-11"
       label={
         <>
           <Icon className="shrink-0" aria-hidden size="rail" />

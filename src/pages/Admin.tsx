@@ -23,7 +23,7 @@ import {
   UsersIcon,
 } from '../components/ui/icons'
 import { SignInSettings } from '../components/SignInSettings'
-import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
+import { MobilePaneMenu } from '../components/MobilePaneMenu'
 import { Button } from '../components/ui/button'
 import { ConfirmDialog } from '../components/ui/alert-dialog'
 import { Modal, ModalActions, ModalLede, ModalTitle } from '../components/ui/modal'
@@ -252,22 +252,28 @@ export function Admin() {
             </div>
           </div>
 
-          <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} className="mt-4 flex md:hidden">
-            <TabsList variant="card">
-              <TabsTrigger value="canvases">
-                <GridIcon size="rail" /> {t('admin.canvasesTab', { count: stats?.canvases ?? '…' })}
-              </TabsTrigger>
-              <TabsTrigger value="users">
-                <UsersIcon size="rail" /> {t('admin.accountsTab', { count: stats?.users ?? '…' })}
-              </TabsTrigger>
-              <TabsTrigger value="feedback">
-                <MessageSquareIcon size="rail" /> {t('admin.feedbackTab', { count: stats?.agentFeedback ?? '…' })}
-              </TabsTrigger>
-              <TabsTrigger value="signin">
-                <LockIcon size="rail" /> {t('admin.signInTab')}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
+          <MobilePaneMenu<Tab>
+            value={tab}
+            onChange={setTab}
+            options={[
+              {
+                value: 'canvases',
+                icon: <GridIcon size="rail" />,
+                label: t('admin.canvasesTab', { count: stats?.canvases ?? '…' }),
+              },
+              {
+                value: 'users',
+                icon: <UsersIcon size="rail" />,
+                label: t('admin.accountsTab', { count: stats?.users ?? '…' }),
+              },
+              {
+                value: 'feedback',
+                icon: <MessageSquareIcon size="rail" />,
+                label: t('admin.feedbackTab', { count: stats?.agentFeedback ?? '…' }),
+              },
+              { value: 'signin', icon: <LockIcon size="rail" />, label: t('admin.signInTab') },
+            ]}
+          />
 
           {tab === 'canvases' ? (
             <>

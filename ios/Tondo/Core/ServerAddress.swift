@@ -19,6 +19,19 @@ public struct ServerAddress: Equatable {
     }
 
     public static let hosted = ServerAddress("https://localhost")!
+    /// Launch arguments (including simulator -serverOrigin) and managed defaults
+    /// take precedence over a server supplied by a custom build.
+    public static func atLaunch(saved: String?, deployment: String?) -> ServerAddress? {
+        if let selected = saved.flatMap(ServerAddress.init) { return selected }
+        if let configured = deployment.flatMap(ServerAddress.init) { return configured }
+        if hosted.origin.host != "localhost" { return hosted }
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "testEmail") != nil,
+           UserDefaults.standard.string(forKey: "testPassword") != nil { return hosted }
+        #endif
+        return nil
+    }
+
     public var home: URL { origin.appendingPathComponent("auth") }
 
     public func contains(_ url: URL) -> Bool {

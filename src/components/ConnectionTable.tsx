@@ -55,23 +55,27 @@ export function ConnectionSection({
 
 /* tile · name and line · controls, then whatever opens under the row */
 const rowClass = 'border-b border-line-soft last:border-b-0'
-const rowLine = 'flex items-center gap-[14px] px-4 py-3 max-md:flex-wrap max-md:gap-y-2'
+const rowLine = 'flex items-center gap-3 px-4 py-3.5 max-md:flex-wrap max-md:gap-y-2 max-xs:gap-x-2'
 
 function RowName({ name, sub, badges }: { name: string; sub?: ReactNode; badges?: ReactNode }) {
   return (
     <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-2">
-        <span className="truncate text-copy font-medium">{name}</span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-copy font-medium [overflow-wrap:anywhere]">{name}</span>
         {badges}
       </div>
-      {sub && <div className="truncate text-label text-ink-faint">{sub}</div>}
+      {sub && <div className="mt-0.5 text-label text-ink-soft [overflow-wrap:anywhere]">{sub}</div>}
     </div>
   )
 }
 
 /** What opens under a row, indented to its name. */
 function RowPanel({ children }: { children: ReactNode }) {
-  return <div className="pb-[14px] pl-[66px] pr-4 text-label text-ink-soft max-md:pl-4">{children}</div>
+  return (
+    <div className="pb-[14px] pl-[66px] pr-4 text-body text-ink-soft [overflow-wrap:anywhere] max-md:pl-4">
+      {children}
+    </div>
+  )
 }
 
 /** A connected provider. */
@@ -186,7 +190,7 @@ export function ConnectionRow({
 export function FieldError({ id, className, children }: { id?: string; className?: string; children?: string }) {
   if (!children) return null
   return (
-    <p id={id} role="alert" className={cn('mt-1.5 text-label text-accent-ink', className)}>
+    <p id={id} role="alert" className={cn('mt-1.5 text-body text-accent-ink [overflow-wrap:anywhere]', className)}>
       {children}
     </p>
   )
@@ -216,7 +220,11 @@ export function AvailableRow({
           {mark}
         </span>
         <RowName name={name} sub={sub} />
-        {action && <div className="flex-none">{action}</div>}
+        {action && (
+          <div className="max-w-full flex-none [&_button]:max-w-full [&_button]:whitespace-normal pointer-coarse:[&_button]:min-h-11">
+            {action}
+          </div>
+        )}
       </div>
       {panel && open && <RowPanel>{panel}</RowPanel>}
     </div>

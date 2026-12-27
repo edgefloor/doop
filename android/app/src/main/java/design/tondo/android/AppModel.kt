@@ -24,7 +24,13 @@ class AppModel(application: Application): AndroidViewModel(application) {
     var followAgents by mutableStateOf(prefs.getBoolean("followAgents",false))
         private set
 
-    init { restore() }
+    var needsServer by mutableStateOf(!prefs.contains("server"))
+        private set
+
+    init {
+        // A fresh install has no account origin. Never try the placeholder localhost.
+        if (needsServer) loading = false else restore()
+    }
     fun action(block: suspend () -> Unit) { viewModelScope.launch {
         try { block() } catch(e: CancellationException) { throw e } catch(e: Exception) { error = e.message ?: "Something went wrong. Try again." }
     } }
@@ -80,7 +86,7 @@ class AppModel(application: Application): AndroidViewModel(application) {
         closeBoard();client.close();updateFollowAgents(false)
         client=TondoClient(getApplication(),address)
         prefs.edit().putString("server",address.origin).remove("authChallenge").apply()
-        user=null;canvases=emptyList();workspaces=emptyList();providers=JSONObject();settings=false
+        user=null;canvases=emptyList();workspaces=emptyList();providers=JSONObject();settings=false;needsServer=false
         restoreNow()
     }
     suspend fun signOut() {

@@ -1,5 +1,5 @@
 export const brands = {
-  title: 'Brands',
+  title: 'Brand kits',
   intro: 'Keep logos, styles and reusable components together. Apply a specific version to any canvas.',
   newKit: 'New brand kit',
   empty: 'Create your first brand kit',

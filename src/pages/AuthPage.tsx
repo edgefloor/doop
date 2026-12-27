@@ -1,5 +1,5 @@
 import { isLearnPath } from '../../shared/learn'
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { authClient } from '../lib/auth'
 import { authErrorCode, authErrorMessage } from '../lib/authError'
 import { BrandMark } from '../components/ui/brand-mark'
@@ -10,12 +10,13 @@ import { interruptedTarget } from '../lib/signInTarget'
 import { signupLanding } from '../../shared/firstCanvas'
 import { isDesktopShell } from '../lib/shell'
 import { posthog } from '../lib/posthog'
-import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
+import { AuthPanel, AuthViewport } from '../components/auth/AuthLayout'
+import { AuthCardText } from '../components/ui/screen'
 import { ServerSettings } from '../components/ServerSettings'
 import { Button } from '../components/ui/button'
 import { ArrowRightIcon } from '../components/ui/icons'
 import { Input } from '../components/ui/input'
-import { Field } from '../components/ui/field'
+import { Field, Label } from '../components/ui/field'
 import { Callout } from '../components/ui/callout'
 import { useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { emailChangeAwaitsSignIn, landingMessage, readEmailChangeLanding } from '../lib/emailChange'
@@ -74,21 +75,12 @@ interface ProviderStart extends ProviderRedirects {
 }
 
 /* The providers' marks at the 18px their sign-in guidelines draw them, from the registry. */
-function MicrosoftMark() {
-  return <BrandMark brand="microsoft" size={18} className="shrink-0" />
-}
-
-function GithubMark() {
-  return <BrandMark brand="github" size={18} className="shrink-0" />
-}
-
-function AppleMark() {
-  return <BrandMark brand="apple" size={18} className="shrink-0" />
-}
-
-function GoogleMark() {
-  return <BrandMark brand="google" size={18} className="shrink-0" />
-}
+const SOCIAL_PROVIDERS = [
+  ['google', 'Google'],
+  ['microsoft', 'Microsoft'],
+  ['github', 'GitHub'],
+  ['apple', 'Apple'],
+] as const
 
 /* A matching email can still require explicit linking from a signed-in account. */
 const SSO_ERROR_MESSAGES: Record<string, PlainMessageKey> = {
@@ -190,9 +182,12 @@ export function AuthPage({
   inSheet = false,
   hosted = false,
 }: { hosted?: boolean; initialMode?: 'signin' | 'signup'; inSheet?: boolean } = {}) {
-  const Screen = inSheet ? Fragment : AuthScreen
+  const Screen = inSheet ? Fragment : AuthViewport
   const t = useT()
   const oidc = useOidcConfig()
+  const id = useId()
+  const firstField = useRef<HTMLInputElement>(null)
+  const focusAfterSwitch = useRef(false)
   /* better-auth lands password-reset links on /auth/reset?token=… */
   const resetToken = location.pathname === '/auth/reset' ? new URLSearchParams(location.search).get('token') : null
   const [mode, setMode] = useState<AuthMode>(resetToken ? 'reset' : (initialMode ?? 'signin'))
@@ -217,7 +212,14 @@ export function AuthPage({
   const [suggestMode, setSuggestMode] = useState<'signin' | 'signup' | null>(null)
   const [busy, setBusy] = useState(false)
 
+  useEffect(() => {
+    if (!focusAfterSwitch.current) return
+    focusAfterSwitch.current = false
+    firstField.current?.focus()
+  }, [mode])
+
   function switchMode(next: AuthMode) {
+    focusAfterSwitch.current = true
     setMode(next)
     setError(null)
     setNotice(null)
@@ -401,7 +403,7 @@ export function AuthPage({
   if (autoRedirect && !error) {
     return (
       <Screen>
-        <AuthCard
+        <AuthPanel
           inSheet={inSheet}
           title={t('auth.redirectingTo', { provider: oidc.displayName ?? '' })}
           align="center"
@@ -410,7 +412,7 @@ export function AuthPage({
           <Button
             variant="link"
             size="sm"
-            className="p-1.5 text-body font-normal text-ink-faint hover:text-ink"
+            className="min-h-10 text-body text-ink-soft hover:text-ink pointer-coarse:min-h-11"
             onClick={() => {
               /* keep the rest of the query: an interrupted MCP connect or a
                  redirect_to must survive the switch to the card */
@@ -421,229 +423,197 @@ export function AuthPage({
           >
             {t('auth.signInAnotherWay')}
           </Button>
-        </AuthCard>
+        </AuthPanel>
       </Screen>
     )
   }
 
   return (
     <Screen>
-      {!inSheet && <ServerSettings />}
-      <AuthCard inSheet={inSheet} as="form" title={t(TITLES[mode])} onSubmit={submit}>
-        {(!inSheet || mode === 'forgot' || mode === 'reset') && (
-          <AuthCardText className="mb-2">
-            {mode === 'forgot' ? (
-              t('auth.forgotBlurb')
-            ) : mode === 'reset' ? (
-              t('auth.resetBlurb')
-            ) : (
-              <>
-                {t('auth.taglineBefore')} <em className="not-italic text-brand">{t('auth.taglineEmphasis')}</em>
-                {t('auth.taglineAfter')} {mode === 'signin' ? t('auth.taglineSignin') : t('auth.taglineSignup')}
-              </>
+      <div className="relative mx-auto w-full max-w-[424px] shrink-0">
+        {!inSheet && <ServerSettings />}
+        <AuthPanel inSheet={inSheet} as="form" title={t(TITLES[mode])} aria-label={t(TITLES[mode])} onSubmit={submit}>
+          {(!inSheet || mode === 'forgot' || mode === 'reset') && (
+            <AuthCardText className="-mt-2 mb-1 text-pretty">
+              {mode === 'forgot' ? (
+                t('auth.forgotBlurb')
+              ) : mode === 'reset' ? (
+                t('auth.resetBlurb')
+              ) : (
+                <>
+                  {t('auth.taglineBefore')} <em className="not-italic text-brand">{t('auth.taglineEmphasis')}</em>
+                  {t('auth.taglineAfter')} <br />
+                  {mode === 'signin' ? t('auth.taglineSignin') : t('auth.taglineSignup')}
+                </>
+              )}
+            </AuthCardText>
+          )}
+          {(hosted || oidc.whop || oidc.enabled || oidc.google || oidc.microsoft || oidc.github || oidc.apple) &&
+            (mode === 'signin' || mode === 'signup') && (
+              <div className="flex flex-col gap-2.5">
+                {(hosted || oidc.whop) && (
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    block
+                    type="button"
+                    disabled={busy}
+                    onClick={() => socialSignIn('whop')}
+                  >
+                    {t('auth.continueWhop')}
+                  </Button>
+                )}
+                {SOCIAL_PROVIDERS.map(
+                  ([provider, name]) =>
+                    oidc[provider] && (
+                      <Button
+                        key={provider}
+                        size="lg"
+                        block
+                        type="button"
+                        onClick={() => socialSignIn(provider)}
+                        disabled={busy}
+                      >
+                        <BrandMark brand={provider} size={18} className="shrink-0" />
+                        {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: name })}
+                      </Button>
+                    ),
+                )}
+                {oidc.enabled && (
+                  <Button variant="default" size="lg" block type="button" onClick={ssoSignIn} disabled={busy}>
+                    {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: oidc.displayName ?? '' })}
+                  </Button>
+                )}
+                {emailEnabled && (
+                  <div className="mt-1 flex items-center gap-3 text-label text-ink-soft">
+                    <span className="h-px flex-1 bg-line" />
+                    {t('auth.or')}
+                    <span className="h-px flex-1 bg-line" />
+                  </div>
+                )}
+              </div>
             )}
-          </AuthCardText>
-        )}
-        {(hosted || oidc.whop || oidc.enabled || oidc.google || oidc.microsoft || oidc.github || oidc.apple) &&
-          (mode === 'signin' || mode === 'signup') && (
+          {emailEnabled && (
             <>
-              {(hosted || oidc.whop) && (
-                <Button
-                  variant="primary"
-                  size="lg"
-                  block
-                  type="button"
-                  disabled={busy}
-                  onClick={() => socialSignIn('whop')}
-                >
-                  {t('auth.continueWhop')}
-                </Button>
+              {mode === 'signup' && (
+                <Field label={t('auth.nameLabel')} htmlFor={`${id}-name`} labelVariant="form">
+                  <Input
+                    id={`${id}-name`}
+                    ref={firstField}
+                    inputSize="lg"
+                    className="bg-sub focus:bg-surface"
+                    value={name}
+                    onChange={(e) => setNameField(e.target.value)}
+                    placeholder="Kevin"
+                    autoComplete="name"
+                  />
+                </Field>
               )}
-              {oidc.google && (
-                <Button
-                  variant="default"
-                  size="lg"
-                  block
-                  className="border-line"
-                  type="button"
-                  onClick={() => socialSignIn('google')}
-                  disabled={busy}
-                >
-                  <GoogleMark />
-                  {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'Google' })}
-                </Button>
+              {mode !== 'reset' && (
+                <Field label={t('auth.emailLabel')} htmlFor={`${id}-email`} labelVariant="form">
+                  <Input
+                    id={`${id}-email`}
+                    ref={mode === 'signup' ? undefined : firstField}
+                    inputSize="lg"
+                    className="bg-sub focus:bg-surface"
+                    type="email"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder={t('auth.emailPlaceholder')}
+                    autoComplete="email"
+                  />
+                </Field>
               )}
-              {oidc.microsoft && (
-                <Button
-                  variant="default"
-                  size="lg"
-                  block
-                  className="border-line"
-                  type="button"
-                  onClick={() => socialSignIn('microsoft')}
-                  disabled={busy}
-                >
-                  <MicrosoftMark />
-                  {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'Microsoft' })}
-                </Button>
-              )}
-              {oidc.github && (
-                <Button
-                  variant="default"
-                  size="lg"
-                  block
-                  className="border-line"
-                  type="button"
-                  onClick={() => socialSignIn('github')}
-                  disabled={busy}
-                >
-                  <GithubMark />
-                  {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'GitHub' })}
-                </Button>
-              )}
-              {oidc.apple && (
-                <Button
-                  variant="default"
-                  size="lg"
-                  block
-                  className="border-line"
-                  type="button"
-                  onClick={() => socialSignIn('apple')}
-                  disabled={busy}
-                >
-                  <AppleMark />
-                  {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'Apple' })}
-                </Button>
-              )}
-              {oidc.enabled && (
-                <Button
-                  variant="default"
-                  size="lg"
-                  block
-                  className="border-line"
-                  type="button"
-                  onClick={ssoSignIn}
-                  disabled={busy}
-                >
-                  {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: oidc.displayName ?? '' })}
-                </Button>
-              )}
-              {emailEnabled && (
-                <div className="flex items-center gap-3 text-caption uppercase tracking-wide text-ink-faint">
-                  <span className="h-px flex-1 bg-line" />
-                  {t('auth.or')}
-                  <span className="h-px flex-1 bg-line" />
-                </div>
+              {mode !== 'forgot' && (
+                <Field className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5">
+                  <Label htmlFor={`${id}-password`} variant="form" className="mb-0">
+                    {t(mode === 'reset' ? 'auth.newPasswordLabel' : 'auth.passwordLabel')}
+                  </Label>
+                  <Input
+                    id={`${id}-password`}
+                    inputSize="lg"
+                    className="col-span-2 row-start-2 bg-sub focus:bg-surface"
+                    type="password"
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={mode === 'signin' ? '••••••••' : t('auth.passwordPlaceholder')}
+                    autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                  />
+                  {mode === 'signin' && (
+                    <Button
+                      variant="link"
+                      size="inline"
+                      className="col-start-2 row-start-1 -my-1 min-h-6 text-label text-ink-soft hover:text-ink pointer-coarse:min-h-9"
+                      onClick={() => switchMode('forgot')}
+                    >
+                      {t('auth.forgotPassword')}
+                    </Button>
+                  )}
+                </Field>
               )}
             </>
           )}
-        {emailEnabled && (
-          <>
-            {mode === 'signup' && (
-              <Field label={t('auth.nameLabel')} labelVariant="form">
-                <Input
-                  variant="well"
-                  value={name}
-                  onChange={(e) => setNameField(e.target.value)}
-                  placeholder="Kevin"
-                  autoComplete="name"
-                />
-              </Field>
-            )}
-            {mode !== 'reset' && (
-              <Field label={t('auth.emailLabel')} labelVariant="form">
-                <Input
-                  variant="well"
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={t('auth.emailPlaceholder')}
-                  autoComplete="email"
-                />
-              </Field>
-            )}
-            {mode !== 'forgot' && (
-              <Field label={t(mode === 'reset' ? 'auth.newPasswordLabel' : 'auth.passwordLabel')} labelVariant="form">
-                <Input
-                  variant="well"
-                  type="password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === 'signin' ? '••••••••' : t('auth.passwordPlaceholder')}
-                  autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-                />
-              </Field>
-            )}
-            {mode === 'signin' && (
-              <Button
-                variant="link"
-                size="inline"
-                className="-mt-1.5 self-end font-normal text-ink-faint hover:text-ink"
-                onClick={() => switchMode('forgot')}
-              >
-                {t('auth.forgotPassword')}
+          {notice && <Callout role="status">{notice}</Callout>}
+          {error && (
+            <Callout tone="error" role="alert">
+              {error}
+              {suggestMode && (
+                <Button
+                  variant="link"
+                  size="inline"
+                  className="mt-1.5 flex min-h-7 text-body text-accent-ink underline pointer-coarse:min-h-11"
+                  onClick={() => switchMode(suggestMode)}
+                >
+                  {t(suggestMode === 'signup' ? 'auth.createAccountInstead' : 'auth.signInInstead')}
+                  <ArrowRightIcon size={12} />
+                </Button>
+              )}
+              {unverified && (
+                <Button
+                  variant="link"
+                  size="inline"
+                  className="mt-1.5 flex min-h-7 text-body text-accent-ink underline pointer-coarse:min-h-11"
+                  onClick={resendVerification}
+                  disabled={busy}
+                >
+                  {t('auth.resendVerification')}
+                  <ArrowRightIcon size={12} />
+                </Button>
+              )}
+            </Callout>
+          )}
+          {emailEnabled && (
+            <>
+              <Button variant="primary" size="lg" block className="mt-1" type="submit" disabled={busy} aria-busy={busy}>
+                {busy
+                  ? t('common.loading')
+                  : mode === 'signin'
+                    ? t('auth.signIn')
+                    : mode === 'signup'
+                      ? t('auth.signUp')
+                      : mode === 'forgot'
+                        ? t('auth.sendResetLink')
+                        : t('auth.setNewPassword')}
               </Button>
-            )}
-          </>
-        )}
-        {notice && <Callout>{notice}</Callout>}
-        {error && (
-          <Callout tone="error">
-            {error}
-            {suggestMode && (
-              <Button
-                variant="link"
-                size="inline"
-                className="mt-1.5 flex text-accent-ink underline"
-                onClick={() => switchMode(suggestMode)}
-              >
-                {t(suggestMode === 'signup' ? 'auth.createAccountInstead' : 'auth.signInInstead')}
-                <ArrowRightIcon size={12} />
-              </Button>
-            )}
-            {unverified && (
-              <Button
-                variant="link"
-                size="inline"
-                className="mt-1.5 flex text-accent-ink underline"
-                onClick={resendVerification}
-                disabled={busy}
-              >
-                {t('auth.resendVerification')}
-                <ArrowRightIcon size={12} />
-              </Button>
-            )}
-          </Callout>
-        )}
-        {emailEnabled && (
-          <>
-            <Button variant="primary" size="lg" block className="mt-2" type="submit" disabled={busy}>
-              {busy
-                ? '…'
-                : mode === 'signin'
-                  ? t('auth.signIn')
-                  : mode === 'signup'
-                    ? t('auth.signUp')
-                    : mode === 'forgot'
-                      ? t('auth.sendResetLink')
-                      : t('auth.setNewPassword')}
-            </Button>
-            {(oidc.emailPasswordSignup || mode !== 'signin') && (
-              <Button
-                variant="link"
-                size="sm"
-                className="p-1.5 text-body font-normal text-ink-faint hover:text-ink"
-                onClick={() => switchMode(mode === 'signin' ? 'signup' : 'signin')}
-              >
-                {t(mode === 'signin' ? 'auth.noAccountSignUp' : 'auth.haveAccountSignIn')}
-              </Button>
-            )}
-          </>
-        )}
-      </AuthCard>
+              {(oidc.emailPasswordSignup || mode !== 'signin') && (
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="min-h-10 self-center text-copy text-ink-soft hover:text-ink pointer-coarse:min-h-11"
+                  onClick={() => switchMode(mode === 'signin' ? 'signup' : 'signin')}
+                >
+                  {t(mode === 'signin' ? 'auth.noAccountSignUp' : 'auth.haveAccountSignIn')}
+                </Button>
+              )}
+            </>
+          )}
+        </AuthPanel>
+      </div>
     </Screen>
   )
 }

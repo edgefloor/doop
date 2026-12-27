@@ -1,14 +1,12 @@
 import { agentDisplayName } from '../lib/roleDisplayName'
-import { useMemo, type CSSProperties } from 'react'
+import { useMemo } from 'react'
 import { useStore } from '../lib/store'
 import { AgentIcon } from './AgentIcon'
-import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
 
-/** Floating stack of live "what I'm working on" statuses (agents post via
- *  set_status): one small white pill each, at the top-left of the open
- *  canvas, beside the tool rail. */
-export function WorkingNow({ style, className }: { style?: CSSProperties; className?: string }) {
+/** Short agent updates share the notification column on desktop and
+ *  sit just above the drawing tools on phones. */
+export function WorkingNow() {
   /* select the stable records and derive here: a selector returning a fresh
      array would re-render this on every store tick, pans included */
   const t = useT()
@@ -18,17 +16,11 @@ export function WorkingNow({ style, className }: { style?: CSSProperties; classN
   const streaming = useMemo(() => new Set(Object.values(streams).map((s) => s.name)), [streams])
   if (working.length === 0) return null
   return (
-    <div
-      className={cn(
-        'pointer-events-none absolute top-3.5 z-30 flex max-w-[min(420px,50vw)] flex-col items-start gap-1.5 transition-[left] duration-150 phone:top-auto phone:right-2 phone:bottom-[calc(56px+env(safe-area-inset-bottom))] phone:left-2! phone:max-w-none',
-        className,
-      )}
-      style={style}
-    >
+    <div className="pointer-events-none! z-30 flex max-w-[min(420px,100%)] shrink-0 flex-col items-start gap-1.5 self-start phone:absolute phone:inset-x-2 phone:bottom-[calc(56px+env(safe-area-inset-bottom))] phone:max-h-[40%] phone:max-w-none phone:overflow-y-auto phone:overscroll-contain phone:p-1">
       {working.map((p) => (
         <div
           key={p.clientId}
-          className="pointer-events-auto flex h-7 max-w-full min-w-0 animate-[chip-in_0.2s_ease] items-center gap-2 rounded-control bg-surface pr-2.5 pl-2 text-label text-ink-soft shadow-ring"
+          className="pointer-events-auto flex h-7 max-w-full min-w-0 shrink-0 animate-[chip-in_0.2s_ease] items-center gap-2 rounded-control bg-surface pr-2.5 pl-2 text-label text-ink-soft shadow-ring"
           title={`${agentDisplayName(p.name)}${p.owner ? ` (${t('canvas.agentOf', { owner: p.owner })})` : ''}: ${p.status}`}
         >
           {p.kind === 'agent' ? (
@@ -38,7 +30,7 @@ export function WorkingNow({ style, className }: { style?: CSSProperties; classN
           ) : (
             <span className="size-2 flex-none rounded-full" style={{ background: p.color }} />
           )}
-          <b className="flex-none font-medium text-ink">{agentDisplayName(p.name)}</b>
+          <b className="max-w-[45%] flex-none truncate font-medium text-ink">{agentDisplayName(p.name)}</b>
           <span className="truncate">{p.status}</span>
           {streaming.has(p.name) && (
             <span className="size-1.5 flex-none animate-[status-pulse_1.6s_ease-in-out_infinite] rounded-full bg-success" />

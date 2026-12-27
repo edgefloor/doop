@@ -40,6 +40,8 @@
 		000000000000000000000263 /* Shared/AgentActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000259 /* Shared/AgentActivityAttributes.swift */; };
 		000000000000000000000264 /* Tondo/AgentLiveActivities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000025A /* Tondo/AgentLiveActivities.swift */; };
 		000000000000000000000265 /* Tondo/GlassDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000025B /* Tondo/GlassDock.swift */; };
+		A63A00000000000000000001 /* Tondo/AgentSymbols.swift in Sources */ = {isa = PBXBuildFile; fileRef = A63A00000000000000000002 /* Tondo/AgentSymbols.swift */; };
+		A63A00000000000000000003 /* Tondo/AgentStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = A63A00000000000000000004 /* Tondo/AgentStudio.swift */; };
 		00000000000000000000026C /* Tondo/Core/AgentActivityState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000258 /* Tondo/Core/AgentActivityState.swift */; };
 		00000000000000000000026D /* Shared/AgentActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000259 /* Shared/AgentActivityAttributes.swift */; };
 		00000000000000000000026E /* TondoActivity/TondoActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000025C /* TondoActivity/TondoActivity.swift */; };
@@ -109,6 +111,8 @@
 		000000000000000000000259 /* Shared/AgentActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/AgentActivityAttributes.swift; sourceTree = SOURCE_ROOT; };
 		00000000000000000000025A /* Tondo/AgentLiveActivities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tondo/AgentLiveActivities.swift; sourceTree = SOURCE_ROOT; };
 		00000000000000000000025B /* Tondo/GlassDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tondo/GlassDock.swift; sourceTree = SOURCE_ROOT; };
+		A63A00000000000000000002 /* Tondo/AgentSymbols.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tondo/AgentSymbols.swift; sourceTree = SOURCE_ROOT; };
+		A63A00000000000000000004 /* Tondo/AgentStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tondo/AgentStudio.swift; sourceTree = SOURCE_ROOT; };
 		00000000000000000000025C /* TondoActivity/TondoActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TondoActivity/TondoActivity.swift; sourceTree = SOURCE_ROOT; };
 		00000000000000000000025D /* Tondo/Core/Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tondo/Core/Models.swift; sourceTree = SOURCE_ROOT; };
 		000000000000000000000276 /* TondoActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = TondoActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -141,6 +145,8 @@
 				000000000000000000000259 /* Shared/AgentActivityAttributes.swift */,
 				00000000000000000000025A /* Tondo/AgentLiveActivities.swift */,
 				00000000000000000000025B /* Tondo/GlassDock.swift */,
+				A63A00000000000000000002 /* Tondo/AgentSymbols.swift */,
+				A63A00000000000000000004 /* Tondo/AgentStudio.swift */,
 				00000000000000000000025C /* TondoActivity/TondoActivity.swift */,
 				000000000000000000000331 /* TondoActivity/PrivacyInfo.xcprivacy */,
 				00000000000000000000025D /* Tondo/Core/Models.swift */,
@@ -318,6 +324,8 @@
 				000000000000000000000263 /* Shared/AgentActivityAttributes.swift in Sources */,
 				000000000000000000000264 /* Tondo/AgentLiveActivities.swift in Sources */,
 				000000000000000000000265 /* Tondo/GlassDock.swift in Sources */,
+				A63A00000000000000000001 /* Tondo/AgentSymbols.swift in Sources */,
+				A63A00000000000000000003 /* Tondo/AgentStudio.swift in Sources */,
 				000000000000000000000190 /* Core/Models.swift in Sources */,
 				000000000000000000000350 /* Core/FrameSnapping.swift in Sources */,
 				000000000000000000000362 /* Core/FrameWorkers.swift in Sources */,

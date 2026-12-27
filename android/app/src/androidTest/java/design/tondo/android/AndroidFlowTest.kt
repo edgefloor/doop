@@ -150,6 +150,20 @@ class AndroidFlowTest {
             throw e
         }
     }
+    @Test fun firstLaunchAsksForServerBeforeSignIn() {
+        context.getSharedPreferences("settings", 0).edit().remove("server").commit()
+        scenario = ActivityScenario.launch(Intent(context, MainActivity::class.java))
+        awaitText("Server address")
+        compose.onNodeWithText("Server address").performTextInput("https://example.test/a/path")
+        Espresso.closeSoftKeyboard()
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        awaitText("Enter only the server origin, without a path or credentials.")
+        compose.onNodeWithText("Server address").performTextReplacement(server.url("/").toString())
+        Espresso.closeSoftKeyboard()
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        awaitText("Email")
+    }
+
     private fun openCanvas() {
         scenario=ActivityScenario.launch(Intent(context,MainActivity::class.java))
         awaitText("Email")

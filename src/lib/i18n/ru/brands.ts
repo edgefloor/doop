@@ -1,7 +1,7 @@
 import type { Catalog } from '..'
 
 export const brands: Catalog['brands'] = {
-  title: 'Бренды',
+  title: 'Брендбуки',
   intro: 'Соберите логотипы, стили и компоненты вместе. Применяйте нужную версию к любому холсту.',
   newKit: 'Новый брендбук',
   empty: 'Создайте первый брендбук',

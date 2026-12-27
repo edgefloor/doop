@@ -47,6 +47,71 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
   const active = (name: string) => page.waitForSelector(`button[aria-current="page"] ::-p-text(${name})`)
   const param = (name: string) => new URL(page.url()).searchParams.get(name)
 
+  it('fits a compact phone, searches directly and remembers the chosen view', async () => {
+    await page.setViewport({ width: 320, height: 600, isMobile: true, hasTouch: true })
+    await page.goto(web.origin)
+    await page.waitForSelector('[data-slot="tile"]')
+    expect(await page.$eval('h1', (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await click('Search canvases')
+    await page.waitForSelector('[role="combobox"]:focus')
+    await page.keyboard.type('Launch')
+    await page.waitForSelector('[role="option"] ::-p-text(Launch)')
+    expect(
+      await page.$eval('[role="combobox"]', (el) => {
+        const active = document.getElementById(el.getAttribute('aria-activedescendant')!)
+        return active?.getAttribute('aria-selected')
+      }),
+    ).toBe('true')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[role="dialog"]', { hidden: true })
+    await page.locator('[aria-label="List view"]').click()
+    await page.reload()
+    await page.waitForSelector('[aria-label="List view"][data-state="on"]')
+    await page.locator('[aria-label="Grid view"]').click()
+    await click('Pin to sidebar · Launch')
+    await click('Unpin from sidebar · Launch')
+    await click('Show sidebar')
+    await page.waitForSelector('[role="dialog"] [aria-label="Workspaces"]')
+    expect(
+      await page.$eval('[role="dialog"]', (drawer) => {
+        const account = Array.from(drawer.querySelectorAll('button')).find((b) => b.textContent?.includes('Tester'))!
+        return account.getBoundingClientRect().bottom <= drawer.getBoundingClientRect().bottom
+      }),
+    ).toBe(true)
+  })
+
+  it('keeps the folder path readable and makes the whole preview open the canvas', async () => {
+    await page.setViewport({ width: 320, height: 640, isMobile: true, hasTouch: true })
+    await page.goto(web.origin + `/?scope=ws:${workspaceId}/${folderId}`)
+    await page.waitForSelector('nav h2 ::-p-text(Marketing)')
+    expect(await page.$eval('nav h2', (el) => el.clientWidth >= el.scrollWidth)).toBe(true)
+    const preview = '[data-slot="tile-cover"]'
+    await page.waitForSelector(preview)
+    expect(
+      await page.$eval(preview, (el) => {
+        const r = el.getBoundingClientRect()
+        const pin = el.closest('[data-slot="tile"]')!.querySelector('button[aria-label^="Pin"]')!
+        return pin.getBoundingClientRect().top >= r.bottom
+      }),
+    ).toBe(true)
+    await page.tap(preview)
+    await page.waitForSelector('[data-title-input]')
+    expect(new URL(page.url()).pathname).toBe(`/c/${canvasId}`)
+    expect(await page.$eval('[data-title-input]', (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  })
+
+  it('reaches both ends of workspace navigation on a small phone', async () => {
+    await page.setViewport({ width: 320, height: 568, isMobile: true, hasTouch: true })
+    await page.goto(web.origin + '/w/' + workspaceId)
+    await click('People')
+    await page.locator('::-p-aria(Settings[role="menuitemradio"])').click()
+    await page.waitForSelector('[data-slot="menu-button"] ::-p-text(Settings)')
+    expect(await page.$eval('[data-slot="dash-content"]', (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await click('Settings')
+    await page.locator('::-p-aria(People[role="menuitemradio"])').click()
+    await page.waitForSelector('[data-slot="menu-button"] ::-p-text(People)')
+  })
+
   it('opens the floating workspace drawer on phones and closes it after navigation', async () => {
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
@@ -133,6 +198,28 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     expect(new URL(page.url()).pathname).toBe('/settings')
   })
 
+  it('keeps AI connections and setup actions within a short, narrow window', async () => {
+    await page.setViewport({ width: 320, height: 360, hasTouch: true })
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+    await page.goto(web.origin + '/connections')
+    await page.waitForSelector('[role="tablist"]')
+    expect(await page.$eval('[data-slot="dash-content"]', (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await click('Connect Codex')
+    await page.waitForSelector('[role="dialog"] [data-slot="modal-actions"]')
+    const bounds = await page.$eval('[role="dialog"]', (dialog) => {
+      const actions = dialog.querySelector('[data-slot="modal-actions"]')!.getBoundingClientRect()
+      const steps = dialog.querySelector('[data-slot="steps"]')!.parentElement!
+      return {
+        fits: actions.left >= 0 && actions.right <= innerWidth && actions.bottom <= innerHeight,
+        scrollable: steps.clientHeight > 0 && steps.scrollHeight > steps.clientHeight,
+        wraps: steps.scrollWidth <= steps.clientWidth,
+      }
+    })
+    expect(bounds).toEqual({ fits: true, scrollable: true, wraps: true })
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[role="dialog"]', { hidden: true })
+  })
+
   it('opens AI connections from Settings and preserves legacy desktop canvas returns', async () => {
     await page.goto(web.origin + '/settings')
     await click('AI connections')
@@ -153,6 +240,7 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     await click('Create key')
     await page.waitForSelector('.ph-no-capture [data-slot="code-block"]')
     await page.locator('::-p-aria(Orbit[role="tab"])').click()
+    await page.waitForSelector('[role="tab"][aria-selected="true"] ::-p-text(Orbit)')
     expect(param('section')).toBe('orbit')
     await page.goBack()
     await page.waitForSelector('button[aria-label="Revoke Build service"]')

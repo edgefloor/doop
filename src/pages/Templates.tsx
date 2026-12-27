@@ -1,7 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { TemplateSummary } from '../../shared/tondoTemplates'
 import { AppRail, railLayout } from '@/components/AppRail'
-import { OrbitMark } from '@/components/OrbitMark'
 import { TemplateCover } from '@/components/templates/TemplateCover'
 import { TemplateDetail } from '@/components/templates/TemplateDetail'
 import { TemplateWorkspace } from '@/components/templates/TemplateWorkspace'
@@ -9,9 +8,9 @@ import { TemplateSelect } from '@/components/templates/TemplateSelect'
 import { useTemplateCatalog } from '@/components/templates/catalog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { DashContent, DashHeader, DashLayout, DashMain, DashTitle } from '@/components/ui/dash'
+import { DashContent, DashHeader, DashLayout, DashMain, DashSubtitle, DashTitle } from '@/components/ui/dash'
 import { EmptyState } from '@/components/ui/empty-state'
-import { ArrowRightIcon, GridIcon } from '@/components/ui/icons'
+import { ArrowRightIcon, GridIcon, LayoutTemplateIcon, SearchIcon } from '@/components/ui/icons'
 import { Pressable } from '@/components/ui/pressable'
 import { SearchField } from '@/components/ui/search-field'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -19,7 +18,7 @@ import { MetaLine, Tile, TileBody } from '@/components/ui/tile'
 import { useT } from '@/lib/i18n'
 import { navigate } from '@/lib/navigate'
 
-const grid = 'grid grid-cols-[minmax(0,1fr)] gap-4 xs:grid-cols-[repeat(auto-fill,minmax(265px,1fr))]'
+const grid = 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,248px),1fr))] gap-4 xl:gap-5'
 
 export function Templates({ workspaceId }: { workspaceId: string | null }) {
   const t = useT()
@@ -34,50 +33,70 @@ export function Templates({ workspaceId }: { workspaceId: string | null }) {
     <DashLayout className={railLayout}>
       <AppRail active="templates" />
       <DashMain className="[background:var(--paper)]">
-        <DashHeader variant="bare" className="md:h-auto md:pt-11 md:pl-6 md:pr-11">
-          <DashTitle className="flex min-w-0 flex-1 items-center gap-2 text-heading font-semibold tracking-tight md:text-workspace">
-            {t('templates.heading')}
-            <OrbitMark active={!catalog && error === null} />
-          </DashTitle>
-          <TemplateWorkspace workspaceId={workspaceId} />
-        </DashHeader>
-        <DashContent className="pt-1 md:pt-5 md:pl-6 md:pr-11">
-          {error !== null ? (
-            <EmptyState
-              title={t('templates.loadFailed')}
-              description={error}
-              action={<Button onClick={retry}>{t('common.retry')}</Button>}
-            />
-          ) : !catalog ? (
-            <div className={grid} aria-label={t('common.loading')} aria-busy>
-              {[0, 1, 2, 3].map((index) => (
-                <Skeleton key={index} index={index} shape="tile" aspect="16/10" />
-              ))}
+        <DashHeader variant="bare" className="md:hidden" />
+        <DashContent className="pt-2 md:pt-10 lg:pr-10">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <DashTitle className="font-semibold tracking-tight md:text-workspace">{t('templates.heading')}</DashTitle>
+              <TemplateWorkspace workspaceId={workspaceId} />
             </div>
-          ) : !catalog.groups.length ? (
-            <EmptyState
-              variant="dashed"
-              title={t('templates.empty')}
-              description={t('templates.saveHint', { action: t('templates.saveTemplate') })}
-              action={
-                <Button variant="primary" onClick={pickCanvas}>
-                  <GridIcon />
-                  {t('templates.pickCanvas')}
-                </Button>
-              }
-            />
-          ) : (
-            <>
-              <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-body text-ink-soft">
-                {t('templates.saveHint', { action: t('templates.saveTemplate') })}
-                <Button variant="link" size="inline" onClick={pickCanvas}>
-                  {t('templates.pickCanvas')}
-                  <ArrowRightIcon />
-                </Button>
-              </div>
-              <Gallery groups={catalog.groups} onOpen={(versions, selected) => setDetail({ versions, selected })} />
-            </>
+            {!!catalog?.groups.length && (
+              <Button className="max-md:min-h-11" variant="primary" onClick={pickCanvas}>
+                <GridIcon />
+                {t('templates.pickCanvas')}
+              </Button>
+            )}
+          </div>
+          {!!catalog?.groups.length && (
+            <DashSubtitle className="max-w-[70ch] text-copy">
+              {t('templates.saveHint', { action: t('templates.saveTemplate') })}
+            </DashSubtitle>
           )}
+          <div className="mt-6">
+            {error !== null ? (
+              <EmptyState
+                variant="dashed"
+                role="alert"
+                className="wrap-anywhere"
+                title={t('templates.loadFailed')}
+                description={error}
+                action={
+                  <Button className="max-md:min-h-11" onClick={retry}>
+                    {t('common.retry')}
+                  </Button>
+                }
+              />
+            ) : !catalog ? (
+              <div className={grid} role="status" aria-label={t('common.loading')} aria-busy>
+                {[0, 1, 2, 3].map((index) => (
+                  <Skeleton key={index} index={index} shape="tile" aspect="16/10" />
+                ))}
+              </div>
+            ) : !catalog.groups.length ? (
+              <EmptyState
+                variant="dashed"
+                className="border-solid bg-surface/60 py-12 md:py-16"
+                illustration={
+                  <div aria-hidden className="relative grid h-12 w-16 place-items-center">
+                    <span className="absolute inset-0 -rotate-12 rounded-row bg-(--silver) shadow-ring" />
+                    <span className="grid size-full rotate-6 place-items-center rounded-row bg-(--graphite) text-(--silver) shadow-ring">
+                      <LayoutTemplateIcon size={28} />
+                    </span>
+                  </div>
+                }
+                title={t('templates.empty')}
+                description={t('templates.saveHint', { action: t('templates.saveTemplate') })}
+                action={
+                  <Button variant="primary" className="max-md:min-h-11" onClick={pickCanvas}>
+                    <GridIcon />
+                    {t('templates.pickCanvas')}
+                  </Button>
+                }
+              />
+            ) : (
+              <Gallery groups={catalog.groups} onOpen={(versions, selected) => setDetail({ versions, selected })} />
+            )}
+          </div>
         </DashContent>
       </DashMain>
       {detail && <TemplateDetail {...detail} workspaceId={workspaceId} onClose={() => setDetail(null)} />}
@@ -93,6 +112,7 @@ function Gallery({
   onOpen: (versions: TemplateSummary[], selected: TemplateSummary) => void
 }) {
   const t = useT()
+  const searchInput = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState('')
   const [category, setCategory] = useState('')
@@ -112,6 +132,7 @@ function Gallery({
     setScope('')
     setCategory('')
     setTag('')
+    searchInput.current?.focus()
   }
 
   // A renamed or recategorized template should still be findable by its old name.
@@ -130,10 +151,11 @@ function Gallery({
 
   return (
     <>
-      <div className="mb-5 flex flex-wrap gap-2.5">
+      <div className="mb-5 flex flex-wrap gap-2.5 max-md:[&_[data-slot=select-trigger]]:h-11">
         <SearchField
+          ref={searchInput}
           type="search"
-          className="h-10 min-w-0 flex-[2_1_100%] md:h-9 md:flex-[2_1_240px]"
+          className="h-11 min-w-0 flex-[2_1_100%] md:h-9 lg:flex-[2_1_240px] lg:max-w-sm"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('templates.search')}
@@ -161,7 +183,7 @@ function Gallery({
       {filtered && results.length > 0 && (
         <div className="mb-4 flex items-center gap-3 text-caption text-ink-soft">
           <span role="status">{t('community.visibleOf', { visible: results.length, total: groups.length })}</span>
-          <Button size="inline" variant="link" onClick={reset}>
+          <Button size="inline" className="max-md:min-h-11" variant="link" onClick={reset}>
             {t('templates.reset')}
           </Button>
         </div>
@@ -169,18 +191,26 @@ function Gallery({
       {!results.length ? (
         <EmptyState
           variant="dashed"
+          role="status"
+          illustration={<SearchIcon size={28} className="text-ink-soft" />}
           title={t('templates.noResults')}
           description={t('templates.tryAgain')}
-          action={<Button onClick={reset}>{t('templates.reset')}</Button>}
+          action={
+            <Button className="max-md:min-h-11" onClick={reset}>
+              {t('templates.reset')}
+            </Button>
+          }
         />
       ) : (
         <div className={grid}>
           {results.map(({ versions, match }) => (
-            <Tile key={match.id}>
+            <Tile key={match.id} tone="solid" className="transition-shadow hover:shadow-elevation-1-hover">
               <TemplateCover cover={match.cover} />
               <TileBody className="flex flex-1 flex-col gap-1.5 p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="truncate text-copy font-semibold">{match.name}</h2>
+                  <h2 className="truncate text-lead font-semibold tracking-tight" title={match.name}>
+                    {match.name}
+                  </h2>
                   <Badge tone="outline">{t('templates.revision', { version: match.version })}</Badge>
                 </div>
                 {match.description && (
@@ -188,9 +218,14 @@ function Gallery({
                 )}
                 <MetaLine
                   className="mt-auto pt-1 text-ink-soft"
-                  trailing={<ArrowRightIcon aria-hidden className="ml-auto shrink-0" />}
+                  trailing={
+                    <ArrowRightIcon
+                      aria-hidden
+                      className="ml-auto shrink-0 group-hover:text-ink group-focus-within:text-ink"
+                    />
+                  }
                 >
-                  <span>{t(`templates.${match.visibility}`)}</span>
+                  <span className="truncate">{t(`templates.${match.visibility}`)}</span>
                   {match.category && <span className="truncate">{match.category}</span>}
                   <span className="shrink-0">{t('templates.frames', { count: match.frames.length })}</span>
                 </MetaLine>
@@ -221,7 +256,7 @@ function Filter({
 }) {
   if (!options.length) return null
   return (
-    <div className="min-w-0 flex-[1_1_120px] md:max-w-[175px]">
+    <div className="min-w-0 flex-[1_1_128px] lg:max-w-44">
       <TemplateSelect
         label={label}
         value={'-' + value}

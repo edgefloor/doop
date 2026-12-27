@@ -1,10 +1,10 @@
-import { Fragment, useState, type ComponentType } from 'react'
+import { useState, type ComponentType } from 'react'
 import { PRESENT_SHORTCUT_HINT } from '../lib/keys'
 import { navigate } from '../lib/navigate'
 import { useStore } from '../lib/store'
 import { useT } from '../lib/i18n'
 import { cn } from '../lib/utils'
-import { BarDivider, BarPill, barIconBtn, barPillBtn, barPillIconBtn } from './TopBar'
+import { BarDivider, barIconBtn, barPillBtn, barPillIconBtn } from './TopBar'
 import { Button } from './ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
 import { GearIcon, LayersIcon, MoreHorizontalIcon, PrototypeModeIcon, type IconProps } from './ui/icons'
@@ -24,40 +24,34 @@ export interface CanvasAction {
   run: () => void
 }
 
-/** A wide window: files in one pill, sharing and Play in the next. */
-export function CanvasActionPills({ actions }: { actions: CanvasAction[] }) {
-  const files = actions.filter(({ id }) => id === 'import' || id === 'export')
-  const showing = actions.filter(({ id }) => id === 'share' || id === 'present')
+/** File actions live with the document. Sharing and playback stay together. */
+export function CanvasActionGroup({ actions, group }: { actions: CanvasAction[]; group: 'files' | 'sharing' }) {
+  const items = actions.filter(({ id }) => (id === 'import' || id === 'export') === (group === 'files'))
+  if (!items.length) return null
   return (
     <>
-      {files.length > 0 && (
-        <BarPill>
-          {files.map((action, i) => (
-            <Fragment key={action.id}>
-              {i > 0 && <BarDivider className="mx-0.5" />}
-              <PillButton action={action} />
-            </Fragment>
-          ))}
-        </BarPill>
+      {group === 'files' && <BarDivider />}
+      {items.map((action) =>
+        action.id === 'present' ? (
+          <PlayButton key={action.id} action={action} />
+        ) : (
+          <PillButton key={action.id} action={action} />
+        ),
       )}
-      <BarPill>
-        {showing.map((action) =>
-          action.id === 'present' ? (
-            <PlayButton key={action.id} action={action} />
-          ) : (
-            <PillButton key={action.id} action={action} />
-          ),
-        )}
-      </BarPill>
     </>
   )
 }
 
-function PillButton({ action: { Icon, label, title, run } }: { action: CanvasAction }) {
+function PillButton({ action: { id, Icon, label, title, run } }: { action: CanvasAction }) {
   return (
-    <Button variant="bare" className={barPillBtn} onClick={run} title={title}>
+    <Button
+      variant="bare"
+      className={cn(barPillBtn, id !== 'share' && 'max-xl:size-[30px] max-xl:p-0')}
+      onClick={run}
+      title={title ?? label}
+    >
       <Icon className="size-3.5" />
-      {label}
+      <span className={id !== 'share' ? 'max-xl:sr-only' : undefined}>{label}</span>
     </Button>
   )
 }
@@ -111,7 +105,7 @@ export function CanvasActionsMenu({ actions, docked }: { actions: CanvasAction[]
   )
 }
 
-const sheetRow = 'h-11 justify-start gap-2.5 border-line bg-surface px-4'
+const sheetRow = 'h-auto min-h-12 justify-start gap-3 px-3 py-2 text-left whitespace-normal text-copy text-ink'
 
 /** A phone: a sheet with the same actions, and what the desktop keeps in its
  *  rails and tool strip (Layers, Prototype mode, settings). */
@@ -135,51 +129,64 @@ export function CanvasActionsSheet({
     <Sheet open={open} onOpenChange={setOpen}>
       <Tooltip label={t('canvas.canvasActions')} side="bottom" align="end">
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" className={barIconBtn} aria-label={t('canvas.canvasActions')}>
+          <Button variant="bare" size="icon" className="size-10 text-ink" aria-label={t('canvas.canvasActions')}>
             <MoreHorizontalIcon className="size-4" />
           </Button>
         </SheetTrigger>
       </Tooltip>
       <SheetContent
         side="bottom"
-        className="gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 pb-[env(safe-area-inset-bottom)] shadow-pop"
+        className="mx-auto max-h-[calc(var(--app-height)-env(safe-area-inset-top)-12px)] max-w-[500px] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 pb-[env(safe-area-inset-bottom)] shadow-pop [&_[data-slot=sheet-close]]:top-2 [&_[data-slot=sheet-close]]:right-2 [&_[data-slot=sheet-close]]:size-10 [&_[data-slot=sheet-close]]:shadow-none"
       >
-        <div className="border-b border-line-soft px-5 py-4 pr-14">
+        <div className="shrink-0 px-5 pt-4 pr-14 pb-3">
           <SheetTitle className="text-heading font-semibold">{t('canvas.canvasActions')}</SheetTitle>
-          <SheetDescription className="mt-1 text-copy text-ink-soft">
-            {t('canvas.canvasActionsDescription')}
-          </SheetDescription>
+          <SheetDescription className="sr-only">{t('canvas.canvasActionsDescription')}</SheetDescription>
         </div>
-        {/* the same glyphs as the desktop bar and islands; pages live
-            in the Layers sheet, as on desktop */}
-        <div className="grid gap-2 p-4 [&_svg]:size-3.5 [&_svg]:text-ink-soft">
-          <Button variant="ghost" className={sheetRow} onClick={closeThen(onOpenLayers)}>
-            <LayersIcon /> {t('canvas.layers')}
-          </Button>
-          {actions.map(({ id, Icon, label, disabled, run }) => (
-            <Button key={id} variant="ghost" className={sheetRow} disabled={disabled} onClick={closeThen(run)}>
-              <Icon /> {label}
+        <div className="canvas-action-list min-h-0 overflow-y-auto overscroll-contain px-3 pb-3">
+          <div className="grid grid-flow-col auto-cols-fr gap-2 px-1 pb-3">
+            {actions
+              .filter(({ id }) => id !== 'present')
+              .map(({ id, Icon, label, disabled, run }) => (
+                <Button
+                  key={id}
+                  variant="bare"
+                  className="h-auto min-h-16 flex-col gap-1.5 whitespace-normal rounded-card bg-sub px-1 py-2 text-label text-ink hover:bg-paper-deep"
+                  disabled={disabled}
+                  onClick={closeThen(run)}
+                >
+                  <Icon className="size-[18px]" /> {label}
+                </Button>
+              ))}
+          </div>
+          <div className="flex flex-col border-t border-line-soft pt-1">
+            {actions
+              .filter(({ id }) => id === 'present')
+              .map(({ id, Icon, label, disabled, run }) => (
+                <Button key={id} variant="bare" className={sheetRow} disabled={disabled} onClick={closeThen(run)}>
+                  <Icon /> {label}
+                </Button>
+              ))}
+            <Button variant="bare" className={sheetRow} onClick={closeThen(onOpenLayers)}>
+              <LayersIcon /> {t('canvas.layers')}
             </Button>
-          ))}
-          {/* the phone's tool strip has no room for the Edit / Prototype
-              switch, so Prototype mode toggles here */}
-          <Button
-            variant="ghost"
-            className={cn(sheetRow, 'aria-pressed:bg-paper-deep')}
-            aria-pressed={prototypeMode}
-            onClick={closeThen(() => useStore.getState().setPrototypeMode(!prototypeMode))}
-          >
-            <PrototypeModeIcon /> {prototypeMode ? t('canvas.leavePrototypeMode') : t('canvas.prototypeMode')}
-          </Button>
-          {!guest && (
             <Button
-              variant="ghost"
-              className="h-11 justify-start gap-2.5 px-4 text-ink-soft"
-              onClick={() => navigate('/settings')}
+              variant="bare"
+              className={cn(sheetRow, 'aria-pressed:bg-paper-deep')}
+              aria-pressed={prototypeMode}
+              onClick={closeThen(() => useStore.getState().setPrototypeMode(!prototypeMode))}
             >
-              <GearIcon /> {t('shell.settings')}
+              <PrototypeModeIcon /> {prototypeMode ? t('canvas.leavePrototypeMode') : t('canvas.prototypeMode')}
             </Button>
-          )}
+            {!guest && (
+              <Button
+                variant="bare"
+                className={cn(sheetRow, 'mt-1 border-t border-t-line-soft rounded-none text-ink-soft')}
+                onClick={() => navigate('/settings')}
+              >
+                <GearIcon /> {t('shell.settings')}
+              </Button>
+            )}
+          </div>
         </div>
       </SheetContent>
     </Sheet>

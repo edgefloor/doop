@@ -23,7 +23,7 @@ import { openSupportChat } from '../lib/posthog'
 import { AccountMenu } from './DashShell'
 import { useT } from '../lib/i18n'
 
-/** The Inspector shortcut sits above the Agents tabs. Each island disappears
+/** Inspector and activity share a palette. Each group disappears
  *  when its panel opens. Account controls stay at the foot of the column. */
 export function SideRail({
   style,
@@ -70,32 +70,51 @@ export function SideRail({
       )}
       style={style}
     >
-      {showInspector && (
-        <Toolbar
-          aria-label={t('canvas.canvasPanels')}
-          orientation="vertical"
-          className={cn(island, docked && showTabs && 'border-b border-line-soft')}
-        >
-          <ToolbarControl
-            label={
-              inspectTarget === 'element'
-                ? t('canvas.inspectElement')
-                : inspectTarget === 'frame'
-                  ? t('canvas.inspectFrame')
-                  : t('canvas.pageSettings')
-            }
-            onClick={onToggleInspector}
-          >
-            <SlidersIcon />
-          </ToolbarControl>
-        </Toolbar>
+      {(showInspector || showTabs) && (
+        /* Reserve the expanded height (39px inspector + 128px activity) so opening
+           a panel never moves the next shortcut. Yield that space on short screens. */
+        <div className={docked ? 'shrink-0' : 'my-auto basis-[167px]'}>
+          <div className={cn(!docked && 'rounded-card bg-surface shadow-float')}>
+            {showInspector && (
+              <Toolbar
+                aria-label={t('canvas.canvasPanels')}
+                orientation="vertical"
+                className={cn(
+                  'pointer-events-auto rounded-none bg-transparent shadow-none',
+                  showTabs && 'border-b border-line-soft',
+                )}
+              >
+                <ToolbarControl
+                  label={
+                    inspectTarget === 'element'
+                      ? t('canvas.inspectElement')
+                      : inspectTarget === 'frame'
+                        ? t('canvas.inspectFrame')
+                        : t('canvas.pageSettings')
+                  }
+                  onClick={onToggleInspector}
+                >
+                  <SlidersIcon />
+                </ToolbarControl>
+              </Toolbar>
+            )}
+            {showTabs && (
+              <Toolbar
+                aria-label={t('canvas.canvasActivity')}
+                orientation="vertical"
+                className="pointer-events-auto rounded-none bg-transparent shadow-none"
+              >
+                <PanelTabButtons onOpen={openTab} />
+              </Toolbar>
+            )}
+          </div>
+        </div>
       )}
-      {showTabs && (
-        <Toolbar aria-label={t('canvas.canvasActivity')} orientation="vertical" className={island}>
-          <PanelTabButtons onOpen={openTab} />
-        </Toolbar>
-      )}
-      <Toolbar aria-label={t('shell.account')} orientation="vertical" className={cn(island, 'mt-auto gap-1.5')}>
+      <Toolbar
+        aria-label={t('shell.account')}
+        orientation="vertical"
+        className={cn(island, 'gap-1.5', (docked || (!showInspector && !showTabs)) && 'mt-auto')}
+      >
         {!guest && (
           <ToolbarControl label={t('shell.settings')} onClick={() => navigate('/settings')}>
             <GearIcon />
@@ -193,12 +212,14 @@ function PanelTabButtons({
   )
 }
 
-/** The phone's island of those buttons, in the top-right corner under the bar:
- *  36px, the height of the bar's pills and of Getting started beside it. */
+/** On touch layouts these shortcuts share a row with zoom. */
 export function MobilePanelTabs({ onOpen }: { onOpen: (tab: PanelTab) => void }) {
   const t = useT()
   return (
-    <Toolbar aria-label={t('canvas.canvasPanels')} className="pointer-events-auto absolute top-2 right-2 z-[38] p-1">
+    <Toolbar
+      aria-label={t('canvas.canvasPanels')}
+      className="h-10 shrink-0 p-1 [&_button]:size-8 max-[360px]:[&_button]:w-7 [&_button_svg]:size-4"
+    >
       <PanelTabButtons onOpen={onOpen} tooltipSide="bottom" />
     </Toolbar>
   )

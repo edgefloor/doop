@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardTitle } from '@/components/ui/card'
+import { CardTitle } from '@/components/ui/card'
 import { CodeBlock } from '@/components/ui/code-block'
 import { DashSubtitle, DashTitle } from '@/components/ui/dash'
 import { ExportIcon, LinkIcon, PlayIcon } from '@/components/ui/icons'
@@ -63,10 +63,10 @@ export function ShareLesson({ slug }: { slug: string }) {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <Card className="space-y-3 p-4 sm:p-5">
-      <CardTitle>{title}</CardTitle>
+    <section className="min-w-0 space-y-3">
+      <CardTitle className="font-semibold tracking-tight">{title}</CardTitle>
       {children}
-    </Card>
+    </section>
   )
 }
 
@@ -96,18 +96,20 @@ export function LessonBrief({ lesson, actions }: { lesson: LearnLesson | LearnDr
     ],
   ] as const
   return (
-    <article className="space-y-6">
+    <article className="space-y-6 text-ink">
       <div>
-        <div className="mb-2 flex flex-wrap items-center gap-2 text-label text-ink-soft">
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-label font-medium text-ink-soft">
           {lesson.course} / {lesson.module}
           <Badge tone="outline">{'version' in lesson ? 'v' + lesson.version : labels.draft}</Badge>
         </div>
-        <DashTitle>{lesson.title || labels.untitled}</DashTitle>
+        <DashTitle className="font-semibold tracking-tight md:text-workspace">
+          {lesson.title || labels.untitled}
+        </DashTitle>
         <DashSubtitle className="max-w-[72ch] whitespace-pre-wrap text-copy">{lesson.summary}</DashSubtitle>
-        <div className="mt-5 flex flex-wrap items-start gap-3">
+        <div className="mt-5 flex flex-wrap items-start gap-3 empty:hidden">
           {actions}
           {whop && /(^|\.)whop\.com$/i.test(whop.hostname) && (
-            <Button asChild size="lg" className="max-w-full whitespace-normal text-center">
+            <Button asChild size="lg" className="max-w-full whitespace-normal text-center max-xs:w-full">
               <a target="_blank" rel="noopener noreferrer" href={whop.href}>
                 <PlayIcon />
                 {labels.whop}
@@ -117,8 +119,8 @@ export function LessonBrief({ lesson, actions }: { lesson: LearnLesson | LearnDr
           )}
         </div>
       </div>
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-        <div className="grid min-w-0 gap-5">
+      <div className="grid items-start gap-6 border-t border-line pt-6 lg:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)] lg:gap-8">
+        <div className="grid min-w-0 gap-6 empty:hidden">
           {lesson.references.length > 0 && (
             <Section title={labels.references}>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -130,7 +132,7 @@ export function LessonBrief({ lesson, actions }: { lesson: LearnLesson | LearnDr
                         href={src}
                         rel="noopener noreferrer"
                         target="_blank"
-                        className="rounded-row bg-sub shadow-ring only:col-span-full"
+                        className="grid place-items-center rounded-row bg-sub shadow-ring only:col-span-full hover:shadow-ring-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                       >
                         <img
                           src={src}
@@ -152,20 +154,23 @@ export function LessonBrief({ lesson, actions }: { lesson: LearnLesson | LearnDr
                   <p className="mb-2 text-label text-ink-soft">
                     {labels.prompt} {i + 1}
                   </p>
-                  <CodeBlock className="break-normal text-label" text={prompt} />
+                  <CodeBlock
+                    className="min-h-14 min-w-0 wrap-anywhere text-label leading-relaxed break-normal max-md:[&_button]:min-h-9"
+                    text={prompt}
+                  />
                 </div>
               ))}
             </Section>
           )}
         </div>
-        <div className="grid min-w-0 gap-5">
+        <div className="grid min-w-0 gap-5 divide-y divide-line-soft rounded-panel bg-surface p-4 shadow-ring sm:p-5 [&>section:not(:last-child)]:pb-5">
           <Section title={labels.setup}>
-            <dl className="space-y-3">
+            <dl className="grid gap-3">
               {details.map(
                 ([title, value]) =>
                   value && (
                     <div key={title}>
-                      <dt className="mb-1 text-label text-ink-soft">{title}</dt>
+                      <dt className="mb-0.5 text-label text-ink-soft">{title}</dt>
                       <dd className="select-text whitespace-pre-wrap">{value}</dd>
                     </div>
                   ),
@@ -180,7 +185,7 @@ export function LessonBrief({ lesson, actions }: { lesson: LearnLesson | LearnDr
                   safeURL(src) && (
                     <a
                       key={i}
-                      className="flex items-start gap-2 text-body underline underline-offset-2"
+                      className="flex min-h-9 items-start gap-2 py-1 text-body underline underline-offset-2 focus-visible:outline-2 max-md:min-h-11"
                       href={src}
                       target="_blank"
                       rel="noopener noreferrer"

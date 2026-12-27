@@ -16,6 +16,7 @@ import { canAddToClaudeDesktop, claudeConnectorInstallUrl } from '../lib/claudeC
 import { CursorInstall } from './CursorInstall'
 import { CodexInstall } from './CodexInstall'
 import { VibeInstall } from './VibeInstall'
+import { setupBody, setupDialog, setupFooter } from './connections/setupLayout'
 import { AppIcon, type AppIconBrand } from './ui/brand-mark'
 import { Button } from './ui/button'
 import { ChoiceList, ChoiceRow } from './ui/choice-list'
@@ -85,7 +86,7 @@ export function ConnectModal({
   const handoff = context.scope || context.references?.length || task ? { ...context, task } : undefined
   const prompt = canvasId ? canvasPrompt(canvasId, view === 'codex' ? [] : selection) : ''
   return (
-    <Modal size="lg" className="flex flex-col overflow-hidden p-0 sm:p-0" onClose={onClose}>
+    <Modal size="lg" className={setupDialog()} onClose={onClose}>
       {view === 'agents' ? (
         <AgentPicker canvasId={canvasId} context={handoff} onPick={setView} />
       ) : (
@@ -148,7 +149,7 @@ function AgentPicker({
 }) {
   const t = useT()
   return (
-    <div className={body}>
+    <div className={setupBody}>
       <ModalTitle>{t('connect.chooseTitle')}</ModalTitle>
       <ModalLede>{t('connect.chooseLede')}</ModalLede>
       {canvasId && <CodexHandoff canvasId={canvasId} context={context} />}
@@ -156,6 +157,7 @@ function AgentPicker({
         {AGENTS.map((option) => (
           <ChoiceRow
             key={option.id}
+            className="gap-3 px-3 py-3 focus-visible:-outline-offset-2 [&_span.truncate]:whitespace-normal"
             icon={<AppIcon brand={option.icon} />}
             title={agentName(option, t)}
             description={t(option.blurb)}
@@ -513,8 +515,8 @@ function AgentSteps({
   })
   return (
     <>
-      <div className={body}>
-        <div className="flex items-center gap-3.5">
+      <div className={setupBody}>
+        <div className="flex items-start gap-3">
           <AppIcon brand={option.icon} size={40} />
           <div>
             <ModalTitle>{t('connect.connectAgentTitle', { name })}</ModalTitle>
@@ -549,7 +551,10 @@ function AgentSteps({
           {steps.map((step, i) => (
             <li
               key={step.title}
-              className={cn('grid grid-cols-[28px_1fr] gap-3.5', i > 0 && 'mt-3.5 border-t border-line-soft pt-3.5')}
+              className={cn(
+                'grid grid-cols-[26px_minmax(0,1fr)] gap-2.5 sm:gap-3.5',
+                i > 0 && 'mt-3.5 border-t border-line-soft pt-3.5',
+              )}
             >
               <span className="mt-px grid size-[26px] place-items-center rounded-full bg-ink text-label font-semibold text-paper">
                 {i + 1}
@@ -579,26 +584,21 @@ function AgentSteps({
         )}
       </div>
 
-      <ModalActions className={footer}>
+      <ModalActions className={setupFooter}>
         {canvasId && showAgentStatus ? <AgentArrival name={name} /> : <ModalSpacer />}
         <Button variant="bare" size="sm" className="gap-1 px-2" onClick={onBack}>
           <ChevronLeftIcon width={14} height={14} />
           {t('common.back')}
         </Button>
-        <Button onClick={onClose}>{t('connect.done')}</Button>
+        <Button variant="primary" onClick={onClose}>
+          {t('connect.done')}
+        </Button>
       </ModalActions>
     </>
   )
 }
 
 /* ---------- shared pieces ---------- */
-
-/* The modal is a column: the screen's body scrolls in the middle and the
-   action row sits on the bottom edge, so the back button and the main action
-   stay in reach on the long agent screens (the JSON config plus the headless
-   note runs past a laptop viewport). */
-const body = 'min-h-0 flex-1 overflow-y-auto p-5'
-const footer = 'mt-0 shrink-0 items-center border-t border-line-soft bg-surface px-5 py-4'
 
 /** The pressed-button pair that picks how an agent connects (Claude's app
  *  or online; a generic client's browser sign-in or agent key). */
@@ -614,7 +614,7 @@ function MethodSwitch<T extends string>({
   options: { id: T; label: string }[]
 }) {
   return (
-    <div className="mt-5 flex gap-2" role="group" aria-label={label}>
+    <div className="mt-5 flex flex-wrap gap-2" role="group" aria-label={label}>
       {options.map((option) => (
         <Button
           key={option.id}
@@ -642,13 +642,19 @@ function AgentArrival({ name }: { name?: string }) {
     [presences, roster],
   )
   return arrived ? (
-    <span className="mr-auto inline-flex items-center gap-[7px] text-body text-success-ink">
+    <span
+      role="status"
+      className="mr-auto inline-flex items-center gap-[7px] text-body max-xs:basis-full [overflow-wrap:anywhere] text-success-ink"
+    >
       <CheckIcon size={14} />
       {t('connect.arrived', { name: arrived.name })}
     </span>
   ) : (
-    <span className="mr-auto inline-flex items-center gap-[7px] text-body text-ink-faint">
-      <Dot className="animate-[arrival-pulse_1.6s_ease-in-out_infinite] bg-brand" />{' '}
+    <span
+      role="status"
+      className="mr-auto inline-flex items-center gap-[7px] text-body max-xs:basis-full [overflow-wrap:anywhere] text-ink-soft"
+    >
+      <Dot className="motion-safe:animate-[arrival-pulse_1.6s_ease-in-out_infinite] bg-brand" />{' '}
       {t('connect.listening', { name: name ?? t('connect.yourAgent') })}
     </span>
   )

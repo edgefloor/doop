@@ -50,6 +50,7 @@ struct ConnectionChecks {
     @MainActor static func main() async throws {
         let client = TondoClient(port: Int(CommandLine.arguments[1])!)
         defer { client.session.invalidateAndCancel() }
+        try await checkAgentQueue(client)
         let large = CanvasModel(id: "large", client: client)
         large.error = "Keep this unrelated save error"
         large.start()
@@ -118,6 +119,33 @@ struct ConnectionChecks {
         try await checkPageMoves(client)
         try checkSavedViews(client)
         print("Canvas connection integration checks passed (large init, 20 restarts, retry, invalid data, oversized receive, deleted canvas, live canvas comments and replies).")
+    }
+
+    @MainActor private static func checkAgentQueue(_ client: TondoClient) async throws {
+        defer { client.dataHandler = nil }
+        let model = CanvasModel(id: "studio", client: client)
+        let runner = RunnerPick(provider: "local", model: "test")
+        var sends = 0
+        client.dataHandler = { path, method, body in
+            sends += 1
+            precondition(path == "/api/canvases/studio/cards" && method == "POST")
+            precondition(body?["title"] as? String == "Design a poster")
+            precondition(body?["scope"] == nil && body?["agents"] as? [String] == ["ux"])
+            precondition((body?["runner"] as? [String: String])?["provider"] == "local")
+            if sends == 1 { return Data() } // older servers don't always return a receipt
+            return try JSONEncoder().encode(CanvasTask(id: "card", agentName: "UX Lead", status: "Started", startedAt: 1))
+        }
+        let request = CardQueueRequest(title: "Design a poster", scope: nil, assignment: .specialist(.ux), runner: runner)
+        let receipt = try await client.queueCard(request, in: "studio")
+        precondition(receipt == nil && sends == 1)
+        try await model.queue(request.title, assignment: request.assignment, runner: runner)
+        precondition(sends == 2 && model.tasks.map(\.id) == ["card"])
+        client.dataHandler = { _, _, _ in throw URLError(.notConnectedToInternet) }
+        do {
+            _ = try await client.queueCard(request, in: "studio")
+            preconditionFailure("An offline request must fail")
+        } catch let error as URLError { precondition(error.code == .notConnectedToInternet) }
+        print("Agent queue checks passed (specialist, model, missing receipt, canvas echo, offline).")
     }
 
     @MainActor private static func checkSaveVersions(_ client: TondoClient) async throws {
@@ -468,7 +496,7 @@ struct ConnectionChecks {
             return model
         }
         let portrait = CGSize(width: 400, height: 800)
-        let first = CanvasModel.PageCamera(pageID: "a", zoom: 0.75, offset: CGPoint(x: 70, y: 90), size: portrait)
+        let first = CanvasModel.PageCamera(pageID: "a", zoom: 0.75, offset: CGPoint(x: 70, y: 90), size: portrait, fitsPage: true)
         let last = CanvasModel.PageCamera(pageID: "b", zoom: 2, offset: CGPoint(x: -600, y: 180), size: portrait)
         let original = try open(user, pages)
         original.updateCamera(first)
@@ -481,7 +509,7 @@ struct ConnectionChecks {
         precondition(reopened.activePageID == "b" && reopened.savedCamera == last)
         precondition(reopened.savedCamera?.offset(in: CGSize(width: 800, height: 400)) == CGPoint(x: -400, y: -20))
         reopened.selectPage("a")
-        precondition(reopened.savedCamera == first)
+        precondition(reopened.savedCamera == first && reopened.savedCamera?.fitsPage == true)
         let other = try open("another-user", pages)
         precondition(other.activePageID == "a" && other.savedCamera == nil)
         let removed = try open(user, [pages[0]])
@@ -585,17 +613,20 @@ struct ConnectionChecks {
         }
         model.selectPage("b")
         await model.addFrame()
+        precondition(model.selected?.width == 390 && model.selected?.height == 844)
         precondition(requests.last?["pageId"] as? String == "b" && requests.last?["x"] as? Double == 180)
         precondition(model.selected?.pageId == "b" && model.pageFrames.count == 2)
         await model.undo()
         model.selectPage("empty")
-        await model.addFrame()
+        await model.addFrame(.desktop)
+        precondition(model.selected?.width == 1440 && model.selected?.height == 900)
         precondition(requests.last?["pageId"] as? String == "empty" && requests.last?["x"] as? Double == 0)
         await model.undo()
         precondition(model.pageFrames.isEmpty)
         model.selectPage("b")
         switchDuringSave = true
-        await model.addFrame()
+        await model.addFrame(.square)
+        precondition(requests.last?["width"] as? Int == 1080 && requests.last?["height"] as? Int == 1080)
         precondition(model.activePageID == "a" && model.selectedID == nil && !model.pageFrames.contains { $0.id == "new-3" })
         precondition(savedFrames["new-3"]?["pageId"] as? String == "b", "A pending add stays on the page where it started")
         await model.undo()

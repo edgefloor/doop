@@ -152,10 +152,14 @@ export function Automations() {
       <AppRail active="automations" canvases={canvases} />
       <DashMain className="[background:var(--paper)]">
         <DashHeader variant="bare">
-          <span className="flex-1" />
-          <Button variant="primary" size="bar" disabled={busy} onClick={() => create()}>
-            <PlusIcon width={15} height={15} strokeWidth={1.75} /> {t('automations.newAutomation')}
-          </Button>
+          {items && !empty && (
+            <>
+              <span className="flex-1" />
+              <Button variant="primary" size="bar" disabled={busy} onClick={() => create()}>
+                <PlusIcon width={15} height={15} strokeWidth={1.75} /> {t('automations.newAutomation')}
+              </Button>
+            </>
+          )}
         </DashHeader>
 
         <DashContent className="pt-2 md:pt-3">

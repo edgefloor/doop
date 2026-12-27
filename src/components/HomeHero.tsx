@@ -33,7 +33,6 @@ import {
   ArrowUpIcon,
   AttachmentIcon,
   BlocksIcon,
-  ChevronLeftIcon,
   CheckIcon,
   ChevronRightIcon,
   CirclePlusIcon,
@@ -192,15 +191,7 @@ export function HomeHero({
   if (hidden) return null
 
   return (
-    <section className="relative overflow-hidden pt-4 phone:overflow-visible" data-slot="home-hero">
-      <IconButton
-        aria-label={t('home.hidePromptBox')}
-        className="absolute right-4 top-0 z-10 text-ink-faint md:right-8"
-        disabled={busy}
-        onClick={() => setConfirmHide(true)}
-      >
-        <XIcon className="size-4" />
-      </IconButton>
+    <section className="relative px-4 pt-5 pb-4 md:pl-6 md:pr-8" data-slot="home-hero">
       {confirmHide && (
         <Modal
           size="sm"
@@ -228,59 +219,48 @@ export function HomeHero({
           </ModalActions>
         </Modal>
       )}
-      <div className="relative px-4 pt-4 text-center">
-        <h2 className="text-heading font-medium tracking-tight">
+      <div className="mx-auto flex max-w-[740px] items-center gap-2">
+        <h2 className="min-w-0 flex-1 text-heading font-medium tracking-tight [overflow-wrap:anywhere]">
           {t('home.greeting')}
           {firstName ? ', ' : ''}
           {firstName && <span className="text-ink-faint">{firstName}</span>}
         </h2>
+        <IconButton
+          aria-label={t('home.hidePromptBox')}
+          className="shrink-0 text-ink-faint"
+          disabled={busy}
+          onClick={() => setConfirmHide(true)}
+        >
+          <XIcon className="size-4" />
+        </IconButton>
       </div>
-
-      {/* the chip strip: wider than its box, clipped and faded at both ends */}
-      <div className="relative mx-auto mt-8 hidden h-8 max-w-[1100px] px-[60px] md:block md:mt-10">
-        <ChevronLeftIcon
-          width={14}
-          height={14}
-          strokeWidth={1.75}
-          className="absolute left-5 top-[9px] text-ink-soft"
-          aria-hidden
-        />
-        <div className="absolute inset-x-[54px] -top-[14px] flex h-[74px] items-start justify-center overflow-hidden pb-7 pt-[14px] [mask-image:linear-gradient(90deg,transparent,#000_14%,#000_86%,transparent)]">
-          <div className="flex flex-none gap-3" onMouseLeave={() => setHovered(null)}>
-            {CHIPS.map((chip, i) => {
-              const on = i === beamOn
-              return (
-                <Chip
-                  key={chip.id}
-                  icon={chip.icon}
-                  on={on}
-                  onMouseEnter={() => setHovered(i)}
-                  onFocus={() => setHovered(i)}
-                  onBlur={() => setHovered(null)}
-                  onClick={() => runChip(chip)}
-                >
-                  {on && (
-                    <span className="chip-beam motion-reduce:animate-none" aria-hidden>
-                      <i />
-                    </span>
-                  )}
-                  {t(chip.label)}
-                </Chip>
-              )
-            })}
-          </div>
-        </div>
-        <ChevronRightIcon
-          width={14}
-          height={14}
-          strokeWidth={1.75}
-          className="absolute right-5 top-[9px] text-ink-soft"
-          aria-hidden
-        />
+      <div className="mx-auto mt-4 hidden max-w-[740px] flex-wrap gap-2 md:flex" onMouseLeave={() => setHovered(null)}>
+        {CHIPS.map((chip, i) => {
+          const on = i === beamOn
+          return (
+            <Chip
+              key={chip.id}
+              className="opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50"
+              icon={chip.icon}
+              on={on}
+              onMouseEnter={() => setHovered(i)}
+              onFocus={() => setHovered(i)}
+              onBlur={() => setHovered(null)}
+              onClick={() => runChip(chip)}
+            >
+              {on && (
+                <span className="chip-beam motion-reduce:animate-none" aria-hidden>
+                  <i />
+                </span>
+              )}
+              {t(chip.label)}
+            </Chip>
+          )
+        })}
       </div>
 
       {/* the composer */}
-      <div className="relative mx-auto mt-6 w-full max-w-[740px] px-4 phone:w-[calc(100%-32px)] phone:rounded-panel phone:px-0 phone:shadow-float md:mt-[34px] md:px-0">
+      <div className="relative mx-auto mt-4 w-full max-w-[740px] phone:rounded-panel phone:shadow-float md:mt-6">
         <div className="relative rounded-panel bg-surface px-[18px] pb-3 pt-5 shadow-float phone:rounded-b-none phone:shadow-none">
           {skillMenu.menu}
           <Textarea

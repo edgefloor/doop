@@ -161,9 +161,22 @@ describe('side panels', () => {
     expect(open()).toEqual({ layersOpen: true, agentsOpen: true })
   })
 
+  it.each([901, 1024, 1179])('shares the right column while preserving Layers at %ipx', (width) => {
+    media.update({ width, coarse: true })
+    const s = useStore.getState()
+    bothOpen()
+    s.openInspector()
+    expect(open()).toEqual({ layersOpen: true, agentsOpen: false })
+    s.setAgentsOpen(true)
+    s.openFind('find')
+    expect(open()).toEqual({ layersOpen: true, agentsOpen: true })
+    s.setPagePanelOpen(true)
+    expect(open()).toEqual({ layersOpen: true, agentsOpen: false })
+  })
+
   it.each([
     { width: 1200, coarse: false },
-    { width: 901, coarse: true },
+    { width: 1180, coarse: true },
     { width: 760, coarse: true },
   ])('keeps the others open at $width px (touch: $coarse)', (state) => {
     media.update(state)
@@ -176,13 +189,12 @@ describe('side panels', () => {
 })
 
 describe('canvas controls in narrow desktop vs phone', () => {
-  it('keeps ZoomControls docked bottom-right with desktop menu items in narrow desktop, and centers it on phone', async () => {
+  it('offers desktop zoom and ruler controls in narrow desktop and touch presets on phones', async () => {
     media.update({ width: 760, coarse: false })
     await act(async () =>
       root.render(
         <ZoomControls
           labelRef={createRef<HTMLSpanElement>()}
-          hidden={false}
           onZoomIn={vi.fn()}
           onZoomOut={vi.fn()}
           onZoomTo={vi.fn()}
@@ -192,9 +204,8 @@ describe('canvas controls in narrow desktop vs phone', () => {
       ),
     )
 
-    const bar = () => host.querySelector<HTMLElement>('[data-slot="toolbar"]')!
-    expect(bar().className).toContain('right-[var(--chrome-right,12px)]')
-    expect(bar().className).not.toContain('left-1/2')
+    const fit = () => host.querySelector('button[aria-label="Zoom to fit"]')
+    expect(fit()).not.toBeNull()
 
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Zoom level"]')!
     await act(async () => {
@@ -204,8 +215,8 @@ describe('canvas controls in narrow desktop vs phone', () => {
     expect(items.some((text) => text.startsWith('Show rulers'))).toBe(true)
 
     await act(async () => media.update({ width: 760, coarse: true }))
-    expect(bar().className).toContain('left-1/2')
-    expect(bar().className).not.toContain('right-[var(--chrome-right,12px)]')
+    expect(fit()).toBeNull()
+    expect(document.querySelector('[role=menu]')?.textContent).not.toContain('Show rulers')
   })
 
   it('keeps Onboarding as a desktop card in narrow desktop and collapses to a trigger on phone', async () => {

@@ -33,7 +33,7 @@ import { isDrawingTool, type Tool } from './tools'
 import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
 import { useCamera, type Viewport } from './camera'
-import { readCanvasLayout } from '../hooks/use-mobile'
+import { readCanvasLayout, singleRightColumn } from '../hooks/use-mobile'
 
 export type PanelTab = 'tasks' | 'comments' | 'activity' | 'memory'
 
@@ -461,8 +461,11 @@ const LAYERS_CLOSED = { layersOpen: false, find: null } satisfies Partial<State>
 /** What opening a side panel closes: a narrow window has room for one. The
  *  properties are not closed but wait behind Layers and Agents (CanvasPage's
  *  `propertiesFit`), so a pick made in Layers leaves Layers open. */
-function roomForPanel(): Partial<State> {
-  return readCanvasLayout() === 'narrow' ? { ...LAYERS_CLOSED, agentsOpen: false } : {}
+function roomForPanel(target: 'properties' | 'layers' | 'agents' = 'properties'): Partial<State> {
+  const layout = readCanvasLayout()
+  if (layout === 'narrow') return { ...LAYERS_CLOSED, agentsOpen: false }
+  if (target === 'properties' && layout === 'wide' && singleRightColumn()) return { agentsOpen: false }
+  return {}
 }
 
 /**
@@ -1162,16 +1165,16 @@ export const useStore = create<State>((set, get) => ({
       layersChoice = layersOpen
       writeFlag(LAYERS_OPEN_KEY, layersOpen)
     }
-    set(layersOpen ? { ...roomForPanel(), layersOpen } : LAYERS_CLOSED)
+    set(layersOpen ? { ...roomForPanel('layers'), layersOpen } : LAYERS_CLOSED)
   },
   resetLayersOpen: () => set(layersOpenAtRest() ? { layersOpen: true } : LAYERS_CLOSED),
-  setAgentsOpen: (agentsOpen) => set({ ...(agentsOpen && roomForPanel()), agentsOpen }),
+  setAgentsOpen: (agentsOpen) => set({ ...(agentsOpen && roomForPanel('agents')), agentsOpen }),
   setLayersTab: (layersTab) => set({ layersTab }),
   /* Find opens a collapsed panel for as long as it is open: that is not the person's choice of panel, so the saved
      flag keeps theirs */
   openFind: (mode) =>
     set((s) => ({
-      ...roomForPanel(),
+      ...roomForPanel('layers'),
       find: { mode, panelWasShut: s.find?.panelWasShut ?? !s.layersOpen },
       findStep: null,
       layersOpen: true,

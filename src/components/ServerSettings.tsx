@@ -24,7 +24,11 @@ export function ServerSettings() {
   if (!canChooseServer()) return null
   return (
     <>
-      <IconButton aria-label={t('auth.serverSettings')} className="fixed bottom-3 left-3" onClick={() => setOpen(true)}>
+      <IconButton
+        aria-label={t('auth.serverSettings')}
+        className="absolute top-3 right-3 size-10 sm:top-5 sm:right-5"
+        onClick={() => setOpen(true)}
+      >
         <GearIcon size="rail" />
       </IconButton>
       {open && <ServerModal onClose={() => setOpen(false)} />}
@@ -68,7 +72,7 @@ function ServerModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal size="sm" onClose={onClose}>
       <ModalTitle>{t('auth.serverTitle')}</ModalTitle>
-      <ModalLede>
+      <ModalLede className="[overflow-wrap:anywhere]">
         {status ? t('auth.serverLede', { host: serverHost(status.url) }) : t('auth.serverLedeLoading')}
       </ModalLede>
       <form
@@ -78,8 +82,8 @@ function ServerModal({ onClose }: { onClose: () => void }) {
         }}
       >
         <Input
-          variant="well"
-          className="mt-5"
+          inputSize="lg"
+          className="mt-5 bg-sub focus:bg-surface"
           autoFocus
           inputMode="url"
           autoCapitalize="off"
@@ -91,12 +95,22 @@ function ServerModal({ onClose }: { onClose: () => void }) {
           onChange={(event) => setAddress(event.target.value)}
           aria-label={t('auth.serverAddress')}
         />
-        <p className="mt-2 text-caption text-ink-faint">{t('auth.serverHint')}</p>
-        {error && <p className="mt-2 text-label text-accent-ink">{error}</p>}
-        <ModalActions>
+        <p className="mt-2 text-body text-ink-soft">{t('auth.serverHint')}</p>
+        {error && (
+          <p role="alert" className="mt-2 text-body text-accent-ink [overflow-wrap:anywhere]">
+            {error}
+          </p>
+        )}
+        <ModalActions className="[&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere] pointer-coarse:[&_button]:min-h-11">
           {status?.custom && (
             <>
-              <Button type="button" variant="link" disabled={busy} onClick={() => void choose(status.defaultUrl)}>
+              <Button
+                type="button"
+                variant="link"
+                className="max-w-full"
+                disabled={busy}
+                onClick={() => void choose(status.defaultUrl)}
+              >
                 {t('auth.serverUseDefault', { host: serverHost(status.defaultUrl) })}
               </Button>
               <ModalSpacer />

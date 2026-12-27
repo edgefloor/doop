@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { CanvasMeta } from '../../shared/types'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
@@ -26,6 +26,7 @@ export function CanvasSearchModal({
   onClose: () => void
 }) {
   const t = useT()
+  const listId = useId()
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -40,12 +41,12 @@ export function CanvasSearchModal({
   const active = Math.min(cursor, Math.max(results.length - 1, 0))
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === 'ArrowDown') {
+    if (e.nativeEvent.isComposing || !results.length) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      setCursor((i) => Math.min(i + 1, results.length - 1))
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      setCursor((i) => Math.max(i - 1, 0))
+      const next = Math.max(0, Math.min(active + (e.key === 'ArrowDown' ? 1 : -1), results.length - 1))
+      setCursor(next)
+      document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: 'nearest' })
     } else if (e.key === 'Enter') {
       const hit = results[active]
       if (hit) onOpen(hit)
@@ -66,6 +67,13 @@ export function CanvasSearchModal({
     >
       <SearchField
         ref={inputRef}
+        role="combobox"
+        autoComplete="off"
+        enterKeyHint="search"
+        aria-autocomplete="list"
+        aria-expanded="true"
+        aria-controls={listId}
+        aria-activedescendant={results.length ? `${listId}-${active}` : undefined}
         variant="bar"
         value={query}
         onChange={(e) => {
@@ -79,26 +87,31 @@ export function CanvasSearchModal({
       />
       <div
         className="max-h-[calc(var(--app-height)*0.6)] overflow-y-auto p-2"
+        id={listId}
         role="listbox"
         aria-label={t('rail.results')}
       >
         {results.length === 0 ? (
-          <p className="px-3 py-6 text-center text-body text-ink-faint">{t('rail.noMatch', { query: query.trim() })}</p>
+          <p className="px-3 py-6 wrap-anywhere text-center text-body text-ink-faint">
+            {t('rail.noMatch', { query: query.trim() })}
+          </p>
         ) : (
           results.map((c, i) => (
             <Pressable
               key={c.id}
+              id={`${listId}-${i}`}
+              tabIndex={-1}
               role="option"
               aria-selected={i === active}
               focus="none"
               onMouseEnter={() => setCursor(i)}
               onClick={() => onOpen(c)}
               className={cn(
-                'flex items-center gap-3 rounded-pill px-2.5 py-2 transition-colors',
+                'flex items-center gap-3 rounded-control px-2.5 py-2 transition-colors',
                 i === active ? 'bg-paper-deep' : 'hover:bg-paper',
               )}
             >
-              <FrameThumb frameId={c.previewFrameId} />
+              <FrameThumb frameId={c.previewFrameId} fit={c.fitPreview} empty={null} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-body font-medium text-ink">{c.name}</span>
                 <span className="mt-px block text-caption text-ink-faint">

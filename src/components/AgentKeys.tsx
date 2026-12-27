@@ -92,22 +92,30 @@ export function AgentKeys() {
   }
 
   return (
-    <SettingsCard>
+    <SettingsCard className="rounded-panel">
       <CardHeader>
         <CardTitle>{t('agentKeys.title')}</CardTitle>
-        <CardDescription>{t('connections.keysDescription')}</CardDescription>
+        <CardDescription className="max-w-[65ch] text-copy">{t('connections.keysDescription')}</CardDescription>
         <OrganizationChoice />
       </CardHeader>
 
       <CardRow
+        className="[&_[data-slot=card-control]]:max-w-full"
         label={t('agentKeys.newKeyRow')}
         action={
-          <Button size="sm" className="phone:min-h-11" disabled={minting || loading} onClick={mint}>
+          <Button
+            variant="primary"
+            size="sm"
+            className="min-h-9 whitespace-normal pointer-coarse:min-h-11"
+            disabled={minting || loading}
+            onClick={mint}
+          >
             {minting ? t('agentKeys.creating') : t('agentKeys.createKey')}
           </Button>
         }
         control={
           <Input
+            className="pointer-coarse:h-11"
             value={name}
             onChange={(e) => {
               setName(e.target.value)
@@ -119,13 +127,19 @@ export function AgentKeys() {
           />
         }
       >
-        {error && <Note tone="error">{error}</Note>}
+        {error && (
+          <Note role="alert" tone="error">
+            {error}
+          </Note>
+        )}
       </CardRow>
 
       {minted && (
         <CardRow label={t('agentKeys.yourNewKey')}>
           <div className="min-w-0 flex-1">
-            <Note tone="success">{t('agentKeys.copyNow')}</Note>
+            <Note role="status" tone="success" size="sm">
+              {t('agentKeys.copyNow')}
+            </Note>
             <CodeBlock className="mt-2" text={minted.secret} />
             <p className="mb-1.5 mt-3 text-caption font-medium text-ink-faint">{t('agentKeys.headlessConfigLabel')}</p>
             <CodeBlock text={headlessConfig(minted.secret, hosted?.config.mcp ?? `${location.origin}/mcp`)} />
@@ -143,7 +157,7 @@ export function AgentKeys() {
           action={
             <Button
               size="sm"
-              className="phone:min-h-11"
+              className="min-h-9 whitespace-normal pointer-coarse:min-h-11"
               disabled={minting}
               onClick={() => {
                 setKeys(null)
@@ -167,7 +181,7 @@ export function AgentKeys() {
             <Button
               size="sm"
               variant="ghost"
-              className="phone:min-h-11"
+              className="min-h-9 whitespace-normal pointer-coarse:min-h-11"
               aria-label={t('agentKeys.revokeAria', { name: key.name })}
               onClick={() => setConfirmRevoke(key)}
             >

@@ -23,6 +23,13 @@ export interface WorldBox {
 /** the room the fitted box keeps from the visible area's edges, in screen px */
 export const FIT_PAD = 80
 
+// Keep enough of a narrow editing area for the design when panels open.
+function fitPadding(stage: { width: number }, insets: StageInsets) {
+  const openWidth = stage.width - insets.left - insets.right
+  // Preserve span's full-width fallback for a completely obstructed stage.
+  return openWidth <= FIT_PAD * 2 ? FIT_PAD : Math.min(FIT_PAD, openWidth / 7)
+}
+
 /** the room left between two insets along one axis: where it starts and how
  *  long it is. A window too narrow for the panels falls back to the whole
  *  axis rather than fitting into nothing. */
@@ -38,7 +45,7 @@ export function fitBox(
   stage: { width: number; height: number },
   insets: StageInsets,
   limits: { min: number; max: number },
-  pad = FIT_PAD,
+  pad = fitPadding(stage, insets),
 ): { x: number; y: number; zoom: number } {
   const across = span(stage.width, insets.left, insets.right, pad)
   const down = span(stage.height, insets.top, insets.bottom, pad)
@@ -61,12 +68,14 @@ export function fitColumnStart(
   stage: { width: number; height: number },
   insets: StageInsets,
   limits: { min: number; max: number },
-  pad = FIT_PAD,
+  pad = fitPadding(stage, insets),
 ) {
   const across = span(stage.width, insets.left, insets.right, pad)
   const down = span(stage.height, insets.top, insets.bottom, pad)
   const zoom = Math.min(limits.max, Math.max(limits.min, (across.length - pad * 2) / Math.max(1, box.width)))
-  if (box.height * zoom <= down.length * 2) return null
+  // A short landscape window can make even a slide span several screen
+  // heights. Only anchor to the top when the content itself is a long column.
+  if (box.height <= box.width * 2 || box.height * zoom <= down.length * 2) return null
   return {
     x: across.from + (across.length - box.width * zoom) / 2 - box.x * zoom,
     y: down.from + Math.min(pad, down.length / 4) - box.y * zoom,

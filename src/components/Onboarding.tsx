@@ -8,7 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from 
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { IconButton } from './ui/icon-button'
-import { CheckIcon, CircleIcon, SparkIcon, XIcon } from './ui/icons'
+import { CheckIcon, ChevronDownIcon, CircleIcon, XIcon } from './ui/icons'
 import { ConnectModal } from './ConnectModal'
 import { useT } from '../lib/i18n'
 
@@ -62,7 +62,11 @@ function alignChecklist(card: HTMLElement | null) {
   return () => observer.disconnect()
 }
 
-export function Onboarding({ canvasId }: { canvasId: string }) {
+export function Onboarding({ canvasId, compact = false }: { canvasId: string; compact?: boolean }) {
+  const [expanded, setExpanded] = useState<boolean>()
+  // Offer help on an empty canvas. Keep existing artwork clear until asked.
+  const hasArtwork = useStore((s) => !!s.canvas?.frames.length)
+  const open = expanded ?? (!compact && !hasArtwork)
   const t = useT()
   const isPhone = useCanvasLayout() === 'phone'
   const tasks = useStore((s) => s.tasks)
@@ -154,8 +158,26 @@ export function Onboarding({ canvasId }: { canvasId: string }) {
 
   const connect = showConnect && <ConnectModal canvasId={canvasId} onClose={() => setShowConnect(false)} />
 
+  const done = [progress.connected, progress.tasked].filter(Boolean).length
+  const progressRing = (
+    <span className="relative grid size-8 shrink-0 place-items-center text-caption tabular-nums">
+      <svg className="absolute inset-0 size-8! -rotate-90" viewBox="0 0 32 32" aria-hidden>
+        <circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" strokeWidth="2" className="text-line" />
+        <circle
+          cx="16"
+          cy="16"
+          r="14"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          pathLength="2"
+          strokeDasharray={`${done} 2`}
+        />
+      </svg>
+      {done}/2
+    </span>
+  )
   if (isPhone) {
-    const done = [progress.connected, progress.tasked].filter(Boolean).length
     return (
       <>
         {connect}
@@ -163,12 +185,15 @@ export function Onboarding({ canvasId }: { canvasId: string }) {
           <SheetTrigger asChild>
             <Button
               variant="ghost"
-              /* drawn as the bar's pills are (BarPill): 36px, the pill
-                 radius, the ring, the chrome's 12px medium voice */
-              className="pointer-events-auto absolute top-3 left-3 z-30 h-9 gap-2 rounded-pill bg-surface px-3 text-label font-medium text-ink shadow-ring hover:bg-surface"
+              aria-label={`${t('canvas.gettingStarted')} · ${done}/2`}
+              title={t('canvas.gettingStarted')}
+              className={cn(
+                'h-10 min-w-10 shrink gap-2 rounded-full bg-surface px-1 text-label shadow-float',
+                !compact && 'min-[500px]:pr-3',
+              )}
             >
-              <SparkIcon size={14} className="text-brand" /> {t('canvas.gettingStarted')}
-              <span className="text-caption text-ink-faint tabular-nums">{done}/2</span>
+              {progressRing}
+              {!compact && <span className="truncate max-[500px]:hidden">{t('canvas.gettingStarted')}</span>}
             </Button>
           </SheetTrigger>
           <SheetContent
@@ -200,16 +225,41 @@ export function Onboarding({ canvasId }: { canvasId: string }) {
     <aside
       aria-label={t('canvas.gettingStarted')}
       ref={alignChecklist}
-      className="pointer-events-auto absolute bottom-3.5 left-[var(--chrome-left,14px)] z-40 flex w-[min(340px,calc(100%-28px))] flex-col gap-3 rounded-panel bg-surface px-5 pt-4 pb-5 shadow-pop"
+      className={cn(
+        'pointer-events-auto absolute left-[var(--chrome-left,14px)] z-40 flex flex-col gap-3 overflow-y-auto overscroll-contain rounded-panel bg-surface',
+        compact && open ? 'bottom-16 max-h-[calc(100%-72px)]' : 'bottom-3.5 max-h-[calc(100%-24px)]',
+        open
+          ? 'w-[min(340px,calc(100%-var(--chrome-left,14px)-14px))] px-5 pt-3 pb-5 shadow-pop'
+          : compact
+            ? 'p-1 shadow-float'
+            : 'p-1 pr-3 shadow-float',
+      )}
     >
-      <header className="flex items-center justify-between">
-        <span className="text-lead font-semibold">{t('canvas.gettingStarted')}</span>
-        <IconButton size="sm" className="-mr-1" aria-label={t('canvas.dismiss')} onClick={dismiss}>
-          <XIcon size="rail" />
-        </IconButton>
+      <header className="flex items-center justify-between gap-2">
+        <Button
+          variant="bare"
+          size="inline"
+          aria-expanded={open}
+          title={t('canvas.gettingStarted')}
+          onClick={() => setExpanded(!open)}
+          className={cn('gap-2 text-ink hover:bg-transparent', open && '-ml-1')}
+        >
+          {progressRing}
+          <span className={cn(open && 'text-lead font-semibold', compact && !open && 'sr-only')}>
+            {t('canvas.gettingStarted')}
+          </span>
+          <ChevronDownIcon
+            className={cn('size-3.5 text-ink-faint', !open && 'rotate-180', compact && !open && 'hidden')}
+          />
+        </Button>
+        {open && (
+          <IconButton size="sm" className="-mr-1" aria-label={t('canvas.dismiss')} onClick={dismiss}>
+            <XIcon size="rail" />
+          </IconButton>
+        )}
       </header>
 
-      {checklist}
+      {open && checklist}
       {connect}
     </aside>
   )

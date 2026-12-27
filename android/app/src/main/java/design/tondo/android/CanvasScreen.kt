@@ -23,6 +23,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -41,45 +43,71 @@ private val specialists=listOf("ux" to "UX Lead","copy" to "Copywriter","brand" 
     var inspector by remember {mutableStateOf<Frame?>(null)}
     var scoped by remember(model.selectedId,model.element?.selector) {mutableStateOf(true)}
     var modelMenu by remember {mutableStateOf(false)}
+    var showComposer by rememberSaveable(model.id) { mutableStateOf(true) }
     val view=remember(model) {BlitzCanvasView(context)}
     DisposableEffect(view) {onDispose {view.dispose()}}
     BackHandler {if(panel!=null) panel=null else {app.closeBoard();app.action {app.reload()}}}
     LaunchedEffect(model.deleted) {if(model.deleted) {app.closeBoard();app.restore()}}
     fun runAction(block:suspend ()->Unit) {if(actionBusy) return;actionBusy=true;scope.launch {try {block()} catch(e:CancellationException) {throw e} catch(e:Exception) {model.error=e.message} finally {actionBusy=false}}}
     val selection=model.selected
-    Scaffold(topBar={TopAppBar(title={Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        TondoLogo(24)
-        Column {
-        Text(model.board?.name ?: "Opening canvas…",maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium)
-        Text(if(model.connected) "Live · ${model.presences.size+1} present" else if(model.connecting) "Connecting…" else "Offline",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-    }}},navigationIcon={Tool("Back to library",TondoIcons.ArrowBack) {app.closeBoard();app.action {app.reload()}}},actions={
+    Scaffold(topBar={TopAppBar(title={Column {
+        Text(model.board?.name ?: "Opening canvas…",maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleMedium)
+        Text(if(model.connected) "Live · ${model.presences.size+1} present" else if(model.connecting) "Connecting…" else "Offline",maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }},navigationIcon={Tool("Back to library",TondoIcons.ArrowBack) {app.closeBoard();app.action {app.reload()}}},actions={
         Tool("Pages",TondoIcons.Layers) {panel="pages"}
         Box {Tool("Canvas menu",TondoIcons.MoreVert) {menu=true};DropdownMenu(menu,{menu=false}) {
             listOf("Frames" to "frames","Comments" to "comments","Agent tasks" to "tasks","People" to "people").forEach { (title,key) -> DropdownMenuItem(text={Text(title)},onClick={panel=key;menu=false}) }
+            DropdownMenuItem(text = { Text(if (showComposer) "Hide Orbit" else "Show Orbit") },
+                onClick = { showComposer = !showComposer; menu = false })
             DropdownMenuItem(text={Text("Paste")},enabled=model.canEdit,onClick={menu=false;runAction {SelectionActions.paste(context,model)}})
             DropdownMenuItem(text={Text("Share canvas link")},onClick={menu=false;SelectionActions.shareText(context,SelectionActions.link(model,null,null))})
             DropdownMenuItem(text={Text("Open in browser")},onClick={menu=false;openBrowser(context,SelectionActions.link(model))})
         }}
     })}) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+            val short = maxHeight < 460.dp
+            SideEffect { view.shortLayout = short }
+
             AndroidView(factory={view},update={it.sync(model,dark)},modifier=Modifier.fillMaxSize())
             if(model.board==null && model.connecting) CircularProgressIndicator(Modifier.align(Alignment.Center))
-            if(model.board!=null && model.pageFrames.isEmpty()) Column(Modifier.align(Alignment.Center).padding(bottom=140.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                Text("An open canvas.",fontFamily=Hanken,fontSize=32.sp)
-                Text("Add a frame, or ask Tondo to make something.",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            (model.connectionError ?: model.previewError)?.let { message -> Surface(Modifier.align(Alignment.TopCenter).padding(12.dp),shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.errorContainer) {
-                Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {Text(message,Modifier.weight(1f),fontSize=12.sp);if(!model.connecting) TextButton(onClick={if(model.connectionError!=null) {model.stop();model.start()} else view.retryPreviews()}) {Text("Retry")}}
-            } }
-            Surface(Modifier.align(Alignment.TopEnd).padding(top=if(model.connectionError==null && model.previewError==null) 12.dp else 80.dp,end=12.dp),shape=RoundedCornerShape(14.dp),shadowElevation=1.dp,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
-                Column {
-                    if(model.canUndo) Tool("Undo",TondoIcons.Undo,model.canUndo) {model.action {model.undo()}}
-                    Tool("Fit canvas",TondoIcons.FitScreen) {view.fit(null)}
-                    Tool("Add frame",TondoIcons.Add,model.canEdit) {model.action {model.addFrame()}}
-                    Tool("Frames",TondoIcons.ViewQuilt) {panel="frames"}
+            if (model.board != null && model.pageFrames.isEmpty() && !short && model.connectionError == null) {
+                Column(Modifier.align(Alignment.Center).padding(horizontal = 68.dp).padding(bottom = 136.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Empty page", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                    Text(if (model.canEdit) "Tap + to add a frame or describe your design to Orbit."
+                        else "There are no frames on this page.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center)
                 }
             }
-            Column(Modifier.align(Alignment.BottomCenter).widthIn(max=680.dp).fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            val tools: @Composable () -> Unit = {
+                if (model.canUndo) Tool("Undo", TondoIcons.Undo) { model.action { model.undo() } }
+                Tool("Fit canvas", TondoIcons.FitScreen) { view.fit(null) }
+                Tool("Add frame", TondoIcons.Add, model.canEdit) { model.action { model.addFrame() } }
+                Tool("Frames", TondoIcons.ViewQuilt) { panel = "frames" }
+            }
+            Column(Modifier.align(Alignment.TopEnd).padding(12.dp),
+                horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                (model.connectionError ?: model.previewError)?.let { message ->
+                    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer) {
+                        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(message, Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+                            if (!model.connecting) TextButton(onClick = {
+                                if (model.connectionError != null) { model.stop(); model.start() }
+                                else view.retryPreviews()
+                            }) { Text("Retry") }
+                        }
+                    }
+                }
+                Surface(shape = MaterialTheme.shapes.large, shadowElevation = 2.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    if (short) Row { tools() } else Column { tools() }
+                }
+            }
+            Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 680.dp).fillMaxWidth()
+                .onSizeChanged { view.dockHeight = it.height }
+                .verticalScroll(rememberScrollState(), reverseScrolling = true)
+                .padding(if (short) 6.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if(selection!=null) Surface(shape=RoundedCornerShape(14.dp),shadowElevation=1.dp,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.Center) {
                         if(!selection.editableDocument) Text(when(selection.content) {
@@ -98,24 +126,29 @@ private val specialists=listOf("ux" to "UX Lead","copy" to "Copywriter","brand" 
                         Tool("Frame properties",TondoIcons.Tune,selection.editableDocument) {inspector=selection}
                     }
                 }
-                Surface(shape=RoundedCornerShape(18.dp),shadowElevation=2.dp,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outline)) {Column(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                if (!showComposer) {
+                    FilledTonalButton(onClick = { showComposer = true }, modifier = Modifier.align(Alignment.End)) {
+                        Icon(TondoIcons.AutoAwesome, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (draft.isBlank()) "Ask Orbit" else "Resume draft")
+                    }
+                } else Surface(shape=RoundedCornerShape(22.dp),shadowElevation=3.dp,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {Column(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                     if(selection!=null && scoped) InputChip(selected=true,onClick={view.fit(selection)},label={Text(model.element?.label ?: selection.name,maxLines=1,overflow=TextOverflow.Ellipsis)},trailingIcon={IconButton(onClick={scoped=false},Modifier.size(28.dp)) {Icon(TondoIcons.Close,"Ask about the whole canvas",Modifier.size(16.dp))}})
                     if(references.isNotEmpty() || assignment!=null) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         assignment?.let { a -> InputChip(selected=true,onClick={assignment=null},label={Text(specialists.find {it.first==a}?.second ?: a)},trailingIcon={Icon(TondoIcons.Close,"Remove agent",Modifier.size(16.dp))}) }
                         references.forEach { r -> InputChip(selected=true,onClick={references=references-r},label={Text(r.substringBefore(" (id:").removePrefix("- "),maxLines=1)},trailingIcon={Icon(TondoIcons.Close,"Remove reference",Modifier.size(16.dp))}) }
                     }
-                    BasicTextField(draft,{draft=it},modifier=Modifier.fillMaxWidth().heightIn(min=40.dp,max=120.dp).padding(horizontal=8.dp,vertical=6.dp).semantics {contentDescription="Prompt"},
+                    BasicTextField(draft,{draft=it},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp,max=if (short) 72.dp else 120.dp).padding(horizontal=8.dp,vertical=6.dp).semantics {contentDescription="Prompt"},
                         textStyle=MaterialTheme.typography.bodyMedium.copy(color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(TondoBlue),maxLines=4,
-                        decorationBox={inner ->Box {if(draft.isEmpty()) Text("What would you like to make?",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
+                        decorationBox={inner ->Box {if(draft.isEmpty()) Text("Ask Orbit…",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         IconButton(onClick={panel="context"},modifier=Modifier.size(48.dp).semantics {contentDescription="Add context"}) {Text("@",fontSize=20.sp)}
                         Tool("Comment",TondoIcons.ChatBubbleOutline) {panel="comments"}
-                        Spacer(Modifier.weight(1f))
-                        Box {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                             val account=AccountModelSelection.parse(model.modelAccount)
                             val options=account?.options ?: emptyList()
                             val label=account?.label ?: "Auto"
-                            TextButton(onClick={modelMenu=true}) {Text(label,maxLines=1,fontSize=12.sp);Icon(TondoIcons.ExpandMore,null,Modifier.size(16.dp))}
+                            TextButton(onClick={modelMenu=true}) {Text(label,modifier=Modifier.weight(1f, fill=false),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelLarge);Icon(TondoIcons.ExpandMore,null,Modifier.size(16.dp))}
                             DropdownMenu(modelMenu,{modelMenu=false}) {
                                 options.forEach { option -> DropdownMenuItem(text={Text(option.optString("name"))},onClick={modelMenu=false;model.action {model.chooseModel(account!!.kind,option.getString("id"))}}) }
                                 DropdownMenuItem(text={Text("Connect a model account")},onClick={modelMenu=false;openBrowser(context,model.client.server.origin+"/account")})
@@ -124,7 +157,7 @@ private val specialists=listOf("ux" to "UX Lead","copy" to "Copywriter","brand" 
                         FilledIconButton(onClick={
                             sending=true;val prompt=draft;val refs=references;val agent=assignment;val useScope=scoped
                             scope.launch {try {model.queue(prompt,agent,refs,useScope);if(draft==prompt) draft="";references=emptyList();assignment=null} catch(e:Exception) {model.error=e.message} finally {sending=false}}
-                        },colors=IconButtonDefaults.filledIconButtonColors(containerColor=TondoBlue,contentColor=androidx.compose.ui.graphics.Color.White),enabled=draft.isNotBlank() && model.connected && !sending) {if(sending) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Icon(TondoIcons.ArrowUpward,"Send prompt",Modifier.size(20.dp))}
+                        },colors=IconButtonDefaults.filledIconButtonColors(containerColor=MaterialTheme.colorScheme.primary,contentColor=MaterialTheme.colorScheme.onPrimary),enabled=draft.isNotBlank() && model.connected && !sending) {if(sending) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Icon(TondoIcons.ArrowUpward,"Send prompt",Modifier.size(20.dp))}
                     }
                 } }
             }
@@ -150,7 +183,7 @@ private val specialists=listOf("ux" to "UX Lead","copy" to "Copywriter","brand" 
                         references=(references+ref).distinct();draft=draft.replace(Regex("(^|\\s)@[^\\n]*$"),"$1");panel=null
                     }
                     item {Text("Agents",fontWeight=FontWeight.Bold)}
-                    item {ListItem(headlineContent={Text("Tondo · automatic")},modifier=Modifier.clickable {assignment=null;panel=null})}
+                    item {ListItem(headlineContent={Text("Orbit · automatic")},modifier=Modifier.clickable {assignment=null;panel=null})}
                     items(specialists) { (id,name) ->ListItem(headlineContent={Text(name)},modifier=Modifier.clickable {assignment=id;panel=null})}
                     item {HorizontalDivider();Text("People",fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=12.dp))}
                     app.user?.let { u ->item {ListItem(headlineContent={Text(u.optString("name"))},modifier=Modifier.clickable {addReference("person",u.getString("id"),u.optString("name"))})} }
@@ -158,7 +191,7 @@ private val specialists=listOf("ux" to "UX Lead","copy" to "Copywriter","brand" 
                     item {HorizontalDivider();Text("Frames",fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=12.dp))}
                     items(model.pageFrames,key={it.id}) { f ->ListItem(headlineContent={Text(f.name)},modifier=Modifier.clickable {addReference("frame",f.id,f.name)})}
                 }
-                "export"->selection?.let { f ->Column(Modifier.padding(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                "export"->selection?.let { f ->Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     val e=model.element
                     Text(e?.label ?: f.name)
                     Button(onClick={panel=null;runAction {SelectionActions.export(context,model,f,e,true)}},modifier=Modifier.fillMaxWidth()) {Text("Export PNG")}

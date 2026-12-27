@@ -425,7 +425,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
   return (
     <div
       className={cn(
-        'relative mx-2 mb-2 flex min-w-0 shrink-0 flex-col gap-1.5 rounded-panel bg-surface px-2.5 py-2 shadow-float',
+        'relative mx-2 mb-2 flex min-w-0 shrink-0 flex-col gap-2 rounded-panel border border-line-soft bg-sub px-2.5 py-2 shadow-ring has-[textarea:focus]:border-ink-faint',
         /* The skill list opens above the form and must be able to leave the shell. */
         !skillMenu.menu &&
           'phone:max-h-[calc(100%-1rem)] phone:overflow-y-auto phone:overscroll-contain phone:[&>*]:shrink-0',
@@ -500,7 +500,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
           variant="bare"
           rows={1}
           aria-label={t('panels.promptAria')}
-          className="block overflow-y-auto phone:max-h-[max(3rem,calc(var(--app-height)*0.15))] px-0.5 placeholder:text-ink-ghost desktop:text-body"
+          className="block overflow-y-auto phone:max-h-[max(3rem,calc(var(--app-height)*0.15))] px-0.5 placeholder:text-ink-faint desktop:text-copy/5"
           value={text}
           disabled={busy}
           placeholder={
@@ -558,10 +558,10 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
           <span className="flex-1" />
           <ModelPicker disabled={busy} />
         </div>
-        <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5">
+        <div className="mt-2 flex items-center justify-end gap-2 border-t border-line-soft pt-2">
           <Button
             size="sm"
-            className="min-w-0 flex-1 px-1.5 phone:min-h-9"
+            className="min-h-8 min-w-0 flex-1 gap-1 rounded-control px-1.5 phone:min-h-10 sm:flex-initial sm:px-3"
             disabled={busy || attachments.length > 0}
             onClick={() => void copy()}
             title={attachments.length ? t('panels.orbitUpload') : t('panels.orbitCopy')}
@@ -582,7 +582,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
               <Button
                 variant="primary"
                 size="sm"
-                className="min-w-0 phone:min-h-9"
+                className="min-h-8 min-w-0 rounded-control px-2 phone:min-h-10"
                 type="submit"
                 aria-label={t('panels.promptSend')}
                 disabled={busy || !text.trim()}

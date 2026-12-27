@@ -32,6 +32,7 @@ export const home: Catalog['home'] = {
   /* scopes */
   ownedByMe: 'Meus canvases',
   sharedWithMe: 'Compartilhados comigo',
+  emptyCanvas: 'Canvas vazio',
   allCanvases: 'Todos os canvases',
 
   /* a workspace without a plan */

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { authClient } from '../lib/auth'
 import { desktopHandoffURL, parseDesktopSignInQuery } from '../lib/desktopAuth'
-import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
+import { AuthPanel, AuthViewport } from '../components/auth/AuthLayout'
+import { AuthCardText } from '../components/ui/screen'
 import { Callout } from '../components/ui/callout'
 import { useT } from '../lib/i18n'
 
@@ -43,10 +44,18 @@ export function DesktopSignIn({ signedIn }: { signedIn: boolean }) {
   }, [request, signedIn])
 
   return (
-    <AuthScreen>
-      <AuthCard title={error ? t('auth.somethingWentWrongTitle') : t('auth.desktopSigningIn')}>
-        {error ? <Callout tone="error">{error}</Callout> : <AuthCardText>{t('auth.desktopToProvider')}</AuthCardText>}
-      </AuthCard>
-    </AuthScreen>
+    <AuthViewport>
+      <AuthPanel align="center" title={error ? t('auth.somethingWentWrongTitle') : t('auth.desktopSigningIn')}>
+        {error ? (
+          <Callout tone="error" role="alert">
+            {error}
+          </Callout>
+        ) : (
+          <AuthCardText className="-mt-2 text-pretty" role="status">
+            {t('auth.desktopToProvider')}
+          </AuthCardText>
+        )}
+      </AuthPanel>
+    </AuthViewport>
   )
 }

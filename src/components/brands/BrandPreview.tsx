@@ -23,6 +23,7 @@ export function BrandPreview({
   const logo = content?.logos[0]
   const image =
     logo && (assets.find((asset) => asset.id === logo.assetId)?.url ?? (base && brandApi.assetUrl(base, logo.assetId)))
+  const [failedLogo, setFailedLogo] = useState<string>()
   const font = content?.typography.find(
     (token) =>
       !/^(?:--)?(?:size|text|font-size|weight|font-weight|leading|tracking|line-height|letter-spacing)(?:-|$)/.test(
@@ -31,13 +32,21 @@ export function BrandPreview({
   )
   const colors = content?.colors.slice(0, 8)
   return (
-    <TileCover aria-hidden>
+    <TileCover className="[background:var(--sub)]" aria-hidden>
       <div className="absolute inset-0 flex flex-col">
         <div className="flex min-h-0 flex-1 items-center justify-center px-5">
-          {image ? (
-            <img src={image} alt="" className="max-h-2/3 max-w-2/3 object-contain" />
+          {image && failedLogo !== image ? (
+            <img
+              src={image}
+              alt=""
+              onError={() => setFailedLogo(image)}
+              className="max-h-2/3 max-w-2/3 object-contain"
+            />
           ) : name.trim() ? (
-            <span className="truncate text-title font-medium" style={{ fontFamily: font?.value }}>
+            <span
+              className="line-clamp-2 text-center text-title font-semibold tracking-tight wrap-anywhere"
+              style={{ fontFamily: font?.value }}
+            >
               {name}
             </span>
           ) : (
@@ -45,7 +54,7 @@ export function BrandPreview({
           )}
         </div>
         {!!colors?.length && (
-          <div className="flex h-1/4 bg-surface">
+          <div className="mx-3 mb-3 flex h-1/5 overflow-hidden rounded-row bg-surface shadow-ring">
             {colors.map((color, i) => (
               <span className="flex-1" key={i} style={{ backgroundColor: color.value }} />
             ))}
@@ -96,19 +105,25 @@ export function BrandTile({
     }
   }, [id, version])
   return (
-    <Tile>
-      <Pressable ref={ref} aria-label={kit.name} onClick={() => onOpen(snapshot)}>
-        <BrandPreview name={kit.name} content={snapshot?.content} base={kit} assets={assets} />
-      </Pressable>
-      <TileBody className="flex items-center justify-between gap-2">
-        <Pressable className="min-w-0 rounded-row" focus="ring" onClick={() => onOpen(snapshot)}>
-          <span className="block truncate text-copy font-medium">{kit.name}</span>
-          <MetaLine className="mt-1 flex-wrap">
+    <Tile tone="solid" className="transition-shadow hover:shadow-elevation-1-hover">
+      <BrandPreview name={kit.name} content={snapshot?.content} base={kit} assets={assets} />
+      <TileBody className="flex flex-1 items-center justify-between gap-3 p-4">
+        <div className="min-w-0">
+          <h2 className="truncate text-lead font-semibold tracking-tight" title={kit.name}>
+            {kit.name}
+          </h2>
+          <MetaLine className="mt-1 flex-wrap text-ink-soft">
             {t(`brands.${kit.visibility}`)}
             {t('brands.version', { number: kit.version })}
           </MetaLine>
-        </Pressable>
-        <Button size="sm" className="phone:min-h-11" onClick={onApply}>
+        </div>
+        <Pressable
+          ref={ref}
+          className="absolute inset-0 rounded-panel"
+          aria-label={kit.name}
+          onClick={() => onOpen(snapshot)}
+        />
+        <Button size="sm" className="relative min-h-8 max-md:min-h-11" onClick={onApply}>
           {t('brands.apply')}
         </Button>
       </TileBody>

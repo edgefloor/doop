@@ -91,8 +91,7 @@ final class AppModel: ObservableObject {
     @Published var providers = LoginProviders.none
     @Published var client: TondoClient
 
-    init() {
-        let address = UserDefaults.standard.string(forKey: "serverOrigin").flatMap(ServerAddress.init) ?? .hosted
+    init(server address: ServerAddress) {
         client = TondoClient(server: address)
         Analytics.shared.start(server: address)
         // Start following Live Activities at once: iOS may have launched the app in

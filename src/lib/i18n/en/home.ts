@@ -31,6 +31,7 @@ export const home = {
   /* scopes */
   ownedByMe: 'Owned by me',
   sharedWithMe: 'Shared with me',
+  emptyCanvas: 'Empty canvas',
   allCanvases: 'All canvases',
 
   /* a workspace without a plan */

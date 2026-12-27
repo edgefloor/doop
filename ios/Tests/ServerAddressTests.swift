@@ -7,6 +7,7 @@ struct ServerAddressChecks {
         let checks = ServerAddressChecks()
         checks.testNormalizesOriginAndStartsAtAuthentication()
         checks.testRejectsUnsafeOrUnsupportedServerAddresses()
+        checks.testInitialServerSelection()
         checks.testNavigationUsesExactOrigin()
         checks.testSelfHostedPortIsPreserved()
         try checks.testExportDestinations()
@@ -39,6 +40,16 @@ struct ServerAddressChecks {
                       "https://tondo.example.org:0", "https://tondo.example.org:65536"] {
             checkNil(ServerAddress(value), value)
         }
+    }
+
+    func testInitialServerSelection() {
+        checkNil(ServerAddress.atLaunch(saved: nil, deployment: nil), "Fresh install should ask for a server")
+        checkNil(ServerAddress.atLaunch(saved: "not a URL", deployment: "http://example.org"), "Reject invalid origins")
+        let origin = "https://studio.example.org"
+        checkEqual(ServerAddress.atLaunch(saved: nil, deployment: origin)?.origin.absoluteString, origin)
+        let local = "https://localhost:18443"
+        checkEqual(ServerAddress.atLaunch(saved: local, deployment: origin)?.origin.absoluteString, local)
+        checkEqual(ServerAddress.atLaunch(saved: "https://localhost", deployment: nil), .hosted)
     }
 
     func testNavigationUsesExactOrigin() {

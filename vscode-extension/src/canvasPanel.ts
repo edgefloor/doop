@@ -127,12 +127,15 @@ export class CanvasPanels implements vscode.WebviewPanelSerializer<PanelState> {
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: var(--vscode-editor-background); }
   iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: transparent; }
   .bar { position: fixed; left: 12px; right: 12px; bottom: 12px; display: none; align-items: center; gap: 10px;
-    padding: 8px 12px; border-radius: 8px; font: 12px var(--vscode-font-family);
+    padding: 10px 12px; border-radius: 12px; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; font: 12px var(--vscode-font-family);
     color: var(--vscode-notifications-foreground); background: var(--vscode-notifications-background);
     box-shadow: 0 2px 10px rgba(0,0,0,.25); }
   .bar.show { display: flex; }
-  .bar button { margin-left: auto; font: inherit; color: var(--vscode-button-foreground); background: var(--vscode-button-background);
-    border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  .bar button { margin-left: auto; flex: none; font: inherit; color: var(--vscode-button-foreground); background: var(--vscode-button-background);
+    border: 1px solid var(--vscode-contrastBorder, transparent); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  .bar button:hover { background: var(--vscode-button-hoverBackground); }
+  .bar button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  @media (max-width: 340px) { .bar.show { flex-direction: column; align-items: stretch; } .bar button { margin: 0; } }
 </style>
 </head>
 <body>
@@ -152,10 +155,10 @@ ${bar(answer, origin)}
 /** The note under the canvas when the view is not signed in the ordinary way. */
 function bar(answer: EmbedTicket, origin: string): string {
   if ('error' in answer)
-    return `<div class="bar show">Could not reach ${escape(new URL(origin).host)}: ${escape(answer.error)}<button id="retry">Retry</button></div>`
+    return `<div class="bar show" role="status">Could not reach ${escape(new URL(origin).host)}: ${escape(answer.error)}<button id="retry">Retry</button></div>`
   if ('signedOut' in answer)
-    return `<div class="bar show">Not signed in to Tondo: only canvases shared by link open here.<button id="signin">Sign in</button></div>`
+    return `<div class="bar show" role="status">Not signed in to Tondo: only canvases shared by link open here.<button id="signin">Sign in</button></div>`
   if (insecure(origin))
-    return `<div class="bar show">${escape(new URL(origin).host)} is served over plain http, so this view cannot stay signed in. Serve Tondo over https, or open the canvas in your browser.</div>`
+    return `<div class="bar show" role="status">${escape(new URL(origin).host)} is served over plain http, so this view cannot stay signed in. Serve Tondo over https, or open the canvas in your browser.</div>`
   return ''
 }

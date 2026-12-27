@@ -24,6 +24,7 @@ export const home: Catalog['home'] = {
   reasonWorkspaceReady: '«{name}» готово к работе. Выберите тариф.',
   ownedByMe: 'Мои',
   sharedWithMe: 'Доступные мне',
+  emptyCanvas: 'Пустой холст',
   allCanvases: 'Все холсты',
   noPlanTitle: 'Для «{name}» ещё нет тарифа.',
   noPlanAskOwner: 'Попросите владельца выбрать тариф, чтобы сюда можно было добавлять холсты.',

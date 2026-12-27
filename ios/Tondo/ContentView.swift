@@ -2,8 +2,113 @@ import AuthenticationServices
 import SwiftUI
 
 struct ContentView: View {
-    @StateObject private var app = AppModel()
+    @State private var server = ServerAddress.atLaunch(
+        saved: UserDefaults.standard.string(forKey: "serverOrigin"),
+        deployment: Bundle.main.object(forInfoDictionaryKey: "TondoServerOrigin") as? String
+    )
     @State private var pendingLink: CanvasLink?
+
+    var body: some View {
+        if let server {
+            ConnectedWorkspace(server: server, pendingLink: $pendingLink)
+        } else {
+            ServerSetup { selection in
+                if pendingLink?.serverOrigin != selection.origin.absoluteString { pendingLink = nil }
+                UserDefaults.standard.set(selection.origin.absoluteString, forKey: "serverOrigin")
+                server = selection
+            }
+            .onOpenURL { url in
+                // A link may point to a canvas, but it cannot choose where credentials go.
+                guard let link = CanvasLink.parse(url), ServerAddress(link.serverOrigin) != nil else { return }
+                pendingLink = link
+            }
+        }
+    }
+}
+
+private struct ServerSetup: View {
+    let connect: (ServerAddress) -> Void
+    @State private var address = ""
+    @State private var invalid = false
+    @FocusState private var focused: Bool
+
+    private func submit() {
+        guard let server = ServerAddress(address) else {
+            invalid = true
+            focused = true
+            return
+        }
+        focused = false
+        connect(server)
+    }
+
+    var body: some View {
+        GeometryReader { bounds in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    TondoWordmark(width: 142)
+                        .padding(.bottom, 8)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Connect to your server")
+                            .font(.custom("Inter-Regular_Medium", size: 32, relativeTo: .largeTitle))
+                            .tracking(-0.7).accessibilityAddTraits(.isHeader)
+                        Text("Enter the web address where you use Tondo, or ask your workspace owner for it.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Server address").font(.subheadline.weight(.semibold))
+                            .accessibilityHidden(true)
+                        HStack(spacing: 10) {
+                            Image(systemName: "globe").foregroundStyle(.secondary).accessibilityHidden(true)
+                            TextField("Server address", text: $address, prompt: Text(verbatim: "https://studio.example.com"))
+                                .keyboardType(.URL).textContentType(.URL)
+                                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                                .focused($focused).submitLabel(.go).onSubmit(submit)
+                                .onChange(of: address) { _ in invalid = false }
+                                .accessibilityLabel("Server address")
+                                .accessibilityIdentifier("setup.server")
+                                .frame(minHeight: 52)
+                        }
+                        .padding(.horizontal, 16)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(
+                            Color.primary.opacity(focused ? 0.6 : 0.15), lineWidth: focused ? 1.5 : 1))
+                        .contentShape(Rectangle()).onTapGesture { focused = true }
+                        if invalid {
+                            Label("Use an HTTPS address without a page path, query or login details.",
+                                  systemImage: "exclamationmark.circle")
+                                .font(.footnote).foregroundStyle(.red)
+                        }
+                    }
+                    Button(action: submit) {
+                        Text("Continue").font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .foregroundStyle(Color(uiColor: .systemBackground))
+                            .background(ComposerColors.action, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("setup.continue")
+                }
+                .padding(24)
+                .frame(maxWidth: 480, minHeight: bounds.size.height)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .tint(.primary)
+    }
+}
+
+/// No network, session import, analytics or activity registration before server selection.
+private struct ConnectedWorkspace: View {
+    @StateObject private var app: AppModel
+    @Binding var pendingLink: CanvasLink?
+
+    init(server: ServerAddress, pendingLink: Binding<CanvasLink?>) {
+        _app = StateObject(wrappedValue: AppModel(server: server))
+        _pendingLink = pendingLink
+    }
     @State private var settings = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -34,14 +139,12 @@ struct ContentView: View {
 }
 
 private struct TondoWordmark: View {
+    var width: CGFloat = 110
     var body: some View {
-        HStack(spacing: 12) {
-            Image("AppMark").resizable().frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 7.2))
-                .accessibilityHidden(true)
-            // Match src/components/ui/wordmark.tsx: Inter 800, -0.01em.
-            Text("Tondo").font(.custom("Inter-Regular_ExtraBold", size: 18, relativeTo: .headline))
-                .tracking(-0.18)
-        }
+        Image("TondoDough").resizable().scaledToFit()
+            .frame(width: width)
+            .foregroundStyle(.primary)
+            .accessibilityLabel("Tondo")
     }
 }
 
@@ -57,6 +160,27 @@ private struct SignInView: View {
     /// The raw nonce behind the Apple request in flight; its hash is in the identity token.
     @State private var appleNonce = ""
     @Environment(\.colorScheme) private var colorScheme
+
+    private enum Field { case name, email, password }
+    @FocusState private var focused: Field?
+    private var canSubmit: Bool {
+        !submitting && !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !password.isEmpty && (!registering || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    private func submit() {
+        guard canSubmit else { return }
+        focused = nil
+        submitting = true
+        error = nil
+        Task {
+            defer { submitting = false }
+            do {
+                try await app.signIn(email: email, password: password, name: registering ? name : nil)
+                password = ""
+            } catch { self.error = error.localizedDescription }
+        }
+    }
 
     private var offersProviders: Bool { app.providers.appleNative || !app.providers.available.isEmpty }
 
@@ -87,14 +211,25 @@ private struct SignInView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    TondoWordmark().padding(.top, 32)
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(registering ? "Make room for\nyour next idea." : "Your ideas.\nAnywhere.")
-                            .font(.custom("Inter-Regular_Medium", size: 42, relativeTo: .largeTitle))
-                            .tracking(-0.42).fixedSize(horizontal: false, vertical: true)
-                        Text("A shared design space for you, your team, and your agents.")
-                            .font(.title3).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 20) {
+                    TondoWordmark(width: 124).padding(.bottom, 8)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(registering ? "Create an account" : "Sign in")
+                            .font(.custom("Inter-Regular_Medium", size: 32, relativeTo: .largeTitle))
+                            .tracking(-0.6).accessibilityAddTraits(.isHeader)
+                        Button { settings = true } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "server.rack")
+                                Text(app.client.server.origin.absoluteString).lineLimit(2).truncationMode(.middle)
+                                Image(systemName: "pencil").font(.footnote)
+                            }
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(submitting)
+                        .accessibilityLabel("Server settings")
+                        .accessibilityValue(app.client.server.origin.absoluteString)
                     }
                     if offersProviders {
                         VStack(spacing: 12) {
@@ -139,40 +274,56 @@ private struct SignInView: View {
                             Rectangle().fill(.quaternary).frame(height: 1)
                         }
                     }
-                    VStack(spacing: 16) {
+                    VStack(spacing: 0) {
                         if registering {
                             TextField("Your name", text: $name).textContentType(.name)
+                                .focused($focused, equals: .name).submitLabel(.next)
+                                .onSubmit { focused = .email }.padding(.vertical, 16)
+                            Divider()
                         }
                         TextField("Email", text: $email).textContentType(.username).keyboardType(.emailAddress)
                             .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("login.email")
+                            .focused($focused, equals: .email).submitLabel(.next)
+                            .onSubmit { focused = .password }.padding(.vertical, 16)
+                        Divider()
                         SecureField("Password", text: $password).textContentType(registering ? .newPassword : .password)
                             .accessibilityIdentifier("login.password")
-                    }.textFieldStyle(.roundedBorder).controlSize(.large)
-                    if let message = error ?? app.error { Text(message).font(.callout).foregroundStyle(.red) }
-                    Button {
-                        submitting = true
-                        error = nil
-                        Task {
-                            do { try await app.signIn(email: email, password: password, name: registering ? name : nil); password = "" }
-                            catch { self.error = error.localizedDescription }
-                            submitting = false
-                        }
-                    } label: {
-                        // The app tints with .primary, which is white in dark mode, so the label
-                        // takes the background color rather than the prominent style's white.
-                        HStack { Spacer(); if submitting { ProgressView().tint(Color(uiColor: .systemBackground)) }; Text(registering ? "Create account" : "Sign in").bold(); Spacer() }.padding(.vertical, 8)
-                            .foregroundStyle(Color(uiColor: .systemBackground))
+                            .focused($focused, equals: .password).submitLabel(.go)
+                            .onSubmit(submit).padding(.vertical, 16)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(submitting || email.isEmpty || password.isEmpty || (registering && name.trimmingCharacters(in: .whitespaces).isEmpty))
+                    .padding(.horizontal, 16)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.1)))
+                    .disabled(submitting)
+                    if let message = error ?? app.error {
+                        Label(message, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.red)
+                    }
+                    Button(action: submit) {
+                        HStack(spacing: 10) {
+                            if submitting { ProgressView().tint(Color(uiColor: .systemBackground)) }
+                            Text(registering ? "Create account" : "Sign in").bold()
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(Color(uiColor: .systemBackground))
+                        .background(Color.primary, in: RoundedRectangle(cornerRadius: 15))
+                        .opacity(canSubmit || submitting ? 1 : 0.55)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSubmit)
                     .accessibilityIdentifier("login.submit")
-                    Button(registering ? "Already have an account? Sign in" : "New to Tondo? Create an account") { registering.toggle(); error = nil }
-                    Text(app.client.server.origin.host ?? "").font(.caption).foregroundStyle(.tertiary)
+                    Button(registering ? "Already have an account? Sign in" : "New to Tondo? Create an account") {
+                        registering.toggle()
+                        error = nil
+                        focused = registering ? .name : .email
+                    }
+                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+                    .disabled(submitting)
                 }
-                .padding(28).frame(maxWidth: 480).frame(maxWidth: .infinity)
+                .padding(24).padding(.top, 24).frame(maxWidth: 480).frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color(uiColor: .systemGroupedBackground))
-            .toolbar { ToolbarItem(placement: .primaryAction) { Button { settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Server settings") } }
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 }
@@ -201,13 +352,26 @@ private struct CanvasDestination: Hashable, Decodable {
     }
 }
 
+// Silver paper behind the library stays fixed as previews scroll. Use the
+// same graphite in dark mode on the gallery, agent feed and dock edge.
+let libraryPaper = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark ? UIColor(red: 0.083, green: 0.085, blue: 0.098, alpha: 1) : .systemGroupedBackground
+})
+
 private struct LibraryView: View {
     @ObservedObject var app: AppModel
     @Binding var settings: Bool
     @State private var query = ""
     @State private var searching = false
+    // Searches open as compact results without changing the saved browsing view.
+    @State private var searchListMode = true
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var showingAgents = false
+    @State private var agentDraft = AgentDraft()
+    @FocusState private var writingTask: Bool
     @FocusState private var searchFocused: Bool
+    @AppStorage("library.listMode") private var listMode = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var workspace = "all"
     @Binding var pendingLink: CanvasLink?
     @State private var path: [CanvasDestination] = []
@@ -222,80 +386,49 @@ private struct LibraryView: View {
     @State private var openedLaunchCanvas = false
     #endif
 
+    @AppStorage("library.byName") private var byName = false
+    @Environment(\.horizontalSizeClass) private var horizontalSize
+    @State private var sidebarHidden = false
+
     private var filtered: [CanvasSummary] {
-        app.canvases.filter { canvas in
-            (query.isEmpty || canvas.name.localizedCaseInsensitiveContains(query)) &&
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let items = app.canvases.filter { canvas in
+            (term.isEmpty || canvas.name.localizedCaseInsensitiveContains(term)) &&
             (workspace == "all" || (workspace == "personal" ? canvas.workspaceId == nil : canvas.workspaceId == workspace))
+        }
+        return items.sorted {
+            byName ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : $0.updatedAt > $1.updatedAt
         }
     }
 
     var body: some View {
-        GeometryReader { geometry in
         NavigationStack(path: $path) {
-            Group {
-                if showingAgents {
-                    WorkingAgentsView(client: app.client) { canvas in path.append(CanvasDestination(canvas)) }
-                        .analyticsScreen("Agents")
-                } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("What’s next, \(app.user?.name.components(separatedBy: " ").first ?? "designer")?")
-                            .font(.custom("HankenGrotesk-Regular_Light", size: 34, relativeTo: .largeTitle))
-                        Text("Pick up an idea. Or start something new.").foregroundStyle(.secondary)
-                    }.padding(.top, 12)
-                    HStack(spacing: 4) {
-                        Picker("Workspace", selection: $workspace) {
-                            Text("All canvases").tag("all")
-                            Text("Personal").tag("personal")
-                            ForEach(app.workspaces) { Text($0.name).tag($0.id) }
-                        }.pickerStyle(.menu)
-                        Spacer(minLength: 0)
-                    }
-                    if let error = app.error { Text(error).foregroundStyle(.red).font(.callout) }
-                    if filtered.isEmpty {
-                        VStack(spacing: 12) {
-                            Image(systemName: query.isEmpty ? "square.stack.3d.up" : "magnifyingglass").font(.largeTitle).foregroundStyle(.secondary)
-                            Text(query.isEmpty ? "Your next idea starts here." : "No matching canvases").font(.headline)
-                            if query.isEmpty { Button("Create a canvas") { title = ""; creating = true }.buttonStyle(.borderedProminent) }
-                        }.frame(maxWidth: .infinity).padding(.vertical, 60)
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 20)], spacing: 20) {
-                        ForEach(filtered) { canvas in
-                            NavigationLink(value: CanvasDestination(canvas)) { CanvasCard(canvas: canvas, origin: app.client.server.origin) }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button("Rename") { title = canvas.name; renaming = canvas }
-                                    Button("Duplicate") { duplicate(canvas) }
-                                    if canvas.ownerId == app.user?.id { Button("Delete", role: .destructive) { deleting = canvas } }
-                                }
+            GeometryReader { proxy in
+                let wide = verticalSize != .compact && horizontalSize == .regular && proxy.size.width >= 820 && !typeSize.isAccessibilitySize
+                HStack(spacing: 0) {
+                    if wide && !sidebarHidden { sidebar }
+                    VStack(spacing: 0) {
+                        if (!searching || wide) && (!writingTask || wide) { libraryHeader(wide: wide) }
+                        if showingAgents {
+                            WorkingAgentsView(client: app.client, draft: $agentDraft, writing: $writingTask,
+                                              createCanvas: { title = ""; creating = true }) { canvas in
+                                path.append(CanvasDestination(canvas))
+                            }
+                            .analyticsScreen("Agents")
+                        } else {
+                            library(wide: wide)
+                        }
+                        if !wide && !writingTask {
+                            if searching {
+                                librarySearchBar.padding(.horizontal, 18).padding(.vertical, 8)
+                            } else { libraryDock }
                         }
                     }
-                }.padding(24).frame(maxWidth: 1200).frame(maxWidth: .infinity)
-            }
-            // on the library content, not LibraryView: switching back from Agents re-appears only this
-            .analyticsScreen("Library")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle(showingAgents ? "Agents" : "").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    if !showingAgents {
-                    Button { title = ""; creating = true } label: { Image(systemName: "plus") }
-                        .disabled(busy).accessibilityLabel("New canvas")
-                    Button { searching.toggle(); searchFocused = searching; if !searching { query = "" } } label: {
-                        Image(systemName: "magnifyingglass")
-                    }.accessibilityLabel("Search canvases")
-                    }
-                }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if searching && !showingAgents { librarySearchBar.padding(.horizontal, 20).padding(.vertical, 8) }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                libraryDock.offset(y: geometry.safeAreaInsets.bottom < 80 ? max(0, geometry.safeAreaInsets.bottom - 16) : 0)
-            }
+            .background(libraryPaper.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .refreshable { await app.reload() }
             .task {
                 await app.reload()
@@ -329,13 +462,249 @@ private struct LibraryView: View {
             }
             .overlay { if busy { ProgressView().padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20)) } }
         }
+        .task(id: pendingLink) {
+            if let pendingLink { await open(pendingLink) }
+        }
+        .alert("Couldn’t open canvas", isPresented: Binding(get: { linkError != nil }, set: { if !$0 { linkError = nil } })) {
+            Button("OK") { linkError = nil }
+        } message: { Text(linkError ?? "") }
     }
-    .task(id: pendingLink) {
-        if let pendingLink { await open(pendingLink) }
+
+    private var account: some View {
+        Button { settings = true } label: {
+            let initials = (app.user?.name ?? "Tondo").split(separator: " ").prefix(2).compactMap(\.first)
+            Text(String(initials).uppercased())
+                .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.55)
+                .frame(width: 38, height: 38)
+                .background(Color.primary.opacity(0.075), in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Account and settings")
     }
-    .alert("Couldn’t open canvas", isPresented: Binding(get: { linkError != nil }, set: { if !$0 { linkError = nil } })) {
-        Button("OK") { linkError = nil }
-    } message: { Text(linkError ?? "") }
+
+    private var newCanvas: some View {
+        Button { title = ""; creating = true } label: {
+            ViewThatFits(in: .horizontal) {
+                Label("New canvas", systemImage: "plus").fixedSize()
+                Label("New", systemImage: "plus").fixedSize()
+                Image(systemName: "plus")
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16).frame(minWidth: 44, minHeight: 44)
+            .foregroundStyle(Color(uiColor: .systemBackground))
+            .background(ComposerColors.action, in: Capsule())
+        }
+        .buttonStyle(.plain).disabled(busy)
+        .accessibilityLabel("New canvas")
+        .keyboardShortcut("n", modifiers: .command)
+    }
+
+    private func libraryHeader(wide: Bool) -> some View {
+        HStack(spacing: 10) {
+            if wide {
+                Button { sidebarHidden.toggle() } label: {
+                    Image(systemName: "sidebar.left").frame(width: 44, height: 44)
+                }.accessibilityLabel(sidebarHidden ? "Show sidebar" : "Hide sidebar")
+                if !showingAgents {
+                    if searching { librarySearchBar }
+                    else {
+                        Button { searching = true } label: {
+                            Label("Search canvases", systemImage: "magnifyingglass")
+                                .font(.callout).foregroundStyle(.secondary)
+                                .frame(minHeight: 44)
+                        }.keyboardShortcut("f", modifiers: .command)
+                    }
+                }
+            } else if inlineWorkspace {
+                workspaceTitle
+            } else {
+                TondoWordmark(width: 103)
+            }
+            if inlineWorkspace { viewOptions } else { Spacer(minLength: 0) }
+            if !showingAgents { newCanvas }
+            if !wide || sidebarHidden { account }
+        }
+        .padding(.horizontal, wide ? 26 : 18).padding(.vertical, 9)
+        .foregroundStyle(ComposerColors.action)
+    }
+
+    private var workspaceName: String {
+        if workspace == "personal" { return "Personal" }
+        return app.workspaces.first { $0.id == workspace }?.name ?? "All canvases"
+    }
+
+    private func destination(_ label: String, _ symbol: String? = nil, id: String, count: Int? = nil) -> some View {
+        let selected = showingAgents ? id == "agents" : workspace == id
+        return Button {
+            showingAgents = id == "agents"
+            if !showingAgents { workspace = id }
+            else { endSearch() }
+        } label: {
+            HStack(spacing: 12) {
+                if let symbol { Image(systemName: symbol).frame(width: 22) }
+                else { AgentsSymbol().fill(selected ? Color(uiColor: .systemBackground) : ComposerColors.action).frame(width: 20, height: 20) }
+                Text(label).font(.body.weight(selected ? .semibold : .regular)).lineLimit(2)
+                Spacer(minLength: 0)
+                if let count { Text(count.formatted()).font(.footnote.monospacedDigit()).opacity(0.72) }
+            }
+            .padding(.horizontal, 12).frame(minHeight: 46)
+            .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
+            .background(selected ? ComposerColors.action : .clear, in: RoundedRectangle(cornerRadius: 13))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            TondoWordmark(width: 109).padding(.horizontal, 12).padding(.top, 14)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    destination("All canvases", "square.grid.2x2", id: "all", count: app.canvases.count)
+                    destination("Agents", id: "agents")
+                    Text("Workspaces").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 12).padding(.top, 24).padding(.bottom, 6)
+                    destination("Personal", "person", id: "personal", count: app.canvases.filter { $0.workspaceId == nil }.count)
+                    ForEach(app.workspaces) { item in
+                        destination(item.name, "square.stack", id: item.id, count: app.canvases.filter { $0.workspaceId == item.id }.count)
+                    }
+                }
+            }
+            Divider()
+            Button { settings = true } label: {
+                HStack {
+                    Image(systemName: "person.crop.circle").font(.title2)
+                    Text(app.user?.name ?? "Account").lineLimit(1)
+                    Spacer()
+                    Image(systemName: "gearshape").foregroundStyle(.secondary)
+                }.padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Account and settings")
+        }
+        .padding(14).frame(width: 242)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .padding(.leading, 10).padding(.vertical, 8)
+    }
+
+    private var workspaceTitle: some View {
+        Menu {
+            Picker("Workspace", selection: $workspace) {
+                Text("All canvases").tag("all")
+                Text("Personal").tag("personal")
+                ForEach(app.workspaces) { Text($0.name).tag($0.id) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text(workspaceName).font(inlineWorkspace ? .title2.bold() : .title.bold())
+                    .tracking(-0.7).lineLimit(inlineWorkspace ? 1 : 2)
+                Spacer(minLength: 0)
+                Image(systemName: "folder").font(.body.weight(.medium)).frame(width: 44, height: 44)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Workspace").accessibilityValue(workspaceName).accessibilityAddTraits(.isHeader)
+    }
+
+    private var inlineWorkspace: Bool {
+        verticalSize == .compact && !typeSize.isAccessibilitySize && !searching && !showingAgents
+    }
+
+    private var showingList: Bool { searching ? searchListMode : listMode }
+
+    private var viewOptions: some View {
+        Menu {
+            Picker("View as", selection: searching ? $searchListMode : $listMode) {
+                Label("Gallery", systemImage: "square.grid.2x2").tag(false)
+                Label("List", systemImage: "list.bullet").tag(true)
+            }
+            Section("Sort by") {
+                Picker("Sort by", selection: $byName) {
+                    Label("Last edited", systemImage: "clock").tag(false)
+                    Label("Name", systemImage: "textformat").tag(true)
+                }
+            }
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.body.weight(.medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("View options")
+        .accessibilityValue("\(showingList ? "List" : "Gallery"), \(byName ? "name" : "last edited")")
+    }
+
+    private func library(wide: Bool) -> some View {
+        let results = filtered
+        let columns = showingList || typeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.adaptive(minimum: wide ? 220 : 146), spacing: wide ? 20 : 14, alignment: .top)]
+        let lead = !wide && !searching && !showingList && !byName && results.count >= 3 && horizontalSize == .compact && verticalSize != .compact && !typeSize.isAccessibilitySize
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !inlineWorkspace {
+                    HStack(spacing: 0) {
+                        if wide && !sidebarHidden {
+                            Text(workspaceName).font(.title.bold()).tracking(-0.7)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 6)
+                        } else { workspaceTitle }
+                        viewOptions
+                    }
+                }
+                if let error = app.error {
+                    Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.red)
+                    Button("Try again") { Task { await app.reload() } }
+                }
+                if results.isEmpty && app.error == nil {
+                    VStack(spacing: 14) {
+                        Image(systemName: query.isEmpty ? "rectangle.stack.badge.plus" : "magnifyingglass")
+                            .font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(query.isEmpty ? "No canvases yet" : "No matching canvases")
+                            .font(.headline).multilineTextAlignment(.center)
+                        if !query.isEmpty {
+                            Button("Clear search") { query = ""; searchFocused = true }.frame(minHeight: 44)
+                        }
+                    }.frame(maxWidth: .infinity).padding(.vertical, 60)
+                }
+                if lead, let first = results.first {
+                    CanvasCard(canvas: first, origin: app.client.server.origin, listMode: false, featured: true) {
+                        canvasActions(first)
+                    }
+                }
+                LazyVGrid(columns: columns, spacing: showingList ? 0 : 16) {
+                    ForEach(results.dropFirst(lead ? 1 : 0)) { canvas in
+                        CanvasCard(canvas: canvas, origin: app.client.server.origin, listMode: showingList) {
+                            canvasActions(canvas)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, wide ? 30 : 18).padding(.vertical, 8)
+            .frame(maxWidth: 1200).frame(maxWidth: .infinity)
+        }
+        // Keep the shelf fixed on the paper. Soften the edge where previews
+        // scroll out, and retain enough clearance for the final menu.
+        .safeAreaInset(edge: .bottom, spacing: 0) { if !wide { Color.clear.frame(height: 18) } }
+        .overlay(alignment: .bottom) {
+            if !wide {
+                LinearGradient(colors: [libraryPaper.opacity(0), libraryPaper],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 18).allowsHitTesting(false)
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .id(workspace + (searching ? ":search" : ":library"))
+        .onChange(of: app.workspaces.map(\.id)) { ids in
+            if workspace != "all", workspace != "personal", !ids.contains(workspace) { workspace = "all" }
+        }
+        .analyticsScreen("Library")
+    }
+
+    @ViewBuilder private func canvasActions(_ canvas: CanvasSummary) -> some View {
+        Button { title = canvas.name; renaming = canvas } label: { Label("Rename", systemImage: "pencil") }
+        Button { duplicate(canvas) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+        if canvas.ownerId == app.user?.id {
+            Button(role: .destructive) { deleting = canvas } label: { Label("Delete", systemImage: "trash") }
+        }
     }
 
     private var librarySearchBar: some View {
@@ -343,31 +712,56 @@ private struct LibraryView: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Find a canvas", text: $query).focused($searchFocused)
                 .submitLabel(.search).accessibilityLabel("Find a canvas")
-            Button { query = ""; searching = false } label: { Image(systemName: "xmark.circle.fill") }
-                .accessibilityLabel("Close search")
-        }.padding(16).modifier(FloatingGlass()).frame(maxWidth: 600)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .onAppear { searchFocused = true }
+                .onSubmit { searchFocused = false }
+            Button(action: endSearch) {
+                Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+                .accessibilityLabel("Close search").keyboardShortcut(.cancelAction)
+        }.padding(.leading, 18).padding(.trailing, 5).padding(.vertical, 4).modifier(FloatingGlass()).frame(maxWidth: 600)
             .frame(maxWidth: .infinity)
+    }
+
+    private func endSearch() {
+        query = ""
+        searchFocused = false
+        searching = false
+    }
+
+    private func tab(_ label: String, agents: Bool) -> some View {
+        let selected = showingAgents == agents
+        return Button { showingAgents = agents } label: {
+            HStack(spacing: 7) {
+                if agents { AgentsSymbol().fill(selected ? Color(uiColor: .systemBackground) : ComposerColors.action)
+                    .frame(width: 19, height: 19).drawingGroup() }
+                else { Image(systemName: "square.grid.2x2.fill") }
+                if !typeSize.isAccessibilitySize && (selected || typeSize <= .large) { Text(label).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8) }
+            }
+            .padding(.horizontal, selected ? 15 : 10).frame(minWidth: 48, minHeight: 44)
+            .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
+            .background(selected ? ComposerColors.action : .clear, in: Capsule())
+            .contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityLabel(label)
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var libraryDock: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 12) {
-                GlassDock {
-                    GlassDockButton(label: "Canvases", symbol: "square.grid.2x2.fill", selected: !showingAgents) {
-                        showingAgents = false; searching = false; query = ""
-                    }
-                    GlassDockButton(label: "Working agents", symbol: "sparkles", selected: showingAgents) { showingAgents = true; searchFocused = false }
-                }
-                Button { settings = true } label: {
-                    Text(String(app.user?.name.prefix(1) ?? "D")).font(.body.weight(.medium))
-                        .frame(width: 44, height: 44).padding(4)
-                }.buttonStyle(.plain).modifier(FloatingGlass()).accessibilityLabel("Account and settings")
+        HStack(spacing: 12) {
+            GlassDock {
+                tab("Canvases", agents: false)
+                tab("Agents", agents: true)
             }
-        }.frame(maxWidth: 600).padding(.horizontal, 20).padding(.top, 10)
-            .frame(maxWidth: .infinity)
+            GlassDock {
+                GlassDockButton(label: "Search canvases", symbol: "magnifyingglass") {
+                    showingAgents = false
+                    searching = true
+                }.keyboardShortcut("f", modifiers: .command)
+            }
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 8)
     }
 
-    @MainActor
     private func open(_ link: CanvasLink) async {
         let client = app.client
         let userID = app.user?.id
@@ -395,13 +789,23 @@ private struct LibraryView: View {
     }
 
     private func create() {
+        let forTask = showingAgents
         busy = true
         Task {
             do {
                 let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 let canvas = try await app.createCanvas(name: name.isEmpty ? "Untitled canvas" : name, workspaceId: workspace == "all" || workspace == "personal" ? nil : workspace)
-                path.append(CanvasDestination(canvas))
-            } catch { app.error = error.localizedDescription }
+                if forTask {
+                    agentDraft.canvasID = canvas.id
+                    agentDraft.receipt = nil
+                    agentDraft.issue = nil
+                } else {
+                    path.append(CanvasDestination(canvas))
+                }
+            } catch {
+                if forTask { agentDraft.issue = error.localizedDescription }
+                else { app.error = error.localizedDescription }
+            }
             busy = false
         }
     }
@@ -427,44 +831,133 @@ private struct LibraryView: View {
     }
 }
 
-private struct CanvasCard: View {
+private struct CanvasCard<Actions: View>: View {
     let canvas: CanvasSummary
     let origin: URL
+    let listMode: Bool
+    var featured = false
+    @ViewBuilder var actions: () -> Actions
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var row: Bool { listMode && !typeSize.isAccessibilitySize }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                Color(uiColor: .secondarySystemGroupedBackground)
-                if let frameID = canvas.previewFrameId {
-                    GeometryReader { geometry in
-                        AsyncImage(url: origin.appendingPathComponent("i/\(frameID).jpg").appending(queryItems: [URLQueryItem(name: "preview", value: "")])) { image in
-                            // `clipped()` hides the overflow but does not shrink the hit area: a tall
-                            // page filled to the card's width reached over the cards above it.
+        if listMode {
+            caption.padding(.vertical, 12)
+                .overlay(alignment: .bottom) { Divider().padding(.leading, row ? 72 : 0) }
+        } else {
+            VStack(spacing: 7) {
+                NavigationLink(value: CanvasDestination(canvas)) {
+                    preview.aspectRatio(featured ? 2.03 : 1.37, contentMode: .fit)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground))
+                        .clipShape(shape).overlay(shape.strokeBorder(.primary.opacity(0.09)))
+                        .contentShape([.interaction, .contextMenuPreview], shape)
+                }
+                .buttonStyle(.plain)
+                .contextMenu(menuItems: actions)
+                // The caption is the single spoken link to the same canvas.
+                .accessibilityHidden(true)
+                caption
+            }
+        }
+    }
+
+    private var caption: some View {
+        HStack(alignment: listMode ? .center : .top, spacing: 0) {
+            NavigationLink(value: CanvasDestination(canvas)) {
+                HStack(spacing: 12) {
+                    if row {
+                        preview.frame(width: 60, height: 54).clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    details
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu(menuItems: actions)
+            Menu(content: actions) {
+                Image(systemName: "ellipsis").font(.subheadline.weight(.semibold)).foregroundStyle(ComposerColors.muted)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("More options for \(canvas.name)")
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(canvas.name).font(listMode || featured ? .headline : .subheadline.weight(.semibold))
+                .lineLimit(listMode || typeSize.isAccessibilitySize ? nil : 2)
+            let date = Date(timeIntervalSince1970: canvas.updatedAt / 1000)
+            HStack(spacing: 5) {
+                if canvas.shared == true {
+                    Image(systemName: "person.2").accessibilityLabel("Shared with you")
+                }
+                ViewThatFits(in: .horizontal) {
+                    Text("\(canvas.frameCount) \(canvas.frameCount == 1 ? "frame" : "frames") · \(date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))")
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
+                }
+            }
+            .font(.caption).foregroundStyle(ComposerColors.muted)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var preview: some View {
+        LibraryPreview(canvas: canvas, origin: origin, row: row)
+    }
+}
+
+struct LibraryPreview: View {
+    let canvas: CanvasSummary
+    let origin: URL
+    let row: Bool
+
+    var body: some View {
+        ZStack {
+            Color.primary.opacity(0.045)
+            if let frameID = canvas.previewFrameId {
+                let url = origin.appendingPathComponent("i/\(frameID).jpg").appending(queryItems: [URLQueryItem(name: "preview", value: "")])
+                GeometryReader { geometry in
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image):
                             image.resizable().aspectRatio(contentMode: canvas.fitPreview == true ? .fit : .fill)
-                                .frame(width: geometry.size.width, height: geometry.size.height).clipped()
-                                .allowsHitTesting(false)
-                        } placeholder: {
-                            placeholder.frame(width: geometry.size.width, height: geometry.size.height)
+                        case .failure: placeholder
+                        default: ProgressView().controlSize(.small)
                         }
                     }
-                } else { placeholder }
-            }.frame(height: 180).clipped()
-            VStack(alignment: .leading, spacing: 8) {
-                Text(canvas.name).font(.headline).lineLimit(2)
-                HStack {
-                    Text("\(canvas.frameCount) \(canvas.frameCount == 1 ? "frame" : "frames")")
-                    Spacer()
-                    Text(Date(timeIntervalSince1970: canvas.updatedAt / 1000).formatted(.relative(presentation: .named)))
-                }.font(.caption).foregroundStyle(.secondary)
-                if canvas.shared == true { Label("Shared with you", systemImage: "person.2").font(.caption2).foregroundStyle(.secondary) }
-            }.padding(18)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                }
+            } else { placeholder }
         }
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.06)))
-        // Taps and the long-press preview are the card as drawn, never anything spilling past it.
-        .contentShape([.interaction, .contextMenuPreview], RoundedRectangle(cornerRadius: 20))
+        // Keep tall artwork from intercepting taps on neighboring canvases.
+        .clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
-    private var placeholder: some View { Image(systemName: "square.stack.3d.up").font(.system(size: 42, weight: .ultraLight)).foregroundStyle(.tertiary) }
+
+    @ViewBuilder private var placeholder: some View {
+        if row {
+            Image(systemName: canvas.frameCount == 0 ? "rectangle.dashed" : "square.stack.3d.up").font(.title3).foregroundStyle(.secondary)
+        } else {
+            // An empty artboard should be recognisable even before it has a thumbnail.
+            Canvas { context, size in
+                var dots = Path()
+                for x in stride(from: size.width / 2 - floor(size.width / 36) * 18, to: size.width, by: 18) {
+                    for y in stride(from: size.height / 2 - floor(size.height / 36) * 18, to: size.height, by: 18) {
+                        dots.addEllipse(in: CGRect(x: x, y: y, width: 1.5, height: 1.5))
+                    }
+                }
+                context.fill(dots, with: .color(.primary.opacity(0.12)))
+            }
+            VStack(spacing: 12) {
+                Image(systemName: canvas.frameCount == 0 ? "rectangle.dashed" : "square.stack.3d.up")
+                    .font(.system(size: 32, weight: .light))
+                if canvas.frameCount == 0 { Text("Empty canvas").font(.footnote) }
+            }
+            .foregroundStyle(ComposerColors.muted)
+        }
+    }
 }
 
 private struct NativeSettings: View {
@@ -479,7 +972,23 @@ private struct NativeSettings: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section { TondoWordmark().padding(.vertical, 12) }
+                Section {
+                    TextField("Server address", text: $address, prompt: Text(verbatim: "https://studio.example.com"))
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityLabel("Tondo server address")
+                    if !address.isEmpty, ServerAddress(address) == nil {
+                        Label("Enter an HTTPS address without a page path, query or login details.",
+                              systemImage: "exclamationmark.circle")
+                            .font(.footnote).foregroundStyle(.red)
+                    }
+                    if address != ServerAddress.hosted.origin.absoluteString {
+                        Button("Use localhost") { address = ServerAddress.hosted.origin.absoluteString }
+                    }
+                } header: {
+                    Text("Server")
+                } footer: {
+                    Text("Enter your Tondo HTTPS server. Your account and canvases stay on that server.")
+                }
                 if let user = app.user {
                     Section("Account") {
                         LabeledContent("Name", value: user.name)
@@ -525,14 +1034,9 @@ private struct NativeSettings: View {
                     Link("Terms of service", destination: app.client.server.origin.appendingPathComponent("terms"))
                     Link("Report a Tondo issue", destination: URL(string: "https://github.com/edgefloor/tondo/issues")!)
                 } header: { Text("Help") }
-                Section {
-                    TextField("https://localhost", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Tondo server address")
-                    Button("Use localhost") { address = "https://localhost" }
-                } header: { Text("Server") } footer: { Text("Enter your Tondo HTTPS server. Your account and canvases stay on that server.") }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
-                Section { Text("Built for iPhone and iPad. Native controls, live HTML designs.").foregroundStyle(.secondary) }
             }
-            .navigationTitle("Settings")
+            .navigationTitle(app.user == nil ? "Server settings" : "Settings")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -544,123 +1048,5 @@ private struct NativeSettings: View {
                 }
             }.onAppear { address = app.client.server.origin.absoluteString }
         }
-    }
-}
-
-
-struct WorkingAgentsView: View {
-    let client: TondoClient
-    let openCanvas: (CanvasSummary) -> Void
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var canvases: [CanvasSummary] = []
-    @State private var loading = true
-    @State private var error: String?
-    @State private var updatedAt: Date?
-
-    private var activeCanvases: [CanvasSummary] {
-        canvases.filter { !($0.activeTasks ?? []).isEmpty }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-    private var workingCount: Int {
-        canvases.reduce(0) { $0 + Set(($1.activeTasks ?? []).filter { !$0.agentName.isEmpty }.map(\.agentName)).count }
-    }
-    private var queuedCount: Int {
-        canvases.reduce(0) { $0 + ($1.activeTasks ?? []).filter { $0.agentName.isEmpty }.count }
-    }
-
-    var body: some View {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Across your canvases").font(.subheadline).foregroundStyle(.secondary)
-                        Text("\(workingCount) working").font(.largeTitle.bold())
-                        Text("\(queuedCount) queued").foregroundStyle(.secondary)
-                        if let updatedAt {
-                            Text("Updated \(updatedAt.formatted(date: .omitted, time: .standard))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }.padding(.top, 12)
-                    if let error {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(error).foregroundStyle(.orange)
-                            Button("Try again") { Task { await refresh() } }
-                        }
-                    }
-                    if loading { ProgressView("Checking agent activity…").frame(maxWidth: .infinity) }
-                    else if error == nil && activeCanvases.isEmpty {
-                        VStack(spacing: 12) {
-                            Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(.tint)
-                            Text("All quiet for now").font(.headline)
-                            Text("Agents appear here when they start working. Open a canvas to give your team a task.")
-                                .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        }.frame(maxWidth: .infinity).padding(.vertical, 44)
-                    }
-                    ForEach(activeCanvases) { canvas in
-                        VStack(alignment: .leading, spacing: 16) {
-                            Button { openCanvas(canvas) } label: {
-                                HStack {
-                                    Text(canvas.name).font(.headline)
-                                    Spacer()
-                                    Image(systemName: "arrow.up.right")
-                                }
-                            }.accessibilityLabel("Open \(canvas.name)")
-                            ForEach((canvas.activeTasks ?? []).sorted { $0.startedAt > $1.startedAt }) { task in
-                                HStack(alignment: .top, spacing: 12) {
-                                    Image(systemName: task.agentName.isEmpty ? "clock" : "sparkles")
-                                        .foregroundStyle(task.agentName.isEmpty ? .orange : .primary)
-                                        .frame(width: 36, height: 36)
-                                        .background(Color.primary.opacity(0.08), in: Circle())
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        HStack {
-                                            Text(task.agentName.isEmpty ? "Waiting for an agent" : task.agentName).font(.subheadline.bold())
-                                            Spacer()
-                                            Text(Date(timeIntervalSince1970: task.startedAt / 1000), style: .relative)
-                                                .font(.caption).foregroundStyle(.secondary)
-                                        }
-                                        Text(task.status).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                                        if let pipeline = task.pipeline, pipeline.count > 1 {
-                                            let stage = task.stage ?? 0
-                                            if stage >= 0 && stage < pipeline.count {
-                                                Text("Stage \(stage + 1) of \(pipeline.count)").font(.caption).foregroundStyle(.secondary)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }.padding(20).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
-                    }
-                }.padding(24).frame(maxWidth: 1200).frame(maxWidth: .infinity)
-            }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .refreshable { await refresh() }
-            .task(id: scenePhase) {
-                guard scenePhase == .active else { return }
-                while !Task.isCancelled {
-                    await refresh()
-                    do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
-                }
-            }
-    }
-
-    @MainActor private func refresh() async {
-        let openBefore = AgentLiveActivities.shared.openActivityIDs(client: client)
-        do {
-            let result: [CanvasSummary] = try await client.get("/api/canvases")
-            guard !Task.isCancelled else { return }
-            // An older server must not look like an idle team.
-            guard result.isEmpty || result.allSatisfy({ $0.activeTasks != nil }) else {
-                canvases = []; updatedAt = nil
-                error = "Update your Tondo server to see working agents here."
-                loading = false
-                return
-            }
-            canvases = result; updatedAt = Date(); error = nil
-            await AgentLiveActivities.shared.reconcile(canvases: result, openBefore: openBefore, client: client)
-        } catch {
-            guard !Task.isCancelled else { return }
-            canvases = []; updatedAt = nil
-            self.error = error.localizedDescription
-        }
-        loading = false
     }
 }

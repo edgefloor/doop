@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { desktopConnectLink, parseDesktopConnectQuery } from '../lib/desktopConnect'
-import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
+import { AuthPanel, AuthViewport } from '../components/auth/AuthLayout'
+import { AuthCardText } from '../components/ui/screen'
 import { Button } from '../components/ui/button'
 import { Callout } from '../components/ui/callout'
 import { useT } from '../lib/i18n'
@@ -22,19 +23,23 @@ export function DesktopConnect() {
   }, [link])
 
   return (
-    <AuthScreen>
-      <AuthCard title={link ? t('auth.desktopConnectTitle') : t('auth.somethingWentWrongTitle')}>
+    <AuthViewport>
+      <AuthPanel align="center" title={link ? t('auth.desktopConnectTitle') : t('auth.somethingWentWrongTitle')}>
         {link ? (
           <>
-            <AuthCardText>{t('auth.desktopConnectBody')}</AuthCardText>
-            <Button asChild className="mt-1">
+            <AuthCardText className="-mt-2 text-pretty" role="status">
+              {t('auth.desktopConnectBody')}
+            </AuthCardText>
+            <Button asChild variant="primary" size="lg" className="mt-1 whitespace-normal">
               <a href={link}>{t('auth.openTondo')}</a>
             </Button>
           </>
         ) : (
-          <Callout tone="error">{t('auth.desktopConnectFailed')}</Callout>
+          <Callout tone="error" role="alert">
+            {t('auth.desktopConnectFailed')}
+          </Callout>
         )}
-      </AuthCard>
-    </AuthScreen>
+      </AuthPanel>
+    </AuthViewport>
   )
 }

@@ -222,6 +222,8 @@ export function Stage({
   bounds,
   docked = false,
   panelShortcuts,
+  mobileShortcuts,
+  toolsAlongBottom = false,
   hideTools = false,
 }: {
   onAddFrame: () => void
@@ -236,6 +238,9 @@ export function Stage({
   docked?: boolean
   /** The collapsed panel's three shortcuts share the desktop tool column. */
   panelShortcuts?: React.ReactNode
+  /** On touch layouts the panel shortcuts share a row with zoom. */
+  mobileShortcuts?: React.ReactNode
+  toolsAlongBottom?: boolean
   hideTools?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -248,20 +253,10 @@ export function Stage({
      more when that panel arrives, so the panel can't cover it: floating, it
      changes the insets; docked, it narrows the stage itself */
   const refitRef = useRef<(() => void) | null>(null)
+  // The camera store replaces its viewport on each move. Only track the
+  // whole-page fit while it is still the exact view we last produced.
+  const pageFit = useRef<{ viewport: Viewport; mode: 'entry' | 'all' } | null>(null)
   const stageSizeRef = useRef({ width: 0, height: 0 })
-  useLayoutEffect(() => {
-    const el = ref.current
-    const size = { width: el?.clientWidth ?? 0, height: el?.clientHeight ?? 0 }
-    const changed =
-      (Object.keys(insets) as (keyof StageInsets)[]).some((k) => insets[k] !== insetsRef.current[k]) ||
-      size.width !== stageSizeRef.current.width ||
-      size.height !== stageSizeRef.current.height
-    insetsRef.current = insets
-    stageSizeRef.current = size
-    const refit = refitRef.current
-    refitRef.current = null
-    if (refit && changed) refit()
-  })
   /* the camera that fits a world box into the open part of the stage */
   const fitView = useCallback(
     (el: HTMLElement, box: { x: number; y: number; width: number; height: number }, maxZoom: number) =>
@@ -311,6 +306,7 @@ export function Stage({
   const tool = useStore((s) => s.tool)
   /* view links get Select and Hand, comment links add the Comment tool */
   const role = useStore(roleOf)
+  const canComment = toolAllowed('comment', role)
   const readOnly = !roleAllows(role, 'edit')
   const t = useT()
   const setTool = useStore((s) => s.setTool)
@@ -427,6 +423,7 @@ export function Stage({
       if (!sameCanvas || s.activePageId !== prev.activePageId) {
         cameraPage.current = null
         refitRef.current = null
+        pageFit.current = null
       }
       /* a (re)connect needs the camera announced afresh — the server only
          knows what this socket has sent */
@@ -683,7 +680,8 @@ export function Stage({
   /* fit a set of frames (with their name labels above) into the open part
      of the view; an empty set resets to the origin at 100% */
   const fitFrames = useCallback(
-    (frames: { x: number; y: number; width: number; height: number }[], entering = false) => {
+    (frames: { x: number; y: number; width: number; height: number }[], mode: 'entry' | 'all' | 'selection') => {
+      const entering = mode === 'entry'
       const el = ref.current
       if (!el) return
       if (!frames.length) {
@@ -722,14 +720,16 @@ export function Stage({
               fitPadding,
             )
           : null
-      setViewport(start ?? fitView(el, box, 1.25))
+      const viewport = start ?? fitView(el, box, 1.25)
+      pageFit.current = mode === 'selection' ? null : { viewport, mode }
+      setViewport(viewport)
     },
     [setViewport, fitView, fitPadding],
   )
 
   const fit = useCallback(() => {
     const c = currentPageCanvas()
-    if (c) fitFrames(c.frames)
+    if (c) fitFrames(c.frames, 'all')
   }, [fitFrames])
 
   /* zoom to the selected frames — with nothing selected there is nothing to
@@ -737,8 +737,34 @@ export function Stage({
   const fitSelection = useCallback(() => {
     const { selectedIds } = useStore.getState()
     const frames = currentPageCanvas()?.frames.filter((f) => selectedIds.includes(f.id)) ?? []
-    if (frames.length) fitFrames(frames)
+    if (frames.length) fitFrames(frames, 'selection')
   }, [fitFrames])
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    const size = { width: el?.clientWidth ?? 0, height: el?.clientHeight ?? 0 }
+    const resized =
+      size.width !== stageSizeRef.current.width ||
+      insets.left !== insetsRef.current.left ||
+      insets.right !== insetsRef.current.right
+    const changed =
+      (Object.keys(insets) as (keyof StageInsets)[]).some((k) => insets[k] !== insetsRef.current[k]) ||
+      size.width !== stageSizeRef.current.width ||
+      size.height !== stageSizeRef.current.height
+    insetsRef.current = insets
+    stageSizeRef.current = size
+    const refit = refitRef.current
+    refitRef.current = null
+    if (refit && changed) refit()
+    else if (resized && pageFit.current?.viewport === useCamera.getState().viewport) {
+      // Ignore height-only changes such as opening the phone keyboard.
+      const state = useStore.getState()
+      if (!state.following && !state.followedAgent && state.activePageId === cameraPage.current) {
+        const page = currentPageCanvas()
+        if (page?.frames.length) fitFrames(page.frames, pageFit.current.mode)
+      }
+    }
+  })
 
   /* On page entry a link wins over the saved camera, which wins over the
      first-visit view. Lay it out before the new page paints, and not before
@@ -781,7 +807,7 @@ export function Stage({
     cameraPage.current = activePageId
     const saved = pageCameras.get(activePageId, stageSizeRef.current)
     if (saved) setViewport(saved)
-    else fitFrames(currentPageCanvas()?.frames ?? [], true)
+    else fitFrames(currentPageCanvas()?.frames ?? [], 'entry')
   }, [canvasId, activePageId, pageLoading, fitFrames, focusFrame, focusPoint, linkSearch, setViewport, pageCameras])
 
   /* wheel: pan / pinch-zoom — needs a non-passive listener. Trackpads fire
@@ -1142,8 +1168,7 @@ export function Stage({
       {pageLoading && <StageLoading opening={!canvasId} area={bounds ?? insets} />}
       {/* the tool rail: a vertical island to the right of the Layers panel on desktop
             (the page sets --rail-left and --chrome-top), the same island
-            on its side, centred 8px off the bottom, on phones and tablets: the zoom
-            pill, the working-now line and the access banner stack from its 48px top */}
+            on its side, centred above the safe area, on phones and tablets */}
       <div
         data-canvas-tools=""
         className={cn(
@@ -1205,7 +1230,9 @@ export function Stage({
               inert={pageLoading}
               aria-orientation={isPhone ? 'horizontal' : 'vertical'}
               className={cn(
-                'shrink-0 phone:h-10 desktop:w-10 desktop:flex-col',
+                'shrink-0 phone:sm:h-10 desktop:w-10 desktop:flex-col',
+                'max-sm:h-12 max-sm:rounded-panel max-sm:[&_button]:h-9 max-sm:[&_button]:w-[min(10vw,40px)] max-sm:[&_button]:rounded-pill max-sm:[&_button_svg]:size-[17px]',
+                !docked && 'studio-rail',
                 pageLoading && 'opacity-40',
                 docked &&
                   'desktop:grow desktop:rounded-none desktop:border-r desktop:border-line-soft desktop:shadow-none',
@@ -1213,41 +1240,64 @@ export function Stage({
             >
               {/* one fill slides between tools; the buttons themselves stay
                 transparent so the pill is the only thing that moves */}
-              <ToolbarHighlight activeKey={tool} />
+              <ToolbarHighlight
+                activeKey={tool}
+                className={cn('max-sm:rounded-pill', docked ? 'bg-ink' : 'bg-(--silver)')}
+              />
               {TOOLS.filter(
                 (entry) => entry.id !== 'comment' && entry.id !== 'zoom' && toolAllowed(entry.id, role),
               ).map((entry) => (
                 <Tooltip
                   key={entry.id}
                   label={t('stage.toolTooltip', { label: t(entry.label), key: entry.key })}
-                  side="right"
+                  side={isPhone ? 'top' : 'right'}
                 >
                   <ToolbarButton
                     aria-label={t(entry.label)}
                     aria-pressed={tool === entry.id}
-                    className="z-[1] hover:bg-transparent aria-pressed:text-ink"
+                    className="z-[1] aria-pressed:text-paper aria-pressed:hover:bg-transparent aria-pressed:hover:text-paper"
                     onClick={() => setTool(entry.id)}
                   >
                     {TOOL_ICONS[entry.id]}
                   </ToolbarButton>
                 </Tooltip>
               ))}
-              <ToolbarDivider className="desktop:mx-0 desktop:my-1 desktop:h-px desktop:w-[18px]" />
-              <ModeSwitch canComment={toolAllowed('comment', role)} />
+              <ToolbarDivider
+                className={cn(
+                  'desktop:mx-0 desktop:my-1 desktop:h-px desktop:w-[18px]',
+                  !canComment && 'max-sm:hidden',
+                )}
+              />
+              <ModeSwitch canComment={canComment} />
             </Toolbar>
           </div>
         </div>
       </div>
 
-      <ZoomControls
-        labelRef={zoomLabelRef}
-        hidden={uiHidden || hideTools}
-        onZoomIn={() => ref.current && zoomCentered(ref.current, useCamera.getState().viewport.zoom * 1.25)}
-        onZoomOut={() => ref.current && zoomCentered(ref.current, useCamera.getState().viewport.zoom / 1.25)}
-        onZoomTo={(zoom) => ref.current && zoomCentered(ref.current, zoom)}
-        onFit={fit}
-        onFitSelection={fitSelection}
-      />
+      {/* In a wide touch window leave the middle open for the drawing tools.
+          In portrait, use one compact strip instead of three floating boxes. */}
+      <div
+        data-canvas-tools=""
+        className={cn(
+          'pointer-events-none absolute z-[35] flex items-center gap-1.5 [&>*]:pointer-events-auto',
+          isPhone
+            ? toolsAlongBottom
+              ? 'touch-tool-wings bottom-[calc(8px+env(safe-area-inset-bottom))] left-[max(10px,env(safe-area-inset-left))] right-[max(10px,env(safe-area-inset-right))]'
+              : 'touch-tool-strip inset-x-0 top-[60px] mx-auto w-fit max-w-[calc(100%-12px)] gap-1 rounded-card bg-surface shadow-ring'
+            : 'right-[var(--chrome-right,12px)] bottom-3.5',
+          (uiHidden || hideTools) && 'hidden',
+        )}
+      >
+        <ZoomControls
+          labelRef={zoomLabelRef}
+          onZoomIn={() => ref.current && zoomCentered(ref.current, useCamera.getState().viewport.zoom * 1.25)}
+          onZoomOut={() => ref.current && zoomCentered(ref.current, useCamera.getState().viewport.zoom / 1.25)}
+          onZoomTo={(zoom) => ref.current && zoomCentered(ref.current, zoom)}
+          onFit={fit}
+          onFitSelection={fitSelection}
+        />
+        {isPhone && mobileShortcuts}
+      </div>
     </>
   )
 }
@@ -1306,7 +1356,7 @@ function ModeSwitch({ canComment }: { canComment: boolean }) {
     <div
       role="radiogroup"
       aria-label={t('stage.canvasMode')}
-      className="flex items-center gap-0.5 desktop:flex-col"
+      className={cn('flex items-center gap-0.5 desktop:flex-col', !canComment && 'max-sm:hidden')}
       onKeyDown={onKeyDown}
     >
       {modes.map((m) => (

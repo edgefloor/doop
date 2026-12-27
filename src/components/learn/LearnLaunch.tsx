@@ -50,14 +50,26 @@ export function LearnLaunch({ lesson, attempt }: { lesson: LearnLesson; attempt:
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2 max-xs:w-full">
       <div className="flex flex-wrap gap-2">
         {attempt && (
-          <Button size="lg" variant="primary" disabled={busy} onClick={() => openExercise(attempt)}>
+          <Button
+            size="lg"
+            className="max-w-full whitespace-normal max-xs:w-full"
+            variant="primary"
+            disabled={busy}
+            onClick={() => openExercise(attempt)}
+          >
             {t('lesson.resume', { version: attempt.version })} <ArrowRightIcon />
           </Button>
         )}
-        <Button size="lg" variant={attempt ? 'default' : 'primary'} disabled={busy} onClick={start}>
+        <Button
+          size="lg"
+          className="max-w-full whitespace-normal max-xs:w-full"
+          variant={attempt ? 'default' : 'primary'}
+          disabled={busy}
+          onClick={start}
+        >
           {busy ? t('lesson.opening') : attempt ? t('lesson.restart', { version: lesson.version }) : t('lesson.start')}
           {!attempt && <ArrowRightIcon />}
         </Button>

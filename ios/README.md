@@ -302,7 +302,7 @@ fallback and inline SVG `<pattern>` fills.
 1. Open `ios/Tondo.xcodeproj` in Xcode 27.1 or newer for full iPhone Duo support.
 2. Select **Tondo** and an iPhone or iPad simulator, then Run. The first build compiles
    the Rust library (a few minutes); later builds are incremental.
-3. Sign in with your Tondo email and password or a provider offered by the server. You can switch servers in Settings.
+3. On first launch enter your Tondo HTTPS origin, then sign in with email and password or a provider offered by the server. You can switch servers in Settings. A custom build can set the optional `TondoServerOrigin` string in `Tondo/Info.plist` to skip setup. A saved address or `-serverOrigin` takes precedence. A canvas link can open after you choose the matching server and sign in, but cannot select a server for you.
 4. For a physical device, set your development team and registered bundle identifier
    under Signing & Capabilities.
 
@@ -426,10 +426,13 @@ stops if the selected build changes or a draft includes other items.
 
 ## Brand typography
 
-The wordmark matches `src/components/ui/wordmark.tsx`: “Tondo” in Inter ExtraBold
-with -0.01em tracking. Sign-in headlines use Inter Medium; the home greeting
-uses Hanken Grotesk Light, matching the web's `HomeHero`. Custom text scales
-with Dynamic Type. The original variable fonts and SIL Open Font Licenses are
+The template vector in `TondoDough.imageset` follows the Dough wordmark in
+`src/components/Logo.tsx` and uses the system foreground color in light and dark mode.
+Sign-in headlines use Inter Medium with Dynamic Type. The library remembers the selected
+grid or list layout and uses a single column at accessibility text sizes. In either
+layout, open the ellipsis menu or long-press a canvas to manage it.
+
+The original variable fonts and SIL Open Font Licenses are
 bundled under `Tondo/Fonts`, registered through `Tondo/Info.plist`, and work offline.
 Sources: [Inter](https://github.com/google/fonts/tree/main/ofl/inter) and
 [Hanken Grotesk](https://github.com/google/fonts/tree/main/ofl/hankengrotesk).
@@ -498,9 +501,13 @@ Server checks: `bunx vitest run tests/liveActivities.server.test.ts tests/liveAc
 
 ## Working agents
 
-The home screen's sparkle button opens a native Agents view across all canvases
-in your library. It groups active work and queued tasks by canvas, shows elapsed
-time and real pipeline stages, and opens the related canvas. It refreshes every
-five seconds while visible and active, with pull-to-refresh and explicit error
-states. Update the server for the `activeTasks` field on `/api/canvases`; older
-servers display an update message. Counts reflect agents per canvas.
+Open **Agents** from the library dock or iPad sidebar. Write a brief or tap a
+quick start for an editable example. Tap **Orbit** to pick a specialist.
+Tap **+ Canvas** to choose or create a canvas, then tap **Send**. Selecting a canvas
+alone never submits the brief. The draft stays in memory across library tabs
+and after failed requests. The task uses the editor’s saved model preference.
+
+Activity groups running and queued tasks by canvas, with elapsed time and
+pipeline stages. Tap an activity card to open the editor. Activity refreshes every
+five seconds while visible and active. Pull down to refresh immediately. Older
+servers without `activeTasks` on `/api/canvases` display an update message.

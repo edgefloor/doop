@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
 import { LayerKindIcon } from './LayerKindIcon'
 import { Button } from './ui/button'
 import { Chip } from './ui/chip'
-import { BookOpenIcon, ClockIcon, FrameIcon, ImageIcon, PaletteIcon, SparkIcon, XIcon } from './ui/icons'
+import { BookOpenIcon, ClockIcon, FrameIcon, ImageIcon, PaletteIcon, XIcon } from './ui/icons'
 
 export function imageFrame(html: string) {
   return /^\s*<img\b[^>]*>\s*$/i.test(html) || (isCanvasElementHtml(html) && /<img\b/i.test(html))
@@ -227,15 +227,11 @@ export function OrbitSuggestions({
   const target = useTarget(scope?.additionalTargets?.length ? undefined : scope)
   const kind = suggestionKind(scope, target)
   return (
-    <div
-      key={kind}
-      className="flex items-center gap-1.5 overflow-x-auto overscroll-contain p-0.5 [scrollbar-width:none]"
-    >
-      <SparkIcon size="rail" className="mx-1 shrink-0 text-ink-faint" />
+    <div key={kind} className="grid grid-cols-[auto_auto] gap-1.5 p-0.5">
       {suggestions[kind].map((key) => (
         <Chip
           key={key}
-          className="h-6 px-2 text-caption opacity-100 disabled:opacity-50 phone:h-8"
+          className="h-auto min-h-7 min-w-0 justify-center rounded-control px-1.5 py-1 text-center text-caption text-balance whitespace-normal [overflow-wrap:anywhere] opacity-100 disabled:opacity-50 phone:min-h-9"
           disabled={disabled}
           onClick={() => onInsert(t(key))}
         >

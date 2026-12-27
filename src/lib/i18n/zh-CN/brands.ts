@@ -1,7 +1,7 @@
 import type { Catalog } from '..'
 
 export const brands: Catalog['brands'] = {
-  title: '品牌',
+  title: '品牌套件',
   intro: '集中管理标志、样式和可复用组件，将指定版本应用到任意画布。',
   newKit: '新建品牌套件',
   empty: '创建首个品牌套件',

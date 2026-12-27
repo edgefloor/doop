@@ -3,6 +3,22 @@ import Combine
 import Foundation
 import os
 
+extension RunnerPick {
+    static let storageKey = "agentRunnerPick"
+    static var saved: Self? {
+        UserDefaults.standard.data(forKey: storageKey).flatMap { try? JSONDecoder().decode(Self.self, from: $0) }
+    }
+}
+
+extension TondoClient {
+    /// A successful POST is authoritative even when an older server omits the
+    /// task in its response. Never retry a submission just to get its receipt.
+    func queueCard(_ request: CardQueueRequest, in canvasID: String) async throws -> CanvasTask? {
+        let data = try await data("/api/canvases/\(canvasID)/cards", method: "POST", body: request.body)
+        return try? JSONDecoder().decode(CanvasTask.self, from: data)
+    }
+}
+
 @MainActor
 final class CanvasModel: ObservableObject {
     let id: String
@@ -79,6 +95,8 @@ final class CanvasModel: ObservableObject {
         let zoom: CGFloat
         let offset: CGPoint
         let size: CGSize
+        // Older snapshots only recorded a position. Treat those as manual views.
+        var fitsPage: Bool?
 
         func offset(in bounds: CGSize) -> CGPoint {
             CGPoint(x: offset.x + (bounds.width - size.width) / 2,
@@ -541,7 +559,19 @@ final class CanvasModel: ObservableObject {
         }
     }
 
-    func addFrame() async {
+    enum FramePreset: String, CaseIterable {
+        case phone = "Phone", desktop = "Desktop", square = "Square"
+
+        var size: (width: Int, height: Int) {
+            switch self {
+            case .phone: return (390, 844)
+            case .desktop: return (1440, 900)
+            case .square: return (1080, 1080)
+            }
+        }
+    }
+
+    func addFrame(_ preset: FramePreset = .phone) async {
         guard canEdit else { return }
         pendingEdits += 1
         defer { pendingEdits -= 1 }
@@ -549,7 +579,7 @@ final class CanvasModel: ObservableObject {
         do {
             let right = pageFrames.map { $0.x + $0.width }.max() ?? -80
             var body: [String: Any] = [
-                "name": "Untitled frame", "x": right + 80, "y": 0, "width": 390, "height": 844,
+                "name": "Untitled frame", "x": right + 80, "y": 0, "width": preset.size.width, "height": preset.size.height,
                 "html": "<!doctype html><html><body style='margin:0;background:#fff;display:grid;place-items:center;height:100vh;font-family:system-ui;color:#777'><p>What will you make?</p></body></html>"
             ]
             if canvas?.pages?.isEmpty == false { body["pageId"] = pageID }
@@ -665,10 +695,10 @@ final class CanvasModel: ObservableObject {
 
     func queue(_ prompt: String, scope: CardScope? = nil, assignment: AgentAssignment = .automatic, runner: RunnerPick? = nil) async throws {
         let request = CardQueueRequest(title: prompt, scope: scope, assignment: assignment, runner: runner)
-        let data = try await client.data("/api/canvases/\(id)/cards", method: "POST", body: request.body)
+        let card = try await client.queueCard(request, in: id)
         // The answer is the queued card: show it at once, before the room's `task` echo.
         // The room's `task` may already be here, and further along (claimed, finished): keep it.
-        if let card = try? JSONDecoder().decode(CanvasTask.self, from: data), !tasks.contains(where: { $0.id == card.id }) {
+        if let card, !tasks.contains(where: { $0.id == card.id }) {
             tasks.append(card)
         }
     }

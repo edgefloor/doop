@@ -8,9 +8,14 @@ export function OrganizationChoice() {
   const t = useT()
   if (!hosted) return null
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-x-2 text-body text-ink-soft [overflow-wrap:anywhere]">
-      {t('connections.selectedOrg', { name: hosted.org.name })}
-      <Button variant="link" size="inline" className="underline phone:min-h-10" asChild>
+    <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-control bg-sub px-3 py-2.5 text-body text-ink-soft [overflow-wrap:anywhere]">
+      <span className="font-medium text-ink">{t('connections.selectedOrg', { name: hosted.org.name })}</span>
+      <Button
+        variant="link"
+        size="inline"
+        className="min-h-6 whitespace-normal text-body underline pointer-coarse:min-h-10"
+        asChild
+      >
         <a href="/organization">{t('connections.chooseOrg')}</a>
       </Button>
       <span className="basis-full text-label">{t('connections.orgPolicy')}</span>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { AppRail, railLayout } from '@/components/AppRail'
 import { ApplyBrand, CanvasTarget } from '@/components/brands/ApplyBrand'
 import { brandError, LoadError, useBrandData } from '@/components/brands/BrandControls'
@@ -8,7 +8,7 @@ import { NewBrand } from '@/components/brands/NewBrand'
 import { Button } from '@/components/ui/button'
 import { DashContent, DashHeader, DashLayout, DashMain, DashSubtitle, DashTitle } from '@/components/ui/dash'
 import { EmptyState } from '@/components/ui/empty-state'
-import { PaletteIcon, PlusIcon } from '@/components/ui/icons'
+import { PaletteIcon, PlusIcon, SearchIcon } from '@/components/ui/icons'
 import { SearchField } from '@/components/ui/search-field'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -20,7 +20,7 @@ import { useT } from '@/lib/i18n'
 import type { BrandSave, BrandSnapshot } from '../../shared/brands'
 import type { ResourceChoice, ResourceVersion } from '../../shared/tondoResources'
 
-const grid = 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-5'
+const grid = 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,248px),1fr))] gap-4 xl:gap-5'
 
 function latestKits(versions: ResourceChoice[]) {
   const latest = new Map<string, ResourceChoice>()
@@ -42,13 +42,13 @@ function WorkspacePicker() {
         if (value) navigate(brandsPath(value === 'personal:' ? undefined : value))
       }}
     >
-      <SelectTrigger size="sm" className="max-w-full sm:max-w-64 phone:h-11" aria-label={t('rail.workspaces')}>
+      <SelectTrigger className="max-w-full max-md:h-11 sm:max-w-52" aria-label={t('rail.workspaces')}>
         <SelectValue placeholder={t('rail.workspaces')} />
       </SelectTrigger>
       <SelectContent className="max-w-[calc(100vw-32px)]">
         <SelectItem value="personal:">{t('brands.personal')}</SelectItem>
         {workspaces.data?.workspaces.map((space) => (
-          <SelectItem key={space.id} value={space.id}>
+          <SelectItem key={space.id} value={space.id} className="wrap-anywhere max-md:min-h-11">
             {space.name}
           </SelectItem>
         ))}
@@ -70,6 +70,7 @@ export default function BrandsPage() {
   const extract = params.get('extract') ?? ''
   const [creating, setCreating] = useState<string | null>(extract || null)
   const [application, setApplication] = useState<ResourceChoice>()
+  const searchInput = useRef<HTMLInputElement>(null)
   const [search, setSearch] = useState('')
   const [screen, setScreen] = useState<Screen>({ kind: 'gallery' })
   const [published, setPublished] = useState<ResourceChoice[]>([])
@@ -81,7 +82,8 @@ export default function BrandsPage() {
       (item) => !published.some((kit) => kit.id === item.id && kit.version === item.version),
     ),
   ]
-  const kits = latestKits(versions).filter((item) => item.name.toLowerCase().includes(search.trim().toLowerCase()))
+  const latest = latestKits(versions)
+  const kits = latest.filter((item) => item.name.toLowerCase().includes(search.trim().toLowerCase()))
 
   function show({ id, version, name, visibility, content }: BrandSnapshot, saved = false) {
     if (saved) {
@@ -124,37 +126,53 @@ export default function BrandsPage() {
               {screen.error ? (
                 <LoadError error={screen.error} retry={() => void open(screen.kit)} />
               ) : (
-                <Skeleton shape="card" />
+                <div role="status" aria-label={t('common.loading')} className="mx-auto grid max-w-[1080px] gap-4">
+                  <Skeleton className="h-8 w-1/3" />
+                  <Skeleton shape="card" />
+                  <Skeleton shape="card" index={1} />
+                </div>
               )}
             </DashContent>
           </>
         ) : (
           <>
-            <DashHeader variant="bare">
-              {versions.length > 0 && (
-                <SearchField
-                  size="header"
-                  value={search}
-                  aria-label={t('brands.search')}
-                  placeholder={t('brands.search')}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              )}
-              <Button className="ml-auto phone:min-h-11" size="bar" variant="primary" onClick={() => setCreating('')}>
-                <PlusIcon />
-                {t('brands.newKit')}
-              </Button>
-            </DashHeader>
-            <DashContent className="pt-2 md:pt-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <DashTitle>{t('brands.title')}</DashTitle>
-                {hosted ? (
-                  <span className="truncate text-copy text-ink-soft">{hosted.org.name}</span>
-                ) : (
-                  <WorkspacePicker />
+            <DashHeader variant="bare" className="md:hidden" />
+            <DashContent className="pt-2 md:pt-10 lg:pr-10">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-wrap items-center gap-3">
+                  <DashTitle className="font-semibold tracking-tight md:text-workspace">{t('brands.title')}</DashTitle>
+                  {hosted ? (
+                    <span className="max-w-52 truncate text-copy text-ink-soft">{hosted.org.name}</span>
+                  ) : (
+                    <WorkspacePicker />
+                  )}
+                </div>
+                {(versions.length > 0 || catalog.error) && (
+                  <Button className="max-md:min-h-11" variant="primary" onClick={() => setCreating('')}>
+                    <PlusIcon />
+                    {t('brands.newKit')}
+                  </Button>
                 )}
               </div>
-              <DashSubtitle className="mb-6">{t('brands.intro')}</DashSubtitle>
+              <DashSubtitle className="mb-6 max-w-[70ch] text-copy">{t('brands.intro')}</DashSubtitle>
+              {versions.length > 0 && (
+                <div className="mb-5 flex flex-wrap items-center gap-3">
+                  <SearchField
+                    ref={searchInput}
+                    type="search"
+                    className="h-11 min-w-0 flex-1 sm:max-w-sm md:h-9"
+                    value={search}
+                    aria-label={t('brands.search')}
+                    placeholder={t('brands.search')}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                  {search.trim() && kits.length > 0 && (
+                    <span role="status" className="text-label text-ink-soft tabular-nums">
+                      {t('community.visibleOf', { visible: kits.length, total: latest.length })}
+                    </span>
+                  )}
+                </div>
+              )}
               {targetId && <CanvasTarget id={targetId} versions={versions} onUpdate={setApplication} />}
               {catalog.error && <LoadError error={catalog.error} retry={catalog.retry} />}
               {kits.length ? (
@@ -171,22 +189,48 @@ export default function BrandsPage() {
                 </div>
               ) : !catalog.data ? (
                 !catalog.error && (
-                  <div className={grid}>
-                    {[0, 1, 2].map((index) => (
+                  <div className={grid} role="status" aria-label={t('common.loading')} aria-busy>
+                    {[0, 1, 2, 3].map((index) => (
                       <Skeleton shape="tile" index={index} key={index} />
                     ))}
                   </div>
                 )
               ) : search.trim() ? (
-                <p className="text-copy text-ink-soft">{t('brands.noResults')}</p>
+                <EmptyState
+                  variant="dashed"
+                  role="status"
+                  illustration={<SearchIcon size={28} className="text-ink-soft" />}
+                  title={t('brands.noResults')}
+                  description={<span className="wrap-anywhere">“{search.trim()}”</span>}
+                  action={
+                    <Button
+                      className="max-md:min-h-11"
+                      onClick={() => {
+                        setSearch('')
+                        searchInput.current?.focus()
+                      }}
+                    >
+                      {t('templates.reset')}
+                    </Button>
+                  }
+                />
               ) : (
                 <EmptyState
                   variant="dashed"
-                  illustration={<PaletteIcon size={34} />}
+                  className="border-solid bg-surface/60 py-12 md:py-16"
+                  illustration={
+                    <div aria-hidden className="flex items-center -space-x-3">
+                      <span className="size-12 rounded-full bg-(--graphite) ring-2 ring-surface" />
+                      <span className="size-12 rounded-full bg-(--silver) ring-2 ring-surface" />
+                      <span className="grid size-12 place-items-center rounded-full bg-surface text-ink shadow-ring">
+                        <PaletteIcon size={25} />
+                      </span>
+                    </div>
+                  }
                   title={t('brands.empty')}
                   description={t('brands.sourceHint')}
                   action={
-                    <Button onClick={() => setCreating('')}>
+                    <Button variant="primary" className="max-md:min-h-11" onClick={() => setCreating('')}>
                       <PlusIcon />
                       {t('brands.newKit')}
                     </Button>

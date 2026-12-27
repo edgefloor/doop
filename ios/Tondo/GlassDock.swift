@@ -71,9 +71,51 @@ struct GlassDockButton: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 19, weight: .regular))
                 .frame(width: 44, height: 44)
-                .background(selected ? Color.primary.opacity(0.09) : .clear, in: Capsule())
+                .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
+                .background(selected ? ComposerColors.action : .clear, in: Capsule())
                 .contentShape(Capsule())
         }.buttonStyle(.plain).accessibilityLabel(label).help(label)
             .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
+/// The same high-contrast control sends tasks, comments and replies.
+struct ComposerSendButton: View {
+    let enabled: Bool
+    let sending: Bool
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        let active = enabled || sending
+        let ink = Color(uiColor: .systemBackground)
+        Button(action: action) {
+            Text("Send")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(active ? ink : ComposerColors.muted)
+                .opacity(sending ? 0 : (enabled ? 1 : 0.78))
+                .padding(.horizontal, 17)
+                .padding(.vertical, 7)
+                .frame(minHeight: 36)
+                .background(active ? ComposerColors.action : Color.primary.opacity(0.07), in: Capsule())
+                .overlay { if sending { ProgressView().tint(ink) } }
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(SendPressStyle())
+        .disabled(!enabled || sending)
+        .accessibilityLabel(label)
+        .accessibilityValue(sending ? "Sending" : "")
+    }
+
+    private struct SendPressStyle: ButtonStyle {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+                .opacity(configuration.isPressed ? 0.8 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+        }
     }
 }

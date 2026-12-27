@@ -26,6 +26,12 @@ export function readCanvasLayout(): CanvasLayout {
   }
 }
 
+/** Keep an editing area between Layers and the right-hand controls. Below
+ *  1180px at the default font size, Agents and Properties share a column. */
+export function singleRightColumn() {
+  return typeof window !== 'undefined' && !!window.matchMedia?.('(width < 73.75rem)').matches
+}
+
 /** Calls back when the layout may have changed; returns the unsubscribe. */
 export function subscribeCanvasLayout(onChange: () => void): () => void {
   const queries = [PHONE_QUERY, MOBILE_QUERY].map((query) => window.matchMedia(query))

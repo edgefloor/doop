@@ -55,7 +55,7 @@ function LearnView({ slug }: { slug: string }) {
   const attempt = catalog?.attempts.find((item) => item.slug === slug) ?? null
   return (
     <>
-      <DashHeader variant="bare">
+      <DashHeader variant="bare" className={slug ? 'md:h-auto md:flex-wrap md:py-3' : 'md:hidden'}>
         {slug && (
           <Button variant="bare" className="max-md:min-h-11" onClick={() => navigate('/learn')}>
             <ArrowLeftIcon />
@@ -64,22 +64,31 @@ function LearnView({ slug }: { slug: string }) {
         )}
         <span className="flex-1" />
         {lesson && <ShareLesson slug={lesson.slug} />}
-        {catalog && catalog.scopes.length > 0 && (
+        {slug && catalog && catalog.scopes.length > 0 && (
           <Button className="max-md:min-h-11" onClick={() => navigate('/learn/instructor')}>
             {labels.instructor}
           </Button>
         )}
       </DashHeader>
-      <DashContent>
-        <main className="mx-auto max-w-[1000px] text-copy text-ink [overflow-wrap:anywhere]">
+      <DashContent className={slug ? 'pt-2 md:pt-3 lg:pr-10' : 'pt-2 md:pt-10 lg:pr-10'}>
+        <main className="max-w-[1080px] text-copy text-ink [overflow-wrap:anywhere]">
           {!data ? (
-            <Skeleton shape="card" role="status" aria-label={t('common.loading')} />
+            <div role="status" aria-label={t('common.loading')} aria-busy className="space-y-4">
+              <Skeleton className="h-8 w-40" />
+              <Skeleton className="mb-8 h-4 w-2/3" />
+              {[0, 1, 2].map((index) => (
+                <Skeleton key={index} shape="row" index={index} className="h-24" />
+              ))}
+            </div>
           ) : data === 'error' ? (
             <EmptyState
+              role="alert"
+              variant="dashed"
               title={labels.failed}
               description={labels.retry}
               action={
                 <Button
+                  className="max-md:min-h-11"
                   onClick={() => {
                     setData(null)
                     setRetry(retry + 1)
@@ -96,7 +105,12 @@ function LearnView({ slug }: { slug: string }) {
           ) : lesson ? (
             <LessonBrief lesson={lesson} actions={<LearnLaunch lesson={lesson} attempt={attempt} />} />
           ) : (
-            <EmptyState title={labels.unavailable} description={labels.access} />
+            <EmptyState
+              variant="dashed"
+              title={labels.unavailable}
+              description={labels.access}
+              illustration={<BookOpenIcon size={28} />}
+            />
           )}
         </main>
       </DashContent>
@@ -109,13 +123,25 @@ function Catalog({ catalog }: { catalog: LearnCatalog }) {
   const attempts = new Map(catalog.attempts.map((item) => [item.slug, item]))
   return (
     <>
-      <DashTitle>{labels.learn}</DashTitle>
-      <DashSubtitle>{labels.intro}</DashSubtitle>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <DashTitle className="font-semibold tracking-tight md:text-workspace">{labels.learn}</DashTitle>
+        {catalog.scopes.length > 0 && (
+          <Button className="max-md:min-h-11" onClick={() => navigate('/learn/instructor')}>
+            {labels.instructor}
+            <ChevronRightIcon />
+          </Button>
+        )}
+      </div>
+      <DashSubtitle className="text-copy">{labels.intro}</DashSubtitle>
       {!catalog.lessons.length && (
         <EmptyState
           variant="dashed"
-          className="mt-8"
-          illustration={<BookOpenIcon size={28} />}
+          className="mt-6 border-solid bg-surface/60 py-12 md:py-16"
+          illustration={
+            <span aria-hidden className="grid size-14 place-items-center rounded-panel bg-sub text-ink shadow-ring">
+              <BookOpenIcon size={28} />
+            </span>
+          }
           title={labels.empty}
           description={labels.noLessons}
         />
@@ -124,17 +150,22 @@ function Catalog({ catalog }: { catalog: LearnCatalog }) {
         const lessons = modules.flatMap((m) => m.lessons)
         const completed = lessons.filter((l) => attempts.get(l.slug)?.completed).length
         return (
-          <section key={course} className="mt-9">
+          <section key={course} className="mt-8 border-t border-line pt-5 md:mt-10 md:pt-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-heading font-semibold">{course}</h2>
-              <div className="flex items-center gap-3 text-label text-ink-soft">
-                <Progress aria-label={labels.completed} className="w-24" value={completed} max={lessons.length} />
+              <h2 className="text-heading font-semibold tracking-tight">{course}</h2>
+              <div className="flex flex-wrap items-center gap-3 text-label text-ink-soft tabular-nums">
+                <Progress
+                  aria-label={course + ' · ' + labels.completed}
+                  className="h-1.5 w-24 [&>[data-slot=progress-indicator]]:bg-ink"
+                  value={completed}
+                  max={lessons.length}
+                />
                 {labels.completed} {completed} / {lessons.length}
               </div>
             </div>
             {modules.map(({ name, lessons }) => (
               <div key={name} className="mt-5">
-                <h3 className="mb-2 text-copy font-medium text-ink-soft">{name}</h3>
+                <h3 className="mb-2.5 text-copy font-medium text-ink-soft">{name}</h3>
                 <Card className="divide-y divide-line-soft overflow-hidden">
                   {lessons.map((lesson, index) => {
                     const attempt = attempts.get(lesson.slug)
@@ -142,21 +173,29 @@ function Catalog({ catalog }: { catalog: LearnCatalog }) {
                       <LessonLink
                         key={lesson.slug}
                         slug={lesson.slug}
-                        className="flex items-center gap-3 px-3 py-4 hover:bg-sub focus-visible:outline-offset-[-3px] sm:gap-5 sm:px-5"
+                        className="group flex items-center gap-3 p-3 transition-colors hover:bg-sub focus-visible:bg-sub focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink sm:gap-4 sm:px-5 sm:py-4"
                       >
-                        <span className="font-mono text-label text-ink-soft">{String(index + 1).padStart(2, '0')}</span>
-                        {lesson.references[0] && (
-                          <img
-                            className="hidden h-14 w-24 rounded-row bg-sub object-cover shadow-ring sm:block"
-                            src={lesson.references[0]}
-                            referrerPolicy="no-referrer"
-                            loading="lazy"
-                            alt=""
-                          />
-                        )}
+                        <div
+                          aria-hidden
+                          className="relative grid h-12 w-14 shrink-0 place-items-center overflow-hidden rounded-row bg-sub font-mono text-label text-ink-soft shadow-ring sm:h-16 sm:w-24"
+                        >
+                          {String(index + 1).padStart(2, '0')}
+                          {lesson.references[0] && (
+                            <img
+                              className="absolute inset-0 size-full bg-sub object-cover"
+                              src={lesson.references[0]}
+                              referrerPolicy="no-referrer"
+                              loading="lazy"
+                              onError={(event) => {
+                                event.currentTarget.hidden = true
+                              }}
+                              alt=""
+                            />
+                          )}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-lead font-medium">{lesson.title}</span>
+                            <span className="text-copy font-semibold tracking-tight sm:text-lead">{lesson.title}</span>
                             {attempt && (
                               <Badge tone={attempt.completed ? 'success' : 'outline'}>
                                 {attempt.completed ? labels.completed : labels.inProgress} · v{attempt.version}
@@ -166,7 +205,7 @@ function Catalog({ catalog }: { catalog: LearnCatalog }) {
                           <p className="mt-1 line-clamp-2 text-body text-ink-soft">{lesson.summary}</p>
                         </div>
                         <span className="hidden text-label text-ink-soft sm:block">v{lesson.version}</span>
-                        <ChevronRightIcon className="shrink-0 text-ink-soft" />
+                        <ChevronRightIcon className="shrink-0 text-ink-soft group-hover:text-ink" />
                       </LessonLink>
                     )
                   })}

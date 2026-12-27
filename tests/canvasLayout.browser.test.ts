@@ -20,6 +20,55 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     return page.setViewport({ width, height: 916, isMobile: touch, hasTouch: touch })
   }
 
+  it('keeps file controls with the title and leaves room for presence at the first wide layout', async () => {
+    const page = await pages.open()
+    await resize(page, 950, 'mouse')
+    await openCanvasPage(page, [board], '', { name: 'A very long document title '.repeat(6) })
+    const bounds = await page.$eval('[data-slot="top-bar"]', (bar) => {
+      const pills = Array.from(bar.querySelectorAll('[data-slot="bar-pill"]'))
+      const documentPill = bar.querySelector('[data-title-input]')!.closest('[data-slot="bar-pill"]')!
+      const presence = bar.querySelector('[aria-live="polite"]')!
+      return {
+        files: documentPill.textContent,
+        room: pills.every(
+          (el, i) => !i || el.getBoundingClientRect().left > pills[i - 1]!.getBoundingClientRect().right,
+        ),
+        statusFits: presence.scrollWidth <= presence.clientWidth,
+        controlsFit: bar.scrollWidth <= bar.clientWidth,
+      }
+    })
+    expect(bounds.files).toContain('Import')
+    expect(bounds.files).toContain('Export')
+    expect(bounds.files).not.toContain('Share')
+    expect(bounds).toMatchObject({ room: true, statusFits: true, controlsFit: true })
+  })
+
+  it('keeps the board open at laptop widths until Agents is requested', async () => {
+    const page = await pages.open()
+    await resize(page, 950, 'mouse')
+    await openCanvasPage(page, [board])
+    await page.waitForSelector(LAYERS)
+    expect(await page.$(AGENTS)).toBeNull()
+    await page.click('[data-slot="top-bar"] button::-p-text(Ask Orbit)')
+    await page.waitForSelector(AGENTS)
+    await page.waitForSelector(AGENTS + ' [data-slot="chip"]')
+    const visible = await page.$eval(AGENTS, (panel) => {
+      const row = panel.querySelector('[data-slot="chip"]')!.parentElement!
+      return row.scrollWidth <= row.clientWidth
+    })
+    expect(visible).toBe(true)
+    const frame = await page.$eval('iframe', (el) => el.getBoundingClientRect().right)
+    expect(frame).toBeLessThan(await page.$eval(AGENTS, (el) => el.getBoundingClientRect().left))
+    await page.click('button[aria-label="Zoom in"]')
+    const camera = () => page.$eval('.world', (el) => (el as HTMLElement).style.transform)
+    const chosen = await camera()
+    await page.click('[aria-label="Page settings"]')
+    await page.waitForSelector(AGENTS, { hidden: true })
+    await page.waitForSelector('[data-slot="panel"] input[aria-label="Background"]')
+    expect(await page.$(LAYERS)).not.toBeNull()
+    expect(await camera()).toBe(chosen)
+  })
+
   it('shows the original welcome frame as Tondo above the phone tools', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 400, height: 710, isMobile: true, hasTouch: true })
@@ -33,14 +82,61 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     await page.waitForSelector('::-p-text(Welcome to Tondo)')
     const box = await page.evaluate(() => {
       const frame = document.querySelector('iframe')!.getBoundingClientRect()
-      const tools = Array.from(document.querySelectorAll('[data-canvas-tools]'))
-      const top = Math.min(...tools.map((el) => el.getBoundingClientRect().top))
-      return { above: frame.bottom < top, width: frame.width, text: document.body.innerText }
+      const tools = document.querySelector('[aria-label="Canvas tools"]')!.getBoundingClientRect()
+      const zoom = document.querySelector('button[aria-label="Zoom level"]')!.getBoundingClientRect()
+      return {
+        above: frame.bottom < tools.top && frame.top > zoom.bottom,
+        width: frame.width,
+        text: document.body.innerText,
+      }
     })
     expect(box.above).toBe(true)
     expect(box.width).toBeCloseTo(352, 0)
     expect(box.text).not.toContain('Welcome to Doop')
   })
+
+  it.each([320, 360, 390, 844])(
+    'keeps phone zoom, onboarding and panel shortcuts on one row at %ipx',
+    async (width) => {
+      const page = await pages.open()
+      await page.setViewport({ width, height: width > 600 ? 390 : 640, isMobile: true, hasTouch: true })
+      await openCanvasPage(page, [board])
+      const level = 'button[aria-label="Zoom level"]'
+      const controls = await page.evaluate(() => {
+        const row = document.querySelector('button[aria-label="Zoom level"]')!.closest('[data-canvas-tools]')!
+        return [...row.children].map((el) => {
+          const { x, right, y, height } = el.getBoundingClientRect()
+          return { x, right, y, height }
+        })
+      })
+      expect(controls).toHaveLength(3)
+      for (const [i, control] of controls.entries()) {
+        expect(control.x).toBeGreaterThan(controls[i - 1]?.right ?? 0)
+        expect(control.right).toBeLessThan(width)
+        expect(control.y).toBe(controls[0]!.y)
+        expect(control.height).toBeGreaterThanOrEqual(40)
+      }
+      await page.tap(level)
+      await page.waitForSelector('input[aria-label="Zoom level"]')
+      expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('INPUT')
+
+      await page.keyboard.press('Escape')
+      await page.tap('button[aria-label^="Agents"]')
+      await page.waitForSelector('textarea[aria-label="Ask Orbit"]', { visible: true })
+      const composer = await page.evaluate(() => {
+        const input = document.querySelector('textarea[aria-label="Ask Orbit"]')!
+        const panel = input.closest('[role=dialog]')!
+        return {
+          focused: input === document.activeElement,
+          scrollWidth: panel.scrollWidth,
+          font: getComputedStyle(input).fontSize,
+        }
+      })
+      expect(composer.focused).toBe(false)
+      expect(composer.font).toBe('16px')
+      expect(composer.scrollWidth).toBeLessThanOrEqual(width)
+    },
+  )
 
   it.each([
     { width: 639, pointer: 'mouse', rail: 'bottom' },
@@ -72,6 +168,27 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
       clearOfTheBar: true,
       alongTheBottom: rail === 'bottom',
     })
+  })
+
+  it('folds onboarding clear of desktop zoom and lets a keyboard user reopen it', async () => {
+    const page = await pages.open()
+    await resize(page, 680, 'mouse')
+    await openCanvasPage(page, [board])
+    await page.click(LAYERS_BUTTON)
+    await page.waitForSelector(LAYERS)
+    const toggle = 'aside[aria-label="Getting started"] button[aria-expanded]'
+    await page.waitForSelector(toggle + '[aria-expanded="false"]')
+    await page.focus(toggle)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(toggle + '[aria-expanded="true"]')
+    const gap = await page.evaluate(() => {
+      const zoom = document.querySelector('button[aria-label="Zoom to fit"]')!.getBoundingClientRect()
+      const card = document.querySelector('aside[aria-label="Getting started"]')!.getBoundingClientRect()
+      return zoom.top - card.bottom
+    })
+    expect(gap).toBeGreaterThan(0)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(toggle + '[aria-expanded="false"]')
   })
 
   it('starts a narrow window with Layers closed and leaves the choice made in a wide one alone', async () => {
@@ -196,6 +313,44 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
 
   /* one list (CanvasActions) drawn three ways */
   const ACTIONS = '[data-slot="top-bar"] button[aria-label="Canvas actions"]'
+  it.each([768, 844])('keeps touch tools and the last menu action reachable in a short %ipx window', async (width) => {
+    const page = await pages.open()
+    await page.setViewport({ width, height: 320, isMobile: true, hasTouch: true })
+    await openCanvasPage(page, [{ ...board, width: 700, height: 510 }])
+    await page.waitForSelector('iframe')
+    const visible = await page.evaluate(() => {
+      const frame = document.querySelector('iframe')!.getBoundingClientRect()
+      const rail = document.querySelector('[aria-label="Canvas tools"]')!.getBoundingClientRect()
+      const bar = document.querySelector('[data-slot="top-bar"]')!.getBoundingClientRect()
+      return frame.top > bar.bottom && frame.bottom < rail.top
+    })
+    expect(visible).toBe(true)
+    const spacing = await page.evaluate(() => {
+      const rail = document.querySelector('[aria-label="Canvas tools"]')!.getBoundingClientRect()
+      const wings = document.querySelector('button[aria-label="Zoom level"]')!.closest('[data-canvas-tools]')!
+      return [...wings.children].map((child) => {
+        const bounds = child.getBoundingClientRect()
+        return bounds.top > innerHeight / 2 && (bounds.right < rail.left || bounds.left > rail.right)
+      })
+    })
+    expect(spacing).toEqual([true, true, true])
+    await page.tap(ACTIONS)
+    await page.waitForSelector('[role=dialog] button::-p-text(Settings)')
+    const fits = await page.$eval('[role=dialog]', async (dialog) => {
+      await Promise.all(dialog.getAnimations().map((animation) => animation.finished))
+      const sheet = dialog.getBoundingClientRect()
+      return (
+        sheet.top >= 0 &&
+        sheet.bottom <= innerHeight + 1 &&
+        [...dialog.querySelectorAll('button')].every((button) => {
+          const rect = button.getBoundingClientRect()
+          return rect.top >= sheet.top && rect.bottom <= sheet.bottom + 1
+        })
+      )
+    })
+    expect(fits).toBe(true)
+  })
+
   const layouts = [
     { width: 1440, pointer: 'mouse', items: '[data-slot="top-bar"] button' },
     { width: 760, pointer: 'mouse', items: '[role="menuitem"]' },

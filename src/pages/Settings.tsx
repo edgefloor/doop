@@ -27,7 +27,7 @@ import {
   TextIcon,
   UserIcon,
 } from '../components/ui/icons'
-import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
+import { MobilePaneMenu } from '../components/MobilePaneMenu'
 import { Button } from '../components/ui/button'
 import { Progress } from '../components/ui/progress'
 import {
@@ -173,49 +173,28 @@ export function Settings() {
         <DashContent className="pt-2 md:pt-7">
           <div className="flex items-start gap-4 md:items-end">
             <div>
-              <DashTitle>{t(panes[pane].title)}</DashTitle>
+              <DashTitle>
+                <span className="md:hidden">{t('shell.settings')}</span>
+                <span className="max-md:hidden">{t(panes[pane].title)}</span>
+              </DashTitle>
               <DashSubtitle>{t(panes[pane].blurb)}</DashSubtitle>
             </div>
           </div>
 
-          <Tabs
+          <MobilePaneMenu<Pane | 'connections'>
             value={pane}
-            onValueChange={(next) => {
-              if (isPane(next)) setPane(next)
-              else if (next === 'connections') openConnections()
-            }}
-            className="mt-4 flex md:hidden"
-          >
-            <TabsList
-              variant="card"
-              className="grid h-auto grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-3 [&>*]:h-8"
-            >
-              <TabsTrigger value="general">
-                <GearIcon size="rail" /> {t('settings.generalTitle')}
-              </TabsTrigger>
-              <TabsTrigger value="agent">
-                <SparkIcon size="rail" /> {t('settings.agentTitle')}
-              </TabsTrigger>
-              <TabsTrigger value="fonts">
-                <TextIcon size="rail" /> {t('settings.fontsTitle')}
-              </TabsTrigger>
-              <TabsTrigger value="connections" className="whitespace-normal leading-tight">
-                <LinkIcon size="rail" /> {t('connections.title')}
-              </TabsTrigger>
-              <TabsTrigger value="webhooks">
-                <BellIcon size="rail" /> {t('settings.webhooksTitle')}
-              </TabsTrigger>
-              <TabsTrigger value="account">
-                <UserIcon size="rail" /> {t('settings.accountTab')}
-              </TabsTrigger>
-              <TabsTrigger value="plan">
-                <CreditCardIcon size="rail" /> {t('plans.settingsTitle')}
-              </TabsTrigger>
-              <TabsTrigger value="appearance">
-                <MoonIcon size="rail" /> {t('settings.appearanceTitle')}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
+            onChange={(next) => (next === 'connections' ? openConnections() : setPane(next))}
+            options={[
+              { value: 'general', icon: <GearIcon size="rail" />, label: t('settings.generalTitle') },
+              { value: 'agent', icon: <SparkIcon size="rail" />, label: t('settings.agentTitle') },
+              { value: 'fonts', icon: <TextIcon size="rail" />, label: t('settings.fontsTitle') },
+              { value: 'connections', icon: <LinkIcon size="rail" />, label: t('connections.title') },
+              { value: 'webhooks', icon: <BellIcon size="rail" />, label: t('settings.webhooksTitle') },
+              { value: 'account', icon: <UserIcon size="rail" />, label: t('settings.accountTab') },
+              { value: 'plan', icon: <CreditCardIcon size="rail" />, label: t('plans.settingsTitle') },
+              { value: 'appearance', icon: <MoonIcon size="rail" />, label: t('settings.appearanceTitle') },
+            ]}
+          />
 
           {pane === 'general' ? (
             <GeneralSettings />

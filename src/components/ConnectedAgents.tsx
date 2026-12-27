@@ -69,15 +69,21 @@ export function ConnectedAgents({ onReconnect }: { onReconnect: (client: McpConn
   const loading = !connections && !error
 
   return (
-    <SettingsCard>
-      <CardHeader>
+    <SettingsCard className="rounded-panel">
+      <CardHeader className="sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>{t('connections.accessTitle')}</CardTitle>
-          <Button size="sm" variant="bare" className="phone:min-h-11" disabled={loading || busy} onClick={refresh}>
+          <Button
+            size="sm"
+            variant="bare"
+            className="min-h-9 whitespace-normal pointer-coarse:min-h-11"
+            disabled={loading || busy}
+            onClick={refresh}
+          >
             <SyncIcon /> {t('workspace.refresh')}
           </Button>
         </div>
-        <CardDescription>{t('connections.permissions')}</CardDescription>
+        <CardDescription className="max-w-[65ch] text-copy">{t('connections.permissions')}</CardDescription>
       </CardHeader>
 
       {loading && (
@@ -95,11 +101,12 @@ export function ConnectedAgents({ onReconnect }: { onReconnect: (client: McpConn
       {connections?.map((connection) => (
         <CardRow
           key={connection.clientId}
+          className="sm:px-6"
           action={
             <>
               <Button
                 size="sm"
-                className="phone:min-h-11"
+                className="min-h-9 whitespace-normal pointer-coarse:min-h-11"
                 disabled={busy}
                 aria-label={t('connections.reconnectAria', { name: connection.name })}
                 onClick={() => setConfirming({ connection, reconnect: true })}
@@ -109,7 +116,7 @@ export function ConnectedAgents({ onReconnect }: { onReconnect: (client: McpConn
               <Button
                 size="sm"
                 variant="bare"
-                className="phone:min-h-11"
+                className="min-h-9 whitespace-normal pointer-coarse:min-h-11"
                 disabled={busy}
                 aria-label={t('agentKeys.disconnectAria', { name: connection.name })}
                 onClick={() => setConfirming({ connection, reconnect: false })}
@@ -123,8 +130,13 @@ export function ConnectedAgents({ onReconnect }: { onReconnect: (client: McpConn
         </CardRow>
       ))}
       {connections?.length === 0 && (
-        <CardRow label={t('agentKeys.noConnectedRow')}>
-          <Note>{t('agentKeys.noConnectedNote')}</Note>
+        <CardRow
+          className="bg-sub sm:px-6"
+          label={<span className="font-medium text-ink">{t('agentKeys.noConnectedRow')}</span>}
+        >
+          <Note size="sm" className="text-ink-soft">
+            {t('agentKeys.noConnectedNote')}
+          </Note>
         </CardRow>
       )}
       <ConfirmDialog
