@@ -1,4 +1,6 @@
 import type { Frame } from '../../../shared/types'
+import { readCanvasLayout } from '../../hooks/use-mobile'
+import { touchTaps } from '../../lib/gesture'
 import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { resolvePointerAction } from '../../lib/tools'
 import type { useElementMove } from '../ElementMove'
@@ -63,6 +65,35 @@ export function framePress({
     /* a locked frame is not the stage's to select, move or resize: the press
        falls through to the Stage, which treats it as empty canvas */
     if (action !== 'frame-drag' || frame.locked) return
+    /* On touch, drag a selection deliberately. Over the rest of the board
+       let the stage pan, picking under the finger only if it was a tap. */
+    if (e.pointerType === 'touch' && !skipElement && (probeOnClick || target === 'title')) {
+      const at = designOffset(e, frame.rotation)
+      const onSelection =
+        s.selectedIds.includes(frame.id) &&
+        (!probeOnClick ||
+          !selection.wantedSel ||
+          selection.shellPicked ||
+          selection.picked.some((selector) => {
+            const box = selector === selection.probe?.selector ? selection.probe.rect : selection.pickRects[selector]
+            return box && at.x >= box.x && at.y >= box.y && at.x <= box.x + box.width && at.y <= box.y + box.height
+          }))
+      if (!onSelection || !canEditOpenCanvas(s) || s.pendingFrames[frame.id]) {
+        touchTaps.set(e.nativeEvent, () => {
+          const live = useStore.getState()
+          if (live.tool !== 'select' || live.activePageId !== s.activePageId || !live.canvas?.frames.includes(frame))
+            return
+          live.select(frame.id, { keepInspector: !probeOnClick })
+          if (!canEditOpenCanvas(live) || live.pendingFrames[frame.id]) return
+          if (probeOnClick) {
+            cancelProbe()
+            selection.probeForEdit(at)
+          } else if (readCanvasLayout() === 'phone') live.openInspector()
+          else live.showInspector()
+        })
+        return
+      }
+    }
     if (!canEditOpenCanvas(s)) {
       e.stopPropagation()
       if (!s.selectedIds.includes(frame.id)) s.select(frame.id)

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { FRAME_COMMENT_SELECTOR } from '../../../shared/comments'
 import type { Frame } from '../../../shared/types'
 import type { FrameRequests } from '../../frame-runtime/protocol'
-import { askFrameWindow } from '../../lib/frameBridge'
+import { askFrameWindow, measureElement, onFrameChange } from '../../lib/frameBridge'
 import { t as translate } from '../../lib/i18n'
 import { isLayerLocked, standaloneSelector } from '../../lib/layerEdits'
 import { pickedSelectors, useStore } from '../../lib/store'
@@ -131,21 +131,25 @@ export function useFrameSelection({
   const probeSel = probe?.selector ?? null
   useEffect(() => {
     if (!runtimeReady || !probeSel || probeSel === FRAME_COMMENT_SELECTOR) return
-    /* Refresh both the outline and handle eligibility after style edits. */
-    locate(iframeRef.current, probeSel, (found) =>
-      setProbeState((p) => {
-        if (!p || p.selector !== found.selector) return p
-        if (!found.rect) return null
-        return {
-          ...p,
-          rect: found.rect,
-          sizable: found.sizable === true,
-          rotation: typeof found.rotation === 'number' ? found.rotation : 0,
-          ...(found.box ? { box: found.box } : {}),
-        }
-      }),
-    )
-  }, [runtimeReady, html, probeSel, iframeRef])
+    /* A nudge updates the live layout immediately and saves after the last
+       repeat. Keep the handles on the layer throughout the adjustment. */
+    const refresh = () =>
+      locate(iframeRef.current, probeSel, (found) =>
+        setProbeState((p) => {
+          if (!p || p.selector !== found.selector) return p
+          if (!found.rect) return null
+          return {
+            ...p,
+            rect: found.rect,
+            sizable: found.sizable === true,
+            rotation: typeof found.rotation === 'number' ? found.rotation : 0,
+            ...(found.box ? { box: found.box } : {}),
+          }
+        }),
+      )
+    refresh()
+    return onFrameChange(frame.id, refresh)
+  }, [runtimeReady, html, probeSel, iframeRef, frame.id])
   /* Resets of the probe are queued from layout effects, not made during
      render as other derived state is: the runtime's replies refresh the
      probe through updater functions, and when React has skipped a queued
@@ -219,11 +223,34 @@ export function useFrameSelection({
   const multiPick = picked.length > 1
   const [pickRects, setPickRects] = useState<Record<string, ProbeHit['rect'] | null>>({})
   useEffect(() => {
-    if (!runtimeReady) return
-    for (const selector of JSON.parse(pickedKey) as string[]) {
-      locate(iframeRef.current, selector, ({ rect }) => setPickRects((m) => ({ ...m, [selector]: rect })))
+    if (!runtimeReady || !multiPick) return
+    const others = (JSON.parse(pickedKey) as string[]).filter((selector) => selector !== probeSel)
+    let latest = 0
+    const refresh = async () => {
+      const request = ++latest
+      // Batch repeated updates. Measure returns the primary first, then each
+      // remaining match in order. A missing layer needs individual lookups.
+      if (others.length > 1) {
+        const measured = await measureElement(frame.id, others[0]!, { x: 0, y: 0 }, others)
+        if (request !== latest) return
+        if (measured?.rects.length === others.length) {
+          setPickRects(Object.fromEntries(others.map((selector, i) => [selector, measured.rects[i]!])))
+          return
+        }
+      }
+      for (const selector of others) {
+        locate(iframeRef.current, selector, ({ rect }) => {
+          if (request === latest) setPickRects((m) => ({ ...m, [selector]: rect }))
+        })
+      }
     }
-  }, [runtimeReady, html, pickedKey, iframeRef])
+    void refresh()
+    const unsubscribe = onFrameChange(frame.id, () => void refresh())
+    return () => {
+      latest++
+      unsubscribe()
+    }
+  }, [runtimeReady, html, pickedKey, iframeRef, frame.id, probeSel, multiPick])
   const selectReq = useRef(0)
   const selectSel = useRef<string | null>(null)
   /* a frame that is gone (a page switch) takes no answer still on its way:
@@ -284,6 +311,7 @@ export function useFrameSelection({
   }, [runtimeReady, wantedSel, probeSel, frame.id, html, frame.html, iframeRef, cancelProbe, closePopovers, setProbe])
 
   function probeForEdit(at: { x: number; y: number }) {
+    probePoint.current = at
     probeIntent.current = 'pick'
     askProbe({ x: at.x, y: at.y, grouped: true, selected: pickedHere(frame.id) })
   }

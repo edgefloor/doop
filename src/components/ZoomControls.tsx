@@ -12,9 +12,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
-import { Toolbar, ToolbarButton, ToolbarDivider } from './ui/toolbar'
+import { Toolbar, ToolbarButton, ToolbarControl, ToolbarDivider } from './ui/toolbar'
 import { Input } from './ui/input'
-import { ChevronDownIcon, FullScreenIcon, MinusIcon, PlusIcon } from './ui/icons'
+import { ArrowLeftIcon, ChevronDownIcon, FullScreenIcon, MinusIcon, PlusIcon } from './ui/icons'
 import { useT } from '../lib/i18n'
 
 /* The zoom pill in the open canvas: step out, the current
@@ -39,6 +39,8 @@ export function ZoomControls({
 }) {
   const t = useT()
   const isPhone = useCanvasLayout() === 'phone'
+  const canReturn = useStore((s) => !!s.findOrigin)
+  const returnFromFind = useStore((s) => s.returnFromFind)
   const hasSelection = useStore((s) => s.selectedIds.length > 0)
   const rulers = useStore((s) => s.rulers)
   const toggleRulers = useStore((s) => s.toggleRulers)
@@ -65,6 +67,14 @@ export function ZoomControls({
       aria-label={t('canvas.toolZoom')}
       className="h-9 shrink-0 px-1 py-0 phone:h-10 phone:[&_button]:h-8 phone:[&_button]:min-w-8 max-[360px]:[&_button]:min-w-7"
     >
+      {canReturn && !isPhone && (
+        <>
+          <ToolbarControl label={`${t('actions.returnFromFind')} ⇧0`} side="top" onClick={returnFromFind}>
+            <ArrowLeftIcon />
+          </ToolbarControl>
+          <ToolbarDivider />
+        </>
+      )}
       {/* − and + are clicked in quick runs to step the zoom (1.25× a click), which
           PostHog would count as rage clicks: `ph-no-rageclick` keeps them out of
           that signal, while each click still reaches autocapture */}
@@ -117,6 +127,12 @@ export function ZoomControls({
             {hint(`${MOD_KEY}−`)}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
+          {canReturn && (
+            <DropdownMenuItem onSelect={returnFromFind}>
+              {t('actions.returnFromFind')}
+              {hint('⇧0')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={onFit}>
             {t('canvas.zoomToFit')}
             {hint('⇧1')}

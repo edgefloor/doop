@@ -1,7 +1,7 @@
 import { useState, useCallback, type RefObject } from 'react'
 import { useStore } from '../../lib/store'
 import { useCamera } from '../../lib/camera'
-import { gesture } from '../../lib/gesture'
+import { gesture, touchTaps } from '../../lib/gesture'
 import { placeComposer } from '../../lib/composerPlacement'
 import type { CanvasComposeAt } from '../CanvasComments'
 import { currentPageCanvas } from '../../lib/pages'
@@ -46,6 +46,8 @@ export function useStageGestures(
   }
 
   function onPointerDown(e: React.PointerEvent) {
+    const tap = touchTaps.get(e.nativeEvent)
+    if (tap) return startPan(e, false, tap)
     const target = e.target as HTMLElement
     /* a locked frame lets the press through (framePress), and the
        stage treats it as empty canvas: a click clears, a drag marquees. So
@@ -88,6 +90,7 @@ export function useStageGestures(
     const rect = e.currentTarget.getBoundingClientRect()
     const placement = placeComposer(e.clientX, rect.left, rect.right - insetsRef.current.right)
     function onUp(ev: PointerEvent) {
+      if (gesture.pinching) return
       if (Math.abs(ev.clientX - origin.x) + Math.abs(ev.clientY - origin.y) > 3) return
       select(null)
       setComposeAt({ x: point.x, y: point.y, placement, at: Date.now() })
@@ -95,20 +98,24 @@ export function useStageGestures(
     watch(e.pointerId, { release: onUp })
   }
 
-  function startPan(e: React.PointerEvent, isBackground: boolean) {
+  function startPan(e: React.PointerEvent, isBackground: boolean, tap?: () => void) {
     e.currentTarget.setPointerCapture(e.pointerId)
     setPans((n) => n + 1)
     const unlockSelection = lockTextSelection()
-    let last = { x: e.clientX, y: e.clientY }
+    const touch = e.pointerType === 'touch'
+    const origin = { x: e.clientX, y: e.clientY }
+    const withinTap = (ev: PointerEvent) => Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) < 6
+    let last = origin
     let moved = false
 
     function onMove(ev: PointerEvent) {
+      /* Count travel from the press, including the first few pixels once
+         the gesture becomes a pan. Small tremors never move a tap target. */
+      if (touch && !moved && withinTap(ev)) return
       const dx = ev.clientX - last.x
       const dy = ev.clientY - last.y
-      if (Math.abs(dx) + Math.abs(dy) > 2) moved = true
+      if (touch || Math.abs(dx) + Math.abs(dy) > 2) moved = true
       last = { x: ev.clientX, y: ev.clientY }
-      /* a pinch owns the viewport while it lasts; keep tracking the finger
-         so the pan resumes from where it is, not from where the pinch began */
       if (gesture.pinching) return
       const vp = useCamera.getState().viewport
       useStore.getState().setViewport({ ...vp, x: vp.x + dx, y: vp.y + dy })
@@ -119,8 +126,11 @@ export function useStageGestures(
         setPans((n) => n - 1)
         unlockSelection()
       },
-      release() {
-        if (!moved && isBackground) select(null)
+      escape: touch,
+      release(ev) {
+        if (moved || (touch && (gesture.pinching || !withinTap(ev)))) return
+        if (isBackground) select(null)
+        else tap?.()
       },
     })
   }

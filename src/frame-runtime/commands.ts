@@ -56,6 +56,7 @@ import {
   beginStyleEdit,
   endStyleEdit,
   flushStyleSave,
+  nudgeLayers,
   panelEditFor,
   partPreview,
   styleSavePending,
@@ -345,7 +346,10 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     answer('tondo:replace-image-result', d.reqId, { ok: replaced, info: replaced ? inspect(d.selector) : null })
   },
   'tondo:nudge': (d) => {
-    if (Array.isArray(d.selectors)) answer('tondo:nudge-result', d.reqId, { ok: nudge(d.selectors, d.dx, d.dy) })
+    if (!Array.isArray(d.selectors)) return
+    const ok = nudgeLayers(d.selectors, () => nudge(d.selectors, d.dx, d.dy))
+    if (ok) notifyFrameUpdated()
+    answer('tondo:nudge-result', d.reqId, { ok })
   },
   'tondo:geometry': (d) => {
     const changed = editGeometry(d.selector, d.edit)

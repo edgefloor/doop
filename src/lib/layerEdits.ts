@@ -292,11 +292,12 @@ export function cutFrames(frames: Frame[]) {
 export function nudgeSelection(dx: number, dy: number): boolean {
   const s = useStore.getState()
   const picked = s.selectedElement
-  if (!picked) return false
+  if (!picked || !canEditOpenCanvas(s)) return false
   const frame = s.canvas?.frames.find((f) => f.id === picked.frameId)
   if (!frame || isCanvasElementHtml(frame.html)) return false
-  if (frame.locked || linkedLayers(frame, pickedSelectors(s))) return true
-  void nudgeElements(frame.id, pickedSelectors(s), dx, dy)
+  const selectors = pickedSelectors(s)
+  if (frame.locked || linkedLayers(frame, selectors)) return true
+  void nudgeElements(frame.id, selectors, dx, dy)
   return true
 }
 

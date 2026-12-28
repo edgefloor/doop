@@ -155,6 +155,8 @@ export const actions = {
 
   /* Find, in the Layers tab */
   findLabel: 'Find',
+  returnFromFind: 'Return to view before search',
+  findPage: 'Search page · {page}',
   findPlaceholder: 'Find…',
   findOptions: 'Find options',
   findAll: 'All',

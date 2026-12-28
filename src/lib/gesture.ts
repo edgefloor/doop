@@ -1,6 +1,7 @@
-/* Cross-component gesture state that never renders. A two-finger pinch on
-   the stage has to silence whatever single-pointer drag the first finger
-   started (a canvas pan, a frame move), and those drags live in other
-   components — so the flag is a plain module value they can read on every
-   pointermove without subscribing to anything. */
+/* A pinch owns both fingers, including the last one until it lifts.
+   Single-pointer tools read this without rendering on camera moves. */
 export const gesture = { pinching: false }
+
+/* A frame can let a press bubble to the stage for panning and still
+   handle a tap. Key by the actual press, never the reusable pointer id. */
+export const touchTaps = new WeakMap<PointerEvent, () => void>()

@@ -88,6 +88,7 @@ import {
   CopyIcon,
   ExportIcon,
   ImportIcon,
+  LayersIcon,
   LinkIcon,
   PlayIcon,
   ShareUpIcon,
@@ -843,6 +844,17 @@ export function CanvasPage({
           </div>
         ) : (
           <div className="ml-auto flex shrink-0 items-center gap-1.5 phone:gap-0 phone:rounded-card phone:bg-surface phone:shadow-ring">
+            {isPhone && (
+              <Button
+                variant="bare"
+                size="icon"
+                className="size-10"
+                aria-label={t('canvas.layers')}
+                onClick={() => setShowMobileLayers(true)}
+              >
+                <LayersIcon />
+              </Button>
+            )}
             {!readOnly && (
               <Button
                 variant="bare"

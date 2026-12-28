@@ -1,6 +1,7 @@
 import { pointerAngle, rotatedBy } from '../../../shared/frameRotation'
 import { framePageId } from '../../../shared/pages'
 import type { Frame } from '../../../shared/types'
+import { gesture } from '../../lib/gesture'
 import { recordUpdate } from '../../lib/history'
 import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { resolvePointerAction } from '../../lib/tools'
@@ -77,14 +78,16 @@ export function startFrameRotation(
   }
   function onMove(ev: PointerEvent) {
     if (ev.pointerId !== e.pointerId) return
+    if (gesture.pinching) return cancel()
     const angle = pointerAngle(center, { x: ev.clientX, y: ev.clientY })
     const rotation = rotatedBy(startRotation, startAngle, angle, { snap: ev.shiftKey })
     useStore.getState().patchFrameLocal(frame.id, { rotation })
     const f = useStore.getState().canvas?.frames.find((x) => x.id === frame.id)
     if (f) sendDrag(f.id, { id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, rotation })
   }
-  function onUp() {
-    if (cancelled) return
+  function onUp(ev: PointerEvent) {
+    if (cancelled || ev.pointerId !== e.pointerId) return
+    if (gesture.pinching) return cancel()
     stop()
     const live = useStore.getState().canvas?.frames.find((x) => x.id === frame.id)
     /* a frame gone from the store (deleted by a peer) has nothing to save */

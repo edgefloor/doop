@@ -70,14 +70,19 @@ page: [INDEX.md](INDEX.md).
   Figma's Find does. `findInCanvas` (`src/lib/find.ts`, pure) reads the open page's frame names, layer names (what the
   tree's row shows, or `div.hero` for an unnamed layer; an unnamed text layer goes by its tag, its words are the text
   search's) and text (`findText.ts`), in document order under each frame. Other pages are searched by page and frame
-  name only, since a page not opened yet has no HTML here, and are listed apart. ↩ / ⇧↩, ↓ / ↑ and the Edit menu's
-  Find next / previous step through the open page's results, each picked and flown to; ↩ goes to another page only when
+  name only, since a page not opened yet has no HTML here, and are listed apart. The page menu switches
+  the active page and keeps the query and filters. Repeated matches within a frame show a distinguishing
+  ancestor or heading when available. ↩ / ⇧↩, ↓ / ↑ and the Edit menu's
+  Find next / previous step through the open page's results, each picked and centred at reading size; ↩ goes to another page only when
   this one has none. From another tab they bring the Layers tab back first. A long list draws more as it is scrolled. One options button, as in Figma, holds Find / Replace, the kind to narrow to (`typeOf`,
   `narrow`) with a count of each, Match case and Whole words. Replace is for text: it lists nothing else, and picking
   another kind goes back to Find. It passes over locked layers and linked instances (a lock marks their rows), skips
   identical matches, goes on to the first match after the new text, and Replace all is one undo step across frames. The state is the store's (`find`, `findQuery`): ⌘F opens a collapsed panel (a phone's
-  sheet) for as long as Find is open, without changing the saved choice; Esc or ✕ goes back to the lists. Tests:
-  `find.test.ts`, `findPanel.test.tsx`, `findText.test.ts`.
+  sheet) for as long as Find is open, without changing the saved choice; Esc or ✕ goes back to the lists.
+  On phones, tapping a Find result reveals the canvas. Reopening Layers shows the selected branch.
+  ⇧0 or Return to view before search in the zoom menu restores the page, pan and zoom from before the first
+  jump, even after Find closes. Removing that page clears the shortcut. Tests include `find.test.ts`,
+  `findPanel.test.tsx`, `findText.test.ts` and `findNavigation.browser.test.ts`.
 
 ## Camera and view
 
@@ -98,6 +103,10 @@ page: [INDEX.md](INDEX.md).
   Getting started opens folded. `Onboarding.tsx` fits the new demo once if the page was empty,
   the demo is still its only frame, the camera is untouched and nobody is being followed.
   See `onboarding.browser.test.ts`.
+- With Select on a touchscreen, swipe over unselected artwork or a frame name to pan. Tap to select,
+  then drag the selection to edit. Swiping elsewhere keeps the pick. Viewers can pan over a selected
+  frame too. Pinch around the moving midpoint, then continue panning with either remaining finger.
+  A new tap can select again (`stageTouch.browser.test.ts`).
 - During a pan, box selection or box zoom, dragging across a panel leaves its text unselected.
   `useStageGestures.ts` cancels `selectstart` until the drag ends, so the browser can still move
   focus out of an edit and a long press can open the canvas menu. The panels keep their selection
@@ -148,6 +157,9 @@ page: [INDEX.md](INDEX.md).
   pan writes none over the frames (`frameSizeBadge.browser.test.ts`). ⇧1 / ⇧2 (fit all / fit selection), frame deep links and
   fly-tos fit into the stage area the top bar and floating panels leave open: `CanvasPage` passes
   `Stage` the `insets` its chrome covers and `fitBox` (`src/lib/viewFit.ts`) centres there.
+  With nested layers selected, ⇧2 fits their live bounds, including rotation of the containing frame
+  (`selectionBounds.ts`). Enter in Layers focuses the row and hands the keyboard back to the canvas.
+  A newer selection or a manual pan takes precedence over a pending jump.
   Pan and zoom keep the hover highlight while the pointer still hits the same element.
   `useCameraHover` tracks the pointer once per stage. While the camera moves, it checks the
   previous surface at most once per 40 ms and clears a stale highlight. After 120 ms at rest,
@@ -338,6 +350,10 @@ page: [INDEX.md](INDEX.md).
   and ⌫ in the tree deletes every selected one. ↩ and Tab act only when no control has the keyboard (`isControlTarget`) and
   something is selected, so buttons, menus and the Layers tree keep theirs. The bracket chords are
   read by `code` too, since ⌥ changes the typed character on macOS. Tests: `selectionKeys.test.ts`.
+- Arrows move unlocked layers, standalone shapes and frames by one design pixel, or ten with Shift.
+  Repeats preview immediately and save as one undo step per adjustment. A 600 ms pause, a selection walk
+  or a new command separates runs. A standalone root moves with its frame. Tests include
+  `frameNudges.test.ts` and `keyboardNudges.browser.test.ts`.
 - Canvas commands (`src/lib/actions/`): every editor command is one entry in `registry.ts` (id,
   label key in the `actions` catalog, menu and section, chords, `edit`, `enabled`, `checked`,
   `run`), and the keyboard (`dispatchActionKey`, called first by `CanvasPage`'s keydown), the ⌘K

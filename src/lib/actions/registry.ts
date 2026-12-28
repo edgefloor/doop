@@ -622,6 +622,16 @@ export const ACTIONS: readonly CanvasAction[] = [
     run: () => runViewCommand('zoom-selection'),
   },
   {
+    id: 'return-from-find',
+    label: 'actions.returnFromFind',
+    menu: 'view',
+    section: 2,
+    keys: [code('Digit0', { shift: true })],
+    enabled: () => !!store().findOrigin,
+    hideWhenDisabled: true,
+    run: () => store().returnFromFind(),
+  },
+  {
     id: 'previous-page',
     label: 'actions.previousPage',
     menu: 'view',

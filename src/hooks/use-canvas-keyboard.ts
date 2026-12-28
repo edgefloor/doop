@@ -4,6 +4,9 @@ import { isControlTarget, isMenuTarget, isModalTarget, isTypingTarget, pressedKe
 import { enterSelection, exitSelection, selectSibling } from '../lib/selectionKeys'
 import { dispatchActionKey, isCanvasChord } from '../lib/actions/registry'
 import { deleteSelection, nudgeSelection } from '../lib/layerEdits'
+import { frameNudges } from '../lib/frameNudges'
+import { requestFrame } from '../lib/frameBridge'
+import { beginMutation } from '../lib/editorMutation'
 
 const ARROW_NUDGE: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0],
@@ -18,7 +21,39 @@ export function useCanvasKeyboard(presenting: boolean) {
      selection walk on ↩ and Tab, the arrow nudge and Esc (copy, cut and
      paste are handled by useCanvasClipboard) */
   useEffect(() => {
+    const frames = frameNudges()
+    let layerFrame: string | undefined
+    let settling: Promise<unknown> | undefined
+    function flush() {
+      frames.flush()
+      if (!layerFrame) return
+      const pending = requestFrame(layerFrame, 'tondo:settle', {})
+      layerFrame = undefined
+      settling = pending
+      void pending.then(() => {
+        if (settling === pending) settling = undefined
+      })
+    }
+
+    // Delete rewrites the stored HTML. Read it after the iframe has sent
+    // its move, or the late save would put the deleted layer back.
+    function remove() {
+      const { selectedElement, selectedElements } = useStore.getState()
+      if (!settling || !selectedElement) return deleteSelection()
+      const mutation = beginMutation()
+      void mutation.track(
+        settling.then((reply) => {
+          const s = useStore.getState()
+          if (!reply || !mutation.current() || !canEditOpenCanvas(s)) return
+          if (s.selectedElement === selectedElement && s.selectedElements === selectedElements) deleteSelection()
+        }),
+      )
+    }
+
     function onKey(e: KeyboardEvent) {
+      const bare = !e.metaKey && !e.ctrlKey && !e.altKey
+      const nudge = ARROW_NUDGE[e.key]
+      if (e.key !== 'Shift' && (!nudge || !bare)) flush()
       const typing = isTypingTarget(e.target)
       /* an open menu has the keyboard, as in Figma: a letter is its
          typeahead and no shortcut runs. The canvas's own chords are still
@@ -45,14 +80,13 @@ export function useCanvasKeyboard(presenting: boolean) {
       const canEdit = canEditOpenCanvas(useStore.getState())
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()
-        if (canEdit && !e.repeat) deleteSelection()
+        if (canEdit && !e.repeat) remove()
       }
       /* Figma's walk of the selection: ↩ into it, ⇧↩ out to the parent, Tab
          and ⇧Tab along the siblings. Only the bare keys, and only when no
          control (a button, a menu, the Layers tree) has the keyboard — there
          ↩ presses and Tab moves focus, as they must. An unhandled key is left
          alone, so Tab still walks the chrome when nothing is selected. */
-      const bare = !e.metaKey && !e.ctrlKey && !e.altKey
       if (bare && !presenting && (e.key === 'Enter' || e.key === 'Tab') && !isControlTarget(e.target)) {
         const moved =
           e.key === 'Enter' ? (e.shiftKey ? exitSelection() : enterSelection()) : selectSibling(e.shiftKey ? -1 : 1)
@@ -61,10 +95,22 @@ export function useCanvasKeyboard(presenting: boolean) {
           return
         }
       }
-      const nudge = ARROW_NUDGE[e.key]
-      if (canEdit && nudge && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (
+        canEdit &&
+        bare &&
+        !presenting &&
+        nudge &&
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        !isControlTarget(e.target)
+      ) {
         const step = e.shiftKey ? 10 : 1
-        if (nudgeSelection(nudge[0] * step, nudge[1] * step)) e.preventDefault()
+        const dx = nudge[0] * step
+        const dy = nudge[1] * step
+        if (nudgeSelection(dx, dy)) {
+          layerFrame = useStore.getState().selectedElement?.frameId
+          e.preventDefault()
+        } else if (frames.move(dx, dy)) e.preventDefault()
         return
       }
       if (e.key === 'Escape' && !e.defaultPrevented) {
@@ -73,6 +119,15 @@ export function useCanvasKeyboard(presenting: boolean) {
       }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', flush, true)
+    window.addEventListener('blur', flush)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', flush, true)
+      window.removeEventListener('blur', flush)
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
   }, [presenting])
 }

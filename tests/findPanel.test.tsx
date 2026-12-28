@@ -110,7 +110,7 @@ describe('Find in the Layers tab', () => {
     expect(reachedWindow).not.toHaveBeenCalled()
   })
 
-  it('steps through layers and text from the first result, picking each and flying to its frame', () => {
+  it('steps through layers and text from the first result, focusing each layer in turn', () => {
     act(() => store().openFind('find'))
     type(field(), 'plan')
     /* 3 in Landing and 2 in Footer; the page Plans and its frame are listed apart */
@@ -119,7 +119,7 @@ describe('Find in the Layers tab', () => {
     expect(count()).toBe('1 of 5')
     expect(current()).toBe('Pick a plan')
     expect(store().selectedElement).toMatchObject({ frameId: 'f1', selector: expect.stringContaining('h1') })
-    expect(store().flyTo).toMatchObject({ frameId: 'f1' })
+    expect(store().flyTo).toMatchObject({ frameId: 'f1', focus: 'result' })
     press(field(), 'ArrowDown')
     expect(count()).toBe('2 of 5')
     press(field(), 'Enter', { shiftKey: true })
@@ -137,6 +137,43 @@ describe('Find in the Layers tab', () => {
     expect(store()).toMatchObject({ activePageId: 'p2', selectedId: 'f3', selectedElement: null })
     expect(count()).toBe('1 of 2')
     expect(current()).toBe('Plan details')
+  })
+
+  it('carries a text-only query to another page, waiting for fresh content before offering matches', () => {
+    act(() => {
+      store().setPageStale('p2')
+      store().openFind('find')
+    })
+    type(field(), 'plan')
+    choose('Text')
+    press(button('Search page · Marketing'), 'Enter')
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+      (item) => item.textContent === 'Plans',
+    )!
+    act(() => item.click())
+    expect(store().activePageId).toBe('p2')
+    expect(field().value).toBe('plan')
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading page…')
+    expect(results()).toEqual([])
+    act(() => store().setPageFrames('p2', [frame('f3', 'Plan details', '<p>New plan</p>', 'p2')]))
+    expect(results()).toEqual(['Plans', 'Plan details', 'New plan'])
+    press(field(), 'Enter')
+    expect(store().selectedElement?.frameId).toBe('f3')
+  })
+
+  it('keeps one way back for the whole search and forgets a removed origin page', () => {
+    act(() => store().openFind('find'))
+    type(field(), 'plan')
+    press(field(), 'Enter')
+    const origin = store().findOrigin
+    expect(origin?.pageId).toBe('p1')
+    press(field(), 'ArrowDown')
+    expect(store().findOrigin).toBe(origin)
+    act(() => store().setActivePage('p2'))
+    act(() => store().setPages([{ id: 'p2', name: 'Plans' }]))
+    expect(store().findOrigin).toBeNull()
+    act(() => store().returnFromFind())
+    expect(store().activePageId).toBe('p2')
   })
 
   it('takes ↩ to another page only when this one has no result', () => {
