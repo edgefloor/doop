@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type Anthropic from '@anthropic-ai/sdk'
-import type { AgentTask } from '../shared/types.ts'
+import type { AgentTask, TaskFeedback } from '../shared/types.ts'
 import type { LocalHarnessRequest } from '../server/localAgentRuns.ts'
 import type { LocalAgentResult } from '../shared/localAgent.ts'
 import type { AgentTurnRequest } from '../server/agentModel.ts'
 
 /* What a resident run has to look at before it may finish (server/changeChecks.ts), on the
    API path and on the Claude Plan's desktop harness, which learns it from tool results. */
-const mocks = vi.hoisted(() => ({ pickModel: vi.fn() }))
+const mocks = vi.hoisted(() => ({ pickRunner: vi.fn() }))
 
 /* access reads from the server's memory: there is no database here */
 vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
@@ -31,9 +31,9 @@ vi.mock('../server/db/persist.ts', () => ({
   saveDecision: () => {},
   saveProposal: () => {},
 }))
-vi.mock('../server/agentModel.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../server/agentModel.ts')>()),
-  pickModel: mocks.pickModel,
+vi.mock('../server/taskRunner.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/taskRunner.ts')>()),
+  pickRunner: mocks.pickRunner,
 }))
 
 const actions = await import('../server/actions.ts')
@@ -98,7 +98,7 @@ beforeEach(async () => {
     () => {},
     () => {},
   )
-  mocks.pickModel.mockReset()
+  mocks.pickRunner.mockReset()
   vi.spyOn(screenshot, 'renderFrame').mockResolvedValue(Buffer.from('image'))
   canvasId = store.createCanvas('checks', OWNER).id
   const created = await exec(runState(), 'create_component', {
@@ -121,6 +121,16 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+it('loads markup references on demand without treating a guide read as an edit', async () => {
+  const state = resident.newRunState({ vision: true, noChange: {} })
+  expect(await exec(state, 'get_markup_guide', { topic: 'components' })).toContain('<tondo-use')
+  expect(await exec(state, 'get_markup_guide', { topic: 'prototypes' })).toContain('data-tondo-on')
+  expect(state.noChange).toEqual({})
+  expect(
+    (await resident.execTool(call('get_markup_guide', { topic: 'unknown' }), canvasId, actor(), state)).is_error,
+  ).toBe(true)
 })
 
 it('checks the capture delay before rendering a frame for the agent', async () => {
@@ -362,7 +372,7 @@ async function runCard(model: unknown, given: Partial<AgentTask> = {}, another =
     decisions: new Map(),
     proposals: new Map(),
   })
-  mocks.pickModel.mockResolvedValue(model)
+  mocks.pickRunner.mockResolvedValue(model)
   resident.onFeedback(canvasId)
   const settled = async () => (await actions.tasks(canvasId)).find((t) => t.id === id)
   await vi.waitFor(
@@ -374,6 +384,26 @@ async function runCard(model: unknown, given: Partial<AgentTask> = {}, another =
   )
   return (await settled())!
 }
+
+it('leaves an unscoped redesign brief in charge of the deliverables', async () => {
+  const status = 'Redesign the site at https://example.com in one frame'
+  const prompts: string[] = []
+  await runCard(
+    {
+      provider: 'claude-local',
+      label: 'Claude CLI',
+      userId: OWNER,
+      runHarness(req: LocalHarnessRequest) {
+        prompts.push(req.system + req.prompt)
+        return Promise.resolve({ success: false, text: 'End of test' })
+      },
+    },
+    { status },
+  )
+  expect(prompts[0]).toContain(status)
+  expect(prompts[0]).toContain('as_reference=true')
+  expect(prompts[0]).not.toMatch(/TWO drafts|audit-first|Direction A|pick ONE exemplar|import_webpage FIRST/i)
+})
 
 const LIMIT: LocalAgentResult = { success: false, text: 'Reached maximum number of turns (200)', limitReached: true }
 
@@ -540,6 +570,27 @@ describe('a run on the Claude Plan', () => {
 })
 
 describe('a run through the API', () => {
+  it('reuses the API cache group across cards while keeping fresh task history', async () => {
+    const requests: AgentTurnRequest[] = []
+    const model = {
+      provider: 'openai-key',
+      label: 'Astra',
+      userId: OWNER,
+      run: async (req: AgentTurnRequest) => {
+        requests.push(req)
+        return { stop_reason: 'refusal', content: [] }
+      },
+    }
+    await runCard(model)
+    await runCard(model, { status: 'Another task' })
+    const [first, second] = requests
+    expect(first?.cacheKey).toMatch(/^[a-f0-9]{64}$/)
+    expect(second?.cacheKey).toBe(first?.cacheKey)
+    expect(second?.messages).toHaveLength(1)
+    expect(second?.messages[0]?.content).toContain('Another task')
+    await runCard({ ...model, provider: 'chatgpt' })
+    expect(requests[2]?.cacheKey).not.toBe(first?.cacheKey)
+  })
   it('explains how to get a frame ID after a truncated edit without duplicating existing frames', async () => {
     const prompts: string[] = []
     await runCard({
@@ -676,6 +727,50 @@ describe('finishing a card', () => {
 
   const noChange = (answer = 'The labels are easy to read.') =>
     call('finish_without_changes', { reason: 'review', answer })
+
+  it('uses a canvas file in a script edit and requires visual verification even after the script throws', async () => {
+    const { stubEnv, unstubAllEnvs } = await import('./envStub.ts')
+    stubEnv('TONDO_ORBIT_CODE_MODE', 'true')
+    const files = await import('../server/canvasFiles.ts')
+    const list = vi.spyOn(files, 'listFiles').mockResolvedValue({
+      files: [
+        {
+          id: 'hero',
+          source_canvas_id: canvasId,
+          uploaded_at: new Date(0).toISOString(),
+          mime: 'image/png',
+          size: 125,
+          url: 'https://example.org/a/hero.png',
+          description: 'Pool',
+        },
+      ],
+      next_offset: null,
+    })
+    try {
+      const script = call('code_mode', {
+        code: `
+          const {files} = await tools.list_files({})
+          await tools.edit_frame_html({ frame_id: '${notesId}', old_str: 'Lanes', new_str: '<img src="' + files[0].url + '">' })
+          throw new Error('test failure')
+        `,
+      })
+      const { card, results, nudges } = await onApi([[script], [noChange()], [], [shot(notesId)]], {
+        status: 'Use the pool image in Notes',
+      })
+      expect(list).toHaveBeenCalledWith({ canvasId, userId: OWNER, scope: undefined }, undefined)
+      expect(store.getFrame(notesId)?.html).toContain('<img src="https://example.org/a/hero.png">')
+      expect(results[0]).toMatchObject({
+        is_error: true,
+        content: expect.stringContaining('Inspect the current state'),
+      })
+      expect(results[1]?.is_error).toBe(true)
+      expect(nudges.join(' ')).toContain(REMINDER)
+      expect(card.failedAt).toBeUndefined()
+      expect(card.endedAt).toBeDefined()
+    } finally {
+      unstubAllEnvs()
+    }
+  })
 
   it('puts the completion instruction beside the request only when the tool is available', async () => {
     const review = { status: 'Please review this design.' }
@@ -870,4 +965,232 @@ describe('finishing a card', () => {
     if (failure) expect(card.failureReason).toMatch(failure)
     else expect([card.failureReason, card.endedAt]).toEqual([undefined, expect.any(Number)])
   })
+})
+
+it('lets the external harness drive its own session with canvas tools even when Orbit Code Mode is enabled', async () => {
+  const { stubEnv, unstubAllEnvs } = await import('./envStub.ts')
+  stubEnv('TONDO_ORBIT_CODE_MODE', 'true')
+  try {
+    const runHarness = vi.fn(async (req: LocalHarnessRequest) => {
+      await req.execute(editNotes())
+      await req.execute(shot(notesId))
+      return { success: true, text: 'Updated Notes.' }
+    })
+    const card = await runCard({ provider: 'claude-local', label: 'Claude CLI', userId: OWNER, runHarness })
+    expect(runHarness).toHaveBeenCalledTimes(1)
+    const request = runHarness.mock.calls[0]![0]
+    const names = request.tools.map((tool) => tool.name)
+    expect(names).toEqual(expect.arrayContaining(['read_file', 'edit_frame_html']))
+    expect(names).not.toContain('code_mode')
+    expect(names).not.toContain('generate_image')
+    expect(request.system).not.toContain('Your role on this canvas is Orbit')
+    expect(store.getFrame(notesId)?.html).toContain('Pools')
+    expect(card.reply).toBe('Updated Notes.')
+  } finally {
+    unstubAllEnvs()
+  }
+})
+
+it('lets API models inspect canvas data in Code Mode and still finish an unedited review', async () => {
+  const { stubEnv, unstubAllEnvs } = await import('./envStub.ts')
+  stubEnv('TONDO_ORBIT_CODE_MODE', 'true')
+  try {
+    const seen: AgentTurnRequest[] = []
+    const card = await runCard(
+      {
+        provider: 'anthropic-key',
+        label: 'Mock',
+        userId: OWNER,
+        run: async (req: AgentTurnRequest) => {
+          seen.push(req)
+          if (seen.length === 1)
+            return {
+              stop_reason: 'tool_use',
+              content: [
+                call('code_mode', {
+                  code: `
+                    const {frames} = await tools.list_frames({query:'Notes'})
+                    const html = await tools.get_frame_html({frame_id:frames[0].id})
+                    return [html.includes('Lanes'), 'edit_frame_html' in tools, 'finish_without_changes' in tools]
+                  `,
+                }),
+              ],
+            }
+          if (seen.length === 2)
+            return {
+              stop_reason: 'tool_use',
+              content: [call('finish_without_changes', { reason: 'review', answer: 'Lanes' })],
+            }
+          return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done' }] }
+        },
+      },
+      { status: 'Review Notes' },
+    )
+    expect(seen[0]?.tools.some((t) => t.name === 'code_mode')).toBe(true)
+    expect(seen[1]?.messages.at(-1)).toMatchObject({ content: [{ content: '[true,true,false]' }] })
+    expect(card.reply).toBe('Lanes')
+    expect(card.endedAt).toBeDefined()
+  } finally {
+    unstubAllEnvs()
+  }
+})
+
+it('restores a feedback conversation without crossing task or requester boundaries', async () => {
+  const agentName = actor().name
+  const task: AgentTask = {
+    id: 'original',
+    agentName,
+    color: '#000',
+    status: 'Which heading?',
+    startedAt: 1,
+    endedAt: 2,
+    queuedBy: 'Ann',
+    queuedByUserId: OWNER,
+    reply: 'The blue one.',
+  }
+  const reply: TaskFeedback = {
+    id: 'current',
+    taskId: task.id,
+    canvasId,
+    agentName,
+    targetAgent: agentName,
+    from: 'Ann',
+    fromUserId: OWNER,
+    text: 'What about that color?',
+    at: 100,
+  }
+  const earlier = {
+    ...reply,
+    id: 'earlier',
+    text: 'Why?',
+    at: 5,
+    deliveredAt: 6,
+    completedAt: 7,
+    reply: 'It stands out.',
+  }
+  actions.hydrateLogs({
+    tasks: new Map([[canvasId, [task]]]),
+    feedback: new Map([
+      [
+        canvasId,
+        [
+          reply,
+          earlier,
+          { ...earlier, id: 'other', taskId: 'other', reply: 'Another task' },
+          { ...earlier, id: 'private', fromUserId: 'bob', reply: 'Another author' },
+          { ...earlier, id: 'failed', failedAt: 8, reply: 'Failed' },
+        ],
+      ],
+    ]),
+    decisions: new Map(),
+    proposals: new Map(),
+  })
+  const run = vi.fn(async (_req: AgentTurnRequest) => ({
+    stop_reason: 'end_turn',
+    content: [{ type: 'text', text: 'Good contrast.' }],
+  }))
+  mocks.pickRunner.mockResolvedValue({ provider: 'anthropic-key', label: 'Mock', userId: OWNER, run })
+  resident.onFeedback(canvasId)
+  await vi.waitFor(async () =>
+    expect((await actions.feedback(canvasId)).find((f) => f.id === reply.id)?.completedAt).toBeDefined(),
+  )
+  const request = run.mock.calls[0]![0]
+  expect(request.messages.map((m) => m.content)).toEqual([
+    task.status,
+    [{ type: 'text', text: task.reply }],
+    earlier.text,
+    [{ type: 'text', text: earlier.reply }],
+    expect.stringContaining(reply.text),
+  ])
+})
+
+it('enforces the same live canvas grant for harness calls and sandbox calls', async () => {
+  const { bindCanvasTools } = await import('../server/resident/execTool.ts')
+  const { canvasCodeMode } = await import('../server/resident/session.ts')
+  const { canEditCanvas } = await import('../server/access.ts')
+  const tools = resident.RESIDENT_TOOLS.filter((t) => t.name === 'edit_frame_html')
+  const state = runState()
+  const execute = bindCanvasTools({
+    tools,
+    canvasId,
+    actor: actor(),
+    runState: state,
+    allowed: () => canEditCanvas(OWNER, { id: canvasId }),
+    canceled: () => false,
+  })
+  const script = canvasCodeMode(tools, execute)
+  expect((await execute(call('delete_frame', { frame_id: hoursId }))).is_error).toBe(true)
+  expect((await execute(editNotes())).is_error).toBeUndefined()
+  store.getCanvas(canvasId)!.ownerId = 'other'
+  const edit = call('edit_frame_html', { frame_id: notesId, old_str: 'Pools', new_str: 'Changed' })
+  expect((await execute(edit)).is_error).toBe(true)
+  await expect(script.execute(edit.name, edit.input, new AbortController().signal)).rejects.toThrow('editor access')
+  expect(store.getFrame(notesId)?.html).toContain('Pools')
+})
+
+it('shares page changes and frame deletion while keeping writes on the assigned canvas', async () => {
+  const state = runState()
+  await exec(state, 'set_page_background', { color: '#123456' })
+  expect(store.getCanvas(canvasId)?.pages?.[0]?.background).toBe('#123456')
+  const other = store.createCanvas('other', OWNER)
+  const denied = await resident.execTool(call('delete_frame', { frame_id: notesId }), other.id, actor(), state)
+  expect(denied.is_error).toBe(true)
+  await exec(state, 'edit_frame_html', { frame_id: notesId, old_str: 'Lanes', new_str: 'Pools' })
+  await exec(state, 'delete_frame', { frame_id: notesId })
+  expect(store.getFrame(notesId)).toBeUndefined()
+  expect(pending(state)).toEqual([])
+})
+
+it('exports an image and uploads a remote asset as the requester with the canvas upload cap', async () => {
+  const state = resident.newRunState({ requesterId: OWNER, vision: true })
+  const asset = await import('../server/assets.ts')
+  const download = vi.spyOn(asset, 'fetchRemote').mockResolvedValue(Buffer.from('image'))
+  const save = vi.spyOn(asset, 'createAsset').mockResolvedValue({ id: 'hero', size: 5, mime: 'image/png', ext: 'png' })
+  const result = JSON.parse(await exec(state, 'upload_asset', { source_url: 'https://example.org/hero.png' }))
+  expect(result.url).toMatch(/\/a\/hero.png$/)
+  expect(download).toHaveBeenCalledWith('https://example.org/hero.png', expect.any(Number))
+  expect(save).toHaveBeenCalledWith(
+    expect.any(Buffer),
+    expect.objectContaining({ canvasId, ownerId: OWNER }),
+    expect.objectContaining({ bytes: expect.any(Number) }),
+  )
+  const exported = JSON.parse(
+    await exec(state, 'export_frame', { frame_id: notesId, format: 'jpg', quality: 80, scale: 1 }),
+  )
+  expect(exported.image_url).toContain(`/i/${notesId}.jpg?scale=1&quality=80`)
+  expect(exported.width).toBe(390)
+  const ticket = await resident.execTool(call('upload_asset', { local_file: true }), canvasId, actor(), state)
+  expect(ticket.is_error).toBe(true)
+  expect(save).toHaveBeenCalledTimes(1)
+})
+
+it('uses only the requester for account and workspace files in direct and scripted calls', async () => {
+  const files = await import('../server/canvasFiles.ts')
+  const { canvasCodeMode } = await import('../server/resident/session.ts')
+  const list = vi.spyOn(files, 'listFiles').mockResolvedValue({ files: [], next_offset: null })
+  const read = vi.spyOn(files, 'readFile').mockResolvedValue({ encoding: 'utf8', data: '<svg/>', next_offset: null })
+  const copy = vi.spyOn(files, 'copyImageToCanvas').mockResolvedValue({ id: 'placed', url: '/a/placed.svg' })
+  const state = resident.newRunState({ requesterId: 'requester', payerId: 'payer' })
+  const mode = canvasCodeMode(resident.RESIDENT_TOOLS, (block) => resident.execTool(block, canvasId, actor(), state))
+  const signal = new AbortController().signal
+  await exec(state, 'list_files', { scope: 'account', user_id: OWNER, canvas_id: 'other' })
+  expect(list).toHaveBeenCalledWith({ canvasId, userId: 'requester', scope: 'account' }, undefined)
+  const access = { canvasId, userId: 'requester', scope: 'workspace' }
+  await mode.execute('read_file', { scope: 'workspace', id: 'logo', workspace_id: 'other' }, signal)
+  expect(read).toHaveBeenCalledWith(access, 'logo', undefined)
+  expect(await mode.execute('copy_image_to_canvas', { scope: 'workspace', id: 'logo' }, signal)).toMatchObject({
+    url: '/a/placed.svg',
+  })
+  expect(copy).toHaveBeenCalledWith(access, 'logo', actor().name)
+})
+
+it('does not open personal files using a billing account or an automation owner', async () => {
+  for (const options of [{ payerId: OWNER }, { automated: true, requesterId: OWNER }]) {
+    const state = resident.newRunState(options)
+    for (const name of ['list_files', 'read_file', 'copy_image_to_canvas']) {
+      const result = await resident.execTool(call(name, { scope: 'account', id: 'secret' }), canvasId, actor(), state)
+      expect(result.is_error).toBe(true)
+      expect(text(result)).toContain('signed-in requester')
+    }
+  }
 })

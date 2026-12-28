@@ -113,6 +113,9 @@
         "vite": "^8.4.4",
         "vitest": "^5.1.2",
       },
+      "optionalDependencies": {
+        "@punch-bot/codemode": "1.10.2",
+      },
     },
   },
   "packages": {
@@ -739,6 +742,8 @@
     "@posthog/core": ["@posthog/core@1.74.1", "", { "dependencies": { "@posthog/types": "^1.430.2" } }, "sha512-OTUJvP0UNvIKsrdlbKDswik6oH9AyyCKGbfekdvgqMrEcxrQ3NlAJopP2zyS6rfOLbE6ct8C4GNgRGVx1Dg2Fw=="],
 
     "@posthog/types": ["@posthog/types@1.430.2", "", {}, "sha512-lArG9BNKELOS0nf2POs5muxeouUjc8ZkLx/Dy5dVk0dLoL5v8UygaySyGfMdTlw9GsbLRspNVw+0Ctz86rYwCA=="],
+
+    "@punch-bot/codemode": ["@punch-bot/codemode@1.10.2", "", { "dependencies": { "quickjs-wasi": "3.6.2" } }, "sha512-M5DAoQrhjJ7N9zUUv3w6TXA+fsBK/DWhgjq58paiMxqRf6qrmo2liwB3LVVjgB3fYHNhk/jFG5Pq3mKrFFlxUg=="],
 
     "@puppeteer/browsers": ["@puppeteer/browsers@3.3.3", "", { "dependencies": { "modern-tar": "^0.8.7", "yargs": "^18.0.0" }, "peerDependencies": { "proxy-agent": ">=8.0.1", "yauzl": "^2.10.0 || ^3.4.0" }, "optionalPeers": ["proxy-agent", "yauzl"], "bin": { "browsers": "lib/main-cli.js" } }, "sha512-Spnk3z9f0kdpv2MDtrYKLBgfiOHZS8VpoSPUMRtvNSByTR6cwZqNoQkHebwKTfFiKhzYrFJs4TvEnegFjGAf2g=="],
 
@@ -1759,6 +1764,8 @@
     "queue": ["queue@6.0.2", "", { "dependencies": { "inherits": "~2.0.3" } }, "sha512-iHZWu+q3IdFZFX36ro/lKBkSvfkztY5Y7HMiPlOUjhupPcG2JMfst2KKEpu5XndviX/3UhFbRngUPNKtgvtZiA=="],
 
     "queue-microtask": ["queue-microtask@1.2.3", "", {}, "sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A=="],
+
+    "quickjs-wasi": ["quickjs-wasi@3.6.2", "", {}, "sha512-FCqGtGOrMgzUiIrMNMA2YnsOxCNwo31dzqXvclXUC6xeT35NJLKXQJsvbeCTjvoFAwZgEAPg8U6+KAPDGXn8Mg=="],
 
     "railroad-diagrams": ["railroad-diagrams@1.0.0", "", {}, "sha512-cz93DjNeLY0idrCNOH6PviZGRN9GJhsdm9hpn1YCS879fj4W+x5IFJhhkRZcwVgMmFF7R82UA/7Oh+R8lLZg6A=="],
 

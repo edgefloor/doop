@@ -79,8 +79,8 @@ describe('MCP website tool contract', () => {
       )
       expect(new Set(importSchema.required)).toEqual(new Set(['url', 'canvas_id', 'agent_name']))
 
-      expect(client.getInstructions()).toContain('call import_webpage FIRST')
-      expect(client.getInstructions()).toContain('view_website is only for read-only inspection')
+      expect(client.getInstructions()).toContain('import_webpage adds an editable snapshot')
+      expect(client.getInstructions()).toContain('view_website is for read-only inspection')
     } finally {
       await client.close()
       await server.close()
@@ -671,4 +671,78 @@ it('update_frame normalizes and clears rotation while retaining page validation'
   } finally {
     await close()
   }
+})
+
+it('requires editor access to list and read canvas uploads through MCP', async ({ onTestFinished }) => {
+  const files = await import('../server/canvasFiles.ts')
+  const list = vi.spyOn(files, 'listFiles').mockResolvedValue({ files: [], next_offset: null })
+  const read = vi.spyOn(files, 'readFile').mockResolvedValue({ encoding: 'utf8', data: 'body {}', next_offset: null })
+  onTestFinished(() => {
+    list.mockRestore()
+    read.mockRestore()
+  })
+  for (const ownerId of ['someone-else', 'test-owner-id']) {
+    const canvas = { id: 'mcp-file-check', name: 'Files', ownerId, frames: [] }
+    const { client, close } = await pagesClient(canvas)
+    try {
+      const args = { canvas_id: canvas.id }
+      const listed = await client.callTool({ name: 'list_files', arguments: args })
+      const file = await client.callTool({ name: 'read_file', arguments: { ...args, id: 'style' } })
+      if (ownerId === 'test-owner-id') {
+        expect(listed.isError).toBeFalsy()
+        expect(file.isError).toBeFalsy()
+        expect(list).toHaveBeenCalledWith({ canvasId: canvas.id, userId: 'test-owner-id', scope: undefined }, undefined)
+        expect(read).toHaveBeenCalledWith(
+          { canvasId: canvas.id, userId: 'test-owner-id', scope: undefined },
+          'style',
+          undefined,
+        )
+      } else {
+        expect(listed.isError).toBe(true)
+        expect(file.isError).toBe(true)
+        expect(list).not.toHaveBeenCalled()
+        expect(read).not.toHaveBeenCalled()
+      }
+    } finally {
+      await close()
+    }
+  }
+})
+
+it('binds broader file requests and copies to the connected MCP user even on someone else’s canvas', async ({
+  onTestFinished,
+}) => {
+  const files = await import('../server/canvasFiles.ts')
+  const list = vi.spyOn(files, 'listFiles').mockResolvedValue({ files: [], next_offset: null })
+  const read = vi.spyOn(files, 'readFile').mockResolvedValue({ encoding: 'utf8', data: '<svg/>', next_offset: null })
+  const copy = vi.spyOn(files, 'copyImageToCanvas').mockResolvedValue({ id: 'local', url: '/a/local.svg' })
+  onTestFinished(() => {
+    list.mockRestore()
+    read.mockRestore()
+    copy.mockRestore()
+  })
+  const canvas = { id: 'files-shared', ownerId: 'another', name: 'Shared', frames: [], linkAccess: 'edit' }
+  const { client, close } = await pagesClient(canvas)
+  onTestFinished(close)
+  const args = {
+    canvas_id: canvas.id,
+    scope: 'account',
+    user_id: 'another',
+    owner_id: 'another',
+    workspace_id: 'other',
+  }
+  const access = { canvasId: canvas.id, userId: 'test-owner-id', scope: 'account' }
+  expect((await client.callTool({ name: 'list_files', arguments: args })).isError).toBeFalsy()
+  expect(list).toHaveBeenCalledWith(access, undefined)
+  expect(
+    (await client.callTool({ name: 'read_file', arguments: { ...args, id: 'logo', offset: 3 } })).isError,
+  ).toBeFalsy()
+  expect(read).toHaveBeenCalledWith(access, 'logo', 3)
+  expect(
+    (await client.callTool({ name: 'copy_image_to_canvas', arguments: { ...args, id: 'logo', agent_name: 'Outside' } }))
+      .isError,
+  ).toBeFalsy()
+  expect(copy).toHaveBeenCalledWith(access, 'logo', 'Outside')
+  expect((await client.callTool({ name: 'list_files', arguments: { ...args, scope: 'bucket' } })).isError).toBe(true)
+  expect(list).toHaveBeenCalledTimes(1)
 })

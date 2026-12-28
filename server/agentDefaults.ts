@@ -1,3 +1,4 @@
+import { orbitAvailable } from './orbitRuntime.ts'
 /**
  * Which of a person's connections runs work nobody picked one for: an
  * @mention comment, feedback on an old task, an automation. The person marks
@@ -77,7 +78,12 @@ export async function readConnections(userId: string): Promise<Connections> {
       return undefined
     }),
   ])
-  return { plan, cli, accounts, default: resolveDefault(stored, plan.enabled, accounts, cliAgentsOn(cli)) }
+  return {
+    plan,
+    cli,
+    accounts,
+    default: resolveDefault(stored, plan.enabled, orbitAvailable() ? accounts : [], cliAgentsOn(cli)),
+  }
 }
 
 /** Whether a connection the desktop carries out (the Plan, a CLI agent) is switched on. */
@@ -89,7 +95,7 @@ export function localProviderOn(connections: Connections, provider: RunnerProvid
 
 /** The account a provider names, when it is connected and on. */
 export function usableAccount(connections: Connections, provider: RunnerProvider | undefined): ModelAccount | null {
-  if (!provider || localAgentKindOf(provider)) return null
+  if (!orbitAvailable() || !provider || localAgentKindOf(provider)) return null
   return (
     connections.accounts.find((account) => account.kind === provider && account.enabled && runsAgent(account)) ?? null
   )

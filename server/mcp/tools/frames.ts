@@ -7,13 +7,11 @@ import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { runCanvasWrite } from '../../canvasWrites.ts'
 import { FIT_NEEDS_HTML, updateFrameMetaWithFit } from '../../frameFit.ts'
 import { imagesForFrames } from '../../assets.ts'
-import { COMPOSE_CHECK } from '../../guide.ts'
-import { compactFrameHtml, frameEditProblem, unbalancedProblem, instancesIn } from '../../componentActions.ts'
+import { compactFrameHtml, instancesIn } from '../../componentActions.ts'
 import { frameSummary } from '../../canvasOverview.ts'
-import { createDocument, saveDocument } from '../../agentDocuments.ts'
+import { createDocument, editDocument, saveDocument } from '../../agentDocuments.ts'
 import { streamChunkNotes } from '../../frameReview.ts'
 import { loadedHtmlLength } from '../../frameHtml.ts'
-import { componentSystemPlan } from '../../reuseNotes.ts'
 import { TONDO_ATTR } from '../../../shared/tondoAttrs.ts'
 import {
   text,
@@ -52,8 +50,7 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
          has no card either). The review screenshot after the stream is the
          first card the person sees. */
       description:
-        'Create a new frame on a canvas with an HTML design. A frame is a rectangular artboard that renders a full HTML document (no external network access needed). Put the styles of an element in its style attribute; a <style> block is for what an attribute cannot say (keyframes, states, pseudo-elements, media queries, the reset), and <script> is allowed. If x/y are omitted the frame is auto-placed to the right of existing frames. Everyone viewing the canvas sees it appear live. Use <tondo-use> for anything get_canvas lists under components. ' +
-        COMPOSE_CHECK,
+        'Create a new frame on a canvas with an HTML design. A frame is a rectangular artboard that renders a full HTML document (no external network access needed). Inline styles are editable in the inspector. <style> and <script> are supported. If x/y are omitted the frame is auto-placed to the right of existing frames. Everyone viewing the canvas sees it appear live. Use <tondo-use> for linked component instances.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -73,15 +70,12 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
       })
       if (!created.ok) return 'inline' in created ? err(created.inline) : noCanvas(canvas_id)
       const { frame, fit, review } = created
-      const canvas = store.getCanvas(canvas_id)
       const result = withFitNote(
         withNotesFirst(
           withEscapeNote(
             loadedHtmlLength(frame) > 0
               ? textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE)
-              : canvas
-                ? textWithNudge({ ok: true, frame: frameSummary(frame) }, componentSystemPlan(canvas))
-                : text({ ok: true, frame: frameSummary(frame) }),
+              : text({ ok: true, frame: frameSummary(frame) }),
             html,
           ),
           (await review).notes,
@@ -148,8 +142,7 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
       title: 'Replace a frame’s HTML',
       _meta: previewMeta('Redesigning the frame…', 'Frame redesigned'),
       description:
-        'Replace the HTML design of a frame in one shot. The change renders live for everyone viewing the canvas. For new or heavily reworked designs, prefer append_frame_html so viewers can watch the design stream in. Keep data-tondo-* attributes on elements you carry over: comments and links point at data-tondo-id, prototype wiring and locks ride on the others. ' +
-        COMPOSE_CHECK,
+        'Replace the HTML design of a frame in one shot. The change renders live for everyone viewing the canvas. For new or heavily reworked designs, prefer append_frame_html so viewers can watch the design stream in. Keep data-tondo-* attributes on elements you carry over: comments and links point at data-tondo-id, prototype wiring and locks ride on the others.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.set_frame_html,
@@ -205,8 +198,7 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
     {
       title: 'Stream HTML into a frame',
       description:
-        'Stream a design into a frame section by section — every chunk renders for viewers the moment it arrives, so they watch the design build up live. Prefer this over set_frame_html when creating or reworking a whole design. Send the HTML in document order, ONE complete section per call (head+styles first, then the hero, then each following section), roughly 1–4 KB per chunk. Set start=true on the FIRST chunk (replaces any existing content and shows a live "designing…" badge) and done=true on the LAST chunk. End chunks at element boundaries — partial HTML is healed, but a complete section paints cleanly. When reworking, keep data-tondo-* attributes on elements you carry over (comments and links point at data-tondo-id). ' +
-        COMPOSE_CHECK,
+        'Stream a design into a frame section by section — every chunk renders for viewers the moment it arrives, so they watch the design build up live. Send the HTML in document order, ONE complete section per call (head+styles first, then the hero, then each following section), roughly 1–4 KB per chunk. Set start=true on the FIRST chunk (replaces any existing content and shows a live "designing…" badge) and done=true on the LAST chunk. End chunks at element boundaries — partial HTML is healed, but a complete section paints cleanly. When reworking, keep data-tondo-* attributes on elements you carry over (comments and links point at data-tondo-id).',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         frame_id: z.string(),
@@ -271,21 +263,8 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
     async ({ frame_id, old_str, new_str, agent_name }) => {
       const f = await frameFor(frame_id, 'edit')
       if (!f) return noFrame(frame_id)
-      /* matched in whichever form the text was copied from, and checked for inline data the
-         frame did not hold, where the frame's writes are run (server/canvasWrites.ts) */
-      const edited = await runCanvasWrite(f.canvasId, {
-        type: 'edit-frame-html',
-        frameId: frame_id,
-        find: old_str,
-        replace: new_str,
-        actor: actorFrom(agent_name),
-        inline: 'mcp',
-      })
-      if (!edited.ok) {
-        if ('missing' in edited) return noFrame(frame_id)
-        if ('unbalanced' in edited) return err(unbalancedProblem(edited.unbalanced, 'old_str', 'new_str'))
-        return err('inline' in edited ? edited.inline : frameEditProblem(edited.problem, 'old_str', 'get_frame'))
-      }
+      const edited = await editDocument(f, old_str, new_str, actorFrom(agent_name), 'mcp')
+      if (!edited.ok) return err(edited.error)
       const frame = edited.frame
       return withPreview(
         await withStatusNudge(

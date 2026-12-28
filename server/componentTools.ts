@@ -341,7 +341,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
   {
     name: 'create_components',
     title: 'Create several components',
-    description: `Make up to ${MAX_BATCH_COMPONENTS} components from new markup in one call: the way to set up a canvas's component system (the primitives and patterns its screens are built from) before the first screen. Each entry takes what create_component takes from html: name, description, html (one root element), css, width, height, props, auto_props, code. Entries are made in order, so a later one can <tondo-use> an earlier one: list primitives first (Button, Input, Badge), then what is built from them (Card, NavItem, Sidebar). Each entry stands alone: one that is refused is reported with its reason and the others are still made. The mains land on the Components page and no instance is placed anywhere; use them with <tondo-use> in frame HTML. To make a component from an element already in a frame, use create_component.`,
+    description: `Make up to ${MAX_BATCH_COMPONENTS} components from new markup in one call. Each entry takes what create_component takes from html: name, description, html (one root element), css, width, height, props, auto_props, code. Entries are made in order, so a later one can <tondo-use> an earlier one: list primitives first (Button, Input, Badge), then what is built from them (Card, NavItem, Sidebar). Each entry stands alone: one that is refused is reported with its reason and the others are still made. The mains land on the Components page and no instance is placed anywhere; use them with <tondo-use> in frame HTML. To make a component from an element already in a frame, use create_component.`,
     readOnly: false,
     shape: {
       components: z

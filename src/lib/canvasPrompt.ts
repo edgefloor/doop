@@ -46,9 +46,7 @@ export function canvasPrompt(canvasId: string, frameIds: readonly string[] = [],
   const targets = parsed.scope ? scopeTargets(parsed.scope) : []
   if (targets.some((item) => item.selector && !item.elementId)) return ''
   const frames = [...new Set([...frameIds, ...targets.map((item) => item.frameId)])]
-  const parts = [
-    `Work on Tondo canvas ${canvasId}. Start with get_guide({ topic: "tondo-instructions" }) and follow it. Read the canvas with get_canvas.`,
-  ]
+  const parts = [`Work on Tondo canvas ${canvasId}. Read the canvas with get_canvas.`]
   if (frames.length) {
     const action = parsed.references?.length ? 'inspect the edit targets' : 'inspect only the frames'
     parts.push(`Use get_frame to ${action} with IDs ${frames.join(', ')}. Keep edits within that selection.`)

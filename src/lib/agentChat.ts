@@ -1,3 +1,5 @@
+import { DEFAULT_ROLE_NAME } from '../../shared/agents'
+import { harnessName, type RunnerPick } from '../../shared/agentRunner'
 import type { AgentTask, TaskFeedback } from '../../shared/types'
 
 /** One exchange in the chat: what a person asked and how the agent answered. */
@@ -15,6 +17,11 @@ export interface ChatTurn {
   ranOn?: string
   state: 'queued' | 'working' | 'done' | 'failed'
   failureReason?: string
+}
+
+// Keep named specialists. The default role is displayed as Orbit only for Orbit runs.
+function speaker(role: string, runner?: RunnerPick) {
+  return role === DEFAULT_ROLE_NAME ? (harnessName(runner?.provider) ?? role) : role
 }
 
 /** A card the composer sent: a prompt, so a turn in the chat. */
@@ -37,7 +44,7 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       from: task.queuedBy ?? '',
       mine: !!userId && task.queuedByUserId === userId,
       text: task.status,
-      agentName: task.agentName,
+      agentName: speaker(task.agentName, task.runner),
       ...(task.reply ? { reply: task.reply } : {}),
       ...(task.ranOn ? { ranOn: task.ranOn } : {}),
       state: task.failedAt ? 'failed' : task.endedAt ? 'done' : task.agentName ? 'working' : 'queued',
@@ -52,7 +59,7 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       from: fb.from,
       mine: !!userId && fb.fromUserId === userId,
       text: fb.text,
-      agentName: fb.claimedBy ?? '',
+      agentName: speaker(fb.claimedBy ?? '', fb.runner),
       ...(fb.reply ? { reply: fb.reply } : {}),
       ...(fb.ranOn ? { ranOn: fb.ranOn } : {}),
       state: fb.failedAt ? 'failed' : fb.completedAt ? 'done' : fb.claimedBy ? 'working' : 'queued',

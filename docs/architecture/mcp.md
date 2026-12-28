@@ -71,14 +71,11 @@ until you replace them explicitly.
 
 ### Instructions and the guide
 
-Agents arrive knowing nothing about Tondo, and most of what makes a good Tondo design (tokens first, a component
-system, streaming a frame in sections, checking a screenshot) is convention the tool schemas cannot enforce. Two
-layers of text carry it:
-
-- **Server instructions**, a dozen short rules sent when the agent connects. The first one says to call
-  `get_guide` before anything else. They are kept short because clients cut what they are sent.
-- **The guide**, served by `get_guide`: a main guide (`tondo-instructions`) plus topics loaded only when a task
-  needs one: components, images, redesigns, comments and agents, prototypes, imported frames, and export.
+MCP sends shared canvas constraints and a short list of tools when clients connect.
+`get_guide` provides optional reference material. Clients can request a specific topic directly.
+The main topic (`tondo-instructions`) lists available topics and includes details of installed integrations.
+The built-in agent and delegated harnesses can fetch component and prototype syntax with `get_markup_guide`.
+Teams can specify a creative process in their own guidelines, roles or explicitly requested skills.
 
 ### Identity and presence
 
@@ -107,17 +104,24 @@ Uploads, searches, image generation and imports are rate-limited per account per
 files in frame HTML (base64 data) are refused. Every refusal says what to do instead: wait a minute, upload the
 file with `upload_asset`, connect Linear first.
 
+### External harnesses and Orbit
+
+An external client can connect directly to MCP. A desktop harness selected in Tondo receives its task and a
+temporary set of canvas tools through the relay. The harness runs the conversation using its own credentials.
+Tondo applies the same canvas checks to its calls and keeps the task outcome.
+
 ### The built-in Orbit
 
-Tondo also runs its own agent on a canvas, started by an @mention in a comment, a card in the composer, feedback on
-its earlier work, or an automation step. It is not an MCP client, but it has nearly 60 tools, mostly the same ones
-under the same names and descriptions. It needs no `get_guide`, guideline reads, `get_comments`, `get_feedback` or
-canvas listing, since a run is scoped to one canvas and its prompt already carries the guide, comments and
-feedback. It writes only to its own canvas, but its reads (`get_canvas`, `get_tokens`, the frame
-screenshot, inspection and HTML reads) can look at any other canvas the person it works for can view. It lacks
-`delete_frame`, `set_page_background`, `export_frame`, `upload_asset` and the
-Linear and Storybook tools. It has a few of its own: frame rewrites as an
-invisible draft shown on commit, a paged HTML read, and marking a person's reply as a correction.
+The [Orbit package](../../packages/orbit/README.md) runs model turns and manages its own sessions.
+Set `TONDO_ORBIT_ENABLED=false` or omit the package to keep only external harnesses and MCP.
+Tondo owns the queue, user permissions, billing and acceptance of canvas changes.
+
+The [in-process adapter](../../server/resident/execTool.ts) binds tools to each task for Orbit and
+the desktop relay. It checks the grant and current editor access on every call, including calls from
+the optional local QuickJS sandbox. A task may read reference frames on other canvases the requester can view.
+File reads default to the task canvas. Account and workspace scopes use the requester’s current permissions. Both paths support frame deletion, page backgrounds,
+image uploads from public URLs and PNG or JPG export. MCP also supports local upload tickets, binary PDF
+results and integration-specific operations. Standalone Orbit can use MCP with an explicit tool list.
 
 ## The tool catalogue
 
@@ -129,7 +133,7 @@ state, **X** reaches outside Tondo (a third-party service, the person's connecte
 
 | Tool             | What it does                                                   | Kind |
 | ---------------- | -------------------------------------------------------------- | ---- |
-| `get_guide`      | Returns a guide topic; `tondo-instructions` comes first        | R    |
+| `get_guide`      | Returns an optional guide topic                                | R    |
 | `set_status`     | Shows what the agent is doing and starts a task in its history | W    |
 | `report_issue`   | Tells the Tondo team where Tondo got in the way                | X    |
 | `share_feedback` | Ideas, improvements and praise for the Tondo team              | X    |
@@ -242,19 +246,22 @@ components as a library that other canvases of the workspace use.
 | `test_webhook`   | Sends a test event to the endpoint      | X    |
 | `delete_webhook` | Removes a webhook from the canvas       | W    |
 
-### Images, assets and fonts (7)
+### Images, assets and fonts (9)
 
 Frames carry markup, never files: pictures and fonts come in as URLs Tondo serves.
 
-| Tool               | What it does                                            | Kind |
-| ------------------ | ------------------------------------------------------- | ---- |
-| `search_images`    | Stock photo search                                      | R, X |
-| `list_backgrounds` | Curated backgrounds with ready CSS                      | R    |
-| `search_icons`     | Icon search                                             | R, X |
-| `search_logos`     | A brand's real logo                                     | R, X |
-| `generate_image`   | Generates an image and saves it as a canvas asset       | W, X |
-| `upload_asset`     | Stores a file from a URL, an upload link, or small data | W, X |
-| `upload_font`      | Adds a font to the library the canvas designs with      | W, X |
+| Tool                   | What it does                                                                | Kind |
+| ---------------------- | --------------------------------------------------------------------------- | ---- |
+| `search_images`        | Stock photo search                                                          | R, X |
+| `list_backgrounds`     | Curated backgrounds with ready CSS                                          | R    |
+| `search_icons`         | Icon search                                                                 | R, X |
+| `search_logos`         | A brand's real logo                                                         | R, X |
+| `generate_image`       | Generates an image and saves it as a canvas asset                           | W, X |
+| `list_files`           | Lists canvas, account or workspace uploads and imports                      | R    |
+| `read_file`            | Reads a file by ID in the selected scope, up to 5 MiB                       | R    |
+| `copy_image_to_canvas` | Copies an authorized account or workspace image into the destination canvas | W    |
+| `upload_asset`         | Stores a file from a URL, an upload link, or small data                     | W, X |
+| `upload_font`          | Adds a font to the library the canvas designs with                          | W, X |
 
 ### Websites and inspiration (3)
 
@@ -299,6 +306,8 @@ The [HTTP handler](../../server/mcp/http.ts) authenticates each request. Each ne
 The account's rate limits persist across requests.
 
 Tools shared with the built-in Orbit use a common Zod schema in [agentToolShapes.ts](../../server/agentToolShapes.ts)
-or [componentTools.ts](../../server/componentTools.ts). Some also [share a handler](../../server/sharedToolHandlers.ts).
+or [componentTools.ts](../../server/componentTools.ts). [Shared handlers](../../server/sharedToolHandlers.ts)
+implement canvas, file and token operations. [Document operations](../../server/agentDocuments.ts)
+cover frame creation, replacement and exact edits. Each adapter formats responses for its own client.
 The [parity tests](../../tests/agentToolParity.test.ts) check the two tool sets and compare parameter types,
 bounds and requiredness.

@@ -9,7 +9,7 @@ vi.mock('../server/db/index.ts', async () => {
   return { db: drizzle(await migratedPglite(), { schema }) }
 })
 vi.mock('../server/localAgentPreferences.ts', () => ({ getLocalAgentPreference: async () => ({ enabled: false }) }))
-const { pickModel } = await import('../server/agentModel.ts')
+const { pickRunner } = await import('../server/taskRunner.ts')
 const { getAccount, setAccountModel, setAccountEffort, withFreshToken, disconnect } =
   await import('../server/modelAccounts.ts')
 const { accountsView, listRunners } = await import('../server/agentRunners.ts')
@@ -91,10 +91,10 @@ const request = {
 }
 
 it('loads a cold catalog before choosing background work and preserves the saved hosted model', async () => {
-  const model = await pickModel('alice')
+  const model = await pickRunner('alice')
   expect(model?.label).toContain('hosted-text')
   expect(model?.vision).toBe(false)
-  await model!.run(request)
+  await model!.run!(request)
   const sent = JSON.parse(String(calls.find((call) => call.url.includes('chat/completions'))?.init?.body))
   expect(sent.model).toBe('hosted-text')
   expect(JSON.stringify(sent.messages)).not.toContain('image_url')
@@ -103,10 +103,10 @@ it('loads a cold catalog before choosing background work and preserves the saved
 })
 
 it('reloads an expired catalog before validating a task-specific hosted model', async () => {
-  await pickModel('alice')
+  await pickRunner('alice')
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 60_000)
-  const model = await pickModel('alice', { provider: 'mistral-sub', model: 'hosted-text', effort: 'none' })
-  await model!.run(request)
+  const model = await pickRunner('alice', { provider: 'mistral-sub', model: 'hosted-text', effort: 'none' })
+  await model!.run!(request)
   const sent = JSON.parse(String(calls.find((call) => call.url.includes('chat/completions'))?.init?.body))
   expect(sent).toMatchObject({ model: 'hosted-text', reasoning_effort: 'none' })
   expect(calls.filter((call) => call.url.includes('model-catalog'))).toHaveLength(2)
@@ -117,12 +117,12 @@ it('fails explicitly when a selected model cannot be resolved, instead of substi
     'fetch',
     vi.fn(async () => new Response('unavailable', { status: 503 })),
   )
-  const background = await pickModel('alice')
-  const explicit = await pickModel('alice', { provider: 'mistral-sub', model: 'missing-model' })
+  const background = await pickRunner('alice')
+  const explicit = await pickRunner('alice', { provider: 'mistral-sub', model: 'missing-model' })
   expect(background?.label).toContain('hosted-text')
   expect(explicit?.label).toContain('missing-model')
-  await expect(background!.run(request)).rejects.toBeInstanceOf(ModelUnavailableError)
-  await expect(explicit!.run(request)).rejects.toBeInstanceOf(ModelUnavailableError)
+  await expect(background!.run!(request)).rejects.toBeInstanceOf(ModelUnavailableError)
+  await expect(explicit!.run!(request)).rejects.toBeInstanceOf(ModelUnavailableError)
   expect((await stored()).model).toBe('hosted-text')
 })
 
@@ -135,15 +135,15 @@ it('stores none, reports model-specific choices, and sends none unchanged', asyn
   expect(runner.models.find((m) => m.id === 'hosted-text')?.efforts).toEqual(['none', 'low', 'high'])
   expect(runner.efforts?.map((e) => e.id)).toEqual(['none', 'low', 'high'])
   await expect(setAccountEffort('alice', 'mistral-sub', 'medium')).rejects.toThrow('unsupported')
-  const model = await pickModel('alice')
-  await model!.run(request)
+  const model = await pickRunner('alice')
+  await model!.run!(request)
   const sent = JSON.parse(String(calls.find((call) => call.url.includes('chat/completions'))?.init?.body))
   expect(sent.reasoning_effort).toBe('none')
 })
 
 it('omits reasoning_effort for models whose catalog does not offer it', async () => {
-  const model = await pickModel('alice', { provider: 'mistral-sub', model: 'plain-model', effort: 'high' })
-  await model!.run(request)
+  const model = await pickRunner('alice', { provider: 'mistral-sub', model: 'plain-model', effort: 'high' })
+  await model!.run!(request)
   const sent = JSON.parse(String(calls.find((call) => call.url.includes('chat/completions'))?.init?.body))
   expect(sent).not.toHaveProperty('reasoning_effort')
 })
@@ -315,8 +315,8 @@ it.each(['settings', 'composer'])('reports a revoked Le Chat sign-in immediately
   fetch.mockClear()
   // Old task snapshots and a new hosted-model task both need reconnect guidance.
   await expect(withFreshToken(snapshot)).rejects.toThrow('Reconnect your Le Chat account')
-  const model = await pickModel('alice')
-  await expect(model!.run(request)).rejects.toThrow('Reconnect your Le Chat account')
+  const model = await pickRunner('alice')
+  await expect(model!.run!(request)).rejects.toThrow('Reconnect your Le Chat account')
   expect(fetch).not.toHaveBeenCalled()
 })
 

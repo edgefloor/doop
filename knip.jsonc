@@ -5,6 +5,8 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
+    "packages/orbit/src/cli.ts",
+    "packages/orbit/src/index.ts", // public package API
     "actors/actor.ts",
     "actors/actor-db/migrations/migrations.d.ts", // Types for the SQL migration bundle
     // workers started as `new Worker(new URL('./x.mjs', import.meta.url))`
@@ -26,6 +28,7 @@
     "tests/fixtures/*.{html,ts}",
   ],
   "project": [
+    "packages/orbit/src/**/*.ts",
     "actors/**/*.ts",
     "src/**/*.{ts,tsx,css,mdx}",
     "server/**/*.{ts,mjs}",

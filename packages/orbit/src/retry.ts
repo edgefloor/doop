@@ -1,5 +1,5 @@
-/** A model response was cut off before its terminal event. */
-export class ModelStreamInterruptedError extends Error {}
+import { ModelStreamInterruptedError } from '../../model/stream.ts'
+export { ModelStreamInterruptedError }
 
 const TRANSIENT_CODES = new Set([
   'UND_ERR_SOCKET',
@@ -29,14 +29,15 @@ function isInterruptedModelTurn(error: unknown): boolean {
  * itself; the caller already knows the run is canceled and reports that. */
 export async function retryModelTurn<T>(
   run: () => Promise<T>,
-  options: { isCanceled: () => boolean; onRetry: (attempt: number) => void },
+  options: { isCanceled: () => boolean; onRetry: (attempt: number) => void | Promise<void> },
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await run()
     } catch (error) {
       if (options.isCanceled() || attempt >= MAX_RETRIES || !isInterruptedModelTurn(error)) throw error
-      options.onRetry(attempt + 1)
+      await options.onRetry(attempt + 1)
+      if (options.isCanceled()) throw error
       await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt))
       if (options.isCanceled()) throw error
     }

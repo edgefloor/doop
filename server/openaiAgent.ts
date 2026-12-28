@@ -1,8 +1,24 @@
+import { turnUsage, type ProviderUsage } from '../packages/model/usage.ts'
 import { env } from './env.ts'
 import { randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
 import type { ModelAccount } from './modelAccounts.ts'
-import { ModelStreamInterruptedError } from './modelTurnRetry.ts'
+
+import {
+  IMAGE_NOTE,
+  ModelStreamInterruptedError,
+  ModelUnavailableError,
+  flattenToolResult,
+  imagePart,
+  isModelUnavailable,
+  responseError,
+  type Part,
+  type TurnBlock,
+  type TurnRequest,
+  type TurnResult,
+  type StopReason,
+} from '../packages/model/provider.ts'
+export * from '../packages/model/provider.ts'
 
 /**
  * Runs one Orbit turn on OpenAI, speaking the Anthropic message shape
@@ -73,93 +89,6 @@ export function effortFor(account: Pick<ModelAccount, 'effort'>): string {
    it expects rather than a free-form product name. Override if OpenAI ever
    admits other originators. */
 export const ORIGINATOR = env.CHATGPT_ORIGINATOR
-
-/* thinking blocks carry a Chat Completions model's `reasoning_content`, which
-   DeepSeek and Kimi need sent back on every later turn of a run */
-export type TurnBlock = Anthropic.TextBlockParam | Anthropic.ToolUseBlockParam | Anthropic.ThinkingBlockParam
-export type StopReason = 'end_turn' | 'tool_use' | 'max_tokens' | 'refusal'
-
-export interface TurnRequest {
-  system: string
-  tools: Anthropic.Tool[]
-  messages: Anthropic.MessageParam[]
-  maxTokens: number
-  signal?: AbortSignal
-}
-
-export interface TurnResult {
-  content: TurnBlock[]
-  stop_reason: StopReason
-}
-
-/** The connection is no longer usable (revoked, expired past refresh, or the
- *  key was rotated) — the user has to reconnect. */
-export class ModelAuthError extends Error {}
-
-/** A connection the person has to fix in Settings, its message saying how:
- *  the card shows that message as it is. */
-export class ModelConfigurationError extends ModelAuthError {}
-
-/** The account is fine but cannot run the chosen model — Astra not on a
- *  ChatGPT plan, an API key without access to it — so the fix is a
- *  different tier in Settings, not a reconnect. */
-export class ModelUnavailableError extends Error {}
-
-/* how the OpenAI-shaped surfaces phrase "no such model for you": the API's
-   `model_not_found` code, the Codex backend's prose about the model not
-   existing / access, OpenRouter's endpoint/data-policy refusals and id
-   complaints, and Gemini's api-version wording */
-const MODEL_UNAVAILABLE =
-  /model_not_found|no endpoints found|not a valid model id|is not found for api version|model[^.]{0,80}(does not exist|not found|not available|unsupported|no access|not (have|allowed))/i
-
-export function isModelUnavailable(detail: string): boolean {
-  return MODEL_UNAVAILABLE.test(detail)
-}
-
-/* ---------------------------------------------------------------- */
-/* Anthropic messages -> Responses input items                      */
-/* ---------------------------------------------------------------- */
-
-export type Part = { type: 'input_text'; text: string } | { type: 'input_image'; image_url: string; detail: 'auto' }
-
-export const IMAGE_NOTE = 'The image(s) above are the result of the tool call you just made.'
-
-export function imagePart(source: { type: string; media_type?: string; data?: string; url?: string }): Part | null {
-  if (source.type === 'url' && source.url) return { type: 'input_image', image_url: source.url, detail: 'auto' }
-  if (source.type === 'base64' && source.data) {
-    return {
-      type: 'input_image',
-      image_url: `data:${source.media_type || 'image/png'};base64,${source.data}`,
-      detail: 'auto',
-    }
-  }
-  return null
-}
-
-/** Split a tool result into the text the function_call_output carries and the
- *  images that have to ride along in a separate user message. Shared with the
- *  Chat Completions transport, whose `role: 'tool'` messages are text-only in
- *  exactly the same way. */
-export function flattenToolResult(block: Anthropic.ToolResultBlockParam): { text: string; images: Part[] } {
-  const images: Part[] = []
-  const texts: string[] = []
-  if (typeof block.content === 'string') {
-    texts.push(block.content)
-  } else if (Array.isArray(block.content)) {
-    for (const part of block.content) {
-      if (part.type === 'text') texts.push(part.text)
-      else if (part.type === 'image') {
-        const image = imagePart(part.source as never)
-        if (image) {
-          images.push(image)
-          texts.push('[image returned — see the attached image below]')
-        }
-      }
-    }
-  }
-  const body = texts.join('\n').trim() || 'ok'
-  return { text: block.is_error ? `Error: ${body}` : body, images }
-}
 
 function toInput(messages: Anthropic.MessageParam[]): unknown[] {
   const items: unknown[] = []
@@ -237,6 +166,7 @@ function toTools(tools: Anthropic.Tool[]): unknown[] {
 /* ---------------------------------------------------------------- */
 
 interface ResponseBody {
+  usage?: ProviderUsage
   status?: string
   incomplete_details?: { reason?: string }
   error?: { message?: string } | null
@@ -286,7 +216,8 @@ function fromResponse(body: ResponseBody): TurnResult {
   /* a response with nothing in it would end the loop silently; make it a
      visible failure instead */
   if (content.length === 0 && !refused) throw new Error('OpenAI returned an empty response')
-  return { content, stop_reason: stop }
+  const usage = turnUsage(body.usage, 'responses')
+  return { content, stop_reason: stop, ...(usage && { usage }) }
 }
 
 /* ---------------------------------------------------------------- */
@@ -344,21 +275,35 @@ export async function readEventStream(res: Response): Promise<ResponseBody> {
   return final.output?.length ? final : { ...final, output: streamed }
 }
 
-export async function responseError(res: Response, label: string): Promise<Error> {
-  const text = await res.text().catch(() => '')
-  const detail = text.slice(0, 400)
-  if (res.status === 401 || res.status === 403) {
-    return new ModelAuthError(`${label} rejected the credentials (${res.status}) — reconnect the account`)
+/** Newer Responses models place top-level instructions after the cacheable
+ * input. Put the stable prompt ahead of the transcript. Only send explicit
+ * breakpoint fields to supported public API models. Deployment aliases
+ * and subscription backends can still use their implicit prefix caching. */
+function responsePrompt(req: TurnRequest, transport: 'chatgpt' | 'openai' | 'azure', model: string) {
+  const input = toInput(req.messages)
+  if (!req.cacheKey) return { instructions: req.system, input }
+  const key = { prompt_cache_key: req.cacheKey }
+  const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/.exec(model)
+  const modern = version && (Number(version[1]) >= 6 || (version[1] === '5' && Number(version[2]) >= 6))
+  const developer = transport === 'azure' ? !AZURE_API_VERSION : modern
+  if (!req.system || !developer) return { ...key, instructions: req.system, input }
+  input.unshift({
+    type: 'message',
+    role: 'developer',
+    content: [
+      {
+        type: 'input_text',
+        text: req.system,
+        ...(transport === 'openai' && { prompt_cache_breakpoint: { mode: 'explicit' } }),
+      },
+    ],
+  })
+  return {
+    ...key,
+    // Some subscription endpoints require a nonempty instructions field.
+    ...(transport === 'chatgpt' && { instructions: 'Follow the developer instructions in the input.' }),
+    input,
   }
-  if (res.status === 429) {
-    return new Error(`${label} rate-limited this account (429). ${detail}`)
-  }
-  if ((res.status === 400 || res.status === 404) && isModelUnavailable(detail)) {
-    return new ModelUnavailableError(
-      `${label} cannot run this model on the connected account (${res.status}). ${detail}`,
-    )
-  }
-  return new Error(`${label} request failed (${res.status}). ${detail}`)
 }
 
 /** One turn against a connected ChatGPT subscription. */
@@ -371,13 +316,12 @@ async function runChatgpt(account: ModelAccount, req: TurnRequest): Promise<Turn
       Accept: 'text/event-stream',
       'OpenAI-Beta': 'responses=experimental',
       originator: ORIGINATOR,
-      session_id: randomUUID(),
+      session_id: req.cacheKey ?? randomUUID(),
       ...(account.accountId ? { 'chatgpt-account-id': account.accountId } : {}),
     },
     body: JSON.stringify({
       model: modelFor(account),
-      instructions: req.system,
-      input: toInput(req.messages),
+      ...responsePrompt(req, 'chatgpt', modelFor(account)),
       tools: toTools(req.tools),
       tool_choice: 'auto',
       parallel_tool_calls: false,
@@ -398,8 +342,7 @@ async function runApiKey(account: ModelAccount, req: TurnRequest): Promise<TurnR
     headers: { Authorization: `Bearer ${account.apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: modelFor(account),
-      instructions: req.system,
-      input: toInput(req.messages),
+      ...responsePrompt(req, 'openai', modelFor(account)),
       tools: toTools(req.tools),
       tool_choice: 'auto',
       parallel_tool_calls: false,
@@ -438,8 +381,7 @@ export async function runAzureTurn(config: AzureConfig, req: TurnRequest): Promi
     headers: { 'api-key': config.apiKey, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: config.deployment,
-      instructions: req.system,
-      input: toInput(req.messages),
+      ...responsePrompt(req, 'azure', config.deployment),
       tools: toTools(req.tools),
       tool_choice: 'auto',
       parallel_tool_calls: false,

@@ -224,6 +224,69 @@ describe('OpenAI API-key transport', () => {
   }
   const account = { userId: 'u', kind: 'openai-key' as const, apiKey: 'sk-test', enabled: true, connectedAt: 0 }
 
+  it('caches the developer prefix on Astra and keeps the next tool turn append-only', async () => {
+    const bodies: { input: unknown[] }[] = []
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)))
+      return Response.json({
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+        usage: {
+          input_tokens: 2090,
+          output_tokens: 12,
+          input_tokens_details: { cached_tokens: 2000, cache_write_tokens: 90 },
+        },
+      })
+    })
+    const req = { ...turn, cacheKey: 'same-scope' }
+    const astra = { ...account, model: 'gpt-6.3-astra' }
+    const res = await runOpenAiTurn(astra, req)
+    expect(res.usage).toEqual({ inputTokens: 2090, outputTokens: 12, cachedInputTokens: 2000, cacheWriteTokens: 90 })
+    await runOpenAiTurn(astra, {
+      ...req,
+      messages: [
+        ...req.messages,
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'a', name: 'inspect', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: 'current' }] },
+      ],
+    })
+    const [first, second] = bodies
+    expect(first).toMatchObject({ prompt_cache_key: 'same-scope', store: false })
+    expect(first).not.toHaveProperty('instructions')
+    expect(first?.input[0]).toMatchObject({
+      role: 'developer',
+      content: [{ text: turn.system, prompt_cache_breakpoint: { mode: 'explicit' } }],
+    })
+    expect(second?.input.slice(0, 2)).toEqual(first?.input)
+    expect(second?.input).toHaveLength(4)
+    expect(second).toMatchObject({ prompt_cache_key: 'same-scope' })
+    await runOpenAiTurn({ ...account, model: 'gpt-5.5' }, req)
+    expect(bodies[2]).toMatchObject({ instructions: turn.system, prompt_cache_key: 'same-scope' })
+    expect(JSON.stringify(bodies[2])).not.toContain('prompt_cache_breakpoint')
+    expect(req.messages).toEqual([{ role: 'user', content: 'hi' }])
+  })
+
+  it('uses the conversation key for ChatGPT session routing and collects streamed cache usage', async () => {
+    const send = vi.fn(async (_url: string, _init: RequestInit) => {
+      const response = {
+        usage: { input_tokens: 5180, input_tokens_details: { cached_tokens: 5090 }, output_tokens: 32 },
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+      }
+      return new Response('data: ' + JSON.stringify({ type: 'response.completed', response }) + '\n\n')
+    })
+    vi.stubGlobal('fetch', send)
+    for (const key of ['session-a', 'session-a', 'session-b']) {
+      const res = await runOpenAiTurn(
+        { ...account, kind: 'chatgpt', model: 'gpt-6.3-astra', accessToken: 'token' },
+        { ...turn, cacheKey: key },
+      )
+      expect(res.usage).toEqual({ inputTokens: 5180, cachedInputTokens: 5090, outputTokens: 32 })
+      const sent = send.mock.calls.at(-1)![1]
+      expect(new Headers(sent.headers).get('session_id')).toBe(key)
+      expect(JSON.parse(String(sent.body))).toMatchObject({ prompt_cache_key: key, store: false })
+      expect(String(sent.body)).not.toContain('prompt_cache_breakpoint')
+    }
+  })
+
   it('thinks as hard as the account asks, and at the server default until it does', async () => {
     const bodies: Record<string, unknown>[] = []
     vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
@@ -276,6 +339,21 @@ describe('Azure OpenAI transport', () => {
     expect(azureResponsesUrl('https://gateway.example.com/openai/v1/responses')).toBe(
       'https://gateway.example.com/openai/v1/responses',
     )
+  })
+
+  it('keeps Azure deployment aliases free of model-specific options', async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] }),
+    )
+    vi.stubGlobal('fetch', fetch)
+    await runAzureTurn(
+      { endpoint: 'https://my-res.openai.azure.com', deployment: 'alias', apiKey: 'key' },
+      { system: 'same', cacheKey: 'group', messages: [{ role: 'user', content: 'hi' }], tools: [], maxTokens: 200 },
+    )
+    const body = JSON.parse(String(fetch.mock.calls[0]![1].body))
+    expect(body.prompt_cache_key).toBe('group')
+    expect(body.input[0]).toMatchObject({ role: 'developer', content: [{ text: 'same' }] })
+    expect(JSON.stringify(body)).not.toContain('prompt_cache_breakpoint')
   })
 
   it('authenticates with api-key, runs the deployment, and sends no reasoning block by default', async () => {

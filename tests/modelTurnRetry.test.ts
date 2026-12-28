@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { ModelStreamInterruptedError, retryModelTurn } from '../server/modelTurnRetry.ts'
+import { runAgent } from '../packages/orbit/src/loop.ts'
+import { ModelStreamInterruptedError, retryModelTurn } from '../packages/orbit/src/retry.ts'
 import { readEventStream } from '../server/openaiAgent.ts'
 
 afterEach(() => vi.useRealTimers())
@@ -38,6 +39,23 @@ it('retries dropped responses without executing their partial tool calls', async
   expect(run).toHaveBeenCalledTimes(2)
   expect(opts.onRetry).toHaveBeenCalledExactlyOnceWith(1)
   expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it('preserves the conversation cache key across an interrupted model request', async () => {
+  vi.useFakeTimers()
+  const keys: string[] = []
+  const run = runAgent({
+    prompt: 'Continue',
+    model: async ({ cacheKey }) => {
+      keys.push(cacheKey)
+      if (keys.length === 1) throw socketError()
+      return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] }
+    },
+  })
+  await vi.runAllTimersAsync()
+  const { history } = await run
+  expect(history.cacheKey).toBeTruthy()
+  expect(keys).toEqual([history.cacheKey, history.cacheKey])
 })
 
 it('stops after two retries', async () => {

@@ -4,8 +4,13 @@ import type { LocalAgentResult } from '../shared/localAgent.ts'
 import { crashReason, failureDetail } from '../server/runFailure.ts'
 import { shellResult } from '../server/localAgentRuns.ts'
 
-const mocks = vi.hoisted(() => ({ pickModel: vi.fn() }))
+const mocks = vi.hoisted(() => ({ pickRunner: vi.fn() }))
 
+// These queue fixtures have no persisted canvas.
+vi.mock('../server/access.ts', async (original) => ({
+  ...(await original<typeof import('../server/access.ts')>()),
+  canEditCanvas: async () => true,
+}))
 vi.mock('../server/db/persist.ts', () => ({
   readCanvas: async () => undefined,
   readTasks: async () => ({ tasks: [], feedback: [] }),
@@ -18,9 +23,9 @@ vi.mock('../server/db/persist.ts', () => ({
   saveDecision: () => {},
   saveProposal: () => {},
 }))
-vi.mock('../server/agentModel.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../server/agentModel.ts')>()),
-  pickModel: mocks.pickModel,
+vi.mock('../server/taskRunner.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/taskRunner.ts')>()),
+  pickRunner: mocks.pickRunner,
 }))
 
 const actions = await import('../server/actions.ts')
@@ -93,7 +98,7 @@ describe('a harness run that does not succeed', () => {
       () => {},
       () => {},
     )
-    mocks.pickModel.mockReset()
+    mocks.pickRunner.mockReset()
   })
 
   /** one card through one desktop run answering `result`; the card once it fails */
@@ -130,7 +135,7 @@ describe('a harness run that does not succeed', () => {
       decisions: new Map(),
       proposals: new Map(),
     })
-    mocks.pickModel.mockResolvedValue(model)
+    mocks.pickRunner.mockResolvedValue(model)
     const resident = await import('../server/resident.ts')
     resident.onFeedback(CANVAS)
     await vi.waitFor(async () => expect((await actions.tasks(CANVAS)).find((t) => t.id === id)?.failedAt).toBeDefined())

@@ -56,6 +56,7 @@ ENV NODE_ENV=production \
 COPY package.json ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/packages ./packages
 COPY --from=build /app/server ./server
 COPY --from=build /app/shared ./shared
 COPY generated ./generated

@@ -1,0 +1,53 @@
+{
+  "name": "@edgefloor/orbit",
+  "version": "0.1.0",
+  "description": "A self-hosted agent loop with resumable history, tool calls and optional local JavaScript execution.",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/edgefloor/tondo.git",
+    "directory": "packages/orbit"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/orbit/src/index.d.ts",
+      "import": "./dist/orbit/src/index.js"
+    }
+  },
+  "files": [
+    "dist/orbit/src/*.js",
+    "dist/orbit/src/*.d.ts",
+    "dist/model/*.js",
+    "dist/model/*.d.ts",
+    "dist/LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').copyFileSync('../../LICENSE', 'dist/LICENSE')\"",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@punch-bot/codemode": "1.10.2"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "@types/node": "^26.6.12",
+    "@anthropic-ai/sdk": "^1.23.0",
+    "@modelcontextprotocol/sdk": "^1.32.3"
+  },
+  "bin": {
+    "orbit": "dist/orbit/src/cli.js"
+  },
+  "peerDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3"
+  },
+  "peerDependenciesMeta": {
+    "@modelcontextprotocol/sdk": {
+      "optional": true
+    }
+  }
+}

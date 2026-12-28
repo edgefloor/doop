@@ -29,7 +29,7 @@ export async function viewWebsite(raw: string): Promise<WebsiteView> {
 }
 
 /** URLs and bare domains mentioned in work-request text — the harness nudges
- *  the agent to import source pages before designing. File names are not sites. */
+ *  the agent to inspect source pages. File names are not sites. */
 export function referencedUrls(text: string): string[] {
   const NOT_SITES = /\.(png|jpe?g|gif|svg|webp|ico|css|js|ts|tsx|json|html?|md|pdf|txt|mp4|webm|woff2?)$/i
   const matches =

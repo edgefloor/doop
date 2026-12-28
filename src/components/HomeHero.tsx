@@ -10,6 +10,8 @@ import {
 import { setPromptBoxHidden, usePromptBoxHidden } from '../lib/homePreferences'
 import type { AgentScope } from '../../shared/customAgents'
 import { useSkillMenu } from './SkillMenu'
+import { useRunnerPick } from '../lib/runnerPick'
+import { harnessName, resolveRunnerPick } from '../../shared/agentRunner'
 import { ModelPicker } from './ModelPicker'
 import { BrandMark } from './ui/brand-mark'
 import { IconButton } from './ui/icon-button'
@@ -125,6 +127,10 @@ export function HomeHero({
   skillScope: AgentScope
 }) {
   const hidden = usePromptBoxHidden()
+  const harness = useRunnerPick(({ runners, stored }) =>
+    harnessName(resolveRunnerPick(runners, stored)?.runner.provider ?? runners?.default),
+  )
+
   const [confirmHide, setConfirmHide] = useState(false)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const [text, setText] = useState('')
@@ -270,7 +276,7 @@ export function HomeHero({
             value={text}
             disabled={busy}
             placeholder={t('home.composerPlaceholder')}
-            aria-label={t('home.composerAria')}
+            aria-label={harness ? t('panels.askHarness', { name: harness }) : t('home.composerAria')}
             {...skillMenu.inputProps}
             onKeyDown={onKeyDown}
             className="min-h-[52px] placeholder:text-ink-ghost desktop:text-lead"

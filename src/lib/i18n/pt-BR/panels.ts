@@ -208,6 +208,8 @@ export const panels: Catalog['panels'] = {
   promptScopedElement: 'Restrito a {name} neste frame',
   promptRemoveFrameScope: 'Remover restrição ao frame',
   promptRemoveElementScope: 'Remover restrição ao elemento',
+  askHarness: 'Pergunte a {name}',
+  harnessPlaceholder: 'Peça a {name} para criar algo…',
   promptAria: 'Pergunte ao Orbit',
   promptPlaceholderFrame: 'O que deve mudar neste frame…',
   promptPlaceholderElement: 'O que deve mudar neste elemento…',
@@ -223,8 +225,8 @@ export const panels: Catalog['panels'] = {
 
   modelAria: 'Modelo: {label}',
   modelNoAccount: 'Nada conectado ainda — o Orbit usa o modelo do servidor quando houver um configurado.',
-  modelSettings: 'Configurações do modelo…',
-  modelConnect: 'Conectar um modelo…',
+  modelSettings: 'Configurações de agentes e modelos…',
+  modelConnect: 'Conectar um agente ou modelo…',
 
   shareAccessNone: 'Sem acesso',
   shareAccessView: 'Ver',

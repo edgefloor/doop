@@ -4,11 +4,11 @@
  * drafts of the same brief so there is something to iterate between.
  */
 
-/** the counts the composer offers as one-click picks; the default is the middle of the road */
+/** One draft passes the original brief through unchanged. */
 export const DRAFT_OPTIONS = [1, 2, 3, 4] as const
 /** a whole number of drafts, at least one */
 export type DraftCount = number
-export const DEFAULT_DRAFTS: DraftCount = 3
+export const DEFAULT_DRAFTS: DraftCount = 1
 export const DRAFTS_STORAGE_KEY = 'tondo-home-drafts'
 
 const MAX_CANVAS_NAME = 48

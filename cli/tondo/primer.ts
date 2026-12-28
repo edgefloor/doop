@@ -70,7 +70,7 @@ description: Design on a Tondo canvas from the shell with the Tondo CLI. Use whe
 
 This project is linked to a Tondo canvas (\`.tondo/config.json\`). Use the \`tondo\` CLI.
 
-1. Run \`tondo guide\` once and follow it: it explains the loop and Tondo's design conventions.
+1. Use \`tondo guide\` for help with canvas operations.
 2. \`tondo pull\`, edit the HTML files, \`tondo push\`, then \`tondo screenshot <file>\` and look at the image.
 3. When the work is with a person for review, run \`tondo wait\` in the background; it exits when they answer.
 
@@ -84,7 +84,7 @@ export const AGENTS_BLOCK = `${AGENTS_BLOCK_START}
 ## Tondo
 
 Designs for this project live on a Tondo canvas (\`.tondo/config.json\`). Work on them with the
-\`tondo\` CLI: run \`tondo guide\` once and follow it, then \`tondo pull\`, edit the HTML files,
+\`tondo\` CLI: see \`tondo guide\` for help. Run \`tondo pull\`, edit the HTML files,
 \`tondo push\`, and check with \`tondo screenshot <file>\`. \`tondo wait\` blocks until a person leaves
 feedback. \`tondo help\` lists every command.
 ${AGENTS_BLOCK_END}`

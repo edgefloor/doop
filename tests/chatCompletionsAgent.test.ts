@@ -6,6 +6,7 @@ import {
   deepseekConfig,
   geminiConfig,
   kimiConfig,
+  mistralConfig,
   lechatConfig,
   openrouterConfig,
   runChatCompletionsTurn,
@@ -211,6 +212,47 @@ describe('the request', () => {
     messages: [{ role: 'user' as const, content: 'hi' }],
     maxTokens: 16000,
   }
+
+  it('negotiates cache fields per provider and never infers capabilities from a model name alone', async () => {
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({
+        choices: [{ message: { content: 'ok' } }],
+        usage: {
+          prompt_tokens: 1600,
+          completion_tokens: 10,
+          prompt_tokens_details: { cached_tokens: 1200, cache_write_tokens: 400 },
+        },
+      }),
+    )
+    const request = { ...req, cacheKey: 'scope' }
+    const claude = 'anthropic/claude-sonnet-5'
+    for (const config of [
+      openrouterConfig('k', claude, true),
+      openrouterConfig('k', 'openai/gpt-6.3-astra', true),
+      mistralConfig('k', 'mistral', true),
+      deepseekConfig('k', 'deepseek', true),
+      { url: 'https://example.test', headers: {}, model: claude, vision: true, label: 'custom' },
+    ]) {
+      const res = await runChatCompletionsTurn(config, request)
+      expect(res.usage).toEqual({ inputTokens: 1600, outputTokens: 10, cachedInputTokens: 1200, cacheWriteTokens: 400 })
+    }
+    const bodies = send.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+    expect(bodies[0]).toMatchObject({ session_id: 'scope', cache_control: { type: 'ephemeral' } })
+    expect(bodies[1]).toMatchObject({ session_id: 'scope' })
+    expect(bodies[1]).not.toHaveProperty('cache_control')
+    expect(bodies[2]).toMatchObject({ prompt_cache_key: 'scope' })
+    for (const b of bodies.slice(3)) expect(JSON.stringify(b)).not.toMatch(/session_id|cache_control|prompt_cache_key/)
+  })
+
+  it('handles DeepSeek usage and distinguishes an unreported count from zero', () => {
+    const choices = [{ message: { content: 'ok' } }]
+    const usage = { prompt_tokens: 256, completion_tokens: 8 }
+    expect(
+      fromCompletion({ choices, usage: { ...usage, prompt_cache_hit_tokens: 0 } }, 'DeepSeek').usage?.cachedInputTokens,
+    ).toBe(0)
+    expect(fromCompletion({ choices, usage }, 'custom').usage).toEqual({ inputTokens: 256, outputTokens: 8 })
+    expect(fromCompletion({ choices }, 'custom').usage).toBeUndefined()
+  })
 
   it('sends the fixed OpenRouter URL with auth and attribution headers', async () => {
     const fetchSpy = vi

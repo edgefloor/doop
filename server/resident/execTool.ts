@@ -16,8 +16,11 @@ const BEFORE_ANSWER = new Set([
   'mark_correction',
   'report_issue',
   'share_feedback',
+  'list_files',
+  'read_file',
   'list_frames',
   'get_canvas',
+  'get_markup_guide',
   'get_frame_images',
   'inspect_frame',
   'get_frame_html',
@@ -26,6 +29,7 @@ const BEFORE_ANSWER = new Set([
   'get_frame_version',
   'get_prototype',
   'export_layer',
+  'export_frame',
   'view_website',
   'list_components',
   'get_component',
@@ -141,4 +145,28 @@ function toolErrorText(content: Anthropic.ToolResultBlockParam['content']): stri
           .join(' ')
           .trim()
   return (text || 'the tool failed without saying why').slice(0, 500)
+}
+
+/** One grant for this run, shared by desktop harnesses, direct calls and scripts. */
+export function bindCanvasTools(options: {
+  tools: Anthropic.Tool[]
+  canvasId: string
+  actor: ReturnType<typeof actions.resolveActor>
+  runState: RunState
+  allowed(): Promise<boolean>
+  canceled(): boolean
+}) {
+  const names = new Set(options.tools.map((tool) => tool.name))
+  return async (block: Anthropic.ToolUseBlockParam): Promise<Anthropic.ToolResultBlockParam> => {
+    const fail = (content: string): Anthropic.ToolResultBlockParam => ({
+      type: 'tool_result',
+      tool_use_id: block.id,
+      content,
+      is_error: true,
+    })
+    if (!names.has(block.name)) return fail('Tool unavailable for this run.')
+    if (!(await options.allowed())) return fail('Canvas editor access required.')
+    if (options.canceled()) return fail('This task has been stopped.')
+    return execTool(block, options.canvasId, options.actor, options.runState)
+  }
 }

@@ -1,3 +1,4 @@
+import { COMPONENTS, PROTOTYPES } from '../guide.ts'
 import { inspectFrameInstances } from '../agentPropertyEdits.ts'
 import { env } from '../env.ts'
 import type Anthropic from '@anthropic-ai/sdk'
@@ -22,7 +23,7 @@ import * as backgrounds from '../backgrounds.ts'
 import { viewWebsite } from '../website.ts'
 import { createImportedWebpageFrame, findImportedWebpageFrame } from '../webpageImport.ts'
 import { z } from 'zod'
-import { compactFrameHtml, findComponent, frameEditProblem, unbalancedProblem, usageOf } from '../componentActions.ts'
+import { compactFrameHtml, findComponent, usageOf } from '../componentActions.ts'
 import { getUserName } from '../auth.ts'
 import { settleForRead } from '../propagation.ts'
 import {
@@ -33,7 +34,7 @@ import {
   unverifyFrame,
 } from '../changeChecks.ts'
 import { savepoint } from '../journal.ts'
-import { createDocument, saveDocument } from '../agentDocuments.ts'
+import { createDocument, editDocument, saveDocument } from '../agentDocuments.ts'
 import { COMPONENT_TOOL_NAMES, componentWriteNotes, libraryFeatureEvent, runComponentTool } from '../componentTools.ts'
 import { canApproveCanvas, canvasesFor } from '../access.ts'
 import { PreviewQueryError, previewCombinations, previewProps } from '../componentPreview.ts'
@@ -243,28 +244,8 @@ export async function runResidentTool(
         const f = store.getFrame(input.frame_id)
         if (!f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
         if (typeof f.html !== 'string') return fail('frame HTML is unavailable; retry after the frame reloads')
-        const find = input.old_str
-        const replace = input.new_str
-        if (typeof find !== 'string' || !find) return fail('old_str must be a non-empty exact HTML string')
-        if (typeof replace !== 'string') return fail('new_str must be an HTML string')
-        /* matched in the form get_frame_html showed, or the stored or composed one if that is
-           what was copied, and checked for inline data the frame did not hold, where the
-           frame's writes are run (server/canvasWrites.ts) */
-        const edited = await runCanvasWrite(canvasId, {
-          type: 'edit-frame-html',
-          frameId: input.frame_id,
-          find,
-          replace,
-          actor,
-          inline: 'resident',
-        })
-        if (!edited.ok) {
-          if ('missing' in edited) return fail('frame not found on this canvas')
-          if ('unbalanced' in edited) return fail(unbalancedProblem(edited.unbalanced, 'old_str', 'new_str'))
-          return fail(
-            'inline' in edited ? edited.inline : frameEditProblem(edited.problem, 'old_str', 'get_frame_html'),
-          )
-        }
+        const edited = await editDocument(f, input.old_str!, input.new_str!, actor, 'resident')
+        if (!edited.ok) return fail(edited.error)
         noteFrameChange(runState, input.frame_id)
         const notes = componentWriteNotes(store.getFrame(input.frame_id)!)
         return ok(notes.length ? `applied\n${notes.join('\n')}` : 'applied')
@@ -584,6 +565,9 @@ export async function runResidentTool(
           }`,
         )
       }
+      case 'get_markup_guide': {
+        return ok(input.topic === 'components' ? COMPONENTS : PROTOTYPES)
+      }
       case 'search_inspiration': {
         const raw = block.input as { query?: string; count?: number }
         const query = String(raw.query || '').trim()
@@ -850,8 +834,14 @@ export async function runResidentTool(
             userId: runState.requesterId,
             surface: 'resident',
             reference: !!elsewhere,
+            automated: runState.automated,
           })
           if (!outcome.ok) return fail(outcome.error)
+          if (outcome.deletedFrame) {
+            runState.mutatedFrames.delete(outcome.deletedFrame)
+            runState.verificationFrames.delete(outcome.deletedFrame)
+            runState.rewriteDrafts.delete(outcome.deletedFrame)
+          }
           if (outcome.arranged) runState.arrangeWrites += 1
           runState.tokenWrites += outcome.tokenWrites ?? 0
           return ok(typeof outcome.data === 'string' ? outcome.data : JSON.stringify(outcome.data))

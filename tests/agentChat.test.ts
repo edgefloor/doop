@@ -103,6 +103,27 @@ describe('chatTurns', () => {
     ...over,
   })
 
+  it('names the external harness on a default-role task and its feedback while keeping specialist names', () => {
+    const runner = { provider: 'claude-local' as const }
+    const tasks = [card({ agentName: 'Doop', runner }), card({ id: 'other', agentName: 'Copywriter', runner })]
+    const reply = {
+      id: 'f',
+      taskId: 'c',
+      canvasId: 'x',
+      agentName: 'Doop',
+      claimedBy: 'Doop',
+      from: 'Kevin',
+      text: 'More',
+      at: 2,
+      runner,
+    }
+    expect(chatTurns(tasks, [reply], 'u1').map((turn) => turn.agentName)).toEqual([
+      'Claude Code',
+      'Copywriter',
+      'Claude Code',
+    ])
+  })
+
   it('lists composer cards and their feedback oldest first, with who asked', () => {
     const tasks = [
       card({ id: 'b', status: 'Second', startedAt: 20, agentName: 'Doop' }),

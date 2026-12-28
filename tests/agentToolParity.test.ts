@@ -17,6 +17,7 @@ vi.mock('../server/db/persist.ts', () => ({ saveCanvas: () => {}, saveFrame: () 
 
 /** The resident agent does the same thing with differently shaped tools. */
 const EQUIVALENT: Record<string, string[]> = {
+  get_guide: ['get_markup_guide'], // residents only need the component and prototype syntax
   get_frame: ['get_frame_html', 'inspect_frame'],
   get_frame_screenshot: ['screenshot_frame'],
   get_component_preview: ['screenshot_component'],
@@ -35,7 +36,6 @@ const BY_CONTEXT = [
   'check_brand_consistency',
   'review_brand_kit',
   'apply_brand_kit',
-  'get_guide', // the system prompt carries the guide's sections
   'get_feedback', // feedback, cards and comments arrive in the kickoff
   'get_comments',
   'list_canvases', // a resident run is scoped to its canvas
@@ -66,10 +66,6 @@ const BY_CONTEXT = [
 
 /** Real gaps: MCP agents can do these and resident agents cannot yet. */
 const MISSING = [
-  'delete_frame',
-  'set_page_background',
-  'export_frame',
-  'upload_asset',
   ...optionalMcpTools,
   'list_linear_issues',
   'get_linear_issue',
@@ -89,6 +85,9 @@ const MCP_CALL_CONTEXT = ['canvas_id', 'agent_name']
 const PARAM_DIFFERENCES: Record<string, { mcp?: string[]; resident?: string[] }> = {
   /* an MCP agent may hold the font file on its own machine, to upload or send as base64; the
      resident runs on the server with no files of its own, so it uploads from a public URL only */
+  // The MCP transport can also return binary PDF resources.
+  export_frame: { mcp: ['frame_ids', 'bleed_mm', 'crop_marks', 'pdfx', 'profile', 'print_colors'] },
+  upload_asset: { mcp: ['local_file', 'data'] },
   upload_font: { mcp: ['local_file', 'data'] },
   /* the resident answers a comment it cannot act on yet and hands the request back to the
      person (a run state of its own); an MCP agent asks the person in its own chat */
@@ -105,6 +104,7 @@ const PARAM_DIFFERENCES: Record<string, { mcp?: string[]; resident?: string[] }>
 /** Parameters optional over MCP that a resident run must pass. */
 const REQUIRED_BY_RESIDENT: Record<string, string[]> = {
   create_frame: ['width', 'height'], // a run sizes every frame it makes; an MCP call falls back to 640x480
+  upload_asset: ['source_url'],
   upload_font: ['source_url'], // its only source, with the file and base64 ones left out (above)
 }
 
@@ -236,7 +236,14 @@ it('registers each shared shape over MCP as it is, around its call context', asy
       Object.entries(properties).filter(([name]) => !MCP_CALL_CONTEXT.includes(name)),
     )
     const defined = z.toJSONSchema(z.object(shape), { target: 'draft-7', io: 'input' }) as JsonSchema
-    expect(registered, tool.name).toEqual(defined.properties ?? {})
+    if (tool.name === 'export_frame') {
+      expect(registered.format).toMatchObject({ enum: expect.arrayContaining(['png', 'jpg', 'pdf', 'print-pdf']) })
+      expect(registered).toMatchObject({
+        frame_id: defined.properties!.frame_id,
+        quality: defined.properties!.quality,
+        scale: defined.properties!.scale,
+      })
+    } else expect(registered, tool.name).toEqual(defined.properties ?? {})
   }
 })
 
@@ -266,7 +273,9 @@ it('gives a parameter on both surfaces the same type, bounds and requiredness', 
       const [mcp, run] = [ours.properties?.[name], theirs.properties?.[name]].map((field) =>
         JSON.stringify(structureOf(field)),
       )
-      if (mcp !== run) drift.push(`${tool.name}.${name}: MCP ${mcp}, resident ${run}`)
+      if (tool.name === 'export_frame' && name === 'format') {
+        expect(theirs.properties?.format).toMatchObject({ enum: ['png', 'jpg'] })
+      } else if (mcp !== run) drift.push(`${tool.name}.${name}: MCP ${mcp}, resident ${run}`)
       if (mustPass.has(name) !== (theirs.required ?? []).includes(name))
         drift.push(`${tool.name}.${name}: required differs`)
     }

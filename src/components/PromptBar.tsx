@@ -18,7 +18,7 @@ import { ModelPicker } from './ModelPicker'
 import { navigate } from '../lib/navigate'
 import { useSkillMenu } from './SkillMenu'
 import { currentRunnerPick, useRunnerPick } from '../lib/runnerPick'
-import { resolveRunnerPick } from '../../shared/agentRunner'
+import { resolveRunnerPick, harnessName } from '../../shared/agentRunner'
 import { AGENT_ROLES, DEFAULT_ROLE_ID, mentionedRoles } from '../../shared/agents'
 import { MAX_ORBIT_REFERENCES, type OrbitContext } from '../../shared/orbitContext'
 import { exceedsCardTargetLimit, MAX_CARD_TARGETS, MAX_CARD_CHARS } from '../../shared/cardScope'
@@ -235,6 +235,8 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
   const runnerStore = useRunnerPick()
   const picked = resolveRunnerPick(runnerStore.runners, runnerStore.stored)
   const pickedProvider = picked?.pick.provider
+  const harness = harnessName(pickedProvider ?? runnerStore.runners?.default)
+  const ask = harness ? t('panels.askHarness', { name: harness }) : t('panels.promptAria')
   const [attachments, setAttachments] = useState<Attachment[]>([])
   /* attachment slips (too big, too many) — local and brief, unlike a failed
      send, which the store keeps until the draft changes */
@@ -499,7 +501,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
           ref={inputRef}
           variant="bare"
           rows={1}
-          aria-label={t('panels.promptAria')}
+          aria-label={ask}
           className="block overflow-y-auto phone:max-h-[max(3rem,calc(var(--app-height)*0.15))] px-0.5 placeholder:text-ink-faint desktop:text-copy/5"
           value={text}
           disabled={busy}
@@ -508,7 +510,9 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
               ? !scope.selector
                 ? t('panels.promptPlaceholderFrame')
                 : t('panels.promptPlaceholderElement')
-              : t('panels.promptPlaceholder')
+              : harness
+                ? t('panels.harnessPlaceholder', { name: harness })
+                : t('panels.promptPlaceholder')
           }
           {...skillMenu.inputProps}
           onKeyDown={onKeyDown}
@@ -587,7 +591,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
                 aria-label={t('panels.promptSend')}
                 disabled={busy || !text.trim()}
               >
-                <span className="truncate">{t('panels.promptAria')}</span>
+                <span className="truncate">{ask}</span>
                 {send?.status === 'busy' ? (
                   <span aria-hidden>…</span>
                 ) : (

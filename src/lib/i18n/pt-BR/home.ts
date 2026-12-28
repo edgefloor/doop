@@ -124,9 +124,9 @@ export const home: Catalog['home'] = {
   connectDesigns: 'Conecte seus designs existentes para resultados melhores',
 
   /* agent allowance */
-  meterGeminiCloud: 'Orbit na sua conexão do Gemini na nuvem',
-  meterClaudeLocal: 'Orbit no seu Claude CLI local',
-  meterCliAgent: 'Orbit no seu {agent} local',
+  meterGeminiCloud: 'Gemini CLI na nuvem',
+  meterClaudeLocal: 'Claude Code no seu computador',
+  meterCliAgent: '{agent} no seu computador',
   meterChatgpt: 'Orbit no seu ChatGPT',
   meterProviderKey: 'Orbit na sua chave da {provider}',
   meterCustomProvider: 'Orbit em {provider}',

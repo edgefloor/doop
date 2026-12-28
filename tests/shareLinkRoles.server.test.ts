@@ -334,6 +334,44 @@ describe('share link roles', () => {
     }
   })
 
+  it('lets an editor bring their own image into a shared canvas without exposing the owner’s account', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>'
+    async function upload(client: Client) {
+      const source = await (await client.post('/api/canvases', { name: 'Private uploads' })).json()
+      const response = await client.req(`/api/canvases/${source.id}/assets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/svg+xml' },
+        body: Buffer.from(svg),
+      })
+      expect(response.status).toBe(200)
+      const { url } = await response.json()
+      return new URL(url).pathname.slice('/a/'.length, -'.svg'.length)
+    }
+    const mine = await upload(visitor)
+    const theirs = await upload(owner)
+    const args = { canvas_id: canvasId, scope: 'account' }
+    await setLink('edit')
+    const listed = await mcpCall(visitorKey, 'list_files', args)
+    expect(listed.isError, listed.text).toBe(false)
+    expect(JSON.parse(listed.text).files).toEqual([expect.objectContaining({ id: mine })])
+    const read = await mcpCall(visitorKey, 'read_file', { ...args, id: mine })
+    expect(JSON.parse(read.text).data).toBe(svg)
+    expect((await mcpCall(visitorKey, 'read_file', { ...args, id: theirs })).isError).toBe(true)
+    const copy = (id: string) =>
+      mcpCall(visitorKey, 'copy_image_to_canvas', { ...args, id, agent_name: 'Visitor agent' })
+    expect((await copy(theirs)).isError).toBe(true)
+    const result = await copy(mine)
+    expect(result.isError, result.text).toBe(false)
+    const { id, url } = JSON.parse(result.text)
+    expect(id).not.toBe(mine)
+    expect(await (await owner.get(new URL(url).pathname)).text()).toBe(svg)
+    const onCanvas = await mcpCall(visitorKey, 'list_files', { canvas_id: canvasId })
+    expect(JSON.parse(onCanvas.text).files).toContainEqual(expect.objectContaining({ id, url }))
+    await setLink('view')
+    expect((await copy(mine)).isError).toBe(true)
+    expect((await mcpCall(visitorKey, 'list_files', args)).isError).toBe(true)
+  })
+
   describe('changing the link under an open room', () => {
     it('tells the visitor their new role, and disconnects them when the link closes', async () => {
       expect((await setLink('edit')).status).toBe(200)

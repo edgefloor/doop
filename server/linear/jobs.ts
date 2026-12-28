@@ -9,7 +9,7 @@ import { isBanned } from '../auth.ts'
 import { store } from '../store.ts'
 import * as actions from '../actions.ts'
 import { consumeResidentTask, refundResidentTask } from '../allowance.ts'
-import { pickModel } from '../agentModel.ts'
+import { pickRunner } from '../taskRunner.ts'
 import { DEFAULT_ROLE_ID } from '../../shared/agents.ts'
 import type { AgentTask, Canvas } from '../../shared/types.ts'
 import { agentToken, publicOrigin } from './oauth.ts'
@@ -168,7 +168,7 @@ async function dispatch(session: Session) {
   try {
     if (await isBanned(session.userId)) throw new Error(SUSPENDED)
     if (!session.issueId) throw new Error('Delegate an issue with a design brief to Tondo.')
-    if (!(await pickModel(session.userId)))
+    if (!(await pickRunner(session.userId)))
       throw new Error('Connect a model account in Tondo Settings, then delegate the issue again.')
     gate = await consumeResidentTask(session.userId)
     if (!gate.ok)

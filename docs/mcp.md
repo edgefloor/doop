@@ -71,22 +71,15 @@ the author is always the signed-in user.
 
 ### How agents learn the workflow
 
-Agents receive guidance at three points during a session.
+The server sends a short description of the canvas, access boundaries, approvals and how to keep
+existing links intact. A brief can specify any visual direction, process or number of drafts.
 
-1. **Server `instructions`** at MCP initialize — a compact contract: load the guide, get context
-   first, stream designs, review with screenshots, keep one `agent_name`.
-2. **`get_guide` tool** — the deep playbook (mandatory review checkpoints, streaming workflow,
-   frame sizing, design-quality doctrine, multiplayer etiquette), loaded once per session and
-   re-loadable after context compaction. Source: `server/guide.ts`.
-3. **Result nudges** — `create_frame` / `set_frame_html` / final `append_frame_html` results tell
-   the agent it hasn't _seen_ its design yet and to call `get_frame_screenshot` before moving on.
-   Other results remind an agent to read canvas style guides it hasn't opened, to announce itself
-   with `set_status`, and point out HTML that arrived escaped; open human feedback rides along too.
+Use `get_guide` for optional reference. The main topic `tondo-instructions` lists the other topics
+and any installed integrations. Agents can fetch a specific topic directly. Orbit and delegated
+desktop agents use `get_markup_guide` for component and prototype syntax.
 
-The main `get_guide` topic is `tondo-instructions`, covering human feedback, the design brief, images,
-style guides and memory, redesigns, prototypes and exporting; extensions such as Linear add their
-own lines. Orbit gets the same text in its system prompt and most of the same
-tools; `tests/agentToolParity.test.ts` lists the MCP tools it does not have yet.
+Frame writes can return inspection hints, existing components and matching token values. Open
+feedback from collaborators, status reminders and relevant style guides still accompany results.
 
 ### MCP tools
 
@@ -95,7 +88,7 @@ See [MCP registration](../server/mcp.ts) and the [Linear extension](../server/li
 
 | Tool                     | What it does                                                                                                        |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `get_guide`              | The agent playbook — agents are instructed to load this first                                                       |
+| `get_guide`              | Optional reference for canvas operations and specialized topics                                                     |
 | `set_status`             | Broadcast a one-line "what I'm working on" — shown live in the working-now strip, avatar tooltip, and activity feed |
 | `get_profile`            | The Tondo account this connection is signed in as                                                                   |
 | **Canvases**             |                                                                                                                     |

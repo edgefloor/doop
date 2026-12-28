@@ -68,8 +68,7 @@ export function inspirationSearchEnabled(): boolean {
   return Boolean(env.ONEPAGELOVE_API_KEY)
 }
 
-export const INSPIRATION_UNAVAILABLE_NOTE =
-  'Inspiration search is not configured on this Tondo instance. Write the brief from the canvas context and the design-quality principles, and say in the brief that no exemplar was available.'
+export const INSPIRATION_UNAVAILABLE_NOTE = 'Inspiration search is not configured on this Tondo instance.'
 
 const cache = new Map<string, { at: number; results: InspirationResult[] }>()
 const inflight = new Map<string, Promise<InspirationResult[]>>()
@@ -170,7 +169,7 @@ async function lookUp(query: string, take: number): Promise<InspirationResult[]>
 }
 
 export const INSPIRATION_USAGE_NOTE =
-  'Study these pages closely — ground and accent discipline, type contrast, density, mood, what carries the hero. Pick the ONE that fits your brief best and follow it; do not blend several into a composite. Name it in the brief. Read its palette from the thumbnail. Do not embed these screenshots in a frame. Data from One Page Love (onepagelove.com): when you name an exemplar to a human, credit it with its One Page Love link.'
+  'Do not embed these screenshots in a frame. Data from One Page Love (onepagelove.com): when you name an exemplar to a human, credit it with its One Page Love link.'
 
 export const INSPIRATION_NO_MATCH_NOTE =
   'try the words the catalog is tagged with: a style (minimal, typographic, editorial, illustrative, brutalism, retro, 3d, gradients, luxury, bold, corporate), a color (dark, light, blue, colorful…), a genre (saas, finance, portfolio, app, e-commerce, startup, agency…) or a section (pricing, testimonials, faq, how it works…)'

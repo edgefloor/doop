@@ -1,3 +1,4 @@
+import { frameEditProblem, unbalancedProblem } from './componentActions.ts'
 import type { Surface } from '../shared/inlineData.ts'
 import type { Actor, Frame } from '../shared/types.ts'
 import { runCanvasWrite, type CreateFrameCommand } from './canvasWrites.ts'
@@ -79,4 +80,26 @@ async function answer(saved: SavedFrame, { html, actor, fit }: Written): Promise
     ? reviewWrittenFrame(frame, html)
     : Promise.resolve({ notes: componentWriteNotes(frame), asSent: html === '' })
   return { ok: true, frame, fit: fitted, review }
+}
+
+export async function editDocument(frame: Frame, find: string, replace: string, actor: Actor, surface: Surface) {
+  if (!find) return { ok: false as const, error: 'old_str must be a non-empty exact HTML string' }
+  const edited = await runCanvasWrite(frame.canvasId, {
+    type: 'edit-frame-html',
+    frameId: frame.id,
+    find,
+    replace,
+    actor,
+    inline: surface,
+  })
+  if (edited.ok) return edited
+  const error =
+    'missing' in edited
+      ? 'frame not found on this canvas'
+      : 'unbalanced' in edited
+        ? unbalancedProblem(edited.unbalanced, 'old_str', 'new_str')
+        : 'inline' in edited
+          ? edited.inline
+          : frameEditProblem(edited.problem, 'old_str', surface === 'mcp' ? 'get_frame' : 'get_frame_html')
+  return { ok: false as const, error }
 }

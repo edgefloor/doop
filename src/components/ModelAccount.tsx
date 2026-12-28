@@ -1073,21 +1073,6 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       mark: <AppIcon brand="mistral" />,
       placeholder: t('models.mistralKeyPlaceholder'),
     }),
-    /* the Plan's row decides for itself whether it is a row or a card; the
-       pane only needs to know which part it belongs in */
-    { connected: planConnected, node: <LocalClaudeRow key="claude-local" {...planRowProps} /> },
-    {
-      connected: openCodeConnected,
-      node: (
-        <CliAgentRow
-          key="opencode-local"
-          agent="opencode"
-          isDefault={view.default === 'opencode-local'}
-          onMakeDefault={() => void makeDefault('opencode-local')}
-          onChange={refresh}
-        />
-      ),
-    },
     keyRow({
       kind: 'anthropic-key',
       title: t('models.claudeKeyTitle'),
@@ -1117,14 +1102,30 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       ),
     })
   }
+  const harnesses: Entry[] = [
+    { connected: planConnected, node: <LocalClaudeRow key="claude-local" {...planRowProps} /> },
+    {
+      connected: openCodeConnected,
+      node: (
+        <CliAgentRow
+          key="opencode-local"
+          agent="opencode"
+          isDefault={view.default === 'opencode-local'}
+          onMakeDefault={() => void makeDefault('opencode-local')}
+          onChange={refresh}
+        />
+      ),
+    },
+  ]
   const connected = entries.filter((entry) => entry.connected)
   const unconnected = entries.filter((entry) => !entry.connected)
 
   return (
     <div className="mt-4 flex flex-col gap-7 sm:mt-5">
-      {connected.length > 0 ? (
+      {connected.length > 0 && (
         <ConnectionSection title={t('models.connectedTitle')}>{connected.map((entry) => entry.node)}</ConnectionSection>
-      ) : (
+      )}
+      {!connected.length && !harnesses.some((entry) => entry.connected) && (
         <p className="ml-1 text-body text-ink-soft">{t('models.noConnections')}</p>
       )}
       {unconnected.length > 0 && (
@@ -1132,6 +1133,7 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
           {unconnected.map((entry) => entry.node)}
         </ConnectionSection>
       )}
+      <ConnectionSection title={t('models.externalAgents')}>{harnesses.map((entry) => entry.node)}</ConnectionSection>
       {error && !errorAt && (
         <p role="alert" className="ml-1 text-body text-accent-ink">
           {error}

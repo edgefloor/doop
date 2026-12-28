@@ -26,7 +26,15 @@ const CONTENT = [
 function serveStream(res: http.ServerResponse) {
   res.writeHead(200, { 'content-type': 'text/event-stream' })
   const message = { id: 'msg_1', type: 'message', role: 'assistant', model: 'fake', content: [], stop_reason: null }
-  res.write(sse({ type: 'message_start', message: { ...message, usage: { input_tokens: 1, output_tokens: 0 } } }))
+  res.write(
+    sse({
+      type: 'message_start',
+      message: {
+        ...message,
+        usage: { input_tokens: 1, cache_read_input_tokens: 2000, cache_creation_input_tokens: 100, output_tokens: 0 },
+      },
+    }),
+  )
   res.write(sse({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }))
   res.write(sse({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: CONTENT[0]!.text } }))
   res.write(sse({ type: 'content_block_stop', index: 0 }))
@@ -95,6 +103,22 @@ describe('runAnthropicTurn', () => {
     expect(requests.at(-1)).toMatchObject({ stream: true, max_tokens: 32_000 })
     expect(result.stop_reason).toBe('tool_use')
     expect(result.content).toEqual(CONTENT)
+  })
+
+  it('moves a breakpoint with tool turns without exceeding the four-slot limit', async () => {
+    const block = { text: 'stable', cache: true }
+    const req = {
+      cacheKey: 'private',
+      messages: [{ role: 'user' as const, content: 'go' }],
+      tools: [],
+      maxTokens: 1024,
+    }
+    const result = await runAnthropicTurn(client, 'fake', { ...req, system: [block, block, block] })
+    expect(requests.at(-1)).toMatchObject({ cache_control: { type: 'ephemeral' } })
+    expect(requests.at(-1)).not.toHaveProperty('prompt_cache_key')
+    expect(result.usage).toEqual({ inputTokens: 2101, cachedInputTokens: 2000, cacheWriteTokens: 100, outputTokens: 9 })
+    await runAnthropicTurn(client, 'fake', { ...req, system: [block, block, block, block] })
+    expect(requests.at(-1)).not.toHaveProperty('cache_control')
   })
 
   it('keeps the cache breakpoint on the system block', async () => {

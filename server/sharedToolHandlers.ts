@@ -1,3 +1,7 @@
+import { normalizePageBackground } from '../shared/pageBackground.ts'
+import { copyImageToCanvas, listFiles, readFile } from './canvasFiles.ts'
+import { uploadImage, exportFrameImage } from './agentAssets.ts'
+import { takeUploadSlot } from './mcp/rateLimits.ts'
 import type { z } from 'zod'
 import * as actions from './actions.ts'
 import type { SharedToolName, TOOL_SHAPES } from './agentToolShapes.ts'
@@ -21,7 +25,7 @@ import {
   type TokenResult,
 } from '../shared/designTokens.ts'
 import type { Surface } from '../shared/inlineData.ts'
-import { samePages } from '../shared/pages.ts'
+import { canvasPages, samePages } from '../shared/pages.ts'
 import { DECISION_CAPTURE_OFF } from '../shared/designDecisions.ts'
 import { versionAsShown } from './frameRestore.ts'
 import type { Actor, Canvas, Frame } from '../shared/types.ts'
@@ -42,6 +46,7 @@ interface SharedToolContext {
   surface: Surface
   /** the canvas is read for reference while the agent designs on another (a Orbit run reading past its own) */
   reference?: boolean
+  automated?: boolean
 }
 
 type SharedToolOutcome =
@@ -52,6 +57,7 @@ type SharedToolOutcome =
       /** What a run that made the call delivered (server/resident.ts `deliveredWork`): the call changed how the canvas
        *  is organised (its name, its pages), or wrote this many tokens. */
       arranged?: boolean
+      deletedFrame?: string
       tokenWrites?: number
     }
   | { ok: false; error: string }
@@ -104,6 +110,10 @@ export function readGuideline(
   }
 }
 
+function fileAccess({ canvas, userId, automated }: SharedToolContext, scope: SharedToolInput<'list_files'>['scope']) {
+  return { canvasId: canvas.id, userId: automated ? undefined : userId, scope }
+}
+
 const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
   update_canvas: {
     access: 'edit',
@@ -112,6 +122,73 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
       const renamed = actions.renameCanvas(canvas.id, name, actor)
       if (!renamed) return { ok: false, error: `canvas ${canvas.id} not found` }
       return { ok: true, data: { ok: true, id: renamed.id, name: renamed.name }, arranged: renamed.name !== before }
+    },
+  },
+  list_files: {
+    access: 'edit',
+    async run({ scope, offset }, context) {
+      return { ok: true, data: await listFiles(fileAccess(context, scope), offset) }
+    },
+  },
+  read_file: {
+    access: 'edit',
+    async run({ scope, id, offset }, context) {
+      return { ok: true, data: await readFile(fileAccess(context, scope), id, offset) }
+    },
+  },
+  copy_image_to_canvas: {
+    access: 'edit',
+    async run({ scope, id }, context) {
+      const access = fileAccess(context, scope)
+      if (!access.userId) return { ok: false, error: 'A signed-in requester is required to copy images.' }
+      const limited = takeUploadSlot(access.userId)
+      if (limited) return { ok: false, error: limited }
+      return { ok: true, data: await copyImageToCanvas(access, id, context.actor.name) }
+    },
+  },
+  export_frame: {
+    access: 'view',
+    run({ frame_id, format, quality, scale }, { canvas }) {
+      const frame = store.getFrame(frame_id)
+      if (!frame || frame.canvasId !== canvas.id) return { ok: false, error: 'frame not found on this canvas' }
+      return { ok: true, data: exportFrameImage(frame, format, quality, scale) }
+    },
+  },
+  upload_asset: {
+    access: 'edit',
+    async run({ source_url, data }, { canvas, actor, userId, surface }) {
+      if (surface === 'resident' && (!source_url || !userId))
+        return { ok: false, error: 'A signed-in requester and a public image URL are required.' }
+      const limited = takeUploadSlot(userId ?? actor.name)
+      if (limited) return { ok: false, error: limited }
+      return uploadImage(canvas.id, userId, actor.name, { source_url, data })
+    },
+  },
+  delete_frame: {
+    access: 'edit',
+    async run({ frame_id }, { canvas, actor }) {
+      if (store.getFrame(frame_id)?.canvasId !== canvas.id)
+        return { ok: false, error: 'frame not found on this canvas' }
+      const frame = await runCanvasWrite(canvas.id, { type: 'delete-frame', frameId: frame_id, actor })
+      if (!frame) return { ok: false, error: 'frame not found on this canvas' }
+      return { ok: true, data: { ok: true, deleted: frame.name }, arranged: true, deletedFrame: frame_id }
+    },
+  },
+  set_page_background: {
+    access: 'edit',
+    run({ page_id, color }, { canvas, actor, userId, surface }) {
+      const pages = canvasPages(canvas)
+      const pageId = page_id ?? pages[0]!.id
+      const page = pages.find((p) => p.id === pageId)
+      if (!page) return { ok: false, error: `no page ${pageId} on canvas ${canvas.id}` }
+      const background = color === null ? null : normalizePageBackground(color)
+      if (color !== null && !background)
+        return { ok: false, error: 'color must be a hex color such as #f5f5f5, or null' }
+      const arranged = (page.background ?? null) !== background
+      const saved = actions.setPageBackground(canvas.id, pageId, background, actor)
+      if (!saved) return { ok: false, error: 'canvas not found' }
+      captureFeature(userId, 'page_background_changed', surface, { canvas_id: canvas.id, cleared: !background })
+      return { ok: true, data: { ok: true, pages: saved }, arranged }
     },
   },
   create_canvas_page: {

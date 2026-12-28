@@ -29,7 +29,7 @@ vi.mock('../server/modelAccounts.ts', () => ({
     pick && pick.provider === account.kind && pick.model ? { ...account, model: pick.model } : account,
 }))
 vi.mock('../server/localAgentRuns.ts', () => ({ localAgentRuns: { online: mocks.online, start: mocks.start } }))
-import { pickModel } from '../server/agentModel.ts'
+import { pickRunner } from '../server/taskRunner.ts'
 
 const cliOff = { opencode: { enabled: false, model: 'default', models: [] } }
 mocks.cli.mockResolvedValue(cliOff)
@@ -45,31 +45,31 @@ describe('local provider routing', () => {
       'TONDO_GEMINI_CLOUD_WORKERS',
       JSON.stringify({ alice: { url: 'https://worker.example', token: 'x'.repeat(32) } }),
     )
-    const model = await pickModel('alice')
+    const model = await pickRunner('alice')
     expect(model).toMatchObject({ provider: 'gemini-cloud', userId: 'alice' })
     expect(model?.runHarness).toBeTypeOf('function')
     expect(mocks.preference).not.toHaveBeenCalled()
     expect(mocks.account).not.toHaveBeenCalled()
-    await expect(model!.run({ system: [], messages: [], tools: [], maxTokens: 1 })).rejects.toThrow('canvas tasks only')
+    expect(model).not.toHaveProperty('run')
   })
   it('never falls back to the connected server account when Claude is offline', async () => {
     mocks.preference.mockResolvedValue({ enabled: true, model: 'sonnet' })
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice', connectedAt: 1 })
     mocks.online.mockReturnValue(false)
-    expect(await pickModel('alice')).toBeNull()
+    expect(await pickRunner('alice')).toBeNull()
   })
   it('chooses the complete local harness when connected', async () => {
     mocks.preference.mockResolvedValue({ enabled: true, model: 'opus' })
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice', connectedAt: 1 })
     mocks.online.mockReturnValue(true)
-    const model = await pickModel('alice')
+    const model = await pickRunner('alice')
     expect(model?.provider).toBe('claude-local')
     expect(model?.runHarness).toBeTypeOf('function')
   })
   it('retains the existing account when local execution is deselected', async () => {
     mocks.preference.mockResolvedValue({ enabled: false, model: 'default' })
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice', connectedAt: 1 })
-    expect((await pickModel('alice'))?.provider).toBe('chatgpt')
+    expect((await pickRunner('alice'))?.provider).toBe('chatgpt')
     expect(mocks.account).toHaveBeenCalledWith('alice')
   })
 })
@@ -81,7 +81,7 @@ describe('a card with a runner pick', () => {
   it('runs on the Plan with the picked alias and effort, leaving the preference alone', async () => {
     mocks.preference.mockResolvedValue({ enabled: true, model: 'sonnet', effort: 'medium' })
     mocks.online.mockReturnValue(true)
-    const model = await pickModel('alice', { provider: 'claude-local', model: 'opus', effort: 'max' })
+    const model = await pickRunner('alice', { provider: 'claude-local', model: 'opus', effort: 'max' })
     expect(model?.provider).toBe('claude-local')
     expect(model?.label).toBe('Claude CLI (opus, max effort)')
     void model?.runHarness?.(harness)
@@ -90,30 +90,30 @@ describe('a card with a runner pick', () => {
   it('keeps the preference model when the pick names one the Plan cannot run', async () => {
     mocks.preference.mockResolvedValue({ enabled: true, model: 'sonnet' })
     mocks.online.mockReturnValue(true)
-    const model = await pickModel('alice', { provider: 'claude-local', model: 'gpt-5.6-sol', effort: 'bogus' })
+    const model = await pickRunner('alice', { provider: 'claude-local', model: 'gpt-5.6-sol', effort: 'bogus' })
     expect(model?.label).toBe('Claude CLI (sonnet)')
   })
   it('steps past a connected Plan to the model account the pick names', async () => {
     mocks.preference.mockResolvedValue({ enabled: true, model: 'opus' })
     mocks.online.mockReturnValue(true)
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice', connectedAt: 1, model: 'gpt-5.6-terra' })
-    const model = await pickModel('alice', { provider: 'chatgpt', model: 'gpt-5.6-sol' })
+    const model = await pickRunner('alice', { provider: 'chatgpt', model: 'gpt-5.6-sol' })
     expect(model?.provider).toBe('chatgpt')
     expect(model?.label).toContain('gpt-5.6-sol')
     expect(mocks.start).not.toHaveBeenCalled()
   })
-  it('stays on the Plan when the pick names an account kind that is not connected', async () => {
+  it('never routes a missing Orbit account to a desktop harness', async () => {
     mocks.preference.mockResolvedValue({ enabled: true, model: 'opus' })
     mocks.online.mockReturnValue(true)
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice', connectedAt: 1 })
-    const model = await pickModel('alice', { provider: 'anthropic-key', model: 'claude-opus-5-5' })
-    expect(model?.provider).toBe('claude-local')
+    const model = await pickRunner('alice', { provider: 'anthropic-key', model: 'claude-opus-5-5' })
+    expect(model).toBeNull()
   })
-  it('falls back to the account when the pick names a Plan that was disconnected', async () => {
+  it('never routes a disconnected Plan to a paid model account', async () => {
     mocks.preference.mockResolvedValue({ enabled: false, model: 'default' })
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice', connectedAt: 1 })
-    const model = await pickModel('alice', { provider: 'claude-local', model: 'opus' })
-    expect(model?.provider).toBe('chatgpt')
+    const model = await pickRunner('alice', { provider: 'claude-local', model: 'opus' })
+    expect(model).toBeNull()
     expect(mocks.online).not.toHaveBeenCalled()
   })
 })
@@ -128,7 +128,7 @@ describe('a CLI agent on the desktop', () => {
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice' })
     mocks.cli.mockResolvedValue(openCodeOn)
     mocks.online.mockReturnValue(true)
-    const model = await pickModel('alice', { provider: 'opencode-local', model: 'anthropic/claude-sonnet-5' })
+    const model = await pickRunner('alice', { provider: 'opencode-local', model: 'anthropic/claude-sonnet-5' })
     expect(model).toMatchObject({ provider: 'opencode-local', label: 'OpenCode (anthropic/claude-sonnet-5)' })
     expect(mocks.online).toHaveBeenCalledWith('alice', 'opencode')
     void model?.runHarness?.(harness)
@@ -144,7 +144,7 @@ describe('a CLI agent on the desktop', () => {
     mocks.account.mockResolvedValue(null)
     mocks.cli.mockResolvedValue(openCodeOn)
     mocks.online.mockReturnValue(true)
-    const model = await pickModel('alice', { provider: 'opencode-local', model: 'made/up' })
+    const model = await pickRunner('alice', { provider: 'opencode-local', model: 'made/up' })
     expect(model?.label).toBe('OpenCode')
     void model?.runHarness?.(harness)
     expect(mocks.start).toHaveBeenCalledWith('alice', { agent: 'opencode', model: 'default' }, harness)
@@ -155,7 +155,7 @@ describe('a CLI agent on the desktop', () => {
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice' })
     mocks.cli.mockResolvedValue(openCodeOn)
     mocks.online.mockReturnValue(false)
-    expect(await pickModel('alice', { provider: 'opencode-local' })).toBeNull()
+    expect(await pickRunner('alice', { provider: 'opencode-local' })).toBeNull()
   })
 
   it('is not the default while an account is on, and is when nothing else is', async () => {
@@ -163,14 +163,14 @@ describe('a CLI agent on the desktop', () => {
     mocks.cli.mockResolvedValue(openCodeOn)
     mocks.online.mockReturnValue(true)
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice' })
-    expect((await pickModel('alice'))?.provider).toBe('chatgpt')
+    expect((await pickRunner('alice'))?.provider).toBe('chatgpt')
     mocks.account.mockResolvedValue(null)
-    expect((await pickModel('alice'))?.provider).toBe('opencode-local')
+    expect((await pickRunner('alice'))?.provider).toBe('opencode-local')
   })
 
-  it('runs a pick for an agent that was switched off on the default instead', async () => {
+  it('keeps a disabled CLI task off the default API connection', async () => {
     mocks.preference.mockResolvedValue(planOff)
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice' })
-    expect((await pickModel('alice', { provider: 'opencode-local' }))?.provider).toBe('chatgpt')
+    expect(await pickRunner('alice', { provider: 'opencode-local' })).toBeNull()
   })
 })

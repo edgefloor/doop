@@ -177,24 +177,16 @@ page: [INDEX.md](INDEX.md).
   parts. Direct `text`, `html` and `slot` overrides and changes to an unkeyed root are refused by
   the tool and reported as `ignored_attribute` in markup. See `nestedPartOverrides.test.ts` and
   `actorComponentCommands.test.ts`.
-- Component system first (`SYSTEM_FIRST`, `COMPOSE_CHECK` in `server/guide.ts`): the guide opens
-  with a must-do list (tokens, then a component system set up the way a designer sets up a Figma
-  file, then screens composed from it; themes are tokens, never a copied frame), the brief creates
-  the kit after the tokens, and `COMPONENTS` asks for components by judgment (primitives and the
-  patterns a product reuses, from the first copy) instead of after a third copy. `create_frame`,
-  `append_frame_html` and `set_frame_html` (and the resident's create, set and rewrite tools) end
-  their descriptions with the check. `create_components` (`server/componentTools.ts`, MCP and
+- Component creation is optional. `create_components` (`server/componentTools.ts`, MCP and
   resident) makes up to 12 components from markup in one call, in order so a later one nests an
   earlier one, each entry its own unit (a refused one is reported, the rest are made). A main made
   from markup (`create_component` html, `create_components`) sits in a frame that pads it by
   `MAIN_PADDING` (24px) each side: the `width` and `height` an agent passes are the component's own
   size and the frame adds the padding (`writeNewMain`; with none, the frame is 480x240). The agent
   still fits the main with `update_frame`'s `fit_to_content`. The
-  `COMPONENT SYSTEM` notes (`componentSystemPlan`, `componentSystemNotes`): an empty `create_frame`
-  hears to set up the system or compose from it; a product screen (8+ elements with a control,
-  link, nav or form; never a main, a Components-page frame, a canvas shape or a demo) written with
-  no instance hears that the canvas has no system, or which components it ignored. Mid-stream it
-  is said once per stream (`streamChunkNotes`), on the first chunk that shows a screen. Notes go
+  `COMPONENT SYSTEM` note lists available components when a product screen uses none.
+  Empty canvases get no component setup instructions. During a stream, the note appears at
+  most once (`streamChunkNotes`). Notes go
   right after a result's data, ahead of the generic nudges. Tests: `reuseNotes.test.ts`, the
   `create_components` cases in `componentTools.chrome.test.ts`, `tokenComponentGuidance.fast.test.ts`.
 - Reuse notes (`server/reuseNotes.ts`): a whole-frame write (MCP `create_frame`, `set_frame_html`, the
@@ -213,10 +205,8 @@ page: [INDEX.md](INDEX.md).
   user's frames (demo frames and the Components page left out), `get_canvas` carries `existingStyle`
   and an unscoped resident run gets an "Existing style" block: with no tokens, the colors and fonts the
   frames share (by how many frames name each, in their own CSS, on the instances they place or in those components'
-  templates). The brief (`existingStyleBrief`, replacing
-  `NO_TOKENS_BRIEF` there) asks for tokens from those values before the first new frame, and says to leave the existing
-  frames alone unless asked, offering the clean-up at the end;
-  `DESIGN_BRIEF` and `COMPONENTS` say the same. Tests: `existingStyle.test.ts`.
+  templates). The brief names shared styles and protects unrelated frames.
+  Tests cover this in `existingStyle.test.ts`.
 - Community copies. Editors use **Browse Community** in Components to select one or more
   components from a listed canvas. The picker loads definitions on demand and shows nested
   components as **Included**. The gallery visibility check runs again for previews and copies.
@@ -300,16 +290,6 @@ page: [INDEX.md](INDEX.md).
   `elementPanel.browser.test.ts`.
 - Color tokens describe screen colors. Set CMYK ink percentages in the print export
   ([import-export.md](import-export.md)).
-- Where frame CSS goes (`FRAME_STYLES` in `server/guide.ts`): agents are asked to style an element
-  in its own `style` attribute, which is what the editor reads and writes, and to keep a `<style>`
-  block for what an attribute cannot say (keyframes, font faces, `:root` custom properties, states,
-  pseudo-elements, media and container queries, a component's variant rules, the reset). A property
-  a state, variant or query changes sits in the stylesheet with its resting value too, since an
-  inline value outranks every rule. Guidance
-  only: nothing rejects or rewrites a stylesheet, and a frame already styled by classes keeps them.
-  The MCP guide, `create_frame`'s description and the resident agent's system prompt carry the same
-  text. Tokens and components in the same guidance: the brief (`DESIGN_BRIEF`) creates the canvas's
-  tokens before the first frame and keeps `save_decision` for the why behind a choice (never a copy
-  of the values); `FRAME_STYLES` says to use `var(--…)` and never a frame's own `:root` palette;
-  `COMPONENTS` says mains nest `<tondo-use>` and the repetition rule holds inside them; the review
-  checklist has a Reuse item. Test: `tokenComponentGuidance.fast.test.ts`.
+- The editor writes inline styles. Frames can also use stylesheet rules. The optional MCP
+  guide explains how selectors can stop matching after layers move. Agents can look up component
+  and prototype syntax as needed. See `tokenComponentGuidance.fast.test.ts`.

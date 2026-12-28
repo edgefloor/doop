@@ -1,0 +1,123 @@
+# @edgefloor/orbit
+
+Orbit is a standalone Node.js agent. It talks to a Chat Completions endpoint, runs JavaScript in a local QuickJS WASM worker, calls authorized tools and keeps session history. The model can run locally or on a provider. No Cloudflare account or Tondo server is required.
+
+## Try the CLI
+
+Run `bun run pack:orbit` from the Tondo checkout, then install the tarball in a Node project with `npm install /path/to/edgefloor-orbit-0.1.0.tgz`. Use Node 22.19 or later and a tool-calling model. Replace the example URL and model with your own.
+
+```sh
+export ORBIT_URL=http://127.0.0.1:8080/v1/chat/completions
+export ORBIT_MODEL=local-model
+npx orbit --session planning "Use JavaScript to calculate the area of a 390 by 844 frame."
+npx orbit --session planning "How much smaller is that than a 430 by 932 frame?"
+```
+
+Set `ORBIT_API_KEY` for bearer authentication and `ORBIT_VISION=true` to send tool images to a vision model. Named sessions save private JSON checkpoints under `~/.orbit/sessions` and check the model, URLs and credentials before reusing them. Use a new session when changing connections. Run only one process per session. Without `--session`, history lasts for one invocation. To continue from pending tool results, supply the session name without a prompt.
+
+## Connect tools
+
+For a trusted Streamable HTTP MCP server, install the optional peer with `npm install @modelcontextprotocol/sdk@^1.32.3`. Set `ORBIT_MCP_URL`, an explicit comma-separated `ORBIT_MCP_TOOLS` list and, when needed, `ORBIT_MCP_TOKEN`. For example, with a Tondo agent key in `ORBIT_MCP_TOKEN` and an updated server, run
+
+```sh
+export ORBIT_MCP_URL=http://localhost:3000/mcp
+export ORBIT_MCP_TOOLS=get_canvas,get_frame,list_files,read_file,copy_image_to_canvas,edit_frame_html,get_frame_screenshot
+npx orbit --session design "On canvas CANVAS_ID, replace the heading in Notes with Hours and check the result."
+```
+
+The selected tools are available both directly and inside Code Mode. Use direct calls for images. The MCP server enforces the account's permissions. A tool name grants access to all arguments that server accepts for the credential. Give the agent only the tools and account access it needs.
+
+With Tondo, `list_files` and `read_file` default to the current canvas. Set `scope` to `account` for your uploads or `workspace` for files on editable canvases in the current workspace. Pass the same scope and a selected image ID to `copy_image_to_canvas` to make that image available on the destination canvas.
+
+## Embed a session
+
+```js
+import { Orbit } from '@edgefloor/orbit'
+
+const agent = new Orbit({
+  url: process.env.ORBIT_URL,
+  model: process.env.ORBIT_MODEL,
+  apiKey: process.env.ORBIT_API_KEY,
+})
+console.log((await agent.run('Pick a name for a small design studio.')).text)
+console.log((await agent.run('Use that name in a tagline.')).text)
+```
+
+Use `new Orbit({ ...connection, url, model })` with `connection = await connectMcp({ url: mcpUrl, token, tools })` for MCP. Close it in a `finally` block with `await connection.close()`. You can also supply your own tools, system prompt, history and checkpoint callback. Set `codeMode: false` to disable JavaScript.
+
+## Prompt caching
+
+Orbit keeps an opaque `cacheKey` in the conversation checkpoint and passes it to the model adapter
+on every turn and retry. Keep stable instructions and tool definitions first. Put changing context
+in the user prompt. A key helps routing, but a cache hit still requires a matching prefix.
+
+The built-in adapter sends `prompt_cache_key` to OpenAI and Mistral, and `session_id` to OpenRouter
+with automatic caching for Anthropic Claude models. Other endpoints receive no extra fields by
+default. For a compatible proxy, set `promptCache: 'key'` or `promptCache: 'openrouter'`. Use
+`promptCache: false` to omit these hints. The provider may still cache automatically.
+
+Read `usage` in `onTurn({ usage }, turn)` when available. `inputTokens` includes cache reads and
+writes. `outputTokens` counts generated tokens. `cachedInputTokens` and `cacheWriteTokens` are
+absent when the provider doesn’t report them.
+
+## Bring your own model adapter
+
+This example uses a scripted model to run two turns without an API account.
+
+```js
+import { runAgent } from '@edgefloor/orbit'
+
+const run = await runAgent({
+  prompt: 'How many tasks are open?',
+  codeMode: {
+    tools: [{ name: 'tasks', input_schema: { type: 'object' } }],
+    async execute() {
+      return [{ open: true }, { open: false }, { open: true }]
+    },
+  },
+  async model({ messages, turn }) {
+    if (turn === 1) {
+      return {
+        stop_reason: 'tool_use',
+        content: [
+          {
+            type: 'tool_use',
+            name: 'code_mode',
+            id: 'count',
+            input: { code: 'return (await tools.tasks({})).filter(t => t.open).length' },
+          },
+        ],
+      }
+    }
+    const result = messages.at(-1).content[0]
+    return { stop_reason: 'end_turn', content: [{ type: 'text', text: result.content }] }
+  },
+})
+console.log(run.stop, run.text) // complete 2
+```
+
+## Model and tools
+
+Replace `model` with a callback that sends `messages` and `tools` to your provider and forwards the abort `signal`. Set the system prompt and provider options there. Return a `Turn` with ordered content blocks and a stop reason. The message format follows the Messages API. No provider SDK is required. The loop preserves extra fields such as signed tool metadata.
+
+- Direct calls use top-level `tools` and `execute(call, signal)`. Return `{ content }` or `{ is_error: true, content }` for a recoverable failure. Thrown errors end the run. Use the generic result type for multimodal tool content.
+- Code Mode has a separate tool list and `execute(name, input, signal)` returning JSON values. Scripts call `await tools.name(args)`, inspect `ALL_TOOLS` or `await api('name')`, and return a compact JSON value. Only a successful program commits `store(key, value)` changes for later `load(key)` calls.
+- Validate arguments and enforce permissions in both callbacks. Schemas describe tools to the model. The host owns validation, concurrency across sessions and cancellation of in-flight operations. Await each operation. Host writes take effect immediately and survive a script failure. Cancellation skips queued calls and Orbit waits for in-flight host operations to settle before the next turn. Give those operations their own deadlines.
+- A script defaults to 15 seconds, a 32 MiB QuickJS heap and 24 serialized host calls including discovery. The source and JSON result limits are 32,000 and 24,000 characters. These limits apply per script. Worker threads run within the host process.
+- `priority` and `blocked` control direct calls and the outer Code Mode call. `followUp` can return a reminder after a tool-free response. A refusal always stops. `maxTurns` defaults to 32 per invocation. An optional epoch-millisecond `deadline` is checked between turns.
+
+## Continue a session
+
+Pass `history: run.history` with the next `prompt`. To persist a session, save the JSON from `onCheckpoint(history)` under a conversation ID scoped to the requester. Orbit awaits the callback after a complete exchange. Restore a checkpoint ending in a user message or tool results by passing `history` without a new prompt. Reattach the model, authorized tools and any host verification state on every invocation.
+
+Checkpoints include tool inputs, outputs, provider metadata and script storage. Treat them as private, set retention limits and avoid forwarding them to a different model account. The host decides where to save them. A checkpoint does not make external writes atomic. Use idempotent writes if the host can crash between a tool call and its checkpoint.
+
+## Accepting replies in a shared application
+
+Use `runSession` with the same model and tool callbacks as `runAgent` when the host verifies work
+before accepting it. Supply `session: { store, prompt }` with the public user text. The top-level
+`prompt` may include private context. Bind `store.load()` and `store.save(snapshot)` to one authorized
+thread. They read and write a versioned JSON string. Return `undefined` for a new conversation.
+After verification, call `await result.commit(publicReply)`. Without that call the stored thread stays
+unchanged. Orbit retains the opening exchange and the four most recent follow-ups. This snapshot omits
+tool traffic, private context and script storage. Use full checkpoints for resuming a pending tool run.

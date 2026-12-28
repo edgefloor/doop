@@ -86,26 +86,20 @@ export function existingStyle(canvas: Canvas): ExistingStyle | null {
 
 /** What to do with it, in the words both get_canvas and the resident kickoff use. */
 export function existingStyleBrief(style: ExistingStyle, { tokens }: { tokens: boolean }): string {
-  const lines = [
-    `This canvas already has a style: ${style.frames} frames set it. New work follows it rather than a fresh brief.`,
-  ]
+  const lines = [`Existing style across ${style.frames} frames.`]
   if (!tokens) {
     const colors = style.colors.map((color) => `${color.value} (${color.frames} frames)`).join(', ')
     const fonts = style.fonts.map((font) => `${font.family} (${font.frames} frames)`).join(', ')
     lines.push(
-      'It has no design tokens yet. Before your first new frame, read its values off the existing frames' +
+      'No canvas tokens yet. Existing frames share styles' +
         (colors
           ? ` (shared colors: ${colors}` + (fonts ? `; fonts: ${fonts})` : ')')
           : fonts
             ? ` (fonts: ${fonts})`
             : '') +
-        ' and get_frame on a page or two for type sizes, radii and spacing, then create them with create_tokens by role ' +
-        'and write var(--name) in what you add.',
+        '. create_tokens can share values across frames.',
     )
   }
-  lines.push(
-    'Do not rewrite the existing frames to use new tokens or components unless the human asked: ' +
-      'when you finish, offer to bring them onto the same tokens and components.',
-  )
+  lines.push('Do not rewrite the existing frames to use new tokens or components unless asked.')
   return lines.join(' ')
 }

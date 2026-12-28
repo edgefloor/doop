@@ -1,6 +1,7 @@
+import type { AgentHarness, TaskRunner } from './taskRunner.ts'
 import { env } from './env.ts'
 import { ModelAuthError, ModelConfigurationError, ModelUnavailableError, type AgentModel } from './agentModel.ts'
-import type { TurnBlock } from './openaiAgent.ts'
+import { loadOrbit } from './orbitRuntime.ts'
 import { createAsset } from './assets.ts'
 import * as actions from './actions.ts'
 import { runImportWrite } from './canvasWrites.ts'
@@ -251,6 +252,60 @@ Output ONLY markdown with these sections:
 - **CSS variables** — one ready-to-paste :root block encoding the above.
 Rules the agents must follow verbatim belong here; keep it under 350 lines. No commentary outside the markdown.`
 
+// Orbit owns turn sequencing and retries. Tondo grants bounded reads of this tree only.
+async function investigate(
+  conn: GithubConnection,
+  pathSet: Set<string>,
+  model: AgentModel,
+  system: string,
+  prompt: string,
+  rounds: number,
+  maxTokens: number,
+) {
+  const { runAgent } = await loadOrbit()
+  let requestedBudget = MAX_REQUESTED_BYTES
+  const result = await runAgent({
+    prompt,
+    maxTurns: rounds + 1,
+    tools: [REQUEST_FILES_TOOL],
+    model: ({ messages, tools, signal, turn, cacheKey }) =>
+      model.run({
+        cacheKey,
+        system: [{ text: system, cache: true }],
+        tools: turn <= rounds ? tools : [],
+        messages,
+        maxTokens,
+        signal,
+      }),
+    async execute(call) {
+      const wanted = (
+        Array.isArray((call.input as { paths?: unknown })?.paths)
+          ? ((call.input as { paths: unknown[] }).paths as unknown[])
+          : []
+      )
+        .map(String)
+        .filter((p) => pathSet.has(p))
+        .slice(0, MAX_REQUESTED_FILES)
+      const parts: string[] = []
+      for (const p of wanted) {
+        if (requestedBudget <= 0) break
+        try {
+          let text = await fetchRepoFile(conn, p)
+          if (text.length > requestedBudget) text = text.slice(0, requestedBudget)
+          requestedBudget -= text.length
+          parts.push(`===== ${p} =====\n${text}`)
+        } catch {
+          parts.push(`===== ${p} =====\n/* unreadable */`)
+        }
+      }
+
+      return { content: parts.join('\n\n') || 'none of those paths exist in the tree' }
+    },
+  })
+  if (result.stop !== 'complete') throw new Error('Repository investigation did not finish')
+  return result
+}
+
 /** Distill the repo's design system into style-guide markdown. Reuses the
  *  same seeding logic as screen closures but aimed at the system files. */
 async function extractDesignSystem(conn: GithubConnection, paths: string[], model: AgentModel): Promise<string> {
@@ -276,67 +331,11 @@ async function extractDesignSystem(conn: GithubConnection, paths: string[], mode
       /* missing seed — the tree round below can recover it */
     }
   }
-  const messages: Parameters<typeof model.run>[0]['messages'] = [
-    {
-      role: 'user',
-      content:
-        `Repository ${conn.repo}. File tree (request more files if the system lives elsewhere):\n` +
-        `${treeExcerpt(paths, 'src/x')}\n\n${sections.join('\n\n')}`,
-    },
-  ]
-  const pathSet = new Set(paths)
-  let requestedBudget = MAX_REQUESTED_BYTES
-  let result = await model.run({
-    system: [{ text: DESIGN_SYSTEM_PROMPT, cache: true }],
-    tools: [REQUEST_FILES_TOOL],
-    messages,
-    maxTokens: 16_000,
-  })
-  if (result.stop_reason === 'tool_use') {
-    const calls = result.content.filter((b) => b.type === 'tool_use')
-    messages.push({ role: 'assistant', content: result.content })
-    const results = []
-    for (const call of calls) {
-      const wanted = (
-        Array.isArray((call.input as { paths?: unknown })?.paths)
-          ? ((call.input as { paths: unknown[] }).paths as unknown[])
-          : []
-      )
-        .map(String)
-        .filter((p) => pathSet.has(p))
-        .slice(0, MAX_REQUESTED_FILES)
-      const parts: string[] = []
-      for (const p of wanted) {
-        if (requestedBudget <= 0) break
-        try {
-          let text = await fetchRepoFile(conn, p)
-          if (text.length > requestedBudget) text = text.slice(0, requestedBudget)
-          requestedBudget -= text.length
-          parts.push(`===== ${p} =====\n${text}`)
-        } catch {
-          parts.push(`===== ${p} =====\n/* unreadable */`)
-        }
-      }
-      results.push({
-        type: 'tool_result' as const,
-        tool_use_id: call.id,
-        content: parts.join('\n\n') || 'none of those paths exist',
-      })
-    }
-    messages.push({ role: 'user', content: results })
-    result = await model.run({
-      system: [{ text: DESIGN_SYSTEM_PROMPT, cache: true }],
-      tools: [],
-      messages,
-      maxTokens: 16_000,
-    })
-  }
-  const md = result.content
-    .filter((b) => b.type === 'text' && 'text' in b)
-    .map((b) => (b as { text: string }).text)
-    .join('\n')
-    .replace(/^```(?:markdown|md)?\s*|```\s*$/g, '')
-    .trim()
+  const prompt =
+    `Repository ${conn.repo}. File tree (request more files if the system lives elsewhere):\n` +
+    `${treeExcerpt(paths, 'src/x')}\n\n${sections.join('\n\n')}`
+  const result = await investigate(conn, new Set(paths), model, DESIGN_SYSTEM_PROMPT, prompt, 1, 16_000)
+  const md = result.text.replace(/^```(?:markdown|md)?\s*|```\s*$/g, '').trim()
   if (!md) throw new Error('the model returned no design system')
   return md
 }
@@ -460,12 +459,23 @@ function isAccountError(err: unknown): boolean {
 export async function runRepoCards(
   canvasId: string,
   cards: AgentTask[],
-  model: AgentModel,
+  runner: TaskRunner,
   actor: Actor,
+  allowed: () => Promise<boolean>,
 ): Promise<void> {
   /* the Claude Plan runs whole agent sessions on the person's desktop and
      cannot take single model turns: hand it the cards with repo tools */
-  if (model.runHarness) return runRepoCardsOnHarness(canvasId, cards, model, actor)
+  if (runner.runHarness) return runRepoCardsOnHarness(canvasId, cards, runner, actor, allowed)
+  const requireAccess = async () => {
+    if (!(await allowed())) throw new Error('Canvas editor access required.')
+  }
+  const model: AgentModel = {
+    ...runner,
+    async run(request) {
+      await requireAccess()
+      return runner.run(request)
+    },
+  }
   const repoCards = cards.filter(isRepoCard)
   const byConnection = new Map<string, RepoCard[]>()
   for (const card of repoCards) {
@@ -509,6 +519,7 @@ export async function runRepoCards(
       try {
         actions.narrateAgent(canvasId, actor, `Reading ${repo}’s design system — theme, tokens, type`)
         const md = await extractDesignSystem(conn, paths, model)
+        await requireAccess()
         actions.setGuideline(canvasId, designSystemSlug(repo), md, actor, undefined, `${repo} design system`)
         await actions.advanceCard(canvasId, card.id, actor)
       } catch (err) {
@@ -537,7 +548,7 @@ export async function runRepoCards(
               ? `Importing ${screen.title} from ${repo}`
               : `Sketching ${screen.title} from ${repo}`,
           )
-          await sketchScreen(canvasId, conn, screen, paths, model, actor)
+          await sketchScreen(canvasId, conn, screen, paths, model, actor, requireAccess)
           markSynced(conn.id)
           await actions.advanceCard(canvasId, card.id, actor)
         } catch (err) {
@@ -585,9 +596,11 @@ async function sketchScreen(
   paths: string[],
   model: AgentModel,
   actor: Actor,
+  requireAccess: () => Promise<void>,
 ): Promise<void> {
   if (screen.source === 'static') {
     const html = wrapRepoHtml(await fetchRepoFile(conn, screen.sourcePath), conn, screen)
+    await requireAccess()
     await placeRepoFrame(canvasId, conn, screen, html, PAGE_W, STATIC_H, actor)
     return
   }
@@ -603,63 +616,16 @@ async function sketchScreen(
   const systemContext = designSystemMd
     ? `The product's design system, distilled from this repo (follow it exactly):\n${designSystemMd}\n\n`
     : ''
-  const messages: Parameters<AgentModel['run']>[0]['messages'] = [
-    {
-      role: 'user',
-      content:
-        `Screen: ${screen.title} (route ${screen.route}) from ${conn.repo}. The document is exactly ${width}px wide.\n\n` +
-        componentBrief +
-        systemContext +
-        `Repository file tree (investigate with request_files):\n${treeExcerpt(paths, screen.sourcePath)}\n\n${source}`,
-    },
-  ]
-  /* the investigation loop: the model reads the tree and pulls the
-     theme/locale/component files it needs before designing */
+  const prompt =
+    `Screen: ${screen.title} (route ${screen.route}) from ${conn.repo}. The document is exactly ${width}px wide.\n\n` +
+    componentBrief +
+    systemContext +
+    `Repository file tree (investigate with request_files):\n${treeExcerpt(paths, screen.sourcePath)}\n\n${source}`
   const pathSet = new Set(paths)
-  let requestedBudget = MAX_REQUESTED_BYTES
-  let result: Awaited<ReturnType<AgentModel['run']>> | null = null
-  for (let round = 0; round <= MAX_REQUEST_ROUNDS; round++) {
-    result = await model.run({
-      system: [{ text: SYSTEM_PROMPT, cache: true }],
-      tools: round < MAX_REQUEST_ROUNDS ? [REQUEST_FILES_TOOL] : [],
-      messages,
-      maxTokens: MODEL_MAX_TOKENS,
-    })
-    if (result.stop_reason !== 'tool_use') break
-    const calls = result.content.filter((b) => b.type === 'tool_use')
-    messages.push({ role: 'assistant', content: result.content })
-    const results = []
-    for (const call of calls) {
-      const wanted = (
-        Array.isArray((call.input as { paths?: unknown })?.paths)
-          ? ((call.input as { paths: unknown[] }).paths as unknown[])
-          : []
-      )
-        .map(String)
-        .filter((p) => pathSet.has(p))
-        .slice(0, MAX_REQUESTED_FILES)
-      const sections: string[] = []
-      for (const p of wanted) {
-        if (requestedBudget <= 0) break
-        try {
-          let text = await fetchRepoFile(conn, p)
-          if (text.length > requestedBudget) text = text.slice(0, requestedBudget) + '\n/* …truncated… */'
-          requestedBudget -= text.length
-          sections.push(`===== ${p} =====\n${text}`)
-        } catch {
-          sections.push(`===== ${p} =====\n/* unreadable */`)
-        }
-      }
-      results.push({
-        type: 'tool_result' as const,
-        tool_use_id: call.id,
-        content: sections.join('\n\n') || 'none of those paths exist in the tree',
-      })
-    }
-    messages.push({ role: 'user', content: results })
-  }
-  const { html, height } = extractHtml((result?.content ?? []) as { type: string; text?: string }[])
+  let result = await investigate(conn, pathSet, model, SYSTEM_PROMPT, prompt, MAX_REQUEST_ROUNDS, MODEL_MAX_TOKENS)
+  const { html, height } = extractHtml([{ type: 'text', text: result.text }])
   const withAssets = await resolveRepoAssets(conn, html, pathSet)
+  await requireAccess()
   let frame = await placeRepoFrame(
     canvasId,
     conn,
@@ -683,28 +649,37 @@ async function sketchScreen(
         quality: 72,
         maxHeight: 8000,
       })
-      messages.push({ role: 'assistant', content: (result?.content ?? []) as TurnBlock[] })
-      messages.push({
-        role: 'user',
-        content: [
-          {
-            type: 'image',
-            source: { type: 'base64', media_type: 'image/jpeg', data: shot.toString('base64') },
-          },
-          {
-            type: 'text',
-            text: 'This is YOUR reconstruction, rendered. Judge it against the source you read like a senior designer: wrong palette or fonts, broken or overlapping layout, clipped or missing sections, dead empty areas, images that did not resolve. Then output the corrected COMPLETE document — same rules, full page, ending with the height comment. If it is genuinely faithful already, output the document unchanged.',
-          },
-        ],
+      const { runAgent } = await loadOrbit()
+      const review =
+        'This is YOUR reconstruction, rendered. Judge it against the source you read like a senior designer: wrong palette or fonts, broken or overlapping layout, clipped or missing sections, dead empty areas, images that did not resolve. Then output the corrected COMPLETE document — same rules, full page, ending with the height comment. If it is genuinely faithful already, output the document unchanged.'
+      result = await runAgent({
+        history: result.history,
+        prompt: review,
+        maxTurns: 1,
+        model: ({ messages, signal, cacheKey }) =>
+          model.run({
+            cacheKey,
+            system: [{ text: SYSTEM_PROMPT, cache: true }],
+            tools: [],
+            messages: [
+              ...messages.slice(0, -1),
+              {
+                role: 'user',
+                content: [
+                  {
+                    type: 'image',
+                    source: { type: 'base64', media_type: 'image/jpeg', data: shot.toString('base64') },
+                  },
+                  { type: 'text', text: review },
+                ],
+              },
+            ],
+            maxTokens: MODEL_MAX_TOKENS,
+            signal,
+          }),
       })
-      const fixed = await model.run({
-        system: [{ text: SYSTEM_PROMPT, cache: true }],
-        tools: [],
-        messages,
-        maxTokens: MODEL_MAX_TOKENS,
-      })
-      result = fixed
-      const redo = extractHtml(fixed.content as { type: string; text?: string }[])
+      if (result.stop !== 'complete') throw new Error('Review did not finish')
+      const redo = extractHtml([{ type: 'text', text: result.text }])
       const redoAssets = await resolveRepoAssets(conn, redo.html, pathSet)
       fix = { html: wrapGeneratedHtml(redoAssets, conn, screen), height: redo.height }
     } catch (err) {
@@ -712,6 +687,7 @@ async function sketchScreen(
       break
     }
     /* outside the catch: a refused write fails this screen's card, as a refused placement does */
+    await requireAccess()
     frame =
       (await runImportWrite('GitHub sketch review', canvasId, {
         type: 'write-frame',
@@ -927,8 +903,9 @@ const HARNESS_SYSTEM = `You are Tondo's designer, importing a product into a Ton
 async function runRepoCardsOnHarness(
   canvasId: string,
   cards: AgentTask[],
-  model: AgentModel,
+  model: AgentHarness,
   actor: Actor,
+  allowed: () => Promise<boolean>,
 ): Promise<void> {
   const open = new Map<string, AgentTask>()
   const sections = new Map<string, string>()
@@ -978,9 +955,9 @@ async function runRepoCardsOnHarness(
     ...(isError ? { is_error: true } : {}),
   })
   const done = () => [...open.values()].every((c) => c.endedAt || c.failedAt)
-  let result: Awaited<ReturnType<NonNullable<AgentModel['runHarness']>>>
+  let result: Awaited<ReturnType<AgentHarness['runHarness']>>
   try {
-    result = await model.runHarness!({
+    result = await model.runHarness({
       canvasId,
       system: HARNESS_SYSTEM,
       prompt: `Import these ${open.size} cards.\n\n${ordered.map((c) => sections.get(c.id)).join('\n\n---\n\n')}`,
@@ -988,6 +965,7 @@ async function runRepoCardsOnHarness(
       maxTurns: 200,
       isCanceled: done,
       execute: async (block) => {
+        if (!(await allowed())) return reply(block, 'Canvas editor access required.', true)
         const input = (block.input ?? {}) as Record<string, unknown>
         const card = open.get(String(input.card_id ?? ''))
         if (!card || card.endedAt || card.failedAt) return reply(block, `No open card ${String(input.card_id)}.`, true)

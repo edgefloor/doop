@@ -181,6 +181,8 @@ const schema = {
   POSTHOG_ALLOW_PRIVATE_HOSTS: bool({ default: false }),
 
   /* ------------------------------------------------ resident agents */
+  TONDO_ORBIT_ENABLED: bool({ default: true }),
+  TONDO_ORBIT_CODE_MODE: bool({ default: false }),
   TONDO_AGENT_PROVIDER: str({ choices: ['anthropic', 'azure', 'mistral'], default: 'anthropic' }),
   ANTHROPIC_API_KEY: str({ default: undefined }),
   /* Mistral La Plateforme key for the free tier when TONDO_AGENT_PROVIDER=mistral */

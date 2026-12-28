@@ -2,8 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentTask } from '../shared/types.ts'
 import type { AgentTurnRequest } from '../server/agentModel.ts'
 
-const mocks = vi.hoisted(() => ({ pickModel: vi.fn() }))
+const mocks = vi.hoisted(() => ({ pickRunner: vi.fn() }))
 
+// These queue fixtures have no persisted canvas.
+vi.mock('../server/access.ts', async (original) => ({
+  ...(await original<typeof import('../server/access.ts')>()),
+  canEditCanvas: async () => true,
+}))
 vi.mock('../server/db/persist.ts', () => ({
   readCanvas: async () => undefined,
   readTasks: async () => ({ tasks: [], feedback: [] }),
@@ -16,9 +21,9 @@ vi.mock('../server/db/persist.ts', () => ({
   saveDecision: () => {},
   saveProposal: () => {},
 }))
-vi.mock('../server/agentModel.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../server/agentModel.ts')>()),
-  pickModel: mocks.pickModel,
+vi.mock('../server/taskRunner.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/taskRunner.ts')>()),
+  pickRunner: mocks.pickRunner,
 }))
 
 const actions = await import('../server/actions.ts')
@@ -56,7 +61,7 @@ beforeEach(() => {
     () => {},
     () => {},
   )
-  mocks.pickModel.mockReset()
+  mocks.pickRunner.mockReset()
 })
 
 describe('stopping a card', () => {
@@ -102,7 +107,7 @@ describe('a run whose card is stopped', () => {
           started()
         }),
     )
-    mocks.pickModel.mockResolvedValue({ provider: 'anthropic', label: 'Test', userId: 'ann', run })
+    mocks.pickRunner.mockResolvedValue({ provider: 'anthropic', label: 'Test', userId: 'ann', run })
 
     const resident = await import('../server/resident.ts')
     resident.onFeedback(CANVAS)
@@ -137,7 +142,7 @@ describe('a run whose card is stopped', () => {
         return { success: false, text: 'Task stopped.' }
       })
       .mockImplementation(() => new Promise(() => {}))
-    mocks.pickModel.mockResolvedValue({
+    mocks.pickRunner.mockResolvedValue({
       provider: 'claude-local',
       label: 'Test',
       userId: 'ann',

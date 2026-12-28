@@ -13,7 +13,7 @@ import { buildPrompt, plainText, titleFor } from '../server/slack/prompt.ts'
 import { store } from '../server/store.ts'
 import * as actions from '../server/actions.ts'
 import { onFeedback } from '../server/resident.ts'
-import { pickModel } from '../server/agentModel.ts'
+import { pickRunner } from '../server/taskRunner.ts'
 import { consumeResidentTask } from '../server/allowance.ts'
 import { isBanned } from '../server/auth.ts'
 
@@ -26,7 +26,7 @@ vi.mock('../server/db/index.ts', async () => {
 })
 vi.mock('../server/resident.ts', () => ({ onFeedback: vi.fn() }))
 vi.mock('../server/auth.ts', () => ({ isBanned: vi.fn().mockResolvedValue(false) }))
-vi.mock('../server/agentModel.ts', () => ({ pickModel: vi.fn().mockResolvedValue({ userId: 'owner' }) }))
+vi.mock('../server/taskRunner.ts', () => ({ pickRunner: vi.fn().mockResolvedValue({ userId: 'owner' }) }))
 vi.mock('../server/allowance.ts', () => ({
   consumeResidentTask: vi.fn().mockResolvedValue({ ok: true, byoModel: true }),
   refundResidentTask: vi.fn(),
@@ -109,7 +109,7 @@ beforeEach(async () => {
   sent.length = 0
   vi.clearAllMocks()
   vi.mocked(isBanned).mockResolvedValue(false)
-  vi.mocked(pickModel).mockResolvedValue({ userId } as Awaited<ReturnType<typeof pickModel>>)
+  vi.mocked(pickRunner).mockResolvedValue({ userId } as Awaited<ReturnType<typeof pickRunner>>)
   vi.mocked(consumeResidentTask).mockResolvedValue({ ok: true, byoModel: true } as Awaited<
     ReturnType<typeof consumeResidentTask>
   >)
@@ -332,7 +332,7 @@ describe('design jobs', () => {
   })
 
   it('does not start work without a usable model', async () => {
-    vi.mocked(pickModel).mockResolvedValue(null)
+    vi.mocked(pickRunner).mockResolvedValue(null)
     await receiveRequest(mention())
     await tickSlack()
     await tickSlack()

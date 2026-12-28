@@ -21,8 +21,7 @@ export function textWithNudge(data: unknown, nudge: string) {
   }
 }
 
-export const REVIEW_NUDGE =
-  'You have not seen this design yet. Call get_frame_screenshot on it now, judge it against the review checkpoints (fit, spacing, hierarchy, contrast, alignment, realism), and fix any issues before moving on.'
+export const REVIEW_NUDGE = 'Check the rendered result with get_frame_screenshot or inspect_frame.'
 
 export type ToolContent = { content: { type: 'text' | 'image'; [k: string]: unknown }[] }
 

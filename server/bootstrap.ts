@@ -1,3 +1,4 @@
+import { orbitAvailable } from './orbitRuntime.ts'
 import { env } from './env.ts'
 import { resumeActorCleanups } from './actorBackend.ts'
 import { hydrateLibraries } from './componentLibrary.ts'
@@ -85,9 +86,11 @@ export function reportAgentConfig(): void {
     mistral: 'set MISTRAL_API_KEY',
   }
   console.log(
-    tier.ready
-      ? `⟡ Orbit               on — free tier on this server’s ${tierNames[tier.provider] ?? tier.provider}, then each user’s own model account`
-      : `⟡ Orbit               no server key — runs only for users who connect their own model account (${tierHints[tier.provider] ?? 'set the provider key'} for a free tier; agents connected over MCP work regardless)`,
+    !orbitAvailable()
+      ? '⟡ Orbit               off — external harnesses and MCP available'
+      : tier.ready
+        ? `⟡ Orbit               on — free tier on this server’s ${tierNames[tier.provider] ?? tier.provider}, then each user’s own model account`
+        : `⟡ Orbit               no server key — runs only for users who connect their own model account (${tierHints[tier.provider] ?? 'set the provider key'} for a free tier; agents connected over MCP work regardless)`,
   )
   console.log(
     serverImageGenEnabled()

@@ -209,6 +209,8 @@ export const panels = {
   promptScopedElement: 'Scoped to {name} in this frame',
   promptRemoveFrameScope: 'Remove frame scope',
   promptRemoveElementScope: 'Remove element scope',
+  askHarness: 'Ask {name}',
+  harnessPlaceholder: 'Ask {name} to design something…',
   promptAria: 'Ask Orbit',
   promptPlaceholderFrame: 'What should change in this frame…',
   promptPlaceholderElement: 'What should change in this element…',
@@ -224,8 +226,8 @@ export const panels = {
 
   modelAria: 'Model: {label}',
   modelNoAccount: 'Nothing connected yet — Orbit runs on the server’s model when one is set up.',
-  modelSettings: 'Model settings…',
-  modelConnect: 'Connect a model…',
+  modelSettings: 'Agent and model settings…',
+  modelConnect: 'Connect an agent or model…',
 
   shareAccessNone: 'No access',
   shareAccessView: 'View',

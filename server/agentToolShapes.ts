@@ -54,7 +54,29 @@ const messageToTheTeam = (description: string) => z.string().min(1).max(MAX_AGEN
 
 const toolInvolved = z.string().max(80).optional().describe('The Tondo tool involved, if any (e.g. "edit_frame_html").')
 
+const fileScope = z
+  .enum(['canvas', 'account', 'workspace'])
+  .optional()
+  .describe(
+    "Defaults to canvas. Use account for the requester's own uploads or workspace for shared files in the current canvas's workspace.",
+  )
+const fileId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
+const fileOffset = z.number().int().min(0).max(10_000_000).optional()
+
 export const TOOL_SHAPES = {
+  delete_frame: { frame_id: z.string() },
+  set_page_background: {
+    page_id: z.string().optional().describe('Page ID from get_canvas; defaults to the first page'),
+    color: z.string().nullable().describe('A hex color such as #1e1e1e, or null to clear'),
+  },
+  upload_asset: {
+    source_url: z.string().optional().describe('Public http(s) URL to fetch the file from (remote files)'),
+    local_file: z.boolean().optional().describe('Request a one-time upload URL for a local file'),
+    data: z.string().optional().describe('Base64 for a small file'),
+  },
+  list_files: { scope: fileScope, offset: fileOffset },
+  read_file: { scope: fileScope, id: fileId, offset: fileOffset },
+  copy_image_to_canvas: { scope: z.enum(['account', 'workspace']), id: fileId },
   search_inspiration: {
     query: z
       .string()
@@ -254,6 +276,19 @@ export const TOOL_SHAPES = {
     frame_id: z.string(),
     html: z.string(),
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.set),
+  },
+  export_frame: {
+    frame_id: z.string(),
+    format: z.enum(['png', 'jpg']).optional().describe('default png'),
+    quality: z.number().min(1).max(100).optional().describe('jpg only, default 90'),
+    scale: z
+      .number()
+      .min(MIN_EXPORT_SCALE)
+      .max(MAX_EXPORT_SCALE)
+      .optional()
+      .describe(
+        `png/jpg only: pixel density, default ${DEFAULT_EXPORT_SCALE} (a 1080x1350 frame at 2 is 2160x2700). Above 2 a very large frame comes down to fit the render limit; the returned width and height are what you get.`,
+      ),
   },
   export_layer: {
     frame_id: z.string(),

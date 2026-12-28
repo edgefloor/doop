@@ -30,7 +30,8 @@ vi.mock('@anthropic-ai/sdk', async (importOriginal) => {
     },
   }
 })
-import { pickModel, ModelAuthError, ModelConfigurationError } from '../server/agentModel'
+import { pickRunner } from '../server/taskRunner.ts'
+import { ModelAuthError, ModelConfigurationError } from '../server/agentModel'
 const request = { system: [{ text: 'Design', cache: true }], tools: [], messages: [], maxTokens: 1024 }
 afterEach(() => vi.clearAllMocks())
 
@@ -44,12 +45,12 @@ it('uses the payer key and selected Claude model on the server without a local h
   mocks.stream.mockReturnValue({
     finalMessage: async () => ({ content: [{ type: 'text', text: 'Done' }], stop_reason: 'end_turn' }),
   })
-  const model = await pickModel('alice')
+  const model = await pickRunner('alice')
   expect(model).toMatchObject({ provider: 'anthropic-key', userId: 'alice' })
   expect(model?.runHarness).toBeUndefined()
   expect(mocks.key).toHaveBeenCalledWith('sk-ant-alice')
   expect(mocks.headers).toHaveBeenCalledWith(undefined)
-  expect(await model!.run(request)).toMatchObject({ stop_reason: 'end_turn' })
+  expect(await model!.run!(request)).toMatchObject({ stop_reason: 'end_turn' })
   expect(mocks.stream).toHaveBeenCalledWith(
     expect.objectContaining({ model: 'claude-opus-5', max_tokens: 1024 }),
     /* the abort signal that lets a stopped card end its turn mid-generation */
@@ -67,8 +68,8 @@ it('reports invalid credentials as a reconnectable account error', async () => {
   mocks.stream.mockImplementation(() => {
     throw new Anthropic.APIError(401, undefined, 'Unauthorized', new Headers())
   })
-  const model = await pickModel('alice')
-  await expect(model!.run(request)).rejects.toBeInstanceOf(ModelAuthError)
+  const model = await pickRunner('alice')
+  await expect(model!.run!(request)).rejects.toBeInstanceOf(ModelAuthError)
 })
 
 it.each([400, 404])('provides actionable workspace guidance for workspace errors (%s)', async (status) => {
@@ -86,7 +87,7 @@ it.each([400, 404])('provides actionable workspace guidance for workspace errors
       new Headers(),
     )
   })
-  const model = await pickModel('alice')
-  await expect(model!.run(request)).rejects.toBeInstanceOf(ModelConfigurationError)
-  await expect(model!.run(request)).rejects.toThrow('Rotate key')
+  const model = await pickRunner('alice')
+  await expect(model!.run!(request)).rejects.toBeInstanceOf(ModelConfigurationError)
+  await expect(model!.run!(request)).rejects.toThrow('Rotate key')
 })

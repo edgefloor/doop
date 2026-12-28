@@ -21,6 +21,7 @@ describe('home composer', () => {
   })
 
   it('passes one draft through and asks for several otherwise', () => {
+    expect(draftsCardTitle(' a hero ', readStoredDrafts(undefined))).toBe('a hero')
     expect(draftsCardTitle(' a hero ', 1)).toBe('a hero')
     expect(draftsCardTitle('a hero', 3)).toMatch(/^Make 3 distinct drafts .*\n\na hero$/s)
   })

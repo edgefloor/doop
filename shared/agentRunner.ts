@@ -1,5 +1,5 @@
 /**
- * Which connection a Orbit task runs on.
+ * Which agent handles a Tondo task.
  *
  * A person can have two connections at once: the one model account
  * (ChatGPT, or an OpenAI / Claude / OpenRouter / Gemini / DeepSeek / Kimi key) and the Claude
@@ -15,6 +15,7 @@ import {
   CLI_AGENT_NAMES,
   CLI_AGENT_PROVIDERS,
   cliAgentProvider,
+  isLocalProvider,
   type CliAgentProvider,
   type LocalProvider,
 } from './localAgent.ts'
@@ -126,7 +127,7 @@ export function resolveRunnerPick(
   runners: AgentRunners | null,
   stored: RunnerPick | null,
 ): { runner: AgentRunner; pick: RunnerPick } | undefined {
-  if (!runners || runners.runners.length === 0) return undefined
+  if (!runners || runners.default === 'gemini-cloud' || runners.runners.length === 0) return undefined
   const runner =
     (stored && runners.runners.find((r) => r.provider === stored.provider)) ??
     runners.runners.find((r) => r.provider === runners.default) ??
@@ -142,4 +143,11 @@ export function resolveRunnerPick(
       ? (choices?.find((option) => option.id === 'high') ?? choices?.at(-1))?.id
       : runner.effort
   return { runner, pick: { provider: runner.provider, model, ...(effort ? { effort } : {}) } }
+}
+
+/** Which external agent owns this session, if any. */
+export function harnessName(provider: AgentRunners['default']): string | undefined {
+  if (provider === 'gemini-cloud') return 'Gemini CLI'
+  if (provider === 'claude-local') return 'Claude Code'
+  return isLocalProvider(provider) ? RUNNER_NAMES[provider] : undefined
 }

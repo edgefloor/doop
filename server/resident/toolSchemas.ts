@@ -1,3 +1,4 @@
+import { COPY_IMAGE_DESCRIPTION, LIST_FILES_DESCRIPTION, READ_FILE_DESCRIPTION } from '../canvasFiles.ts'
 import { signalsEnabled } from '../glassray.ts'
 import { inspectInstances } from '../agentPropertyEdits.ts'
 import { MAX_DECISION_CHARS } from '../../shared/designDecisions.ts'
@@ -6,7 +7,7 @@ import { FIT_ON } from '../frameFit.ts'
 import { CHUNK_HINT, DOCUMENT_HINT, LARGE_FRAME_HINT } from './frameHtml.ts'
 import * as imageGen from '../imageGen.ts'
 import { frameListParameters } from '../residentFrames.ts'
-import { COMPOSE_CHECK } from '../guide.ts'
+import { INSPIRATION_DESCRIPTION } from '../guide.ts'
 import { frameScreenshotParameters, TOOL_SHAPES, type SharedToolName, type ToolShape } from '../agentToolShapes.ts'
 import { z } from 'zod'
 import { plainWording } from '../zodWording.ts'
@@ -65,6 +66,15 @@ const OTHER_CANVAS = z
 /** Each shared tool's parameters, with the Orbit's own wording where its run reads one differently. A shared
  *  tool left out, or a name that is not one, fails the type check. */
 const SHARED_PARAMETERS = {
+  delete_frame: residentParameters(TOOL_SHAPES.delete_frame),
+  set_page_background: residentParameters(TOOL_SHAPES.set_page_background),
+  upload_asset: residentParameters(TOOL_SHAPES.upload_asset, {
+    required: ['source_url'],
+    omit: ['local_file', 'data'],
+  }),
+  list_files: residentParameters(TOOL_SHAPES.list_files),
+  read_file: residentParameters(TOOL_SHAPES.read_file),
+  copy_image_to_canvas: residentParameters(TOOL_SHAPES.copy_image_to_canvas),
   set_status: residentParameters(TOOL_SHAPES.set_status),
   get_canvas: residentParameters(TOOL_SHAPES.get_canvas, { extend: { canvas_id: OTHER_CANVAS } }),
   create_frame: residentParameters(TOOL_SHAPES.create_frame, {
@@ -151,6 +161,7 @@ const SHARED_PARAMETERS = {
   set_canvas_thumbnail: residentParameters(TOOL_SHAPES.set_canvas_thumbnail),
   list_posthog_pages: residentParameters(TOOL_SHAPES.list_posthog_pages),
   get_page_insights: residentParameters(TOOL_SHAPES.get_page_insights),
+  export_frame: residentParameters(TOOL_SHAPES.export_frame),
   export_layer: residentParameters(TOOL_SHAPES.export_layer),
   list_frame_versions: residentParameters(TOOL_SHAPES.list_frame_versions),
   get_frame_version: residentParameters(TOOL_SHAPES.get_frame_version),
@@ -169,7 +180,41 @@ export const frameImageParameters = z.object({
   offset: z.number().int().nonnegative().optional(),
 })
 
+const GUIDE_PARAMETERS = z.object({ topic: z.enum(['components', 'prototypes']) })
+
 const TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'get_markup_guide',
+    description: 'Optional reference for component markup and prototype interactions.',
+    input_schema: jsonSchemaOf(GUIDE_PARAMETERS),
+  },
+  {
+    name: 'delete_frame',
+    description: 'Delete a frame on this canvas only when explicitly requested.',
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.delete_frame),
+  },
+  {
+    name: 'set_page_background',
+    description: 'Set a page background color or reset it with null.',
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_page_background),
+  },
+  {
+    name: 'upload_asset',
+    description: 'Import an image from a public URL for use on this canvas. Returns a permanent public URL.',
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.upload_asset),
+  },
+  {
+    name: 'export_frame',
+    description: 'Get public PNG or JPG links to the current frame at the requested scale.',
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.export_frame),
+  },
+  { name: 'list_files', description: LIST_FILES_DESCRIPTION, input_schema: jsonSchemaOf(SHARED_PARAMETERS.list_files) },
+  {
+    name: 'copy_image_to_canvas',
+    description: COPY_IMAGE_DESCRIPTION,
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.copy_image_to_canvas),
+  },
+  { name: 'read_file', description: READ_FILE_DESCRIPTION, input_schema: jsonSchemaOf(SHARED_PARAMETERS.read_file) },
   {
     name: 'list_frames',
     description:
@@ -196,9 +241,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'create_frame',
-    description:
-      `Add a new frame for a new design only. Viewers see it immediately. ${DOCUMENT_HINT} ${LARGE_FRAME_HINT} ` +
-      COMPOSE_CHECK,
+    description: `Add a new frame for a new design only. Viewers see it immediately. ${DOCUMENT_HINT} ${LARGE_FRAME_HINT}`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.create_frame),
   },
   {
@@ -234,16 +277,13 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'set_frame_html',
-    description:
-      `Replace an existing frame in one call. ${DOCUMENT_HINT} For larger documents, use the staged rewrite tools on the existing frame ID. ` +
-      COMPOSE_CHECK,
+    description: `Replace an existing frame in one call. ${DOCUMENT_HINT} For larger documents, use the staged rewrite tools on the existing frame ID.`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_frame_html),
   },
   {
     name: 'begin_frame_rewrite',
     description:
-      'Start an atomic full-frame rewrite. This creates an empty server-side draft and does not change the live frame. Follow with one or more append_frame_rewrite calls, then commit_frame_rewrite. ' +
-      COMPOSE_CHECK,
+      'Start an atomic full-frame rewrite. This creates an empty server-side draft and does not change the live frame. Follow with one or more append_frame_rewrite calls, then commit_frame_rewrite.',
     input_schema: {
       type: 'object',
       properties: { frame_id: { type: 'string' } },
@@ -304,7 +344,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'search_logos',
     description:
-      'Find a company\'s logo by brand name or domain — returns the company\'s real mark as a hotlinkable URL (thumbnail included when possible), plus open-source vector marks for well-known brands. The exact domain ("acme.io") resolves far more reliably than a name. Use for customer-logo walls, integration rows, testimonial cards, press bars. Favicon-sourced logos are small rasters — display at 32px or less, never scale up.',
+      'Find a company\'s logo by brand name or domain — returns the company\'s real mark as a hotlinkable URL (thumbnail included when possible), plus open-source vector marks for well-known brands. The exact domain ("acme.io") resolves far more reliably than a name. Verify any claimed relationship with the brand. Favicon-sourced logos are small rasters — display at 32px or less, never scale up.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.search_logos),
   },
   {
@@ -321,8 +361,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'search_inspiration',
-    description:
-      'Search One Page Love\'s hand-curated gallery of real, well-designed live websites and SEE thumbnails of each, with their tags (style, color, fonts, genre, sections). Call it FIRST when writing a design brief — it is the required inspiration step, especially for landing pages. Query the genre plus the look you want in the words the catalog is tagged with ("saas landing page, dark minimal", "finance, editorial", "portfolio, typographic", "pricing, illustrative"), not the product noun alone. The catalog is landing pages and one-page sites, not app screens: for a dashboard or app UI, query the product\'s register ("saas, minimal") and take the type, color and density from it. Study the thumbnails, pick the ONE exemplar that fits the brief best and follow it — do not blend several — and name it in the brief. Do not embed these screenshots in a frame.',
+    description: INSPIRATION_DESCRIPTION,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.search_inspiration),
   },
   {
@@ -538,6 +577,7 @@ export function toolsForRun(postHogConnected: boolean, allowNoChange: boolean) {
 const TOOL_PARAMETERS = new Map<string, z.ZodObject>(
   [
     ...Object.entries(SHARED_PARAMETERS),
+    ['get_markup_guide', GUIDE_PARAMETERS] as const,
     ['list_frames', frameListParameters] as const,
     ['get_frame_images', frameImageParameters] as const,
     ['screenshot_frame', frameScreenshotParameters] as const,

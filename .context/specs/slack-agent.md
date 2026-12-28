@@ -67,7 +67,7 @@ cannot crowd out another's. It mirrors Linear's state machine:
    posts its own channel message and threads under it. `not_in_channel` falls back to the
    `response_url`.
 2. Dispatch under the installation row lock with a cap of three preparing/running sessions per
-   installer: `pickModel`, `consumeResidentTask`, then canvas + task + session commit in one
+   installer: `pickRunner`, `consumeResidentTask`, then canvas + task + session commit in one
    transaction before `onFeedback`. A failure to start refunds the allowance.
 3. Once running, `chat.update` the acknowledgment with the **Open design in Tondo** link (idempotent,
    so retries never pile up messages).

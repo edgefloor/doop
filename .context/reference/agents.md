@@ -72,7 +72,7 @@ page: [INDEX.md](INDEX.md).
   headings, lists, fenced code, bold, italic, inline code, http(s) and mailto: links; bare URLs stay text), built as React elements, never HTML. A finished resident run keeps those words on the cards and feedback it
   handled (`actions.recordWorkReply`, `reply` on `tasks` and `feedback`, migration 0056; a later
   pipeline stage replaces an earlier one's), so the answer survives a reload. The run's model label
-  (`AgentModel.label`, what actually ran, not the composer's pick) is kept beside it (`ran_on`,
+  (`TaskRunner.label`, the connection that ran the task) is kept beside it (`ran_on`,
   migration 0078) and shows on hover or focus of the agent's name, which wears a dotted underline when
   it has one. The line between
   Recent tasks and the chat drags, ↑/↓ on focus, double-click resets (`src/lib/agentsSplit.ts`,
@@ -89,11 +89,30 @@ page: [INDEX.md](INDEX.md).
 
 ## Work and tools
 
-- `server/resident.ts` schedules resident runs and drives the model loop. Under `server/resident/`,
+- `server/resident.ts` schedules tasks and enforces access and completion rules.
+  `server/taskRunner.ts` selects a complete external session or a model connection for Orbit.
+  [@edgefloor/orbit](../../packages/orbit/README.md) runs API turns and manages tool results and history.
+  `server/orbitRuntime.ts` loads the package on demand. Set `TONDO_ORBIT_ENABLED=false` or omit
+  `packages/orbit` to run Tondo with external harnesses alone. Keep `packages/model` for model transports.
+  `server/resident/session.ts` supplies Tondo prompts and verification callbacks. Orbit persists the original
+  exchange and up to four accepted follow-ups through `server/resident/conversation.ts` in `orbit_sessions`.
+  Only the same requester, workspace, canvas, task, agent and provider can resume it. A legacy thread without
+  a snapshot can import its public replies. Mixed runs, automations, comments and tool results stay out.
+  `TONDO_ORBIT_CODE_MODE=true` lets Orbit use a local `code_mode` tool for canvas reads, file access and edits through the same dispatcher.
+  `list_files` and `read_file` default to the current canvas. `server/canvasFiles.ts` filters account uploads by
+  authenticated requester and workspace files by the destination workspace. `fileSourceCanvases` in
+  `server/access.ts` checks durable editor rights before listing, reading or copying. Hosted credentials
+  stay within their organization. Automation runs have no broader grant. `copy_image_to_canvas` creates
+  a destination image under the existing upload limits so collaborators can render it.
+  Desktop and cloud harnesses manage their own model turns. Under `server/resident/`,
   `prompts.ts` builds the instructions, `runState.ts` tracks work and `comments.ts` handles thread replies.
   Tool calls enter through `execTool.ts`, which uses `toolSchemas.ts` to validate inputs and `toolAccess.ts`
   to check access before dispatching to `toolHandlers.ts`. Screenshot results are built in `images.ts`.
 
+- Default prompts describe the canvas and preserve the requested scope. The creative process and
+  draft count come from the request and applicable team guidance. Home passes the original brief
+  unless a multi-draft preference is selected. `get_markup_guide` provides component and prototype
+  syntax without adding those references to every model turn.
 - In Memory → Decisions, editors can turn off automatic saving for the whole canvas
   (`canvases.decision_capture_enabled`, on by default). This stops new entries from completed feedback,
   resolved agent comments and `save_decision` on both agent surfaces. Existing decisions and rules stay in
@@ -221,8 +240,7 @@ page: [INDEX.md](INDEX.md).
   rename, reorder and delete; `update_frame` moves a frame between pages (it keeps its x/y; an
   unknown `pageId` is refused with the canvas's page list). `update_canvas` renames the canvas itself
   (`actions.renameCanvas`, the app's own rename; a name it already has changes nothing), its name
-  capped at `MAX_CANVAS_NAME` as page names are at `MAX_PAGE_NAME`. The guide's "Frames and HTML"
-  section says when a page beats a frame. The resident agent has the same three tools under the same names, and its `create_frame` takes
+  capped at `MAX_CANVAS_NAME` as page names are at `MAX_PAGE_NAME`. The resident agent has the same three tools under the same names, and its `create_frame` takes
   `pageId` too (a run's comment pin places the frame only when it lands on the pin's page); both surfaces run
   `server/pageTools.ts`, the resident discovers frames by name or page through paginated `list_frames` and reads page details with `get_canvas`. A
   run whose only work was arranging counts as delivered (`arrangeWrites`). Tests: the page and
@@ -271,8 +289,7 @@ page: [INDEX.md](INDEX.md).
   fit cases in `residentPageTools.chrome.test.ts` (`tests/measureGate.ts` holds a measure so a test can
   change the frame mid-fit without a timer).
 - Design inspiration (`server/inspiration.ts`, `search_inspiration` in MCP and the resident agent):
-  One Page Love's API (`ONEPAGELOVE_API_KEY`; unset, the tool tells agents to brief without an
-  exemplar). `/v1/search` resolves the query to taxonomy filters, `/v1/inspirations?status=live`
+  One Page Love's API (`ONEPAGELOVE_API_KEY`; optional, with an explicit unavailable result when unset). `/v1/search` resolves the query to taxonomy filters, `/v1/inspirations?status=live`
   returns the sites with style, color, fonts and sections, dropping the broadest filter until
   something matches; six-hour in-memory cache for the free plan's 1,000 requests a day. Every
   result credits One Page Love and the authors with the entry's link (their terms). Tests:

@@ -21,15 +21,7 @@ import {
 } from '../../printExport.ts'
 import { DEFAULT_BLEED_MM, MAX_BLEED_MM } from '../../../shared/printSizes.ts'
 import { layerExport } from '../../layerExport.ts'
-import {
-  DEFAULT_EXPORT_SCALE,
-  MAX_EXPORT_SCALE,
-  MIN_EXPORT_SCALE,
-  exportPixelSize,
-  fitExportScale,
-  fullFrameRenderScale,
-  parseExportScale,
-} from '../../../shared/exportScale.ts'
+import { exportFrameImage } from '../../agentAssets.ts'
 import type { Frame } from '../../../shared/types.ts'
 import { text, err } from '../responses.ts'
 import type { ToolContext } from '../context.ts'
@@ -139,20 +131,11 @@ export function registerExportTools(server: McpServer, ctx: ToolContext): void {
         ].join(' '),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
-        frame_id: z.string(),
+        ...TOOL_SHAPES.export_frame,
         format: z
           .enum(['png', 'jpg', ...formats, 'pdf', 'print-pdf'])
           .optional()
           .describe('default png'),
-        quality: z.number().min(1).max(100).optional().describe('jpg only, default 90'),
-        scale: z
-          .number()
-          .min(MIN_EXPORT_SCALE)
-          .max(MAX_EXPORT_SCALE)
-          .optional()
-          .describe(
-            `png/jpg only: pixel density, default ${DEFAULT_EXPORT_SCALE} (a 1080x1350 frame at 2 is 2160x2700). Above 2 a very large frame comes down to fit the render limit; the returned width and height are what you get.`,
-          ),
         frame_ids: z
           .array(z.string())
           .max(MAX_PDF_FRAMES)
@@ -212,19 +195,7 @@ export function registerExportTools(server: McpServer, ctx: ToolContext): void {
           note: file.note,
         })
       }
-      const ext = format === 'jpg' ? 'jpg' : 'png'
-      const q = ext === 'jpg' ? `&quality=${quality ?? 90}` : ''
-      const requested = fitExportScale(f, parseExportScale(scale ?? DEFAULT_EXPORT_SCALE) ?? DEFAULT_EXPORT_SCALE)
-      const density = fullFrameRenderScale(f, requested)
-      const pixels = exportPixelSize({ width: Math.round(f.width), height: Math.round(f.height) }, density)
-      return text({
-        image_url: `${env.BETTER_AUTH_URL}/i/${frame_id}.${ext}?scale=${requested}${q}`,
-        download_url: `${env.BETTER_AUTH_URL}/i/${frame_id}.${ext}?scale=${requested}${q}&download`,
-        scale: density,
-        width: pixels.width,
-        height: pixels.height,
-        note: 'Public URL, no auth needed. To publish: fetch the URL and upload the bytes to the target platform (e.g. WordPress POST /wp/v2/media), or hotlink it directly — it always shows the current design.',
-      })
+      return text(exportFrameImage(f, format === 'jpg' ? 'jpg' : 'png', quality, scale))
     },
   )
 

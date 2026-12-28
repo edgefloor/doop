@@ -1,3 +1,4 @@
+import { orbitAvailable } from './orbitRuntime.ts'
 import { env } from './env.ts'
 import { readConnections, usableAccount, type Connections } from './agentDefaults.ts'
 import { geminiCloudWorkerFor } from './geminiCloudRuns.ts'
@@ -26,7 +27,7 @@ import type { LocalProvider } from '../shared/localAgent.ts'
  * allowance via RESIDENT_TASK_LIMIT.
  */
 
-export const RESIDENT_TASK_LIMIT = env.TONDO_HOSTED ? 0 : env.RESIDENT_TASK_LIMIT
+export const RESIDENT_TASK_LIMIT = env.TONDO_HOSTED || !orbitAvailable() ? 0 : env.RESIDENT_TASK_LIMIT
 
 export interface Allowance {
   used: number

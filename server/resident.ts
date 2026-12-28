@@ -3,16 +3,9 @@ import { env } from './env.ts'
 import { canEditCanvas } from './access.ts'
 import { membership } from './tondo/membership.ts'
 import { scopeTargets } from '../shared/cardScope.ts'
-import { isAgentsTask } from '../shared/agentIdentity.ts'
-import type Anthropic from '@anthropic-ai/sdk'
 import { store } from './store.ts'
-import {
-  type AgentTurnRequest,
-  ModelAuthError,
-  ModelConfigurationError,
-  ModelUnavailableError,
-  pickModel,
-} from './agentModel.ts'
+import { ModelAuthError, ModelConfigurationError, ModelUnavailableError } from './agentModel.ts'
+import { pickRunner } from './taskRunner.ts'
 import { RESIDENT_TASK_LIMIT } from './allowance.ts'
 import * as actions from './actions.ts'
 import {
@@ -30,10 +23,9 @@ import { isAutomationCard } from '../shared/automations.ts'
 import { markChecksSeen } from './changeChecks.ts'
 import { detached } from './journal.ts'
 import { DECISION_CAPTURE_OFF } from '../shared/designDecisions.ts'
-import type { Actor, AgentTask } from '../shared/types.ts'
-import { executeGuardedBatch } from './guardedBatch.ts'
+import type { AgentTask } from '../shared/types.ts'
+import { runOrbitTask } from './resident/session.ts'
 import { runRepoCards } from './githubRecon.ts'
-import { retryModelTurn } from './modelTurnRetry.ts'
 import { ToolFailures, signalsEnabled, userReaction } from './glassray.ts'
 import { getConnection as getPostHogConnection } from './posthog/connection.ts'
 import { crashReason, failureDetail } from './runFailure.ts'
@@ -42,8 +34,6 @@ import {
   type FeedbackItem,
   earlierInThread,
   requestedSkillsPrompt,
-  REDESIGN_RE,
-  REDESIGN_STRATEGY,
   describeCommentAnchor,
 } from './resident/prompts.ts'
 import {
@@ -51,15 +41,12 @@ import {
   placementFor,
   deliverableFrameIds,
   deliveredWork,
-  websiteOf,
   workKey,
   uncheckedChanges,
-  stillToCheckOn,
 } from './resident/runState.ts'
 import { settleComments } from './resident/comments.ts'
 import { toolsForRun } from './resident/toolSchemas.ts'
-import { LARGE_FRAME_HINT } from './resident/frameHtml.ts'
-import { execTool } from './resident/execTool.ts'
+import { bindCanvasTools } from './resident/execTool.ts'
 
 export { systemFor, requestedSkillsPrompt, describeCommentAnchor } from './resident/prompts.ts'
 export {
@@ -76,7 +63,7 @@ export { RESIDENT_TOOLS, RESIDENT_TOOL_NAMES } from './resident/toolSchemas.ts'
 export { execTool } from './resident/execTool.ts'
 
 /**
- * The resident design team: a server-side Claude tool loop, run once per
+ * The resident design team: a queue of canvas tasks, run once per
  * agent role that has work waiting. Tondo builds; the specialists (UX, copy,
  * brand, accessibility, polish) each own one pass. A board card names an
  * ordered pipeline of roles and moves down it one stage at a time, so a
@@ -86,26 +73,10 @@ export { execTool } from './resident/execTool.ts'
  * use, so users see the full show: presence, set_status in the working-now
  * strip, a task in the panel, and edits playing back through the reveal.
  *
- * Which model each run uses is server/agentModel.ts's decision: the server
- * tier (Anthropic by default, or an Azure OpenAI deployment via
- * TONDO_AGENT_PROVIDER) covers the free tasks, and past that the run moves onto
- * the model account the requesting human connected (their ChatGPT
- * subscription or OpenAI key). With neither, the queue behaves as it always
- * did — the work waits for the next agent to connect over MCP.
+ * taskRunner.ts selects either an external harness or a model for Orbit.
+ * Both use the same canvas operations, permissions and verification rules.
  */
 
-/* A run on the person's own connection has no turn limit: a cap of 60 stopped
-   runs that had written up to 34 frames mid-work. What stops one that never
-   ends is time, the same 30 minutes the desktop relay gives a run
-   (localAgentRuns.ts). */
-const RUN_TIME_LIMIT_MS = 30 * 60_000
-/* A run on Tondo's own key keeps a turn backstop, so no runaway is billed to
-   us: a model that calls one tool per turn (ChatGPT's) spends a dozen turns
-   reading the canvas and searching before it writes anything. At 24, ordinary
-   runs finished at 20-23 and verified work was failed. */
-const SERVER_MAX_TURNS = 60
-/* a redesign card delivers an audit doc plus TWO draft frames in one run */
-const SERVER_MAX_REDESIGN_TURNS = 80
 /* A harness job still names a turn count: desktop shells before this release
    pass it to Claude Code (clamped to 80), and the Gemini cloud worker's schema
    takes at most 200. Current desktop shells pass Claude Code no turn limit. */
@@ -167,7 +138,7 @@ async function sweep(canvasId: string) {
     for (let i = 0; i < MAX_SWEEP_RUNS; i++) {
       const next = (await actions.pendingWorkAgents(canvasId)).find((name) => !idle.has(name))
       if (!next) break
-      const outcome = await runAgent(canvasId, next, stalled)
+      const outcome = await runQueuedTask(canvasId, next, stalled)
       if (outcome === 'idle') {
         idle.add(next)
         continue
@@ -183,11 +154,6 @@ async function sweep(canvasId: string) {
   }
 }
 
-/* an API run that would finish with something unchecked is reminded in a turn of its own,
-   again after a fix-up that changed another frame or the same one, but only a few times:
-   one that cannot or will not look is failed, not looped */
-const MAX_CHECK_REMINDERS = 3
-
 type RunOutcome = 'ran' | 'idle' | 'no-model'
 
 /**
@@ -195,7 +161,7 @@ type RunOutcome = 'ran' | 'idle' | 'no-model'
  * the account behind the oldest claimable item, resolved BEFORE anything is
  * claimed so a server with no model at all leaves the queue untouched.
  */
-async function runAgent(canvasId: string, agentName: string, stalled: Set<string>): Promise<RunOutcome> {
+async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<string>): Promise<RunOutcome> {
   const roster = actions.canvasRoster(canvasId)
   /* the default agent is never switched off, but the built-in one stands in
      should a team's roster lack it */
@@ -210,14 +176,14 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
      owner — a real requester never bills a collaborator or the owner. */
   const canvasOwner = store.getCanvas(canvasId)?.ownerId
   const allowed = async () =>
-    !env.TONDO_HOSTED ||
-    !!(payer && (await membership(payer)).selected && (await canEditCanvas(payer, { id: canvasId })))
+    (!env.TONDO_HOSTED || !!(payer && (await membership(payer)).selected)) &&
+    canEditCanvas(payer || canvasOwner, { id: canvasId })
   if (!(await allowed())) {
     stalled.add(key)
     return 'idle'
   }
-  const model = await pickModel(payer || canvasOwner, runner)
-  if (!model) {
+  const target = await pickRunner(payer || canvasOwner, runner)
+  if (!target) {
     stalled.add(key)
     return 'no-model'
   }
@@ -226,7 +192,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
      account was disconnected, or before metering tightened — and it must
      fail visibly with a fix, not crash on a key that was never meant to pay. */
   const actor = actions.resolveActor({ name: role.name, kind: 'agent' })
-  if (!model.userId && RESIDENT_TASK_LIMIT <= 0) {
+  if (!target.userId && RESIDENT_TASK_LIMIT <= 0) {
     const reason =
       'Orbit needs a connected account — connect your ChatGPT subscription or an OpenAI, OpenRouter, Gemini, DeepSeek, Kimi or Claude API key in Settings, then retry.'
     for (const f of await actions.takeResidentFeedbackFor(canvasId, role.name, payer, runnerFilter))
@@ -292,7 +258,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
 
   if (repoCards.length > 0) {
     try {
-      await runRepoCards(canvasId, repoCards, model, actor)
+      await runRepoCards(canvasId, repoCards, target, actor, allowed)
     } catch (err) {
       /* the runner fails cards one by one; this is the backstop for a
          failure outside any card, so none stays claimed forever */
@@ -407,10 +373,6 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       ...cards.map((card) => card.status),
       ...comments.map((comment) => comment.text),
     ].join('\n')
-    const unscopedRedesign =
-      items.some((item) => REDESIGN_RE.test(item.text)) ||
-      comments.some((comment) => REDESIGN_RE.test(comment.text)) ||
-      cards.some((card) => !card.scope && REDESIGN_RE.test(card.status))
     const urls = referencedUrls(workText)
     /* A single answer cannot speak for other work in the same run or pipeline. */
     const requireMutation = cards.length > 0 && !role.reviewer
@@ -429,9 +391,8 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       (store.getGuidelines(canvasId).length
         ? '\n\nThis canvas has design guidelines. Use list_guidelines and read each relevant guide with get_guidelines before editing. Follow its rules.'
         : '') +
-      (unscopedRedesign ? '\n\n' + REDESIGN_STRATEGY : '') +
       (urls.length > 0
-        ? `\n\nThe request references ${urls.join(', ')} — if each page is source material for a separate design, call import_webpage with as_reference=true BEFORE designing so an editable HTML snapshot lands on the canvas for everyone to compare against. Then call screenshot_frame on each imported source, leave those source frames unchanged, and build from their real content and structure. If the imported snapshot itself is the requested deliverable, call it with as_reference=false instead. view_website is read-only and does not add anything to the canvas.`
+        ? `\n\nThe request references ${urls.join(', ')}. Use view_website for read-only inspection or import_webpage for an editable snapshot. Mark sources for a separate design as_reference=true and preserve them.`
         : '') +
       `\n\nAddress everything above now.` +
       (allowNoChange
@@ -442,13 +403,13 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
         : '')
 
     console.log(
-      `[resident] run start canvas=${canvasId} agent=${role.name} model=${model.label}${model.userId ? ` on=${model.userId}` : ''} feedback=${claimed.length} comments=${comments.length} cards=${cards.length}`,
+      `[resident] run start canvas=${canvasId} agent=${role.name} model=${target.label}${target.userId ? ` on=${target.userId}` : ''} feedback=${claimed.length} comments=${comments.length} cards=${cards.length}`,
     )
-    const messages: Anthropic.MessageParam[] = [{ role: 'user', content: kickoff }]
+    let closingText = ''
     const runState = newRunState({
       noChange: allowNoChange ? {} : undefined,
-      vision: model.vision !== false,
-      ...(model.userId ? { payerId: model.userId } : {}),
+      vision: target.vision !== false,
+      ...(target.userId ? { payerId: target.userId } : {}),
       ...(payer ? { requesterId: payer } : {}),
       /* a run about a comment delivers on that comment's page */
       ...(comments[0] ? { placement: placementFor(comments[0], canvas) } : {}),
@@ -497,10 +458,8 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     let tondoReason: string | undefined
     let unavailableModel = false
     let finished = false
-    let mutationNudgeSent = false
-    let checkReminders = 0
-    let outputLimitNudgeSent = false
     let turnsUsed = 0
+    let commitSession: ((reply: string) => Promise<void>) | undefined
 
     try {
       /* PostHog reads go through the requester's own connection; without one
@@ -509,57 +468,28 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
         !!runState.requesterId && !!(await getPostHogConnection(runState.requesterId).catch(() => undefined))
       const runTools = toolsForRun(postHogConnected, allowNoChange)
       const skillsPrompt = canvas && requestedSkillsPrompt(canvas, { items, cards, comments }, role)
-      const system = [{ text: systemFor(role, roster), cache: true }]
+      const system = [{ text: systemFor(role, roster, !!target.runHarness), cache: true }]
       if (skillsPrompt) system.push({ text: skillsPrompt, cache: true })
-      const noVisionBlock = runState.vision
-        ? []
-        : [
-            {
-              text: 'Note: your model cannot view images. screenshot_frame returns a text confirmation, not pixels, and image search results describe rather than show. Verify layout by re-reading get_frame_html and checking inspect_frame instead.',
-            },
-          ]
-      /* no turn limit on the person's own connection; a server-tier run is
-         paid by Orbit and keeps the turn backstop. Both stop at the time limit. */
-      const maxTurns = model.userId
-        ? Infinity
-        : REDESIGN_RE.test(workText)
-          ? SERVER_MAX_REDESIGN_TURNS
-          : SERVER_MAX_TURNS
-      const deadline = Date.now() + RUN_TIME_LIMIT_MS
-      /* the model call's own failures, the only errors a card may quote as the
-         connection's words; anything else in the run is ours */
-      const runModel = async (request: AgentTurnRequest) => {
-        if (!(await allowed())) throw new Error('Organization access required')
-        return model.run(request).catch((err: unknown) => {
-          if (err && typeof err === 'object') connectionErrors.add(err)
-          throw err
-        })
-      }
-      if (model.runHarness) {
-        const result = await model.runHarness({
+      const granted = target.runHarness ? runTools.filter((tool) => tool.name !== 'generate_image') : runTools
+      const execute = bindCanvasTools({ tools: granted, canvasId, actor, runState, allowed, canceled })
+      if (target.runHarness) {
+        const result = await target.runHarness({
           canvasId,
           prompt: kickoff,
           system: system.map((block) => block.text).join('\n\n'),
           // Image generation uses a separate paid model account; the local CLI
           // connection must never imply that the user's subscription covers it.
-          tools: runTools.filter((tool) => tool.name !== 'generate_image'),
+          tools: granted,
           maxTurns: HARNESS_MAX_TURNS,
           isCanceled: canceled,
           signal: abort.signal,
           execute: async (block) => {
-            if (canceled())
-              return {
-                type: 'tool_result',
-                tool_use_id: block.id,
-                content: 'This task has been stopped.',
-                is_error: true,
-              }
             /* the harness has no turns to count: a screenshot answered before the next call
                is taken as seen, since Claude Code asks for a call once the earlier results
                are in front of the model (calls sent together in one message are the
                exception, and only a run stopped at its limit reads this) */
             markChecksSeen(runState)
-            return execTool(block, canvasId, actor, runState)
+            return execute(block)
           },
         })
         if (canceled()) return 'ran'
@@ -569,159 +499,39 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
         crashed = !result.success && !result.limitReached
         if (crashed && result.fromTondo) tondoReason = result.text
         else if (crashed) crashDetail = result.text
-        messages.push({ role: 'assistant', content: [{ type: 'text', text: result.text }] })
+        closingText = result.text
         if (crashed) actions.agentSummary(canvasId, actor, result.text)
-      } else
-        for (let turn = 0; turn < maxTurns && Date.now() < deadline; turn++) {
-          if (canceled()) return 'ran'
-          /* the status showing when the connection dropped, so a recovered
-             run picks its narration back up instead of staying "reconnecting" */
-          let interruptedStatus: string | undefined
-          /* the retries' status lines, in the order they happen */
-          let retried = Promise.resolve()
-          markChecksSeen(runState)
-          const res = await retryModelTurn(
-            () =>
-              runModel({
-                maxTokens: 16000,
-                system: [...system, ...noVisionBlock],
-                tools: runTools,
-                messages,
-                signal: abort.signal,
-              }),
-            {
-              isCanceled: canceled,
-              onRetry: (attempt) => {
-                console.warn(
-                  `[resident] model connection interrupted canvas=${canvasId} turn=${turn + 1} retry=${attempt}`,
-                )
-                retried = retried.then(async () => {
-                  interruptedStatus ??= await currentStatus(canvasId, actor)
-                  await actions.setAgentStatus(
-                    canvasId,
-                    actor,
-                    `Model connection interrupted — reconnecting (${attempt}/2)…`,
-                  )
-                })
-              },
-            },
-          )
-          await retried
-          if (interruptedStatus !== undefined) await actions.setAgentStatus(canvasId, actor, interruptedStatus)
-
-          if (canceled()) return 'ran'
-          if (res.stop_reason === 'refusal') {
-            await actions.setAgentStatus(canvasId, actor, "Couldn't address that feedback", { failed: true })
-            refused = true
-            break
-          }
-
-          messages.push({ role: 'assistant', content: res.content })
-          turnsUsed = turn + 1
-          const toolBlocks = res.content.filter(
-            (block): block is Anthropic.ToolUseBlockParam => block.type === 'tool_use',
-          )
-          console.log(
-            `[resident] response canvas=${canvasId} turn=${turnsUsed} stop=${res.stop_reason} tools=${toolBlocks.map((block) => block.name).join(',') || 'none'}`,
-          )
-
-          /* A response can contain a complete tool_use block even when its stop
-         reason is max_tokens. The Messages protocol still requires an
-         immediate tool_result for every emitted tool id, so content blocks —
-         not stop_reason — are authoritative for tool execution. */
-          if (toolBlocks.length > 0) {
-            /* Models may emit an import and design mutations in one parallel
-             batch. Run imports first and defer every other call to the next
-             turn, when the model can inspect the imported source. Results
-             retain protocol order. */
-            const importInBatch = toolBlocks.some((block) => block.name === 'import_webpage')
-            let importFailureInBatch: string | undefined
-            const results = await executeGuardedBatch<Anthropic.ToolUseBlockParam, Anthropic.ToolResultBlockParam>(
-              toolBlocks,
-              {
-                priority: (block) => (block.name === 'import_webpage' ? 1 : 0),
-                blocked: (block) =>
-                  (canceled() ? 'This task has been stopped.' : undefined) ??
-                  importFailureInBatch ??
-                  (importInBatch && block.name !== 'import_webpage'
-                    ? 'The website import must be inspected before any design changes. Continue on the next turn by calling screenshot_frame on the imported source.'
-                    : undefined),
-                skipped: (block, reason) => ({
-                  type: 'tool_result',
-                  tool_use_id: block.id,
-                  content: `Skipped ${block.name}. ${reason}`,
-                  is_error: true,
-                }),
-                execute: async (block) => {
-                  const target = (block.input as Record<string, unknown>).frame_id
-                  console.log(
-                    `[resident] tool canvas=${canvasId} name=${block.name}${typeof target === 'string' ? ` frame=${target}` : ''}`,
-                  )
-                  const result = await execTool(block, canvasId, actor, runState)
-                  if (
-                    block.name === 'import_webpage' &&
-                    result.is_error &&
-                    !runState.blockedWebsites.has(websiteOf(block))
-                  ) {
-                    importFailureInBatch =
-                      'The website import failed. Correct the tool error and retry the import before making design changes.'
-                  }
-                  return result
-                },
-              },
-            )
-            messages.push({ role: 'user', content: results })
-            continue
-          }
-
-          if (res.stop_reason === 'max_tokens' && !outputLimitNudgeSent) {
-            outputLimitNudgeSent = true
-            messages.push({
-              role: 'user',
-              content: runState.noChange
-                ? 'Your response reached the output limit. Finish concisely. Only edit if the person requested changes.'
-                : `Your response reached the output limit before producing an executable edit. ${LARGE_FRAME_HINT} Verify the result with screenshot_frame.`,
-            })
-            continue
-          }
-
-          /* a run that stopped at a website it could not reach is not pushed to
-             make the change anyway: that is how a site's content gets invented */
-          if (
-            missingWork() &&
-            runState.blockedWebsites.size === 0 &&
-            !mutationNudgeSent &&
-            cards.some(
-              (card) =>
-                !card.scope || scopeTargets(card.scope).some((t) => store.getFrame(t.frameId)?.canvasId === canvasId),
-            )
-          ) {
-            mutationNudgeSent = true
-            messages.push({
-              role: 'user',
-              content:
-                (runState.noChange
-                  ? 'If the person only wants an answer or a pause, call finish_without_changes with your reply. '
-                  : '') +
-                'If an edit was requested, it has not been delivered yet. Imported source frames do not count. Make only the requested change, then verify it with screenshot_frame.',
-            })
-            continue
-          }
-          if (
-            cards.length > 0 &&
-            uncheckedChanges(runState, canvasId).length > 0 &&
-            checkReminders < MAX_CHECK_REMINDERS
-          ) {
-            checkReminders += 1
-            messages.push({
-              role: 'user',
-              content: `You have not visually verified everything you changed. ${stillToCheckOn(runState, canvasId)} Inspect each render and fix any problems before finishing.`,
-            })
-            continue
-          }
-          finished = true
-          break
+      } else {
+        const result = await runOrbitTask({
+          target,
+          canvasId,
+          actor,
+          cards,
+          tasks,
+          claimed,
+          commentCount: comments.length,
+          workText,
+          system,
+          runTools,
+          kickoff,
+          runState,
+          allowed,
+          canceled,
+          abort,
+          missingWork,
+          connectionErrors,
+          execute,
+        })
+        turnsUsed = result.turns
+        commitSession = result.commit
+        if (canceled() || result.stop === 'aborted') return 'ran'
+        if (result.stop === 'refusal') {
+          await actions.setAgentStatus(canvasId, actor, "Couldn't address that feedback", { failed: true })
+          refused = true
         }
+        finished = result.stop === 'complete'
+        closingText = result.text
+      }
     } catch (err) {
       /* a stopped run's cards are already failed; whatever its last turn
          threw is noise, not a crash to report */
@@ -732,15 +542,15 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
          gets its own wording all the way through to the card — but only when
          the credential is theirs: a server-tier run has no account to
          reconnect, whatever error class its transport leaks */
-      accountError = err instanceof ModelConfigurationError && model.userId ? err.message : undefined
-      staleAccount = err instanceof ModelAuthError && !!model.userId
+      accountError = err instanceof ModelConfigurationError && target.userId ? err.message : undefined
+      staleAccount = err instanceof ModelAuthError && !!target.userId
       /* likewise a model the account cannot run yet (Astra not on the plan): the
          fix is a different tier in Settings, and a retry on the same one
          would only fail the same way */
-      unavailableModel = err instanceof ModelUnavailableError && !!model.userId
+      unavailableModel = err instanceof ModelUnavailableError && !!target.userId
       /* only the person's own connection: a server-tier error is about our
          account (its billing, its limits), not one they can act on */
-      if (model.userId && err instanceof Error && connectionErrors.has(err)) crashDetail = err.message
+      if (target.userId && err instanceof Error && connectionErrors.has(err)) crashDetail = err.message
       console.error('[resident] run errored', err)
       await actions.setAgentStatus(
         canvasId,
@@ -800,30 +610,21 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     if (finished) {
       /* The closing summary remains useful when a no-op card is returned to
          the queue: it tells the human why no deliverable was accepted. */
-      const last = messages[messages.length - 1]
-      if (cappedDone || (last?.role === 'assistant' && Array.isArray(last.content))) {
-        /* A desktop shell may supply placeholder text when the agent ends after its last tool. */
-        summary =
-          runState.noChange?.answer ??
-          (!cappedDone && last?.role === 'assistant' && Array.isArray(last.content)
-            ? last.content
-                .filter((b): b is Anthropic.TextBlock => b.type === 'text')
-                .map((b) => b.text)
-                .join(' ')
-            : CAPPED_SUMMARY)
-        console.log(`[resident] summary canvas=${canvasId} ${summary.replace(/\s+/g, ' ').trim().slice(0, 500)}`)
-        actions.agentSummary(canvasId, actor, summary)
-        /* the agent's answer in the Agents tab's chat, beside the prompt */
-        await actions.recordWorkReply(
-          canvasId,
-          { cardIds: cards.map((c) => c.id), feedbackIds: claimed.map((f) => f.id) },
-          summary,
-          model.label,
-        )
-      }
+      summary = runState.noChange?.answer ?? (cappedDone ? CAPPED_SUMMARY : closingText)
+      console.log(`[resident] summary canvas=${canvasId} ${summary.replace(/\s+/g, ' ').trim().slice(0, 500)}`)
+      actions.agentSummary(canvasId, actor, summary)
+      /* the agent's answer in the Agents tab's chat, beside the prompt */
+      await actions.recordWorkReply(
+        canvasId,
+        { cardIds: cards.map((c) => c.id), feedbackIds: claimed.map((f) => f.id) },
+        summary,
+        target.label,
+      )
     }
     if (canceled()) return 'ran'
     if (finished && !blockedWebsiteAccess && !noMutation && !unverifiedMutation) {
+      // A storage failure must never requeue already applied canvas writes.
+      await commitSession?.(summary).catch((error: unknown) => console.error('[orbit] could not save session', error))
       for (const f of claimed) await actions.completeTaskFeedback(canvasId, f.id)
       await settleComments(canvasId, comments, actor, { ok: true, summary }, runState)
       /* a card moves to the next agent in its pipeline, or finishes here */
@@ -833,18 +634,18 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       if (staleAccount) {
         reason =
           accountError ??
-          `${model.label} turned down the connected account. Reconnect it in Settings → Orbit, then retry.${blockedWebsiteAccess ? ` ${blockedWebsiteAccess}` : ''}`
+          `${target.label} turned down the connected account. Reconnect it in Settings → Orbit, then retry.${blockedWebsiteAccess ? ` ${blockedWebsiteAccess}` : ''}`
       } else if (unavailableModel) {
-        reason = `${model.label} is not available on your connected account yet. Pick another model in Settings, then retry.`
+        reason = `${target.label} is not available on your connected account yet. Pick another model in Settings, then retry.`
       } else if (blockedWebsiteAccess) {
         reason = blockedWebsiteAccess
       } else if (refused) {
         reason = `${roleDisplayName(role)} could not take this request. Retry when you are ready.`
       } else if (crashed) {
-        reason = tondoReason ?? crashReason(roleDisplayName(role), model.label, crashDetail)
+        reason = tondoReason ?? crashReason(roleDisplayName(role), target.label, crashDetail)
         if (crashDetail)
           console.log(
-            `[resident] crash detail canvas=${canvasId} provider=${model.provider} ${failureDetail(crashDetail)}`,
+            `[resident] crash detail canvas=${canvasId} provider=${target.provider} ${failureDetail(crashDetail)}`,
           )
       } else if (exhausted) {
         reason = `${roleDisplayName(role)} hit its limit before the work was done. Anything it made is still on the canvas; retry to have it continue.`
@@ -868,9 +669,4 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     await actions.setAgentStatus(canvasId, actor, '')
   }
   return 'ran'
-}
-
-/** What the agent's panel entry currently says, or '' when nothing is open. */
-async function currentStatus(canvasId: string, actor: Actor): Promise<string> {
-  return (await actions.tasks(canvasId)).find((t) => isAgentsTask(t, actor) && !t.endedAt && !t.queuedBy)?.status ?? ''
 }

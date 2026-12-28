@@ -9,10 +9,10 @@ vi.mock('../server/db/persist.ts', () => ({ saveCanvas: () => {}, saveFrame: () 
 /* Clients cut what a server says in its handshake: Claude Code at 4,096 characters
    (2,048 in older versions), and ChatGPT reads the first 512 most. What does not fit was
    never read, so the instructions keep to the oldest cut and the rest lives in get_guide:
-   a main guide every agent loads, and topics loaded when a task needs one. */
+   an optional reference with topics for specific tasks. */
 
 const OLDEST_CLAUDE_CODE_CUT = 2048
-const MAIN_GUIDE_BUDGET = 30_000
+const MAIN_GUIDE_BUDGET = 5_000
 
 async function connect() {
   const client = new Client({ name: 'instructions-test', version: '1.0.0' })
@@ -31,7 +31,8 @@ describe('server instructions', () => {
     expect(sent.length).toBeLessThanOrEqual(OLDEST_CLAUDE_CODE_CUT)
   })
 
-  it('say to load the guide within the first 512 characters', () => {
+  it('make the optional guide discoverable without a compulsory first call', () => {
+    expect(INSTRUCTIONS).not.toMatch(/must call|before using other/i)
     expect(INSTRUCTIONS.slice(0, 512)).toContain('get_guide({ topic: "tondo-instructions" })')
   })
 })

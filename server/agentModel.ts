@@ -1,19 +1,7 @@
+import { turnUsage, type TurnUsage } from '../packages/model/usage.ts'
+import { orbitAvailable } from './orbitRuntime.ts'
 import { env } from './env.ts'
 import { DESCRIBER_ANTHROPIC_MODEL, DESCRIBER_MISTRAL_MODEL, DESCRIBER_MODELS } from '../shared/modelMenu.ts'
-import { localProviderOn, readConnections, usableAccount, type Connections } from './agentDefaults.ts'
-import { NO_CLI_AGENTS } from './cliAgentPreferences.ts'
-import { geminiCloudRuns, geminiCloudWorkerFor } from './geminiCloudRuns.ts'
-import { localAgentRuns, type LocalHarnessRequest } from './localAgentRuns.ts'
-import {
-  CLI_AGENT_NAMES,
-  CLI_DEFAULT_MODEL,
-  cliAgentOf,
-  isClaudeEffort,
-  isClaudeModel,
-  localAgentKindOf,
-  type CliAgentProvider,
-  type LocalAgentResult,
-} from '../shared/localAgent.ts'
 import type { RunnerPick } from '../shared/agentRunner.ts'
 import Anthropic from '@anthropic-ai/sdk'
 import {
@@ -54,7 +42,7 @@ import {
    mistral-key account uses, on the server's own key */
 
 /**
- * Which model runs a Orbit turn, and on whose bill.
+ * Which model runs an Orbit turn, and on whose bill.
  *
  * Two layers, resolved in this order:
  *
@@ -73,9 +61,11 @@ import {
  */
 
 export type ServerProvider = 'anthropic' | 'azure' | 'mistral'
-type Provider = ServerProvider | AccountKind | 'claude-local' | CliAgentProvider | 'gemini-cloud'
+type Provider = ServerProvider | AccountKind
 
 export interface AgentTurnRequest {
+  /** Stable for a conversation, including retries. Omit for one-shot requests. */
+  cacheKey?: string
   /** ordered system blocks; `cache` marks an Anthropic cache breakpoint */
   system: { text: string; cache?: boolean }[]
   tools: Anthropic.Tool[]
@@ -86,6 +76,7 @@ export interface AgentTurnRequest {
 }
 
 export interface AgentTurnResult {
+  usage?: TurnUsage
   content: TurnBlock[]
   stop_reason: StopReason
 }
@@ -99,7 +90,6 @@ export interface AgentModel {
   /** false = the model cannot see images and the run degrades to no visual
    *  review; absent means true (every pre-roster provider has vision) */
   vision?: boolean
-  runHarness?: (req: LocalHarnessRequest) => Promise<LocalAgentResult>
   run(req: AgentTurnRequest): Promise<AgentTurnResult>
 }
 
@@ -146,11 +136,15 @@ export async function runAnthropicTurn(
   model: string,
   req: AgentTurnRequest,
 ): Promise<AgentTurnResult> {
+  // A moving breakpoint covers the growing tool transcript. It needs one of
+  // four slots, in addition to the stable system, skills and code blocks.
+  const rolling = req.cacheKey && req.system.filter((block) => block.cache).length < 4
   const res = await client.messages
     .stream(
       {
         model,
         max_tokens: req.maxTokens,
+        ...(rolling && { cache_control: { type: 'ephemeral' as const } }),
         system: req.system.map((block) => ({
           type: 'text' as const,
           text: block.text,
@@ -170,7 +164,8 @@ export async function runAnthropicTurn(
         : res.stop_reason === 'tool_use'
           ? 'tool_use'
           : 'end_turn'
-  return { content: res.content as TurnBlock[], stop_reason: stop }
+  const usage = turnUsage(res.usage, 'messages')
+  return { content: res.content as TurnBlock[], stop_reason: stop, ...(usage && { usage }) }
 }
 
 function azureTier(): AgentModel | null {
@@ -189,13 +184,7 @@ function azureTier(): AgentModel | null {
     label: `Orbit (${deployment})`,
     async run(req) {
       try {
-        return await runAzureTurn(config, {
-          system: joinSystem(req),
-          tools: req.tools,
-          messages: req.messages,
-          maxTokens: req.maxTokens,
-          signal: req.signal,
-        })
+        return await runAzureTurn(config, flatTurn(req))
       } catch (err) {
         /* these are the SERVER's credentials — "reconnect your account" would
            send users chasing a connection they don't have */
@@ -231,13 +220,7 @@ function mistralTier(model: string = env.TONDO_AGENT_MISTRAL_MODEL): AgentModel 
     vision: true,
     async run(req) {
       try {
-        return await runChatCompletionsTurn(mistralConfig(apiKey, model, true), {
-          system: joinSystem(req),
-          tools: req.tools,
-          messages: req.messages,
-          maxTokens: req.maxTokens,
-          signal: req.signal,
-        })
+        return await runChatCompletionsTurn(mistralConfig(apiKey, model, true), flatTurn(req))
       } catch (err) {
         /* these are the SERVER's credentials — "reconnect your account" would
            send users chasing a connection they don't have */
@@ -265,7 +248,7 @@ function serverProvider(): ServerProvider {
  *  and whether it actually can. */
 export function serverTierInfo(): { provider: ServerProvider; ready: boolean } {
   const provider = serverProvider()
-  return { provider, ready: !env.TONDO_HOSTED && serverTiers[provider]() !== null }
+  return { provider, ready: orbitAvailable() && !env.TONDO_HOSTED && serverTiers[provider]() !== null }
 }
 
 const warnedAbout = new Set<string>()
@@ -304,10 +287,9 @@ const CHAT_COMPLETIONS_CONFIGS: Partial<
   'mistral-key': mistralConfig,
 }
 
-/* the OpenAI-shaped transports take one system string; cache breakpoints are
-   an Anthropic concept and simply flatten away */
-function joinSystem(req: AgentTurnRequest): string {
-  return req.system.map((block) => block.text).join('\n\n')
+/** Responses and Chat Completions take the same turn with one system string. */
+function flatTurn(req: AgentTurnRequest) {
+  return { ...req, system: req.system.map((block) => block.text).join('\n\n') }
 }
 
 /* ---------------------------------------------------------------- */
@@ -357,6 +339,8 @@ export function customTurn(target: CustomTarget, model: CustomModel): AgentModel
       try {
         return await runAnthropicTurn(client, model.id, {
           ...req,
+          // Compatible endpoints may not implement automatic prompt caching.
+          cacheKey: undefined,
           messages: model.vision ? req.messages : withoutImages(req.messages),
           maxTokens: budget(req),
         })
@@ -378,14 +362,7 @@ export function customTurn(target: CustomTarget, model: CustomModel): AgentModel
     ...(config.tokenParam ? { tokenParam: config.tokenParam } : {}),
     fetch: customProviderFetch,
   }
-  return (req) =>
-    runChatCompletionsTurn(chat, {
-      system: joinSystem(req),
-      tools: req.tools,
-      messages: req.messages,
-      maxTokens: budget(req),
-      signal: req.signal,
-    })
+  return (req) => runChatCompletionsTurn(chat, { ...flatTurn(req), maxTokens: budget(req) })
 }
 
 /**
@@ -485,13 +462,7 @@ function byoModel(account: ModelAccount): AgentModel {
         }
         return runChatCompletionsTurn(
           lechatConfig(live.accessToken, live.accountId, live.plan, model, option.vision, effort),
-          {
-            system: joinSystem(req),
-            tools: req.tools,
-            messages: req.messages,
-            maxTokens: req.maxTokens,
-            signal: req.signal,
-          },
+          flatTurn(req),
         )
       },
     }
@@ -507,14 +478,7 @@ function byoModel(account: ModelAccount): AgentModel {
       label: `${BYO_LABELS[kind]} (${model})`,
       userId: account.userId,
       vision,
-      run: (req) =>
-        runChatCompletionsTurn(config, {
-          system: joinSystem(req),
-          tools: req.tools,
-          messages: req.messages,
-          maxTokens: req.maxTokens,
-          signal: req.signal,
-        }),
+      run: (req) => runChatCompletionsTurn(config, flatTurn(req)),
     }
   }
   return {
@@ -525,103 +489,16 @@ function byoModel(account: ModelAccount): AgentModel {
       /* refreshed per turn, not per run: a long design run outlives an
          hour-long access token */
       const live = await withFreshToken(account)
-      return runOpenAiTurn(live, {
-        system: joinSystem(req),
-        tools: req.tools,
-        messages: req.messages,
-        maxTokens: req.maxTokens,
-        signal: req.signal,
-      })
+      return runOpenAiTurn(live, flatTurn(req))
     },
   }
 }
 
-/**
- * Pick the model for one run, billed to exactly one person: `payerId` is the
- * human whose work the run is about to claim. Returns null when nothing can
- * run it — they have no account of their own and the server tier is off.
- *
- * A connected account wins outright: someone who has just linked their own
- * subscription expects the very next task to run on it, and the free tier is a
- * trial to get them here, not a balance to spend down first. It also means
- * connecting stops costing us anything from that moment on.
- *
- * `pick` is what the card asked for (the composer's choice): one of the
- * person's connections — the Claude Plan or a CLI agent on their desktop, or
- * one of their model accounts — and the model and effort on it. Work without a pick (a
- * comment, an automation), or with one naming a connection that is gone or
- * switched off, runs on their default (agentDefaults.ts).
- */
-export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<AgentModel | null> {
-  if (!payerId) return env.TONDO_HOSTED ? null : serverTiers[serverProvider()]()
-  const worker = geminiCloudWorkerFor(payerId)
-  if (worker) {
-    return {
-      provider: 'gemini-cloud',
-      label: 'Gemini CLI (cloud pilot)',
-      userId: payerId,
-      runHarness: (req) => geminiCloudRuns.start(payerId, worker, req),
-      run: () =>
-        Promise.reject(
-          new Error('Gemini cloud pilot supports canvas tasks only. Repository imports require a server provider.'),
-        ),
-    }
-  }
-  const connections = await readConnections(payerId).catch((err): Connections => {
-    console.error('[orbit] could not read the connected model accounts', err)
-    return { plan: { enabled: false, model: 'default' }, accounts: [], default: undefined }
-  })
-  const picked =
-    pick &&
-    (localAgentKindOf(pick.provider)
-      ? localProviderOn(connections, pick.provider)
-      : usableAccount(connections, pick.provider))
-  const provider = picked ? pick.provider : connections.default
-  /* the pick's model and effort apply only to the connection it named */
-  const own = picked ? pick : undefined
-  if (provider === 'claude-local') {
-    /* the Plan never hands its work to another connection while the desktop is away */
-    if (!localAgentRuns.online(payerId)) return null
-    const plan = connections.plan
-    const run = {
-      model: own && isClaudeModel(own.model) ? own.model : plan.model,
-      effort: own && isClaudeEffort(own.effort) ? own.effort : plan.effort,
-    }
-    return {
-      provider: 'claude-local',
-      label: `Claude CLI (${run.model}${run.effort ? `, ${run.effort} effort` : ''})`,
-      userId: payerId,
-      runHarness: (req) => localAgentRuns.start(payerId, run, req),
-      run: () =>
-        Promise.reject(
-          new Error('Repository imports require a server provider. Select your connected account in Settings.'),
-        ),
-    }
-  }
-  const cliAgent = cliAgentOf(provider)
-  if (cliAgent) {
-    /* like the Plan, a CLI agent never hands its work on while the desktop is away */
-    if (!localAgentRuns.online(payerId, cliAgent)) return null
-    const preference = (connections.cli ?? NO_CLI_AGENTS)[cliAgent]
-    /* a pick names a model the CLI listed, or the CLI's own default */
-    const listed = (id: string | undefined) => id === CLI_DEFAULT_MODEL || (!!id && preference.models.includes(id))
-    const run = { agent: cliAgent, model: own && listed(own.model) ? own.model! : preference.model }
-    const name = CLI_AGENT_NAMES[cliAgent]
-    return {
-      provider: provider as CliAgentProvider,
-      label: run.model === CLI_DEFAULT_MODEL ? name : `${name} (${run.model})`,
-      userId: payerId,
-      runHarness: (req) => localAgentRuns.start(payerId, run, req),
-      run: () =>
-        Promise.reject(
-          new Error('Repository imports require a server provider. Select your connected account in Settings.'),
-        ),
-    }
-  }
-  const account = usableAccount(connections, provider)
+export async function orbitModel(account: ModelAccount | null, pick?: RunnerPick): Promise<AgentModel | null> {
+  if (!orbitAvailable()) return null
   if (account) {
     if (account.kind === 'mistral-sub') await lechatMenu(account)
-    return byoModel(accountWithPick(account, own))
+    return byoModel(accountWithPick(account, pick))
   }
   return env.TONDO_HOSTED ? null : serverTiers[serverProvider()]()
 }

@@ -17,6 +17,8 @@ page: [INDEX.md](INDEX.md).
   its key field or sign-in under it) and "Image model" (`ImageModelCard.tsx`, a pickable list);
   `agent_defaults`
   stores the marked provider (`PUT /api/agent-runners/default`, connected and on only).
+  With `TONDO_ORBIT_ENABLED=false` or the Orbit package absent, model accounts remain available
+  for image features. Only external harnesses can run tasks and the server task allowance is zero.
   `resolveDefault` passes over a mark on a connection that is gone or off, then falls back to the
   Plan while on, then the account
   connected first that is on. Account routes (`server/routes/modelAccounts.ts`) are per kind (`/api/model-account/:kind` takes
@@ -41,12 +43,12 @@ page: [INDEX.md](INDEX.md).
   `chatgptProviderSwitch.test.tsx`, `promptComposer.test.tsx`.
 - Which connection runs a task (`shared/agentRunner.ts`, `server/agentRunners.ts`):
   `GET /api/agent-runners` lists every connection that is on, with its menus, plus `default`.
-  The composer's `ModelPicker` offers each one and its models; the pick is this browser's
+  The composer groups connections under Orbit models and External agents. The pick is this browser's
   (`src/lib/runnerPick.ts`, `tondo:agent-runner`), rides on the card as `runner` (a `RunnerPick`:
   provider, model, effort; `tasks.runner` JSON, migration 0045) and the send button's meter names
-  it. `pickModel(payerId, pick)` honours it for that run when the named connection is on, a
-  model the provider does not know runs on the connection's configured one, and anything else
-  runs on the default. One resident run claims work that agrees on the pick (`actions.nextWork`,
+  it. `pickRunner(payerId, pick)` in `server/taskRunner.ts` selects an external harness or an Orbit model.
+  Missing desktop connections wait for reconnection. Missing Orbit accounts can fall back to another
+  Orbit provider. The operator-managed Gemini cloud pilot always uses the cloud harness. One resident run claims work that agrees on the pick (`actions.nextWork`,
   the `runner` filter on the take functions): comments and automations carry none and run on
   the default, feedback runs on what its task ran on (kept on the feedback, `feedback.runner`,
   migration 0047, so a trimmed task history cannot move it). Tests: `agentRunner.fast.test.ts`,
@@ -93,7 +95,7 @@ page: [INDEX.md](INDEX.md).
 - DeepSeek and Kimi keys (`deepseek-key`, `kimi-key`) and the Kimi Code plan (`kimi-code`, a
   Kimi membership's key, sent with a `Tondo/<version>` User-Agent as Kimi Code's terms require),
   plus a Mistral key (`mistral-key`, La Plateforme), run on the Chat Completions transport
-  (`server/chatCompletionsAgent.ts`) against fixed URLs
+  (`packages/model/chat.ts`, configured in `server/chatCompletionsAgent.ts`) against fixed URLs
   (`DEEPSEEK_CHAT_URL`, `KIMI_CHAT_URL`, `KIMI_CODE_CHAT_URL`, `MISTRAL_CHAT_URL`, an operator's override only). Both refuse a tool-calling conversation that drops an earlier turn's
   `reasoning_content`, so the transport keeps it as a `thinking` block in the run's history and
   sends it back where the config sets `echoReasoning`. Tests: the `reasoning_content` cases in

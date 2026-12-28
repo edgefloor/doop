@@ -1,3 +1,4 @@
+import { COPY_IMAGE_DESCRIPTION, LIST_FILES_DESCRIPTION, READ_FILE_DESCRIPTION } from '../../canvasFiles.ts'
 import { env } from '../../env.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -5,14 +6,46 @@ import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { MAX_FONT_BYTES } from '../../../shared/fonts.ts'
 import { addCanvasFont, uploadedFontResult } from '../../canvasFontUpload.ts'
 import * as assets from '../../assets.ts'
-import { uploadCap } from '../../entitlements.ts'
 import { IMAGE_UPLOAD_LIMITS } from '../../guide.ts'
 import { text, err } from '../responses.ts'
 import { takeUploadSlot, UPLOADS_PER_MIN } from '../rateLimits.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 export function registerAssetTools(server: McpServer, ctx: ToolContext): void {
-  const { owner, ownerId, actorFrom, canvasFor, noCanvas, withFeedback } = ctx
+  const { owner, ownerId, actorFrom, canvasFor, noCanvas, withFeedback, sharedHandler } = ctx
+
+  const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  server.registerTool(
+    'list_files',
+    {
+      title: 'List files',
+      description: LIST_FILES_DESCRIPTION,
+      annotations,
+      inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.list_files },
+    },
+    sharedHandler('list_files'),
+  )
+  server.registerTool(
+    'read_file',
+    {
+      title: 'Read a file',
+      description: READ_FILE_DESCRIPTION,
+      annotations,
+      inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.read_file },
+    },
+    sharedHandler('read_file'),
+  )
+
+  server.registerTool(
+    'copy_image_to_canvas',
+    {
+      title: 'Copy an image into this canvas',
+      description: COPY_IMAGE_DESCRIPTION,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.copy_image_to_canvas, agent_name: agentName },
+    },
+    sharedHandler('copy_image_to_canvas'),
+  )
 
   server.registerTool(
     'upload_asset',
@@ -21,15 +54,7 @@ export function registerAssetTools(server: McpServer, ctx: ToolContext): void {
       description: `Upload an image (png/jpg/webp/avif/gif/svg, ${IMAGE_UPLOAD_LIMITS}) and get back a permanent public URL to reference in frame HTML (<img src>, CSS background) — use this instead of inlining data: URIs. Pick ONE input by where the file lives: (1) remote — pass source_url and the server fetches it; (2) LOCAL FILE — pass local_file=true to receive a one-time upload URL and a ready-to-run curl command, run it in your shell, and the curl response JSON contains the permanent url. (3) data — base64, LAST RESORT for tiny files (under ~100 KB) when you cannot run shell commands; larger base64 payloads are slow and corrupt easily. At most ${UPLOADS_PER_MIN} uploads a minute per account, so upload one after another rather than in a parallel burst. Icons from search_icons and photos from search_images are already hosted and need no upload.`,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
-        source_url: z.string().optional().describe('Public http(s) URL to fetch the file from (remote files)'),
-        local_file: z
-          .boolean()
-          .optional()
-          .describe('true = the file is on YOUR machine: returns a one-time upload URL + curl command to run'),
-        data: z
-          .string()
-          .optional()
-          .describe('The file as base64 (raw base64 or a data: URL). Last resort, tiny files only.'),
+        ...TOOL_SHAPES.upload_asset,
         canvas_id: z.string().describe('The canvas this asset belongs to'),
         agent_name: agentName,
       },
@@ -40,47 +65,27 @@ export function registerAssetTools(server: McpServer, ctx: ToolContext): void {
         return err(
           'provide exactly one of: source_url (remote file), local_file=true (local file — returns a curl command), or data (small base64)',
         )
+      if (!local_file) return sharedHandler('upload_asset')({ canvas_id, agent_name, data, source_url })
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       const limited = takeUploadSlot(ownerId ?? agent_name)
       if (limited) return err(limited)
-      if (local_file) {
-        const { token, expiresAt } = assets.createUploadTicket({
-          canvasId: canvas_id,
-          ownerId,
-          uploadedBy: agent_name,
-        })
-        const upload_url = `${env.BETTER_AUTH_URL}/u/${token}`
-        return await withFeedback(
-          text({
-            ok: true,
-            upload_url,
-            command: `curl -sS -T "<path-to-your-file>" ${upload_url}`,
-            expires_at: new Date(expiresAt).toISOString(),
-            note: 'One-time upload URL (single use, 15 min). Run the curl command in your shell with your real file path — its JSON response contains the permanent public url to use in frame HTML. Request a fresh ticket for each file.',
-          }),
-          canvas_id,
-          actorFrom(agent_name),
-        )
-      }
-      try {
-        const cap = uploadCap({ canvasId: canvas_id, userId: ownerId })
-        const buf = data
-          ? Buffer.from(data.replace(/^data:[^,]*;base64,/, ''), 'base64')
-          : await assets.fetchRemote(source_url!, cap.bytes)
-        const asset = await assets.createAsset(buf, { canvasId: canvas_id, ownerId, uploadedBy: agent_name }, cap)
-        const url = `${env.BETTER_AUTH_URL}/a/${asset.id}.${asset.ext}`
-        const result = text({
+      const { token, expiresAt } = assets.createUploadTicket({
+        canvasId: canvas_id,
+        ownerId,
+        uploadedBy: agent_name,
+      })
+      const upload_url = `${env.BETTER_AUTH_URL}/u/${token}`
+      return await withFeedback(
+        text({
           ok: true,
-          url,
-          mime: asset.mime,
-          size_bytes: asset.size,
-          usage: `<img src="${url}" alt="">`,
-          note: 'Permanent public URL — safe to reference in any frame on any canvas.',
-        })
-        return await withFeedback(result, canvas_id, actorFrom(agent_name))
-      } catch (e) {
-        return err(e instanceof Error ? e.message : 'upload failed')
-      }
+          upload_url,
+          command: `curl -sS -T "<path-to-your-file>" ${upload_url}`,
+          expires_at: new Date(expiresAt).toISOString(),
+          note: 'One-time upload URL (single use, 15 min). Run the curl command in your shell with your real file path — its JSON response contains the permanent public url to use in frame HTML. Request a fresh ticket for each file.',
+        }),
+        canvas_id,
+        actorFrom(agent_name),
+      )
     },
   )
 

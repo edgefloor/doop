@@ -26,7 +26,6 @@ const { store } = await import('../server/store.ts')
 const { renderedHtml } = await import('./rendered.ts')
 const { componentWriteNotes, runComponentTool } = await import('../server/componentTools.ts')
 const { reviewWrittenFrame, streamChunkNotes } = await import('../server/frameReview.ts')
-const { componentSystemPlan } = await import('../server/reuseNotes.ts')
 
 /**
  * What an agent hears right after a whole-frame write or a component write: blocks it wrote out
@@ -223,20 +222,9 @@ async function componentOn(canvasId: string, name: string, html: string) {
 const systemNotes = (notes: string[]) => notes.filter((note) => note.startsWith('COMPONENT SYSTEM:'))
 
 describe('the component system notes', () => {
-  it('asks for a component system before the first screen, and for composing from one after', async () => {
-    const canvasId = store.createCanvas('plan', 'kevin').id
-    expect(componentSystemPlan(store.getCanvas(canvasId)!)).toContain('has no components yet')
-    expect(componentSystemPlan(store.getCanvas(canvasId)!)).toContain('create_components')
-    await componentOn(canvasId, 'Button', '<button class="btn">Go</button>')
-    const plan = componentSystemPlan(store.getCanvas(canvasId)!)
-    expect(plan).toContain("compose this screen from the canvas's components (Button;")
-  })
-
-  it('tells a screen built without components on a canvas with none to set the system up', async () => {
+  it('does not request a new component system on an empty canvas', async () => {
     const notes = systemNotes(await write(store.createCanvas('bare', 'kevin').id, screen))
-    expect(notes).toHaveLength(1)
-    expect(notes[0]).toContain('the canvas has no component system yet')
-    expect(notes[0]).toContain('create_components')
+    expect(notes).toEqual([])
   })
 
   it('names the components a screen ignores, and goes quiet once it uses one', async () => {
@@ -269,6 +257,7 @@ describe('the component system notes', () => {
 
   it('says it once per stream: on the chunk that shows the screen, not on every chunk or again at the end', async () => {
     const canvasId = store.createCanvas('stream', 'kevin').id
+    await componentOn(canvasId, 'Button', '<button class="btn">Go</button>')
     const frame = actions.createFrame(canvasId, { name: 'Screen', html: '' }, agent)!
     const chunk = async (html: string, flags: { start?: boolean; done?: boolean } = {}) =>
       systemNotes(await streamChunkNotes(actions.appendFrameHtml(frame.id, html, agent, flags)!, flags))

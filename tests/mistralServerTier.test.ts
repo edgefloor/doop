@@ -24,7 +24,8 @@ vi.mock('../server/modelAccounts.ts', async (importOriginal) => ({
 }))
 vi.mock('../server/localAgentRuns.ts', () => ({ localAgentRuns: { online: mocks.online, start: vi.fn() } }))
 vi.stubGlobal('fetch', mocks.fetch)
-import { pickModel, serverDescriber, serverTierInfo } from '../server/agentModel.ts'
+import { pickRunner } from '../server/taskRunner.ts'
+import { serverDescriber, serverTierInfo } from '../server/agentModel.ts'
 
 const request = {
   system: [{ text: 'Design', cache: true }],
@@ -67,10 +68,10 @@ describe('the mistral server tier', () => {
   it('runs unpicked work on the server key, posting Chat Completions to api.mistral.ai', async () => {
     stubMistralTier()
     mocks.fetch.mockResolvedValue(completion('Done'))
-    const model = await pickModel('alice')
+    const model = await pickRunner('alice')
     expect(model).toMatchObject({ provider: 'mistral', label: 'Orbit (mistral-large-4)' })
     expect(model?.userId).toBeUndefined()
-    expect(await model!.run(request)).toMatchObject({ stop_reason: 'end_turn' })
+    expect(await model!.run!(request)).toMatchObject({ stop_reason: 'end_turn' })
     const [url, init] = mocks.fetch.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('https://api.mistral.ai/v1/chat/completions')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer mistral-server-key-test')
@@ -85,9 +86,9 @@ describe('the mistral server tier', () => {
     stubMistralTier()
     stubEnv('TONDO_AGENT_MISTRAL_MODEL', 'mistral-small-4')
     mocks.fetch.mockResolvedValue(completion('Hej'))
-    const model = await pickModel(undefined)
+    const model = await pickRunner(undefined)
     expect(model?.label).toBe('Orbit (mistral-small-4)')
-    await model!.run(request)
+    await model!.run!(request)
     expect(JSON.parse(String((mocks.fetch.mock.calls[0] as [string, RequestInit])[1].body)).model).toBe(
       'mistral-small-4',
     )
@@ -108,7 +109,7 @@ describe('the mistral server tier', () => {
       text: async () => 'invalid api key',
       body: null,
     })
-    const model = await pickModel('alice')
-    await expect(model!.run(request)).rejects.toThrow(/MISTRAL_API_KEY/)
+    const model = await pickRunner('alice')
+    await expect(model!.run!(request)).rejects.toThrow(/MISTRAL_API_KEY/)
   })
 })

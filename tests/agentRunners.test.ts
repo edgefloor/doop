@@ -180,3 +180,24 @@ describe('accountWithPick', () => {
     })
   })
 })
+
+it('keeps a desktop harness as the default and hides API runners when Orbit is disabled', async () => {
+  stubEnv('TONDO_ORBIT_ENABLED', 'false')
+  mocks.preference.mockResolvedValue({ enabled: true, model: 'default' })
+  mocks.accounts.mockResolvedValue([chatgpt])
+  mocks.stored.mockReturnValue([{ provider: 'chatgpt' }])
+  mocks.online.mockReturnValue(true)
+  const result = await listRunners('alice')
+  expect(result.runners.map((r) => r.provider)).toEqual(['claude-local'])
+  expect(result.default).toBe('claude-local')
+  const { pickRunner } = await import('../server/taskRunner.ts')
+  expect((await pickRunner('alice'))?.runHarness).toBeTypeOf('function')
+  expect(await pickRunner('alice', { provider: 'chatgpt' })).toBeNull()
+  expect(await pickRunner()).toBeNull()
+  stubEnv(
+    'TONDO_GEMINI_CLOUD_WORKERS',
+    JSON.stringify({ alice: { url: 'https://worker.example', token: 'x'.repeat(32) } }),
+  )
+  expect((await pickRunner('alice'))?.provider).toBe('gemini-cloud')
+  expect(await pickRunner('alice', { provider: 'chatgpt' })).toBeNull()
+})

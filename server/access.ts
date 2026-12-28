@@ -373,6 +373,39 @@ async function heldRows(userId: string) {
   return (await readCanvasesReaching(person)).filter(({ access }) => durableFrom(person, access) !== null)
 }
 
+/**
+ * Files can include unplaced uploads. Only discover source canvases the requester can
+ * edit through membership or an invitation. Read grants afresh for every chunk and copy.
+ * A lookup by file ID only needs the source and destination, even on a large account.
+ */
+export async function fileSourceCanvases(
+  userId: string,
+  canvasId: string,
+  scope: 'account' | 'workspace',
+  sourceId?: string | null,
+) {
+  const [people, rows] = await Promise.all([
+    readPeopleAccess([userId]),
+    readCanvasesAccess(sourceId ? [canvasId, sourceId] : [canvasId]),
+  ])
+  const person = people.get(userId)
+  const destination = rows.get(canvasId)
+  if (!person || !destination || !roleAllows(roleFrom(person, destination), 'edit'))
+    throw new Error('Canvas editor access required.')
+  const workspaceId = destination.workspaceId
+  const withinWorkspace = scope === 'workspace' || env.TONDO_HOSTED
+  if (withinWorkspace && (!workspaceId || !person.workspaces.has(workspaceId) || !scopedTo(userId, workspaceId)))
+    throw new Error('Workspace file access requires membership in the current canvas workspace.')
+  const candidates =
+    sourceId === undefined ? (await readCanvasesReaching(person)).map(({ access }) => access) : rows.values()
+  const ids = new Set<string>()
+  for (const canvas of candidates) {
+    if (withinWorkspace && canvas.workspaceId !== workspaceId) continue
+    if (roleAllows(durableFrom(person, canvas), 'edit')) ids.add(canvas.id)
+  }
+  return ids
+}
+
 /** The name of every canvas a user has for good, as its row holds it: what Home's activity feed
  *  labels its lines with. Reads no frames. */
 export async function canvasNamesFor(userId: string): Promise<Map<string, string>> {

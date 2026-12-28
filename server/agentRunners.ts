@@ -1,3 +1,4 @@
+import { orbitAvailable } from './orbitRuntime.ts'
 /**
  * The connections a person's composer may send a task to, as
  * `GET /api/agent-runners` lists them: the Claude Plan and each CLI agent
@@ -81,6 +82,7 @@ function nameOf(account: ModelAccount): string {
  *  state before showing it, and discard a menu from an intervening reconnect. */
 async function connectionsWithMenu(userId: string) {
   let connections = await readConnections(userId)
+  if (!orbitAvailable()) return { connections, subMenu: undefined }
   const sub = connections.accounts.find((account) => account.kind === 'mistral-sub')
   if (!sub) return { connections, subMenu: undefined }
   const menu = await lechatMenu(sub)
@@ -136,7 +138,7 @@ export async function listRunners(userId: string): Promise<AgentRunners> {
       models: cliAgentModels(agent, cli[agent]),
     })
   }
-  for (const account of connections.accounts) {
+  for (const account of orbitAvailable() ? connections.accounts : []) {
     if (!account.enabled || !runsAgent(account)) continue
     /* a Le Chat subscription's lineup is the account's live catalog, and its
        effort options are what the selected model's catalog entry supports */

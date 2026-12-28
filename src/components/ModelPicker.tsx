@@ -6,6 +6,7 @@ import { EffortSlider } from './ConnectionTable'
 import { useAgentModels } from './ModelAccount'
 import { useAgentRunners, useRunnerPick } from '../lib/runnerPick'
 import {
+  harnessName,
   resolveRunnerPick,
   runnerEfforts,
   type AgentRunner,
@@ -109,9 +110,12 @@ export function ModelPicker({ disabled = false }: { disabled?: boolean }) {
   const modelsOf = (runner: AgentRunner): RunnerOption[] =>
     runner.provider === liveKind && catalog?.live ? catalog.models : runner.models
 
-  const label = resolved
-    ? modelName(modelsOf(resolved.runner), resolved.pick.model ?? '')
-    : t('panels.activityTondoAgent')
+  const harness = harnessName(resolved?.runner.provider ?? runners?.default)
+  const agent = harness ?? t('panels.activityTondoAgent')
+  const label = resolved ? `${agent} · ${modelName(modelsOf(resolved.runner), resolved.pick.model ?? '')}` : agent
+  const connections = runners?.runners ?? []
+  const orbit = connections.filter((runner) => !isLocalProvider(runner.provider))
+  const external = connections.filter((runner) => isLocalProvider(runner.provider))
   const mark = resolved ? PROVIDER_MARK[resolved.runner.provider] : undefined
   /* the effort reads after the model, lighter, as in Settings */
   const efforts = resolved ? runnerEfforts(resolved.runner, resolved.pick.model ?? resolved.runner.model) : undefined
@@ -133,6 +137,9 @@ export function ModelPicker({ disabled = false }: { disabled?: boolean }) {
 
   const effortBlurbs = resolved?.runner.provider === 'claude-local' ? CLAUDE_EFFORT_BLURBS : EFFORT_BLURBS
 
+  // Operator-managed pilots always run the cloud CLI and have no model picker.
+  if (runners?.default === 'gemini-cloud') return <span className="truncate text-caption text-ink-soft">{agent}</span>
+
   return (
     <DropdownMenu onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
@@ -151,12 +158,16 @@ export function ModelPicker({ disabled = false }: { disabled?: boolean }) {
       <DropdownMenuContent side="top" align="end" width="auto">
         {runners && runners.runners.length > 0 ? (
           <>
-            {runners.runners.map((runner) => (
+            {[...orbit, ...external].map((runner) => (
               <Fragment key={runner.provider}>
-                {/* one connection needs no name; several are told apart by theirs */}
-                <DropdownMenuCaption>
-                  {runners.runners.length > 1 ? runner.name : t('models.model')}
-                </DropdownMenuCaption>
+                {runner === external[0] && orbit.length > 0 && <DropdownMenuSeparator />}
+                {runner === orbit[0] && (
+                  <DropdownMenuCaption className="text-ink">{t('models.orbitModels')}</DropdownMenuCaption>
+                )}
+                {runner === external[0] && (
+                  <DropdownMenuCaption className="text-ink">{t('models.externalAgents')}</DropdownMenuCaption>
+                )}
+                <DropdownMenuCaption>{harnessName(runner.provider) ?? runner.name}</DropdownMenuCaption>
                 <DropdownMenuRadioGroup
                   value={resolved?.runner.provider === runner.provider ? (resolved.pick.model ?? '') : ''}
                   onValueChange={(model) => choose(runner, model)}

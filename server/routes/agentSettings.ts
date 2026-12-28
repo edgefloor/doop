@@ -1,3 +1,4 @@
+import { orbitAvailable } from '../orbitRuntime.ts'
 import { MembershipError } from '../tondo/membership.ts'
 import { wake as wakeUserWork } from '../localAgent.ts'
 import type express from 'express'
@@ -53,7 +54,7 @@ export function mountAgentSettingsRoutes(app: express.Express): void {
           ? (await getLocalAgentPreference(userId)).enabled
           : local
             ? (await getCliAgentPreferences(userId))[local].enabled
-            : account?.enabled && modelAccounts.runsAgent(account)
+            : orbitAvailable() && account?.enabled && modelAccounts.runsAgent(account)
       if (!usable) return res.status(400).json({ error: 'connect and switch that on first' })
       await setStoredDefault(userId, provider)
       res.json(await accountsView(userId))

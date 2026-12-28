@@ -208,6 +208,8 @@ export const panels: Catalog['panels'] = {
   promptScopedElement: '范围限定在此画框中的 {name}',
   promptRemoveFrameScope: '移除画框范围',
   promptRemoveElementScope: '移除元素范围',
+  askHarness: '询问 {name}',
+  harnessPlaceholder: '让 {name} 帮你设计点什么…',
   promptAria: '询问 Orbit',
   promptPlaceholderFrame: '希望修改此画框的哪些地方…',
   promptPlaceholderElement: '希望修改此元素的哪些地方…',
@@ -223,8 +225,8 @@ export const panels: Catalog['panels'] = {
 
   modelAria: '模型：{label}',
   modelNoAccount: '尚未连接任何账号——若服务器配置了默认模型，Orbit 将使用服务器模型运行。',
-  modelSettings: '模型设置…',
-  modelConnect: '连接模型…',
+  modelSettings: '智能体和模型设置…',
+  modelConnect: '连接智能体或模型…',
 
   shareAccessNone: '无权限',
   shareAccessView: '可查看',

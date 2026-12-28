@@ -148,6 +148,17 @@ describe('the Agents tab composer', () => {
     expect(composer().closest('[data-slot="panel-tab-panel"]')?.getAttribute('data-state')).toBe('active')
   })
 
+  it('names the external agent in the prompt and send button', async () => {
+    mocks.agentRunners.mockResolvedValue({
+      default: 'claude-local',
+      runners: [{ provider: 'claude-local', name: 'Claude Plan', model: 'sonnet', models: [] }],
+    })
+    await render()
+    const field = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask Claude Code"]')
+    expect(field?.placeholder).toContain('Claude Code')
+    expect(container.querySelector('button[aria-label="Send"]')?.textContent).toBe('Ask Claude Code')
+  })
+
   it('sends on Enter and keeps a ⇧Enter draft', async () => {
     await render()
     await type('a hero for the pricing page')

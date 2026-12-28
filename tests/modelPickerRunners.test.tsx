@@ -78,12 +78,13 @@ afterEach(() => {
 it('shows the default connection’s model on the trigger and every connection in the menu', async () => {
   await act(async () => root.render(<ModelPicker />))
   await settle()
-  expect(trigger().textContent).toBe('Sonnet')
-  expect(trigger().getAttribute('aria-label')).toBe('Model: Sonnet')
+  expect(trigger().textContent).toBe('Claude Code · Sonnet')
+  expect(trigger().getAttribute('aria-label')).toBe('Model: Claude Code · Sonnet')
   await open()
   const text = document.body.textContent ?? ''
-  /* several connections: each group is its provider's name, nothing more */
-  expect(text).toContain('Claude Plan')
+  expect(text).toContain('Orbit models')
+  expect(text).toContain('External agents')
+  expect(text).toContain('Claude Code')
   expect(text).toContain('ChatGPT')
   expect(text).not.toContain('alice@example.com')
   expect(text).not.toContain('· default')
@@ -98,7 +99,7 @@ it('sends the next task to the picked connection and remembers it in this browse
   await open()
   await pickItem('GPT-5.6 Terra')
   /* the effort reads after the model, in a lighter span */
-  expect(trigger().textContent).toBe('GPT-5.6 TerraMedium')
+  expect(trigger().textContent).toBe('Orbit · GPT-5.6 TerraMedium')
   expect(currentRunnerPick()).toEqual({ provider: 'chatgpt', model: 'gpt-5.6-terra', effort: 'medium' })
   expect(JSON.parse(localStorage.getItem(RUNNER_PICK_KEY)!)).toEqual({
     provider: 'chatgpt',
@@ -116,8 +117,8 @@ it('keeps a stored pick for the Plan with its effort, and shows the dial', async
   useRunnerPick.setState({ stored: { provider: 'claude-local', model: 'opus', effort: 'max' } })
   await act(async () => root.render(<ModelPicker />))
   await settle()
-  expect(trigger().textContent).toBe('OpusMax')
-  expect(trigger().getAttribute('aria-label')).toBe('Model: Opus')
+  expect(trigger().textContent).toBe('Claude Code · OpusMax')
+  expect(trigger().getAttribute('aria-label')).toBe('Model: Claude Code · Opus')
   expect(currentRunnerPick()).toEqual({ provider: 'claude-local', model: 'opus', effort: 'max' })
   await open()
   /* effort is a stepped slider under the models, naming its level */
@@ -130,7 +131,7 @@ it('falls back to the default when the stored connection is gone', async () => {
   mocks.runners.mockResolvedValue({ runners: [both.runners[0]!], default: 'claude-local' })
   await act(async () => root.render(<ModelPicker />))
   await settle()
-  expect(trigger().textContent).toBe('Sonnet')
+  expect(trigger().textContent).toBe('Claude Code · Sonnet')
   expect(currentRunnerPick()).toEqual({ provider: 'claude-local', model: 'sonnet' })
 })
 
@@ -144,7 +145,7 @@ it('says so with nothing connected, and carries no pick', async () => {
   expect(currentRunnerPick()).toBeUndefined()
   await open()
   expect(document.body.textContent).toContain('Nothing connected yet')
-  expect(document.body.textContent).toContain('Connect a model…')
+  expect(document.body.textContent).toContain('Connect an agent or model…')
 })
 
 it('switches effort choices with the composer model, including none', async () => {
@@ -255,4 +256,13 @@ it('ignores a previous sign-in’s pending catalog after reconnection', async ()
   await act(async () => finishOld({ live: true, models: [{ id: 'old-account', name: 'Old model', blurb: '' }] }))
   expect(useRunnerPick.getState().runners?.runners[0]?.models.map((m) => m.id)).toEqual(['new-account'])
   expect(radio('Old model')).toBeUndefined()
+})
+
+it('shows the operator-managed cloud harness without offering an ineffective model choice', async () => {
+  mocks.runners.mockResolvedValue({ ...both, default: 'gemini-cloud' })
+  await act(async () => root.render(<ModelPicker />))
+  await settle()
+  expect(container.textContent).toBe('Gemini CLI')
+  expect(trigger()).toBeNull()
+  expect(currentRunnerPick()).toBeUndefined()
 })

@@ -1,5 +1,4 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { z } from 'zod'
 import { store } from '../../store.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { listedFrameVersions, readFrameVersion } from '../../sharedToolHandlers.ts'
@@ -123,18 +122,8 @@ export function registerFrameLifecycleTools(server: McpServer, ctx: ToolContext)
       title: 'Delete a frame',
       description: 'Delete a frame from its canvas.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-      inputSchema: { frame_id: z.string(), agent_name: agentName },
+      inputSchema: { ...TOOL_SHAPES.delete_frame, agent_name: agentName },
     },
-    async ({ frame_id, agent_name }) => {
-      const current = await frameFor(frame_id, 'edit')
-      if (!current) return noFrame(frame_id)
-      const frame = await runCanvasWrite(current.canvasId, {
-        type: 'delete-frame',
-        frameId: frame_id,
-        actor: actorFrom(agent_name),
-      })
-      if (!frame) return noFrame(frame_id)
-      return text({ ok: true, deleted: frame.name })
-    },
+    ctx.sharedFrameHandler('delete_frame'),
   )
 }

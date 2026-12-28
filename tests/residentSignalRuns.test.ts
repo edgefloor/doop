@@ -3,11 +3,16 @@ import type { LocalHarnessRequest } from '../server/localAgentRuns.ts'
 import type { AgentTask, TaskFeedback } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 
-const mocks = vi.hoisted(() => ({ pickModel: vi.fn(), signal: vi.fn() }))
+const mocks = vi.hoisted(() => ({ pickRunner: vi.fn(), signal: vi.fn() }))
+// These queue fixtures have no persisted canvas.
+vi.mock('../server/access.ts', async (original) => ({
+  ...(await original<typeof import('../server/access.ts')>()),
+  canEditCanvas: async () => true,
+}))
 vi.mock('@glassray/signals', () => ({ init: vi.fn(), flush: vi.fn(), signal: mocks.signal }))
-vi.mock('../server/agentModel.ts', async (load) => ({
-  ...(await load<typeof import('../server/agentModel.ts')>()),
-  pickModel: mocks.pickModel,
+vi.mock('../server/taskRunner.ts', async (load) => ({
+  ...(await load<typeof import('../server/taskRunner.ts')>()),
+  pickRunner: mocks.pickRunner,
 }))
 vi.mock('../server/db/persist.ts', () => ({
   readCanvas: async () => undefined,
@@ -50,7 +55,7 @@ function start(
     decisions: new Map(),
     proposals: new Map(),
   })
-  mocks.pickModel.mockResolvedValue({ provider: 'claude-local', label: 'Test', userId: 'ann', runHarness })
+  mocks.pickRunner.mockResolvedValue({ provider: 'claude-local', label: 'Test', userId: 'ann', runHarness })
   onFeedback(canvasId)
 }
 

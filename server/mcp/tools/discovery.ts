@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
-import { GUIDE_TOPIC_SUMMARIES, GUIDE_TOPICS, guideFor } from '../../guide.ts'
+import { GUIDE_TOPIC_SUMMARIES, GUIDE_TOPICS, INSPIRATION_DESCRIPTION, guideFor } from '../../guide.ts'
 import {
   describeInspiration,
   INSPIRATION_NO_MATCH_NOTE,
@@ -28,11 +28,9 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
     'get_guide',
     {
       title: 'Read the Tondo agent guide',
-      description: `Read the Tondo agent guide. Call with topic "tondo-instructions" ONCE before using other Tondo tools (the main guide: review checkpoints, the brief, streaming, frames, tokens, components, design quality, etiquette), and again if a long conversation may have compressed it. Other topics, to load when a task needs one: ${GUIDE_TOPICS.filter(
-        (topic) => topic !== 'tondo-instructions',
-      )
-        .map((topic) => `"${topic}" (${GUIDE_TOPIC_SUMMARIES[topic]})`)
-        .join('; ')}.`,
+      description: `Optional Tondo reference. Available topics: ${GUIDE_TOPICS.map(
+        (topic) => `"${topic}" (${GUIDE_TOPIC_SUMMARIES[topic]})`,
+      ).join('; ')}.`,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         topic: z.enum(GUIDE_TOPICS).describe('Guide topic to load'),
@@ -52,8 +50,7 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
     'search_inspiration',
     {
       title: 'Search design inspiration',
-      description:
-        'Search One Page Love\'s hand-curated gallery of real, well-designed live websites and SEE thumbnails of each, with their tags (style, color, fonts, genre, sections). Call it FIRST when writing a design brief — it is the required inspiration step, especially for landing pages. Query the genre plus the look you want in the words the catalog is tagged with ("saas landing page, dark minimal", "finance, editorial", "portfolio, typographic", "pricing, illustrative"), not the product noun alone. The catalog is landing pages and one-page sites, not app screens: for a dashboard or app UI, query the product\'s register ("saas, minimal") and take the type, color and density from it. Study the thumbnails, pick the ONE exemplar that fits the brief best and follow it — do not blend several — and name it in the brief. Do not embed these screenshots in a frame.',
+      description: INSPIRATION_DESCRIPTION,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.search_inspiration,

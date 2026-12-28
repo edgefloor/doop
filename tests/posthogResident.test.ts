@@ -5,8 +5,13 @@ import type { AgentTurnRequest } from '../server/agentModel.ts'
 /* The resident agent reads PostHog with the requester's connection, whoever
    pays for the model: a free-tier run (no model account of the requester's)
    still gets the tools when the requester connected PostHog. */
-const mocks = vi.hoisted(() => ({ pickModel: vi.fn(), getConnection: vi.fn() }))
+const mocks = vi.hoisted(() => ({ pickRunner: vi.fn(), getConnection: vi.fn() }))
 
+// These queue fixtures have no persisted canvas.
+vi.mock('../server/access.ts', async (original) => ({
+  ...(await original<typeof import('../server/access.ts')>()),
+  canEditCanvas: async () => true,
+}))
 vi.mock('../server/db/persist.ts', () => ({
   readCanvas: async () => undefined,
   saveTask: () => {},
@@ -18,9 +23,9 @@ vi.mock('../server/db/persist.ts', () => ({
   saveDecision: () => {},
   saveProposal: () => {},
 }))
-vi.mock('../server/agentModel.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../server/agentModel.ts')>()),
-  pickModel: mocks.pickModel,
+vi.mock('../server/taskRunner.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/taskRunner.ts')>()),
+  pickRunner: mocks.pickRunner,
 }))
 /* a server with a free tier: its key pays for runs of people without an account */
 vi.mock('../server/allowance.ts', async (importOriginal) => ({
@@ -70,7 +75,7 @@ async function toolsOffered(canvasId: string, userId: string): Promise<string[]>
     throw new Error('stop after the first turn')
   })
   /* the server's key pays: no userId on the model */
-  mocks.pickModel.mockResolvedValue({ provider: 'anthropic', label: 'Free tier', run })
+  mocks.pickRunner.mockResolvedValue({ provider: 'anthropic', label: 'Free tier', run })
   resident.onFeedback(canvasId)
   await vi.waitFor(() => expect(offered).toBeDefined())
   return offered!
@@ -81,7 +86,7 @@ beforeEach(() => {
     () => {},
     () => {},
   )
-  mocks.pickModel.mockReset()
+  mocks.pickRunner.mockReset()
   mocks.getConnection.mockReset()
   mocks.getConnection.mockImplementation(async (userId: string) =>
     userId === 'ann'

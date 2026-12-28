@@ -122,9 +122,9 @@ export const home: Catalog['home'] = {
   connectDesigns: '连接你现有的设计以获得更佳效果',
 
   /* agent allowance */
-  meterGeminiCloud: 'Orbit 正在使用你的 Gemini 云端连接',
-  meterClaudeLocal: 'Orbit 正在使用本机 Claude CLI',
-  meterCliAgent: 'Orbit 正在使用本机 {agent}',
+  meterGeminiCloud: '云端 Gemini CLI',
+  meterClaudeLocal: '本机 Claude Code',
+  meterCliAgent: '本机 {agent}',
   meterChatgpt: 'Orbit 正在使用你的 ChatGPT',
   meterProviderKey: 'Orbit 正在使用你的 {provider} 密钥',
   meterCustomProvider: 'Orbit 正在使用 {provider}',

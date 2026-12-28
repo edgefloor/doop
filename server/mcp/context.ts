@@ -121,6 +121,7 @@ export function createToolContext(owner?: string, ownerId?: string, clientName?:
       const actor = actorFrom(args.agent_name)
       const outcome = await handler.run(args, { canvas, actor, userId: ownerId, surface: 'mcp' })
       if (!outcome.ok) return err(outcome.error)
+      if (!args.agent_name && handler.access === 'edit') return text(outcome.data)
       return handler.access === 'view'
         ? await withFeedbackNotice(text(outcome.data), canvas.id, args.agent_name ? actor : undefined)
         : await withFeedback(text(outcome.data), canvas.id, actor)
@@ -153,6 +154,14 @@ export function createToolContext(owner?: string, ownerId?: string, clientName?:
     withStatusNudge,
     arrive,
     sharedHandler,
+    sharedFrameHandler(name: SharedToolName) {
+      const execute = sharedHandler(name)
+      return async (args: { frame_id: string; agent_name?: string } & Record<string, unknown>) => {
+        const frame = store.getFrame(args.frame_id)
+        if (!frame) return noFrame(args.frame_id)
+        return execute({ ...args, canvas_id: frame.canvasId })
+      }
+    },
     previewMeta,
     embedsCard,
     withPreview,
