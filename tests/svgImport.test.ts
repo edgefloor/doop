@@ -333,3 +333,20 @@ describe('importing an SVG file', () => {
     expect(looksLikeSvg('hello <svg>')).toBe(false)
   })
 })
+
+it('reports when the layer budget leaves artwork behind, but not when everything just fits', () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="3"/><circle r="5"/></svg>'
+  expect(importSvgMarkup(svg, 'Page', { maxLayers: 1 })).toMatchObject({ layers: 1, incomplete: true })
+  expect(importSvgMarkup(svg, 'Page', { maxElements: 1 })).toMatchObject({ layers: 1, incomplete: true })
+  expect(importSvgMarkup(svg, 'Page', { maxLayers: 2 })?.incomplete).toBeFalsy()
+})
+
+it('keeps a lone mark in its own place on a page-sized sheet', () => {
+  const page = importSvgMarkup(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect x="22" y="12" width="36" height="46"/></svg>',
+    'Mark',
+    { box: 'root' },
+  )!
+  const mark = style(shapes(page.html)[0]!)
+  expect([mark.left, mark.top, mark.width, mark.height]).toEqual(['20%', '10%', '40%', '50%'])
+})

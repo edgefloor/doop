@@ -12,13 +12,12 @@
    the frame as `@font-face` data URIs, so the page renders with the real
    faces.
 
-   Proof of concept: fonts in Form XObjects are not looked up, Type1 programs
-   fall back to a system face, and each text run is its own line, not a
-   paragraph. */
+   Type1 programs fall back to a system face. Each text run is its own line. */
 
-import type { Font, PDFObject, PDFPage, Quad, Rect } from 'mupdf'
+import type { Color, Font, PDFObject, PDFPage, Quad, Rect } from 'mupdf'
 import { cffInfo, completeTrueType, isCff, sfntTables, wrapCff, type FontMetrics } from './sfnt'
 import type { ImportedSvg, ImportOptions } from './svgImport'
+import { webFontByFamily } from '../../shared/webFonts'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 /** PDF points are 1/72 in, CSS px 1/96 in: a page keeps its printed size on screen. */
@@ -33,6 +32,8 @@ export interface ImportedPdfPage {
   /** How many text runs and how many editable artwork layers the page gave. */
   texts: number
   layers: number
+  /** Artwork could not be converted or hit the SVG importer's limits. */
+  artworkIncomplete?: boolean
   /** The faces that ride in the frame, and the ones that could not be made loadable. */
   fonts: { embedded: string[]; fallback: string[] }
 }
@@ -46,9 +47,11 @@ export interface PdfImportOptions {
   storeImage?: (bytes: Uint8Array, mime: string) => Promise<string>
   /** Pages past this many are left out. */
   maxPages?: number
+  /** When a mixed file batch skips the tail of a PDF. */
+  onTruncated?: (count: number) => void
 }
 
-const MAX_PDF_PAGES = 50
+export const MAX_PDF_PAGES = 50
 /** A page's artwork budget: a chart or a map is many small paths. */
 const MAX_PAGE_LAYERS = 6000
 const MAX_PAGE_ELEMENTS = 20000
@@ -91,10 +94,19 @@ function stripSubsetTag(name: string): string {
   return name.replace(/^[A-Z]{6}\+/, '')
 }
 
-/** `NotoSans-SemiBold_PDF_Subset` → `Noto Sans`: the family a system face or
- *  the hosted roster can be asked for. */
+/** Used in both a raw style sheet and a quoted HTML attribute. Keep PDF
+ *  names outside the CSS grammar, including character references and escapes. */
+function familyName(name: string): string {
+  return (
+    stripSubsetTag(name)
+      .replace(/[^\p{L}\p{M}\p{N} ._-]/gu, '')
+      .trim() || 'Unnamed'
+  )
+}
+
+/** `NotoSans-SemiBold_PDF_Subset` → `Noto Sans`: a system fallback. */
 function baseFamily(name: string): string {
-  const stem = stripSubsetTag(name)
+  const stem = familyName(name)
     .replace(/_PDF_Subset$/i, '')
     .split(/[-,]/)[0]!
     .replace(/(MT|PS|PSMT)$/, '')
@@ -106,7 +118,7 @@ function baseFamily(name: string): string {
 }
 
 /** Every glyph each font draws on the page, by base font name. */
-function fontUses(mupdf: typeof import('mupdf'), page: PDFPage): Map<number, FontUse> {
+function fontUses(mupdf: typeof import('mupdf'), page: PDFPage) {
   const fonts = new Map<number, Font>()
   const votes = new Map<number, GlyphVotes>()
   const advances = new Map<number, Map<number, number>>()
@@ -121,7 +133,7 @@ function fontUses(mupdf: typeof import('mupdf'), page: PDFPage): Map<number, Fon
     byGid.set(gid, (byGid.get(gid) ?? 0) + weight)
   }
   const settle = () => {
-    if (ligature && ligature.text.length > 1) {
+    if (ligature && [...ligature.text].length > 1) {
       vote(ligature.key, ligature.text.codePointAt(0)!, ligature.gid, -1)
       const code = LIGATURES[ligature.text]
       if (code) vote(ligature.key, code, ligature.gid, 1)
@@ -137,26 +149,37 @@ function fontUses(mupdf: typeof import('mupdf'), page: PDFPage): Map<number, Fon
           advances.set(key, new Map())
         }
         if (gid < 0) {
-          if (ligature && ligature.key === key) ligature.text += String.fromCodePoint(unicode)
+          if (ligature && ligature.key === key && unicode > 0 && unicode <= 0x10ffff)
+            ligature.text += String.fromCodePoint(unicode)
           return
         }
         settle()
         const widths = advances.get(key)!
         if (!widths.has(gid)) widths.set(gid, font.advanceGlyph(gid))
-        if (unicode <= 0) return
+        if (unicode <= 0 || unicode > 0x10ffff) return
         vote(key, unicode, gid, 1)
         ligature = { key, gid, text: String.fromCodePoint(unicode) }
       },
     })
+  let hidden = false
+  let unsafeName = false
+  const inspect = (text: import('mupdf').Text, alpha: number) => {
+    if (!alpha) hidden = true
+    record(text)
+  }
   const device = new mupdf.Device({
-    fillText: (text) => record(text),
-    strokeText: (text) => record(text),
+    fillText: (text, _matrix, _space, _color, alpha) => inspect(text, alpha),
+    strokeText: (text, _stroke, _matrix, _space, _color, alpha) => inspect(text, alpha),
     clipText: (text) => record(text),
     clipStrokeText: (text) => record(text),
-    ignoreText: (text) => record(text),
+    ignoreText: (text) => inspect(text, 0),
+    beginLayer(name) {
+      if (/[<"]/.test(name)) unsafeName = true
+    },
   })
   try {
     page.run(device, mupdf.Matrix.identity)
+    device.close()
     settle()
   } finally {
     device.destroy()
@@ -165,12 +188,14 @@ function fontUses(mupdf: typeof import('mupdf'), page: PDFPage): Map<number, Fon
   for (const [key, font] of fonts) {
     const glyphs = new Map<number, number>()
     for (const [unicode, byGid] of votes.get(key) ?? []) {
-      const [best] = [...byGid].sort((a, b) => b[1] - a[1])[0] ?? []
-      if (best !== undefined) glyphs.set(unicode, best)
+      const best = [...byGid].sort((a, b) => b[1] - a[1])[0]
+      if (best && best[1] > 0) glyphs.set(unicode, best[0])
     }
-    uses.set(key, { font, name: font.getName(), glyphs, advances: advances.get(key)! })
+    const name = font.getName()
+    if (/[<"]/.test(name)) unsafeName = true
+    uses.set(key, { font, name, glyphs, advances: advances.get(key)! })
   }
-  return uses
+  return { uses, hidden, unsafeName }
 }
 
 const number = (obj: PDFObject, fallback: number) => (obj.isNumber() ? obj.asNumber() : fallback)
@@ -208,18 +233,38 @@ function pageFonts(page: PDFPage): { name: string; descriptor: PDFObject }[] {
       })
   }
   try {
-    visit(page.getObject().get('Resources'), 0)
+    visit(page.getObject().getInheritable('Resources'), 0)
   } catch {
     /* no resources */
   }
   return found
 }
 
+/** MuPDF's drawing API truncates font names to 31 bytes. Recover the full
+ *  resource name only when the prefix identifies a single face. */
+function restoreFontNames(resources: ReturnType<typeof pageFonts>, uses: Map<number, FontUse>, runs: TextRun[]) {
+  const names = new Set(resources.map((resource) => resource.name))
+  for (const use of uses.values()) {
+    if (use.name.length !== 31 || names.has(use.name)) continue
+    const matches = [...names].filter((name) => name.startsWith(use.name))
+    if (matches.length === 1) use.name = matches[0]!
+  }
+  for (const run of runs) run.fontName = uses.get(run.fontKey)?.name ?? run.fontName
+}
+
 /** The raw program a descriptor embeds, whatever its kind. */
 function rawProgram(descriptor: PDFObject): Uint8Array | null {
   for (const key of ['FontFile2', 'FontFile3']) {
     const stream = descriptor.get(key)
-    if (stream.isStream()) return stream.readStream().asUint8Array()
+    if (!stream.isStream()) continue
+    const buffer = stream.readStream()
+    try {
+      // The buffer is a view into the WASM heap. Another page can grow it
+      // and detach that view during an asynchronous browser font check.
+      return buffer.asUint8Array().slice()
+    } finally {
+      buffer.destroy()
+    }
   }
   return null
 }
@@ -258,15 +303,22 @@ function programKey(program: Uint8Array): string {
  *  fingerprint when one name covers several programs. */
 function embeddedFonts(
   mupdf: typeof import('mupdf'),
-  page: PDFPage,
+  resources: ReturnType<typeof pageFonts>,
   uses: Map<number, FontUse>,
 ): Map<number, EmbeddedFont> {
   const fonts = new Map<number, EmbeddedFont>()
-  const entries = pageFonts(page).map((entry) => ({ ...entry, program: undefined as Uint8Array | null | undefined }))
+  const entries = resources.map((entry) => ({ ...entry, program: undefined as Uint8Array | null | undefined }))
   const families = new Map<string, number>()
   for (const [key, use] of uses) {
     const named = entries.filter((entry) => entry.name === use.name)
-    for (const entry of named) if (entry.program === undefined) entry.program = rawProgram(entry.descriptor)
+    for (const entry of named) {
+      if (entry.program !== undefined) continue
+      try {
+        entry.program = rawProgram(entry.descriptor)
+      } catch {
+        entry.program = null
+      }
+    }
     const programs = new Map<string, (typeof entries)[number]>()
     for (const entry of named) if (entry.program) programs.set(programKey(entry.program), entry)
     const candidates = [...programs.values()]
@@ -275,11 +327,11 @@ function embeddedFonts(
       const scored = candidates.map((candidate) => ({ candidate, score: fit(mupdf, use, candidate.program!) }))
       entry = scored.sort((a, b) => b.score - a.score)[0]!.candidate
     }
-    if (!entry) continue
+    if (!entry?.program) continue
     try {
-      const program = loadableProgram(entry.descriptor, use)
+      const program = loadableProgram(entry.descriptor, use, entry.program)
       if (!program) continue
-      const base = `pdf-${stripSubsetTag(use.name)}`
+      const base = `pdf-${familyName(use.name)}`
       const seen = families.get(base) ?? 0
       families.set(base, seen + 1)
       fonts.set(key, { family: seen ? `${base}-${seen + 1}` : base, ...program })
@@ -313,14 +365,17 @@ function descriptorMetrics(
   }
 }
 
-function loadableProgram(descriptor: PDFObject, use: FontUse): Pick<EmbeddedFont, 'mime' | 'bytes'> | null {
+function loadableProgram(
+  descriptor: PDFObject,
+  use: FontUse,
+  bytes: Uint8Array,
+): Pick<EmbeddedFont, 'mime' | 'bytes'> | null {
   const name = use.name
   const advances = (count: number, unitsPerEm: number) =>
     Array.from({ length: count }, (_, gid) => use.font.advanceGlyph(gid) * unitsPerEm)
   const cmap = use.glyphs
   const trueType = descriptor.get('FontFile2')
   if (trueType.isStream()) {
-    const bytes = trueType.readStream().asUint8Array()
     const tables = sfntTables(bytes)
     const head = tables?.find((t) => t.tag === 'head')?.data
     const maxp = tables?.find((t) => t.tag === 'maxp')?.data
@@ -335,9 +390,6 @@ function loadableProgram(descriptor: PDFObject, use: FontUse): Pick<EmbeddedFont
     const complete = completeTrueType(bytes, metrics)
     return complete ? { mime: 'font/ttf', bytes: complete } : null
   }
-  const other = descriptor.get('FontFile3')
-  if (!other.isStream()) return null
-  const bytes = other.readStream().asUint8Array()
   /* an OpenType stream is a whole file; a Type1C / CIDFontType0C stream is a bare CFF program */
   if (sfntTables(bytes)) return { mime: 'font/otf', bytes }
   if (!isCff(bytes)) return null
@@ -432,15 +484,48 @@ function union(a: Rect, b: Rect): Rect {
   return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]
 }
 
+const TEXT_OPTIONS = 'preserve-whitespace,preserve-spans,preserve-ligatures'
+
+/** Structured text includes invisible OCR. On pages that use it, extract only
+ *  painted text so a scan doesn't acquire a second, visible copy on top. */
+function paintedText(mupdf: typeof import('mupdf'), page: PDFPage) {
+  const list = new mupdf.DisplayList(page.getBounds())
+  const writer = new mupdf.DisplayListDevice(list)
+  const device = new mupdf.Device({
+    fillText(text, matrix, space, color, alpha) {
+      if (alpha) writer.fillText(text, matrix, space, color as Color, alpha)
+    },
+    strokeText(text, stroke, matrix, space, color, alpha) {
+      if (alpha) writer.strokeText(text, stroke, matrix, space, color as Color, alpha)
+    },
+  })
+  try {
+    page.run(device, mupdf.Matrix.identity)
+    device.close()
+    writer.close()
+    return list.toStructuredText(TEXT_OPTIONS)
+  } finally {
+    device.destroy()
+    writer.destroy()
+    list.destroy()
+  }
+}
+
 /** Every line's runs: one run per stretch of one font, size and color. */
 function textRuns(stext: import('mupdf').StructuredText): TextRun[] {
   const runs: TextRun[] = []
+  // MuPDF's JS walker uses fromCharCode on a Unicode scalar. The plain text
+  // reader keeps full code points, in walk order with added line breaks.
+  const plain = stext.asText()
+  const characters = /[\u{10000}-\u{10ffff}]/u.test(plain) ? plain.replaceAll('\n', '')[Symbol.iterator]() : null
   let current: TextRun | null = null
   stext.walk({
     beginLine() {
       current = null
     },
     onChar(c, _origin, font, size, quad, color) {
+      const full = characters?.next().value
+      if (full && full.length === 2 && String.fromCharCode(full.codePointAt(0)!) === c) c = full
       const fontKey = font.pointer as unknown as number
       const hex = hexColor(color)
       const box = quadBox(quad)
@@ -491,9 +576,11 @@ function textElement(run: TextRun, fonts: Map<number, EmbeddedFont>, flags: Map<
   const embedded = fonts.get(run.fontKey)
   const generic = genericFamily(run, flags.get(name))
   /* single quotes: the declaration sits inside a double-quoted style attribute */
-  const family = embedded
-    ? `'${embedded.family}', '${baseFamily(name)}', ${generic}`
-    : `'${baseFamily(name)}', ${generic}`
+  // A roster family in a CSS stack requests a hosted web font on save.
+  // Never opt into that download on the strength of a name in a local PDF.
+  const base = baseFamily(name)
+  const fallback = base && !webFontByFamily(base) ? `'${base}', ${generic}` : generic
+  const family = embedded ? `'${embedded.family}', ${fallback}` : fallback
   /* an embedded face is already the bold or italic cut; only a fallback needs synthesising */
   const bold = /bold|black|heavy|semibold/i.test(name) || run.font.isBold()
   const italic = /italic|oblique/i.test(name) || run.font.isItalic()
@@ -511,33 +598,51 @@ function textElement(run: TextRun, fonts: Map<number, EmbeddedFont>, flags: Map<
     `position:absolute;${place}margin:0;` +
     `font-family:${family};font-size:${px(run.size)};line-height:${px(lineHeight)};${weight}${style}` +
     `color:${run.color};white-space:pre;`
-  const label = run.text.trim().slice(0, 40)
-  return `<p ${TONDO_ATTR.drawing}="text" data-name="${escapeHtml(label)}" style="${styles}">${escapeHtml(run.text)}</p>`
+  return `<p ${TONDO_ATTR.drawing}="text" style="${styles}">${escapeHtml(run.text)}</p>`
 }
 
 /* ---- artwork ---- */
 
-/** The page as SVG without its text (that comes back as HTML), on a white
- *  page-sized sheet so the importer's content box is the whole page. Drawn
- *  in CSS px, since a clip on an imported group is measured in the frame's
- *  px, not the file's units. */
+/** The SVG importer uses the page's viewBox. The frame supplies the white
+ *  background, so a text-only page has no synthetic artwork to select. */
 function artworkSvg(mupdf: typeof import('mupdf'), page: PDFPage, bounds: Rect): string {
   const buffer = new mupdf.Buffer()
-  const writer = new mupdf.DocumentWriter(buffer, 'svg', 'text=text')
-  const sheet = bounds.map((edge) => edge * PX_PER_PT) as Rect
-  const device = writer.beginPage(sheet)
-  page.run(device, mupdf.Matrix.scale(PX_PER_PT, PX_PER_PT))
-  writer.endPage()
-  writer.close()
-  const svg = buffer.asString()
-  buffer.destroy()
-  const [x, y, right, bottom] = sheet
-  const paper = `<rect x="${x}" y="${y}" width="${right - x}" height="${bottom - y}" fill="#ffffff"/>`
-  return rgbPictures(
-    mupdf,
-    page,
-    svg.replace(/<text\b[\s\S]*?<\/text>/g, '').replace(/<svg\b[^>]*>/, (open) => `${open}\n${paper}`),
-  )
+  let writer: import('mupdf').DocumentWriter | undefined
+  let device: import('mupdf').Device | undefined
+  try {
+    writer = new mupdf.DocumentWriter(buffer, 'svg', 'text=text')
+    device = writer.beginPage(bounds.map((edge) => edge * PX_PER_PT) as Rect)
+    page.run(device, mupdf.Matrix.scale(PX_PER_PT, PX_PER_PT))
+    writer.endPage()
+    writer.close()
+    return rgbPictures(mupdf, page, buffer.asString().replace(/<text\b[\s\S]*?<\/text>/g, ''))
+  } finally {
+    device?.destroy()
+    writer?.destroy()
+    buffer.destroy()
+  }
+}
+
+function importArtwork(
+  mupdf: typeof import('mupdf'),
+  page: PDFPage,
+  bounds: Rect,
+  importSvg: PdfImportOptions['importSvg'],
+) {
+  try {
+    const svg = artworkSvg(mupdf, page, bounds)
+    if (!/<(?:path|image|use|rect|circle|ellipse|line|polyline|polygon)\b/.test(svg)) return { html: '', layers: 0 }
+    const artwork = importSvg(svg, 'Artwork', {
+      box: 'root',
+      maxLayers: MAX_PAGE_LAYERS,
+      maxElements: MAX_PAGE_ELEMENTS,
+    })
+    const html = artwork && bodyOf(artwork.html)
+    if (artwork && html) return { html, layers: artwork.layers, incomplete: artwork.incomplete }
+  } catch {
+    // A page can still supply editable text when its artwork fails.
+  }
+  return null
 }
 
 /** Whether a JPEG has four color components: a CMYK picture, which
@@ -574,17 +679,23 @@ function rgbPictures(mupdf: typeof import('mupdf'), page: PDFPage, svg: string):
     fillImage(image) {
       const key = `${image.getWidth()}x${image.getHeight()}`
       if (!wanted.get(key) || image.getColorSpace()?.getNumberOfComponents() !== 4) return
+      let source: import('mupdf').Pixmap | undefined
+      let pixmap: import('mupdf').Pixmap | undefined
       try {
-        const pixmap = image.toPixmap().convertToColorSpace(mupdf.ColorSpace.DeviceRGB)
+        source = image.toPixmap()
+        pixmap = source.convertToColorSpace(mupdf.ColorSpace.DeviceRGB)
         decoded.set(key, [...(decoded.get(key) ?? []), `data:image/jpeg;base64,${toBase64(pixmap.asJPEG(85, false))}`])
-        pixmap.destroy()
       } catch {
         /* left as it is */
+      } finally {
+        pixmap?.destroy()
+        source?.destroy()
       }
     },
   })
   try {
     page.run(device, mupdf.Matrix.identity)
+    device.close()
   } finally {
     device.destroy()
   }
@@ -621,31 +732,103 @@ export async function storePictures(html: string, store: NonNullable<PdfImportOp
 
 /* ---- the entry point ---- */
 
+interface PdfSession {
+  count: number
+  readPage(index: number, importSvg: PdfImportOptions['importSvg']): Promise<ImportedPdfPage>
+  preview(index: number, maxSide: number): Uint8Array
+  close(): void
+}
+
+/** Open once for local review. Indexes are zero-based across the whole file.
+ *  The page limit applies to a batch import, not to the source document. */
+export async function openPdf(bytes: Uint8Array, name: string): Promise<PdfSession> {
+  const mupdf = await import('mupdf')
+  const buffer = new mupdf.Buffer(bytes)
+  let doc: import('mupdf').Document
+  try {
+    doc = mupdf.Document.openDocument(buffer, 'application/pdf')
+  } catch (cause) {
+    throw new Error('The PDF could not be read.', { cause })
+  } finally {
+    buffer.destroy()
+  }
+
+  let count: number
+  try {
+    if (!doc.isPDF()) throw new Error('This file is not a PDF.')
+    if (doc.needsPassword()) throw new Error('This PDF is password-protected. Unlock it before importing.')
+    count = doc.countPages()
+    if (count < 1) throw new Error('The PDF has no pages to import.')
+  } catch (error) {
+    doc.destroy()
+    throw error
+  }
+
+  let closed = false
+  let reading = 0
+  function load(index: number) {
+    if (closed) throw new Error('This PDF has been closed.')
+    if (!Number.isInteger(index) || index < 0 || index >= count) throw new RangeError('PDF page index out of range.')
+    return doc.loadPage(index) as PDFPage
+  }
+
+  return {
+    count,
+    async readPage(index, importSvg) {
+      const page = load(index)
+      reading++
+      try {
+        return await importPage(mupdf, page, count > 1 ? `${name} · ${index + 1}` : name, importSvg)
+      } finally {
+        page.destroy()
+        reading--
+        if (closed && !reading) doc.destroy()
+      }
+    },
+    preview(index, maxSide) {
+      if (!Number.isSafeInteger(maxSide) || maxSide < 1) throw new RangeError('Invalid PDF preview size.')
+      const page = load(index)
+      try {
+        const [left, top, right, bottom] = page.getBounds()
+        const scale = maxSide / Math.max(right - left, bottom - top)
+        const image = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB)
+        try {
+          return image.asPNG()
+        } finally {
+          image.destroy()
+        }
+      } finally {
+        page.destroy()
+      }
+    },
+    close() {
+      if (closed) return
+      closed = true
+      // The UI can close the review while a browser font check is outstanding.
+      if (!reading) doc.destroy()
+    },
+  }
+}
+
 /** Read a PDF into one frame per page. */
 export async function importPdf(
   bytes: Uint8Array,
   name: string,
-  { importSvg, storeImage, maxPages = MAX_PDF_PAGES }: PdfImportOptions,
+  { importSvg, storeImage, maxPages = MAX_PDF_PAGES, onTruncated }: PdfImportOptions,
 ): Promise<ImportedPdfPage[]> {
-  const mupdf = await import('mupdf')
-  const doc = mupdf.Document.openDocument(bytes, 'application/pdf')
+  const pdf = await openPdf(bytes, name)
   const pages: ImportedPdfPage[] = []
   try {
-    const count = Math.min(doc.countPages(), maxPages)
-    for (let index = 0; index < count; index++) {
-      const page = doc.loadPage(index) as PDFPage
-      try {
-        const imported = await importPage(mupdf, page, count > 1 ? `${name} · ${index + 1}` : name, importSvg)
-        if (storeImage) imported.html = await storePictures(imported.html, storeImage)
-        pages.push(imported)
-      } finally {
-        page.destroy()
-      }
+    if (pdf.count > maxPages) onTruncated?.(pdf.count - maxPages)
+    for (let index = 0; index < Math.min(pdf.count, maxPages); index++) {
+      const imported = await pdf.readPage(index, importSvg)
+      if (storeImage) imported.html = await storePictures(imported.html, storeImage)
+      pages.push(imported)
     }
+    return pages
   } finally {
-    doc.destroy()
+    pdf.close()
   }
-  return pages
 }
 
 async function importPage(
@@ -657,7 +840,8 @@ async function importPage(
   const bounds = page.getBounds()
   const width = Math.round((bounds[2] - bounds[0]) * PX_PER_PT)
   const height = Math.round((bounds[3] - bounds[1]) * PX_PER_PT)
-  const stext = page.toStructuredText('preserve-whitespace,preserve-spans,preserve-ligatures')
+  const { uses, hidden, unsafeName } = fontUses(mupdf, page)
+  const stext = hidden ? paintedText(mupdf, page) : page.toStructuredText(TEXT_OPTIONS)
   let runs: TextRun[]
   try {
     runs = textRuns(stext)
@@ -665,21 +849,22 @@ async function importPage(
     stext.destroy()
   }
   const used = new Set(runs.map((run) => run.fontKey))
-  const fonts = embeddedFonts(mupdf, page, fontUses(mupdf, page))
-  for (const [key, font] of fonts) if (!used.has(key) || !(await loadable(font))) fonts.delete(key)
-  const flags = new Map(pageFonts(page).map(({ name, descriptor }) => [name, number(descriptor.get('Flags'), 0)]))
-  const artwork = importSvg(artworkSvg(mupdf, page, bounds), 'Artwork', {
-    box: 'root',
-    maxLayers: MAX_PAGE_LAYERS,
-    maxElements: MAX_PAGE_ELEMENTS,
-  })
+  const resources = pageFonts(page)
+  for (const key of uses.keys()) if (!used.has(key)) uses.delete(key)
+  restoreFontNames(resources, uses, runs)
+  const fonts = embeddedFonts(mupdf, resources, uses)
+  for (const [key, font] of fonts) if (!(await loadable(font))) fonts.delete(key)
+  const flags = new Map(resources.map(({ name, descriptor }) => [name, number(descriptor.get('Flags'), 0)]))
+  // MuPDF interpolates layer and font names into SVG attributes verbatim.
+  // Never send markup with an ambiguous text boundary to a browser importer.
+  const artwork = unsafeName ? null : importArtwork(mupdf, page, bounds, importSvg)
   const faces = [...fonts.values()].map(fontFaceRule)
   const texts = runs.map((run) => textElement(run, fonts, flags))
   const html =
     '<!doctype html>\n<html><head><meta charset="utf-8">' +
     (faces.length ? `<style ${TONDO_ATTR.pdfFonts}>${faces.join('\n')}</style>` : '') +
     `</head><body style="margin:0;width:${width}px;height:${height}px;position:relative;overflow:hidden;background:#fff;">` +
-    (artwork ? bodyOf(artwork.html) : '') +
+    (artwork?.html ?? '') +
     texts.join('') +
     '</body></html>'
   return {
@@ -689,9 +874,10 @@ async function importPage(
     html,
     texts: texts.length,
     layers: artwork?.layers ?? 0,
+    artworkIncomplete: !artwork || !!artwork.incomplete,
     fonts: {
       embedded: [...new Set([...fonts.values()].map((font) => font.family.slice(4)))],
-      fallback: [...new Set(runs.filter((run) => !fonts.has(run.fontKey)).map((run) => stripSubsetTag(run.fontName)))],
+      fallback: [...new Set(runs.filter((run) => !fonts.has(run.fontKey)).map((run) => familyName(run.fontName)))],
     },
   }
 }

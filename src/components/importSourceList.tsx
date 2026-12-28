@@ -21,6 +21,12 @@ export function importSources(t: Translate = translate): ImportSource[] {
       icon: <AppIcon brand="website" />,
     },
     ...sources(),
+    {
+      id: 'pdf',
+      title: t('tools.exportPdfSource'),
+      blurb: t('panels.pdfBlurb'),
+      icon: <AppIcon brand="pdf" />,
+    },
     ...sources('file'),
     {
       id: 'liveapp',

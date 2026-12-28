@@ -149,9 +149,18 @@ page: [INDEX.md](INDEX.md).
   bounding-box units is used as it is. A text or image layer keeps the `clip-path`, `mask` and
   `filter` its stylesheet gave it, and its own opacity goes on the layer's svg alone. Tests:
   `svgPath.test.ts`, `svgImport.test.ts`, `svgImport.browser.test.ts`.
-- PDF import (`src/lib/pdfImport.ts`, `src/lib/sfnt.ts`, proof of concept): a PDF dropped or pasted
-  on the canvas lands as one frame per page at the page's printed size (points × 96/72). MuPDF's
-  WebAssembly build (`mupdf`, AGPL, a lazy 10 MB chunk excluded from Vite's pre-bundling so it finds
+- PDF import (`src/components/import/PdfImport.tsx`, `src/lib/pdfImport.ts`, `src/lib/sfnt.ts`):
+  the Home and canvas source pickers, a single pasted or dropped PDF and the canvas file input
+  open a local review. The page strip shows original thumbnails. Original and On canvas share a
+  scroll position at fit or 100%. The original comes from MuPDF. On canvas renders the editable
+  HTML in a scriptless sandbox with network loads blocked. Only confirmation stores assets
+  and adds frames. Up to 50 pages can be selected across page ranges. A page reports live text,
+  artwork layers, fallback faces and incomplete artwork. Invisible OCR is not turned into visible
+  type over a scan. The chosen pages land clear of existing frames, at printed size (points × 96/72),
+  with one undo step per submission. On partial failure successful pages stay on the canvas and
+  only failures stay checked. The active imported frame is brought into view. Multiple files
+  retain the grouped paste/drop flow in `src/lib/frameClipboard.ts` with a notice for skipped pages.
+  MuPDF's WebAssembly build (`mupdf`, AGPL, a lazy 10 MB chunk excluded from Vite's pre-bundling so it finds
   its `.wasm` by `import.meta.url`) reads the file in the browser. Each page is rendered to SVG in
   CSS px with its text stripped and run through `importSvgInBrowser` with `box: 'root'` (the page is
   the box, since clipped backgrounds reach past it) and a raised layer budget, so paths, gradients,
@@ -168,12 +177,12 @@ page: [INDEX.md](INDEX.md).
   CID-keyed charsets inverted) with synthesised `head`/`hhea`/`hmtx`/`maxp`, and the browser's own
   `FontFace` check drops anything it still refuses. The browser sends `@font-face` data
   URIs named `pdf-<BaseFont>` and the server saves the files as `/a/` assets.
-  Type1 programs and unembedded fonts fall back to the spaced family
-  name over a generic from the descriptor flags, with weight and style synthesised. Not yet:
-  paragraphs (every run is its own line), adding fonts to the user's library, an
-  Import-picker card, a static-image fallback for scans and a progress indicator. Tests:
-  `pdfImport.test.ts` (fixture `tests/fixtures/pdf/report.pdf`, a Chrome-printed page with five
-  embedded subsets), the page count in `imagePaste.test.ts`.
+  Type1 programs and unembedded fonts fall back to system fonts. A hosted family in the PDF
+  does not opt into a download. The descriptor flags supply a generic fallback. Runs stay
+  separate and embedded subsets may lack newly typed characters. The font library is unchanged.
+  Tests: `pdfReview.browser.test.ts`, `pdfPlacement.test.ts`, `pdfImport.test.ts` (fixture
+  `tests/fixtures/pdf/report.pdf`, a Chrome-printed page with five embedded subsets), and
+  the page count in `imagePaste.test.ts`.
 - Storybook import (`.context/specs/storybook-import.md`, an extension: `server/storybook/`,
   `src/integrations/storybook/`, shared `shared/storybook*.ts`, CLI `cli/tondo-storybook.ts` built to
   `public/cli/tondo-storybook.mjs` by `bun run build:storybook-cli`): a Storybook's stories into Tondo

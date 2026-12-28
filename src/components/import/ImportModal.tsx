@@ -26,6 +26,8 @@ import { Checkbox, CheckboxCard } from '../ui/checkbox'
 import { Modal, ModalActions, ModalLede, ModalSource, ModalTitle } from '../ui/modal'
 import { useT } from '../../lib/i18n'
 import { errorNoteCls, importNoteCls } from './notes'
+import type { PdfSource } from '../../lib/frameClipboard'
+import { PdfImport } from './PdfImport'
 import { SyncKeysSection } from './SyncKeysSection'
 import { GithubSection } from './GithubSection'
 import { useChecklist } from '../../hooks/use-checklist'
@@ -35,6 +37,7 @@ export function ImportModal({
   installPass,
   installError,
   initialSource = null,
+  pdf,
   onClose,
   onDone,
   onImporting,
@@ -46,6 +49,7 @@ export function ImportModal({
   installError: string | null
   /** open straight on this source's screen (Home's picker already chose) */
   initialSource?: string | null
+  pdf?: PdfSource
   onClose: () => void
   onDone: (frameIds: string[], failedCount: number) => void
   /** an integration's import runs on as a task: frames land while the canvas is open */
@@ -276,6 +280,11 @@ export function ImportModal({
   ]
     .filter(Boolean)
     .join(' + ')
+
+  if (source === 'pdf')
+    return (
+      <PdfImport canvasId={canvasId} source={pdf} onBack={() => setSource(null)} onClose={onClose} onDone={onDone} />
+    )
 
   const picking = !repoReview && !discovery && source === null
   return (
