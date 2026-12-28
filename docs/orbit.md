@@ -55,17 +55,33 @@ server logs token counts per turn. A missing cache count means the provider didn
 
 ## Reusing files
 
-Ask Orbit to “find the logo I uploaded last week and put it in this header” or “use the hero image from our workspace.” Orbit and connected agents can use `list_files` and `read_file` with the same `scope`.
+Ask Orbit to “find the logo I uploaded last week and put it in this header” or “use the hero image from our workspace.” Orbit, Code Mode and connected MCP agents can search with `list_files` and inspect a result with `read_file` using the same `scope`.
 
-| Scope | Files available |
-| --- | --- |
-| `canvas` (default) | Uploads and imports on the current canvas |
-| `account` | Your uploads on canvases you can still edit, plus your personal uploads on self-hosted servers |
-| `workspace` | Files on canvases you can edit in the current workspace, including teammates’ uploads |
+| Scope              | Files available                                                                                |
+| ------------------ | ---------------------------------------------------------------------------------------------- |
+| `canvas` (default) | Uploads and imports on the current canvas                                                      |
+| `account`          | Your uploads on canvases you can still edit, plus your personal uploads on self-hosted servers |
+| `workspace`        | Files on canvases you can edit in the current workspace, including teammates’ uploads          |
 
 File access requires editor permission on the current canvas. Other canvases require ongoing edit rights through ownership, membership or an invitation. A share link alone does not make their files discoverable. Hosted searches stay in the current organization. Automations and runs without a requester use the current canvas only. Private brand uploads use their own permissions.
 
-For an image from elsewhere, `copy_image_to_canvas` creates a separate copy visible to people on the destination canvas. The original stays in place. Listing and reading never create copies. File reads are chunked and capped at 5 MiB. Image copies use the destination’s upload limit.
+For example, to find a logo uploaded during the week of March 2, pass these arguments to `list_files`. MCP also needs the destination `canvas_id`.
+
+```json
+{
+  "scope": "account",
+  "query": "logo",
+  "kind": "image",
+  "uploaded_from": "2026-03-02",
+  "uploaded_before": "2026-03-09"
+}
+```
+
+You can combine any of the filters. `query` matches a literal substring of the stored description, ID, MIME type or extension, ignoring case (1–160 characters). The upload library doesn’t retain original filenames. If a logo has no description, try just the date range and `kind` (`image`, `font` or `stylesheet`). The start is inclusive and the end exclusive. Dates start at midnight UTC. For local times, use ISO timestamps with `Z` or a numeric offset and up to three fractional second digits.
+
+Results show up to 20 matches, newest first. Compare the upload time, source canvas, MIME type, size in bytes and any description. For another page, repeat the scope and filters with `next_offset` as `offset` until it’s null. To inspect a file, pass its ID and scope to `read_file`. Reads are chunked and capped at 5 MiB.
+
+Only files on this canvas include a URL for use in HTML. To use an image from elsewhere, pass its ID and scope to `copy_image_to_canvas` and use the returned URL. MCP also requires the destination `canvas_id` and your `agent_name` for the copy. The copy is visible to people on the destination canvas and counts against its upload limits. The original stays in place. Listing and reading never create copies.
 
 ## Self-hosted Code Mode
 

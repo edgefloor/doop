@@ -62,6 +62,13 @@ const fileScope = z
   )
 const fileId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
 const fileOffset = z.number().int().min(0).max(10_000_000).optional()
+const fileUploadTime = z
+  .string()
+  .min(10)
+  .max(29)
+  .refine((value) => !/\.\d{4}/.test(value), 'Use at most three fractional second digits.')
+  .pipe(z.union([z.iso.date(), z.iso.datetime({ offset: true }), z.iso.datetime({ offset: true, precision: -1 })]))
+  .optional()
 
 export const TOOL_SHAPES = {
   delete_frame: { frame_id: z.string() },
@@ -74,7 +81,21 @@ export const TOOL_SHAPES = {
     local_file: z.boolean().optional().describe('Request a one-time upload URL for a local file'),
     data: z.string().optional().describe('Base64 for a small file'),
   },
-  list_files: { scope: fileScope, offset: fileOffset },
+  list_files: {
+    scope: fileScope,
+    offset: fileOffset,
+    query: z
+      .string()
+      .max(160)
+      .trim()
+      .min(1)
+      .refine((value) => !value.includes('\0'), 'Remove null characters from the search text.')
+      .optional()
+      .describe('Literal, case-insensitive substring of the description, ID, MIME type or extension. No filenames.'),
+    kind: z.enum(['image', 'font', 'stylesheet']).optional().describe('File kind by MIME type.'),
+    uploaded_from: fileUploadTime.describe('Inclusive start, YYYY-MM-DD (UTC) or ISO timestamp with Z or offset.'),
+    uploaded_before: fileUploadTime.describe('Exclusive end, YYYY-MM-DD (UTC) or ISO timestamp with Z or offset.'),
+  },
   read_file: { scope: fileScope, id: fileId, offset: fileOffset },
   copy_image_to_canvas: { scope: z.enum(['account', 'workspace']), id: fileId },
   search_inspiration: {

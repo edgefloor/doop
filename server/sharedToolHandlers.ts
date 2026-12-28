@@ -126,8 +126,9 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
   },
   list_files: {
     access: 'edit',
-    async run({ scope, offset }, context) {
-      return { ok: true, data: await listFiles(fileAccess(context, scope), offset) }
+    async run({ scope, offset, query, kind, uploaded_from, uploaded_before }, context) {
+      const options = { ...fileAccess(context, scope), query, kind, uploaded_from, uploaded_before }
+      return { ok: true, data: await listFiles(options, offset) }
     },
   },
   read_file: {

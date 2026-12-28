@@ -12,6 +12,7 @@ import {
   whopAccess,
 } from '../server/db/schema.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
+import { PRO_UPLOAD_BYTES } from '../shared/billing.ts'
 
 const pg = await migratedPglite()
 const db = drizzle(pg)
@@ -112,6 +113,112 @@ it('lists and reads only the current canvas uploads by default, with bounded pag
   expect(await readFile(here, 'f20')).toMatchObject({ encoding: 'utf8', next_offset: 8192 })
   expect(await readFile(here, 'f20', 8192)).toEqual({ encoding: 'utf8', data: 'b', next_offset: null })
   expect(getObject).toHaveBeenCalledWith('f20.css')
+})
+
+it('matches literal case-insensitive substrings of the description, ID, MIME type and extension', async () => {
+  const description = "Artist's 50%_off\\draft"
+  await db.insert(assets).values([
+    { ...file('poster', 'here'), description },
+    { ...file('prefix-Stamp-final', 'here'), mime: 'image/jpeg', ext: 'jpg' },
+    { ...file('decoy', 'here'), description: 'Artists 500Xoffdraft' },
+  ])
+  for (const query of ["  IST'S  ", '%', '_', '\\']) expect(await ids({ ...here, query }), query).toEqual(['poster'])
+  for (const query of ['stAMp', 'GE/JP', 'PG'])
+    expect(await ids({ ...here, query }), query).toEqual(['prefix-Stamp-final'])
+  expect(await ids({ ...here, query: 'Owner' })).toEqual([])
+  expect(getObject).not.toHaveBeenCalled()
+})
+
+it('combines MIME-based kinds with search and inclusive UTC start and exclusive end times', async () => {
+  const start = Date.parse('2026-03-01T00:00:00Z')
+  const end = Date.parse('2026-03-02T00:00:00Z')
+  const image = (id: string, time: number) => ({
+    ...file(id, 'here', 'alice', time),
+    mime: 'image/svg+xml',
+    ext: 'svg',
+  })
+  await db
+    .insert(assets)
+    .values([
+      image('logo-early', start - 1),
+      image('logo-start', start),
+      image('logo-last', end - 1),
+      image('logo-end', end),
+      image('banner', start),
+      { ...file('logo-type', 'here', 'alice', start), mime: 'font/woff2', ext: 'woff2' },
+      file('logo-style', 'here', 'alice', start),
+      { ...file('logo-mislabeled', 'here', 'alice', start), mime: 'text/plain', ext: 'png' },
+    ])
+  const day = { ...here, query: 'logo', uploaded_from: '2026-03-01', uploaded_before: '2026-03-02' }
+  expect(await ids({ ...day, kind: 'image' })).toEqual(['logo-last', 'logo-start'])
+  expect(await ids({ ...day, kind: 'font' })).toEqual(['logo-type'])
+  expect(await ids({ ...day, kind: 'stylesheet' })).toEqual(['logo-style'])
+  expect(await ids({ ...here, uploaded_before: '2026-03-01T02:00:00+02:00' })).toEqual(['logo-early'])
+  expect(await ids({ ...here, uploaded_from: '2026-03-01T19:00:00-05:00' })).toEqual(['logo-end'])
+})
+
+it('rejects empty and reversed upload intervals after accounting for time zones', async () => {
+  const uploaded_from = '2026-03-01T19:00:00-05:00'
+  for (const uploaded_before of ['2026-03-02', '2026-03-01T23:59:59Z']) {
+    await expect(listFiles({ ...here, uploaded_from, uploaded_before })).rejects.toThrow('uploaded_from')
+  }
+})
+
+it('keeps matching uploads inside each scope and returns URLs only for the current canvas', async () => {
+  await db
+    .insert(assets)
+    .values([
+      file('mark-local', 'here'),
+      file('mark-team', 'team', 'bob'),
+      file('mark-other', 'other-team'),
+      file('mark-unbound', null),
+      file('mark-hidden', 'restricted'),
+      file('mark-lost', 'inaccessible'),
+      file('brand_upload_mark', 'here'),
+    ])
+  const query = 'mark'
+  expect(await ids({ ...here, query })).toEqual(['mark-local'])
+  expect(await ids({ ...workspace, query })).toEqual(['mark-local', 'mark-team'])
+  const { files } = await listFiles({ ...account, query })
+  expect(files.map((f) => f.id)).toEqual(['mark-unbound', 'mark-other', 'mark-local'])
+  for (const f of files) {
+    if (f.id === 'mark-local') expect(f.url).toMatch(/\/a\/mark-local\.css$/)
+    else expect(f).not.toHaveProperty('url')
+  }
+})
+
+it('applies access and search before paging and breaks upload time ties by descending ID', async () => {
+  const matches = Array.from({ length: 21 }, (_, i) => file('hit-' + (100 + i), 'team', 'bob'))
+  await db
+    .insert(assets)
+    .values([
+      ...matches.map((row) => ({ ...row, description: 'Blue sky' })),
+      ...matches.map((row) => ({ ...row, id: 'miss-' + row.id, createdAt: 50 })),
+      ...matches.map((row) => ({ ...row, canvasId: 'other-team', id: 'blue-' + row.id, createdAt: 60 })),
+    ])
+  const access = { ...workspace, query: 'blue' }
+  const first = await listFiles(access)
+  expect(first.files.map((f) => f.id)).toEqual(
+    matches
+      .map((row) => row.id)
+      .reverse()
+      .slice(0, 20),
+  )
+  expect(first.next_offset).toBe(20)
+  const last = await listFiles(access, 20)
+  expect(last.next_offset).toBeNull()
+  expect(last.files).toStrictEqual([
+    {
+      id: 'hit-100',
+      mime: 'text/css',
+      size: 8193,
+      description: 'Blue sky',
+      source_canvas_id: 'team',
+      source_canvas_name: 'team',
+      uploaded_at: new Date(30).toISOString(),
+    },
+  ])
+  expect(getObject).not.toHaveBeenCalled()
 })
 
 it('lists only the requester’s uploads with current access and filters before pagination', async () => {
@@ -232,4 +339,128 @@ it('checks the source again if access changes while the image is loading', async
   })
   await expect(copyImageToCanvas(account, 'logo', 'Orbit')).rejects.toThrow('File not found')
   expect(putObject).not.toHaveBeenCalled()
+})
+
+it('keeps the read and destination upload limits on a filtered result', async () => {
+  await db.insert(assets).values({
+    ...file('large', 'team', 'bob'),
+    mime: 'image/png',
+    ext: 'png',
+    description: 'Studio logo',
+    size: PRO_UPLOAD_BYTES + 1,
+  })
+  const { files } = await listFiles({ ...workspace, query: 'logo', kind: 'image' })
+  const id = files[0]!.id
+  await expect(readFile(workspace, id)).rejects.toThrow('5 MiB read limit')
+  await expect(copyImageToCanvas(workspace, id, 'Orbit')).rejects.toThrow('limit')
+  expect(getObject).not.toHaveBeenCalled()
+  expect(putObject).not.toHaveBeenCalled()
+})
+
+const filters = {
+  scope: 'account',
+  query: '  LoGo  ',
+  kind: 'image',
+  uploaded_from: '2026-03-01T01:00+01:00',
+  uploaded_before: '2026-03-08',
+}
+
+async function seedLibrary() {
+  const { store } = await import('../server/store.ts')
+  store.canvases.set('here', { ...canvas('here', 'alice', 'studio'), frames: [] })
+  const logo = {
+    ...file('art', 'team', 'alice', Date.parse('2026-03-01')),
+    description: 'Blue logo',
+    mime: 'image/svg+xml',
+    ext: 'svg',
+    size: 11,
+  }
+  await db
+    .insert(assets)
+    .values([
+      logo,
+      { ...logo, id: 'later', createdAt: Date.parse('2026-03-08') },
+      { ...logo, id: 'earlier', createdAt: logo.createdAt - 1 },
+      { ...logo, id: 'style', mime: 'text/css', ext: 'css' },
+      { ...logo, id: 'wrong', description: 'Green banner' },
+      { ...logo, id: 'theirs', ownerId: 'bob' },
+    ])
+}
+
+it('finds, inspects and copies a matching image over MCP', async ({ onTestFinished }) => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
+  const { buildMcpServer } = await import('../server/mcp.ts')
+  await seedLibrary()
+  const server = buildMcpServer('Alice', 'alice')
+  const client = new Client({ name: 'files', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await server.connect(b)
+  await client.connect(a)
+  onTestFinished(async () => {
+    await client.close()
+    await server.close()
+  })
+  const call = (name: string, input: Record<string, unknown>) =>
+    client.callTool({ name, arguments: { canvas_id: 'here', ...input } })
+  async function result(name: string, input: Record<string, unknown>) {
+    const reply = await call(name, input)
+    const [{ text }] = reply.content as [{ text: string }]
+    expect(reply.isError, text).toBeFalsy()
+    return JSON.parse(text)
+  }
+  for (const invalid of [{ query: ' ' }, { kind: 'all' }, { uploaded_from: '2026-02-29' }])
+    expect((await call('list_files', invalid)).isError).toBe(true)
+  const { files } = await result('list_files', filters)
+  expect(files).toMatchObject([{ id: 'art', source_canvas_name: 'team' }])
+  expect(files[0]).not.toHaveProperty('url')
+  expect(getObject).not.toHaveBeenCalled()
+  const selected = { scope: filters.scope, id: files[0].id }
+  expect(await result('read_file', selected)).toMatchObject({ data: '<svg></svg>' })
+  const copy = await result('copy_image_to_canvas', { ...selected, agent_name: 'Designer' })
+  expect(copy.id).not.toBe('art')
+  expect(copy.url).toMatch('/a/' + copy.id + '.svg')
+  expect((await result('list_files', {})).files).toMatchObject([copy])
+})
+
+it('offers the same filtered selection to Orbit directly and through Code Mode discovery, read and copy', async () => {
+  const { RESIDENT_TOOLS, execTool, newRunState } = await import('../server/resident.ts')
+  const { resolveActor } = await import('../server/actions.ts')
+  const { canvasCodeMode } = await import('../server/resident/session.ts')
+  const { runCode } = await import('../packages/orbit/src/code.ts')
+  await seedLibrary()
+  const actor = resolveActor({ name: 'Orbit', kind: 'agent' })
+  const state = newRunState({ requesterId: 'alice', payerId: 'bob' })
+  const execute = (block: Parameters<typeof execTool>[0]) => execTool(block, 'here', actor, state)
+  const list = (input: Record<string, unknown>) => execute({ type: 'tool_use', id: 'list', name: 'list_files', input })
+  for (const invalid of [
+    { query: 'x'.repeat(161) },
+    { query: 'x\0y' },
+    { uploaded_before: '2026-03-01T09:00:00' },
+    { uploaded_from: '2026-03-01T09:00:00.0001Z' },
+    { uploaded_from: '2026-03-01', uploaded_before: '2026-02-28' },
+  ])
+    expect((await list(invalid)).is_error).toBe(true)
+  const direct = await list({ ...filters, canvasId: 'team', userId: 'bob' })
+  const listed = JSON.parse(String(direct.content)).files
+  expect(listed).toMatchObject([{ id: 'art' }])
+  expect(listed[0]).not.toHaveProperty('url')
+  const mode = canvasCodeMode(RESIDENT_TOOLS, execute)
+  const code = `
+    const signature = await api('list_files')
+    const filters = ${JSON.stringify(filters)}
+    const {files} = await tools.list_files(filters)
+    const selected = {scope: filters.scope, id: files[0].id}
+    const {data} = await tools.read_file(selected)
+    const copy = await tools.copy_image_to_canvas(selected)
+    return {signature, files, data, copy}
+  `
+  const { output } = await runCode(mode, { code }, {}, new AbortController().signal)
+  expect(output.is_error, output.content).toBeFalsy()
+  const { signature, files, data, copy } = JSON.parse(output.content)
+  for (const field of Object.keys(filters)) expect(signature).toContain(field)
+  expect(files).toEqual(listed)
+  expect(data).toBe('<svg></svg>')
+  expect(copy.url).toMatch('/a/' + copy.id + '.svg')
+  expect(await ids(here)).toEqual([copy.id])
 })
