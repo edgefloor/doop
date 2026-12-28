@@ -1,6 +1,7 @@
 import express from 'express'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { isTokenName } from '../../../shared/designTokens.ts'
 import { MAX_CANVAS_NAME } from '../../../shared/pages.ts'
 import { libraryFamilies } from '../../../shared/fonts.ts'
 import { resourceChoices } from '../../../shared/tondoResources.ts'
@@ -15,7 +16,7 @@ import { takeImportSlot } from '../../routes/imports.ts'
 import { store } from '../../store.ts'
 import { websiteAccessErrorMessage } from '../../websiteAccess.ts'
 import type { CatalogMember, ResourceCatalog } from '../catalog.ts'
-import { BrandError } from './errors.ts'
+import { BrandError, StaleBrandReview } from './errors.ts'
 import { brandImage, images, readUpload, uploadImage, sendImage } from './media.ts'
 import { brandMember, brandPermissions } from './member.ts'
 import { brandService } from './service.ts'
@@ -25,7 +26,8 @@ const id = z.string().regex(/^[\w-]{1,128}$/)
 const kit = z.object({ id, version: z.int().positive().max(2147483647) })
 const application = z.object({ kit, mode: z.enum(['copy', 'linked']) })
 const target = z.object({ canvasId: id })
-const review = target.extend({ application })
+const decisions = z.record(z.string().refine(isTokenName), z.enum(['keep', 'replace']))
+const review = target.extend({ application, decisions: decisions.optional() })
 const apply = review.extend({ reviewToken: z.string().min(1).max(1024) })
 const create = z.object({ name: z.string().trim().min(1).max(MAX_CANVAS_NAME), application })
 const website = z.object({ url: z.string().trim().min(1).max(4096), authorized: z.literal(true) })
@@ -119,11 +121,11 @@ export function mountBrandRoutes(app: express.Express, catalog: ResourceCatalog)
   })
   router.post('/review', async (req, res) => {
     const input = review.parse(req.body)
-    res.json(await brandService.review(member(req), input.canvasId, input.application))
+    res.json(await brandService.review(member(req), input.canvasId, input.application, input.decisions))
   })
   router.post('/apply', async (req, res) => {
     const input = apply.parse(req.body)
-    await brandService.applyReviewed(member(req), input.canvasId, input.application, input.reviewToken)
+    await brandService.applyReviewed(member(req), input.canvasId, input.application, input.reviewToken, input.decisions)
     res.json({ ok: true })
   })
   router.post('/create', async (req, res) => {
@@ -147,7 +149,10 @@ export function mountBrandRoutes(app: express.Express, catalog: ResourceCatalog)
   const refusal: express.ErrorRequestHandler = (error, _req, res, next) => {
     if (res.headersSent || !(error instanceof BrandError || error instanceof z.ZodError)) return next(error)
     undoRequestWrites(res)
-    if (error instanceof BrandError) return res.status(error.status).json({ error: error.message })
+    if (error instanceof BrandError)
+      return res
+        .status(error.status)
+        .json({ error: error.message, code: error instanceof StaleBrandReview ? 'stale_review' : undefined })
     res.status(400).json({ error: 'Invalid brand kit request.' })
   }
   router.use(refusal)
