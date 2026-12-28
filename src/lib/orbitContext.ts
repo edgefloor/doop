@@ -1,10 +1,24 @@
 import { useLayoutEffect, useMemo } from 'react'
 import { scopeFromTargets, scopeTargets } from '../../shared/cardScope'
 import { elementIdSelector, isElementId } from '../../shared/elementId'
-import type { OrbitContext } from '../../shared/orbitContext'
+import type { OrbitContext, OrbitReference } from '../../shared/orbitContext'
 import type { CardScope, CardTarget, ClientCanvas, Frame } from '../../shared/types'
 import { elementIdAt, readDocument } from './layers'
 import { canEditOpenCanvas, pickedSelectors, useStore, type State } from './store'
+
+// A version’s display number belongs to the list the designer saw. Only the
+// stable identifiers travel with a task, including through Copy for Codex.
+const versionLabels = new WeakMap<OrbitReference, string>()
+
+export function versionReference(frameId: string, versionId: string, label: string): OrbitReference {
+  const ref = { kind: 'version' as const, frameId, versionId }
+  versionLabels.set(ref, label)
+  return ref
+}
+
+export function versionLabel(ref: OrbitReference) {
+  return versionLabels.get(ref)
+}
 
 type Selection = Pick<State, 'canvas' | 'selectedIds' | 'selectedId' | 'selectedElement' | 'selectedElements'>
 

@@ -118,6 +118,7 @@ it('lists PDF pages in reading order and downloads the checked frames as one PDF
   ]
   const dialog = await open(row)
   await click(card(dialog, 'PDF document'))
+  expect(dialog.querySelector('img[src="/i/right.jpg?preview=current&v=0"]')).toBeTruthy()
   expect(dialog.textContent).toContain('Export as PDF')
   expect(posthog.capture).toHaveBeenCalledExactlyOnceWith('frames_export_picked', {
     destination: 'pdf',

@@ -71,7 +71,7 @@ function PageChoices({ pages }: { pages: Frame[] }) {
   return pages.map((item, position) => (
     <DropdownMenuRadioItem key={item.id} value={item.id} className="phone:min-h-11">
       <span className="w-5 shrink-0 text-right font-mono text-label text-ink-soft">{position + 1}</span>
-      <FrameThumb frameId={item.id} fit size="xs" className="grid-cols-1 grid-rows-1" />
+      <FrameThumb frameId={item.id} revision={item.updatedAt} fit size="xs" className="grid-cols-1 grid-rows-1" />
       <span className="truncate">{item.name || t('panels.exportUntitled')}</span>
     </DropdownMenuRadioItem>
   ))

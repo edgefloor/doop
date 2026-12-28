@@ -204,6 +204,16 @@ export function installEdit(): void {
     true,
   )
 
+  // A native button still activates on Space while it is contenteditable.
+  // Insert the space through the browser's edit stack and keep the caret in the label.
+  document.addEventListener('keydown', (event) => {
+    if (!editing || !activeEl || event.key !== ' ' || event.isComposing || event.defaultPrevented) return
+    if (event.altKey || event.ctrlKey || event.metaKey || !isTrusted(event)) return
+    if (activeEl.localName !== 'button' || event.target !== activeEl) return
+    event.preventDefault()
+    document.execCommand('insertText', false, ' ')
+  })
+
   /* capture-phase: no link navigation or button handlers while editing */
   document.addEventListener(
     'click',

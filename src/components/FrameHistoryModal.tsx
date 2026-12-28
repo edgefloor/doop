@@ -7,7 +7,7 @@ import { useComposedFrame } from '../lib/frameCompose'
 import { useFrameSaves } from '../lib/frameSaves'
 import { recordUpdate } from '../lib/history'
 import { getLocale, useT } from '../lib/i18n'
-import { askOrbit } from '../lib/orbitContext'
+import { askOrbit, versionReference } from '../lib/orbitContext'
 import { frameHtmlReady } from '../lib/pages'
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -83,7 +83,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
     askOrbit(
       frame.canvasId,
       { frameId: frame.id },
-      attached ? references : [...references, { kind: 'version', frameId: frame.id, versionId: picked.id }],
+      attached ? references : [...references, versionReference(frame.id, picked.id, label)],
     )
   }
 

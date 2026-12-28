@@ -202,6 +202,16 @@ describe.skipIf(!findBrowserPath())('rich text editing', { timeout: 30_000 }, ()
     ).toBe(false)
   })
 
+  it('types a multiword button label without activating the button or leaving the edit', async () => {
+    await render('<button id="text" style="padding:20px">Buy</button>')
+    await select(0, 3)
+    await page.keyboard.type('Day ticket')
+    expect(await frame.$eval('#text', (el) => el.textContent)).toBe('Day ticket')
+    expect(await frame.evaluate(() => document.activeElement?.id)).toBe('text')
+    await send({ type: 'tondo:edit', on: false })
+    await expect.poll(savedHtml).toContain('Day ticket')
+  })
+
   it("wears the canvas's cursor outside a text edit, and its own while editing", async () => {
     const cursor = (selector: string) => frame.$eval(selector, (el) => getComputedStyle(el).cursor)
     await send({

@@ -6,36 +6,39 @@ import { cn } from '@/lib/utils'
  * is given, with the two states a box must be able to show instead: nothing
  * to preview (`empty`), and a render that failed to load. A failed render
  * must look different from an empty canvas — silence here once made preview
- * outages undiagnosable — and the failure is remembered per frame id, so a
+ * outages undiagnosable — and the failure is remembered per request URL, so a
  * new preview frame retries rather than inheriting the old one's failure.
  */
 export function FramePreview({
   frameId,
+  revision,
   fit = false,
   empty = 'empty canvas',
   className,
 }: {
   frameId?: string | null
+  revision?: number
   fit?: boolean
   /** what an empty box says; `null` for a plain blank (a tiny thumb) */
   empty?: ReactNode
   /** the fallback text's size and color; the image itself always fills the box */
   className?: string
 }) {
-  const [failedId, setFailedId] = useState<string | null>(null)
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const fallback = (text: ReactNode) =>
     text === null ? null : (
       <span className={cn('grid h-full w-full place-items-center text-label text-ink-faint', className)}>{text}</span>
     )
   if (!frameId) return fallback(empty)
-  if (failedId === frameId) return fallback('preview unavailable')
+  const src = `/i/${frameId}.jpg?preview` + (revision === undefined ? '' : `=current&v=${revision}`)
+  if (failedSrc === src) return fallback('preview unavailable')
   return (
     <img
-      src={`/i/${frameId}.jpg?preview`}
+      src={src}
       alt=""
       loading="lazy"
       className={cn('h-full w-full', fit ? 'object-contain' : 'object-cover object-top')}
-      onError={() => setFailedId(frameId)}
+      onError={() => setFailedSrc(src)}
     />
   )
 }
@@ -63,12 +66,14 @@ const THUMB_EMPTY: Record<FrameThumbSize, ReactNode> = {
  */
 export function FrameThumb({
   frameId,
+  revision,
   fit = false,
   size = 'sm',
   empty = THUMB_EMPTY[size],
   className,
 }: {
   frameId?: string | null
+  revision?: number
   fit?: boolean
   size?: FrameThumbSize
   /** what an empty well says; defaults per size, `null` for a plain blank */
@@ -85,7 +90,7 @@ export function FrameThumb({
       )}
       aria-hidden
     >
-      <FramePreview frameId={frameId} fit={fit} empty={empty} className="text-micro" />
+      <FramePreview frameId={frameId} revision={revision} fit={fit} empty={empty} className="text-micro" />
     </span>
   )
 }

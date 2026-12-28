@@ -47,7 +47,7 @@ const loadScreenshot = () => (screenshot ??= import('./screenshot.ts'))
 
 /** The preview render: card-sized, clipped, cheap — matches what /i/?preview
  *  serves, because this IS what /i/?preview serves. */
-async function render(frame: Frame, stamp: RenderStamp): Promise<Buffer> {
+export async function render(frame: Frame, stamp: RenderStamp, purpose: 'dashboard' | 'export'): Promise<Buffer> {
   if (active >= MAX_CONCURRENT_RENDERS) await new Promise<void>((r) => waiting.push(r))
   active++
   try {
@@ -57,10 +57,14 @@ async function render(frame: Frame, stamp: RenderStamp): Promise<Buffer> {
     stampRender(stamp, source)
     // Preserve the gallery's full width and top crop. Bound density on tiny
     // frames and the pixel cost of tall phone screens.
-    const scale = Math.min(3, 1200 / source.width, 1800 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
+    const scale =
+      purpose === 'export'
+        ? Math.min(1, 320 / source.width, 480 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
+        : Math.min(3, 1200 / source.width, 1800 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
     return await renderFrame(source, scale, {
       type: 'jpeg',
       quality: 85,
+      finishAnimations: purpose === 'export',
       maxHeight: PREVIEW_MAX_HEIGHT,
       /* a dashboard tile can wait; an agent's screenshot should not */
       priority: 'background',
@@ -79,7 +83,7 @@ export function create(frame: Frame, stamp = renderStamp(frame)): Promise<Buffer
   lastAttempt.set(frame.id, Date.now())
   /* the frame's version is read before the render, what it is supplied as the render reads
      its HTML: a change landing while it runs leaves the thumb stale */
-  const p = render(frame, stamp).then(async (buf) => {
+  const p = render(frame, stamp, 'dashboard').then(async (buf) => {
     /* persist is best-effort: a bucket hiccup must not fail the response
        that only needed the bytes */
     try {

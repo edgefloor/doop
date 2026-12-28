@@ -5,7 +5,7 @@ import { MAX_ORBIT_REFERENCES, parseOrbitContext, type OrbitContext } from '../s
 import type { Frame } from '../shared/types'
 import { api } from '../src/lib/api'
 import { canvasPrompt, copyCanvasPrompt } from '../src/lib/canvasPrompt'
-import { askOrbit, isCurrentTarget, orbitHandoff, orbitSelection } from '../src/lib/orbitContext'
+import { askOrbit, isCurrentTarget, orbitHandoff, orbitSelection, versionReference } from '../src/lib/orbitContext'
 import { useStore } from '../src/lib/store'
 
 const frame = {
@@ -75,12 +75,13 @@ it('keeps reference-only data separate from editable targets and does not includ
       { kind: 'image', frameId: 'photo' },
       { kind: 'brand' },
       { kind: 'guideline', name: 'identity' },
-      { kind: 'version', frameId: 'hero', versionId: 'v1' },
+      versionReference('hero', 'v1', 'v27'),
       { kind: 'project' },
       { kind: 'organization' },
     ],
   })
   expect(text).toContain('IDs other, hero.')
+  expect(text).not.toContain('v27')
   expect(text).toContain('data-tondo-id="abc123"')
   expect(text).not.toContain('private')
   for (const word of [

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { MAX_ORBIT_REFERENCES, type OrbitInstructions, type OrbitReference } from '../../shared/orbitContext'
 import type { FrameVersionInfo } from '../../shared/types'
 import { api } from '@/lib/api'
+import { versionReference } from '@/lib/orbitContext'
 import { useStore } from '@/lib/store'
 import { getLocale, useT } from '@/lib/i18n'
 import { Button } from './ui/button'
@@ -250,14 +251,17 @@ function Versions({
   if (!versions.length) return <Note>{t('panels.historyEmpty')}</Note>
   return (
     <div className="mt-3 max-h-[45dvh] overflow-y-auto">
-      {versions.map((v) => (
+      {versions.map((v, index) => (
         <div key={v.id}>
           {choice(
-            { kind: 'version', frameId, versionId: v.id },
-            t('panels.memorySavedBy', {
-              name: v.savedBy,
-              date: new Date(v.savedAt).toLocaleString(getLocale()),
-            }),
+            versionReference(frameId, v.id, 'v' + (versions.length - index)),
+            'v' +
+              (versions.length - index) +
+              ' · ' +
+              t('panels.memorySavedBy', {
+                name: v.savedBy,
+                date: new Date(v.savedAt).toLocaleString(getLocale()),
+              }),
             <ClockIcon size="rail" />,
           )}
         </div>

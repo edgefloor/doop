@@ -48,7 +48,8 @@ page: [INDEX.md](INDEX.md).
   `richText.browser.test.ts`. Opening a text edit hands the page's keyboard to the frame
   (`enterEdit` in `frame/useFrameEditing.ts` focuses the iframe): the double-click lands on the shield, and
   the sandboxed document's own `focus()` on the text often cannot take the keyboard without a click
-  of its own, so typed letters ran the canvas's tool keys (T, R…). Tests:
+  of its own, so typed letters ran the canvas's tool keys (T, R…). In editable button labels,
+  Space inserts text and keeps the caret in place without activating the button. Tests include
   `textEditTyping.browser.test.ts`, the double-click case in `drawingShapes.browser.test.ts`.
 - Page links are `/c/<canvasId>?page=<pageId>` (`src/lib/pageLink.ts`, pure). `openingPageId` opens
   the linked frame's page, then the named page, then the default (the first page, or a library's

@@ -126,7 +126,7 @@ export const stage: Catalog['stage'] = {
   commentHere: 'Deixe um comentário aqui…',
   noCommentsViewer: 'Esta página ainda não tem comentários.',
   threadUnavailable: 'Esta conversa não está disponível.',
-  commentDetached: 'O elemento original não existe mais.',
+  commentDetached: 'Este comentário não está vinculado a um elemento.',
   commentTryAgain: 'Não foi possível publicar. Tente de novo.',
   pinReplies: { one: ' ({count} resposta)', other: ' ({count} respostas)' },
   willPickUp: '{name} vai cuidar disso',

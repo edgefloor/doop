@@ -84,6 +84,9 @@ page: [INDEX.md](INDEX.md).
   the redirect too, and lets a signed link through as it lets `/a/` through (`isSignedLinkUrl`), outside the
   size limits it puts on other sites' resources. Tests:
   `assetRedirect.test.ts`.
+- Export and presentation checklists use `?preview=current&v=<updatedAt>`. Their small JPEGs
+  share the thumbnail render queue. They finish entrance animations and reuse the per-revision
+  memory cache, separate from dashboard thumbnails that may still be refreshing.
 - Frame images from the bucket (`GET /i/<frameId>.<ext>` in `server/routes/assets.ts`, `server/previews.ts`): a
   frame's image is cached in memory per version for five minutes. By default the cache holds the bytes
   and the server sends them. With `ASSET_REDIRECTS=true` and a bucket, a whole-frame render goes under

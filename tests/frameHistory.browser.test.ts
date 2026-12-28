@@ -89,9 +89,9 @@ describe.skipIf(!findBrowserPath())('frame version history', () => {
       modal,
     )
     await page.tap(modal + ' button::-p-text(Use as reference)')
-    await page.waitForFunction(
-      () => document.body.innerText.includes('Reference · Festival') && document.body.innerText.includes('earlier'),
-    )
+    const chip = await page.waitForSelector('[title="Reference · v1 · Festival"]')
+    expect(await chip!.$eval('span.truncate', (el) => el.textContent)).toBe('v1 · Festival')
+    expect(await chip!.evaluate((el) => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth)).toBe(true)
     expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('poster'))).toBe(frame.html)
   })
 

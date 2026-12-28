@@ -127,7 +127,7 @@ export const stage = {
   commentHere: 'Leave a comment here…',
   noCommentsViewer: 'No comments on this page yet.',
   threadUnavailable: 'This thread is unavailable.',
-  commentDetached: 'The original element is gone.',
+  commentDetached: 'This comment isn’t attached to an element.',
   commentTryAgain: 'Couldn’t post. Try again.',
   pinReplies: { one: ' ({count} reply)', other: ' ({count} replies)' },
   willPickUp: '{name} will pick this up',

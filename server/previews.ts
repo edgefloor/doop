@@ -54,10 +54,9 @@ export interface ImageRequest {
   /** output density, already parsed and fitted (shared/exportScale.ts) */
   scale: number
   quality: number
-  /** dashboard-card variant: small, clipped, jpeg, persisted. Only
-   *  meaningful for jpg — a png?preview would serve jpeg bytes under an
-   *  image/png content-type, so the flag is ignored there. */
-  preview: boolean
+  /** Small JPEG for a dashboard (persisted) or delivery ('current', memory only).
+   *  Ignored for PNG so a response never mixes a JPEG with the PNG content type. */
+  preview: boolean | 'current'
   /** An agent app's preview shares the finished screenshot, separate from downloads. */
   card?: boolean
   /** Only a public image redirect may reuse today's file after a memory miss. */
@@ -74,6 +73,7 @@ export type ImageResult = ({ status: 'ok' } & Rendered) | { status: 'rate-limite
 /** May reject when the render itself fails — the caller owns the 500. */
 export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageResult> {
   const preview = req.preview && req.ext === 'jpg'
+  const currentPreview = preview && req.preview === 'current'
   /* Keep public files separate from downloads and agent checks, even in memory.
      Only a public link can tolerate a shared style from earlier today. */
   const daily = !preview && !req.layer && req.reuseStored && storage.redirectsOn()
@@ -84,7 +84,7 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
         req.ext,
         req.scale,
         req.ext === 'jpg' ? req.quality : '',
-        preview ? 'preview' : req.card ? 'card' : 'image',
+        currentPreview ? 'delivery' : preview ? 'preview' : req.card ? 'card' : 'image',
         req.layer,
       )
   let pending = cachedImage(frame, key)
@@ -92,7 +92,7 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
   /* previews first try the persisted thumbnail: survives redeploys, serves
      instantly even when stale (thumbs revalidates in the background), and
      costs no Chromium boot — so it isn't metered either */
-  if (!pending && preview) {
+  if (!pending && preview && !currentPreview) {
     const stored = await thumbs.getStored(frame)
     if (stored) {
       pending = Promise.resolve({ buf: stored })
@@ -125,8 +125,7 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
        stamp is the frame's version alone */
     const stamp = renderStamp(frame)
     pending = preview
-      ? /* renders AND persists — the next cold start serves from storage */
-        thumbs.create(frame, stamp).then((buf) => ({ buf }))
+      ? (currentPreview ? thumbs.render(frame, stamp, 'export') : thumbs.create(frame, stamp)).then((buf) => ({ buf }))
       : loadScreenshot().then(async ({ renderFrame }) => {
           const source = await store.renderSource(frame)
           stampRender(stamp, source)
@@ -169,7 +168,7 @@ function imageKey(
   ext: 'png' | 'jpg',
   scale: number,
   quality: number | '',
-  variant: 'preview' | 'card' | 'image',
+  variant: 'preview' | 'delivery' | 'card' | 'image',
   layer = '',
   /** the height a taller frame was cut to, when the image is not the whole frame */
   crop: number | '' = '',

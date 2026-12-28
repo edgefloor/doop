@@ -299,6 +299,7 @@ export function ExportModal({
                   <Checkbox {...checkbox(frame.id)} />
                   <FrameThumb
                     frameId={frame.id}
+                    revision={frame.updatedAt}
                     fit={paged}
                     className={paged ? 'grid-cols-1 grid-rows-1 max-xs:w-10' : undefined}
                   />

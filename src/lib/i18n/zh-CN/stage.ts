@@ -127,7 +127,7 @@ export const stage: Catalog['stage'] = {
   commentHere: '在此发表评论…',
   noCommentsViewer: '此页面暂无评论。',
   threadUnavailable: '此讨论不可用。',
-  commentDetached: '原始元素已不存在。',
+  commentDetached: '此评论未关联任何元素。',
   commentTryAgain: '发布失败，请重试。',
   pinReplies: { one: '（{count} 条回复）', other: '（{count} 条回复）' },
   willPickUp: '{name} 将会处理',

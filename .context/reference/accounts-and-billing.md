@@ -209,7 +209,7 @@ offboarding, ownership confirmation and seat retention. The workspace defaults b
   the previous approver, agent and time beside a link to version history when an edit reopens a frame.
   Sign-off waits for edits to finish saving. If a new frame revision arrives while Status is open,
   review the update and reopen the picker to sign off. Selecting a past version in History lets the
-  reviewer switch between it and the current frame. The saved version may predate the approval because
+  reviewer see it alongside the current frame or focus on just one. The saved version may predate the approval because
   history batches edits. Restore is available to editors only while viewing a saved version.
   See `tests/frameApprovalControl.test.tsx`, `tests/frameHistoryReview.browser.test.ts`,
   `tests/frameApproval.browser.test.ts` and `tests/frameStatuses.server.test.ts`.

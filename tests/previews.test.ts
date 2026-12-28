@@ -108,6 +108,20 @@ describe('getImage', () => {
     expect(mocks.putObject).toHaveBeenCalledWith(`thumb/${f.id}.jpg`, expect.anything(), 'image/jpeg')
   })
 
+  it('shows current artwork in Export even when Home has cached an earlier thumbnail', async () => {
+    const f = frame()
+    mocks.getObject.mockResolvedValue(Buffer.from('previous'))
+    mocks.renderFrame.mockResolvedValue(Buffer.from('now'))
+    expect(bytes(await getImage(f, req({ preview: true })))).toBe('previous')
+    const request = req({ preview: 'current' })
+    const pages = await Promise.all([getImage(f, request), getImage(f, request)])
+    expect(pages.map(bytes)).toEqual(['now', 'now'])
+    expect(mocks.renderFrame.mock.calls.filter(([, , options]) => options.finishAnimations)).toHaveLength(1)
+    mocks.renderFrame.mockResolvedValue(Buffer.from('later'))
+    expect(bytes(await getImage({ ...f, updatedAt: 2 }, request))).toBe('later')
+    expect(mocks.getObject).toHaveBeenCalledTimes(1)
+  })
+
   it('caches per frame version — one render serves repeat requests, an update re-renders', async () => {
     const f = frame()
     const r = req()

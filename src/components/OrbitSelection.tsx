@@ -5,7 +5,7 @@ import { elementIdSelector } from '../../shared/elementId'
 import type { OrbitContext, OrbitReference } from '../../shared/orbitContext'
 import type { CardScope, CardTarget, ClientCanvas } from '../../shared/types'
 import { elementPath, findLayer, layerName, layerTreeOf, readDocument } from '@/lib/layers'
-import { isCurrentTarget } from '@/lib/orbitContext'
+import { isCurrentTarget, versionLabel } from '@/lib/orbitContext'
 import { useStore } from '@/lib/store'
 import { useT, type PlainMessageKey, type Translate } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
@@ -134,7 +134,10 @@ function referenceDetails(item: OrbitReference, label: string | undefined, t: Tr
     case 'guideline':
       return { name: label || item.name, Icon: BookOpenIcon }
     case 'version':
-      return { name: (label || item.frameId) + ' · ' + item.versionId.slice(0, 8), Icon: ClockIcon }
+      return {
+        name: (versionLabel(item) ?? item.versionId.slice(0, 8)) + ' · ' + (label || item.frameId),
+        Icon: ClockIcon,
+      }
     case 'frame':
       return { name: label || item.frameId, Icon: FrameIcon }
     case 'image':
@@ -157,7 +160,8 @@ function ReferenceChip({ item, ...props }: ChipProps & { item: OrbitReference })
     <ContextChip
       {...props}
       icon={<Icon size="rail" />}
-      name={t('panels.orbitReference', { name })}
+      name={item.kind === 'version' ? name : t('panels.orbitReference', { name })}
+      title={t('panels.orbitReference', { name })}
       missing={missing}
       remove={t('panels.promptRemoveAttachment', { name })}
     />
@@ -176,7 +180,12 @@ export function OrbitChips({
   const { scope, references = [] } = context
   const targets = useMemo(() => (scope ? scopeTargets(scope) : []), [scope])
   return (
-    <div className="absolute inset-x-0 bottom-full flex gap-1.5 overflow-x-auto overscroll-contain rounded-t-card bg-surface px-2.5 pt-2 pb-1 [scrollbar-width:none] phone:static phone:px-0.5 phone:py-0.5">
+    <div
+      className={cn(
+        'absolute inset-x-0 bottom-full flex gap-1.5 overflow-x-auto overscroll-contain rounded-t-card bg-surface px-2.5 pt-2 pb-1 [scrollbar-width:none] phone:static phone:px-0.5 phone:py-0.5',
+        targets.length + references.length === 2 && '[&>span]:max-w-[calc(50%-3px)]',
+      )}
+    >
       {targets.map((target, index) => (
         <TargetChip
           key={JSON.stringify(target)}

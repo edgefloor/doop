@@ -102,6 +102,7 @@ export function mountFrameImageRoutes(app: express.Express): void {
        is 1x, as before there was a picker */
     const requested = fitExportScale(frame, parseExportScale(req.query.scale) ?? 1)
     const preview = !layer && ext === 'jpg' && req.query.preview !== undefined
+    const currentPreview = preview && req.query.preview === 'current'
     const scale = layer || preview ? requested : fullFrameRenderScale(frame, requested)
     const download = req.query.download !== undefined
     const redirect = !env.TONDO_HOSTED && req.method === 'GET' && !download && req.query.card === undefined
@@ -112,7 +113,7 @@ export function mountFrameImageRoutes(app: express.Express): void {
         scale,
         quality: Math.min(100, Math.max(1, Number(req.query.quality) || 90)),
         /* ?preview — the dashboard-card variant; see previews.ts */
-        preview,
+        preview: currentPreview ? 'current' : preview,
         card: req.query.card !== undefined && !download && !layer && !preview && ext === 'jpg',
         reuseStored: redirect,
         layer: layer ? layerSelector(layer) : undefined,
@@ -149,7 +150,7 @@ export function mountFrameImageRoutes(app: express.Express): void {
     }
 
     res.set('Content-Type', ext === 'jpg' ? 'image/jpeg' : 'image/png')
-    res.set('Cache-Control', FRAME_IMAGE_CACHE)
+    res.set('Cache-Control', currentPreview ? 'private, no-cache' : FRAME_IMAGE_CACHE)
     if (download) {
       const safe = frame.name.replace(/[^\w\- ]+/g, '').trim() || 'frame'
       const part = layer ? ` ${'elementId' in layer ? layer.elementId : 'layer'}` : ''

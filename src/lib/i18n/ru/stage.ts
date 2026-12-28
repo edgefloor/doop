@@ -115,7 +115,7 @@ export const stage: Catalog['stage'] = {
   commentHere: 'Оставьте комментарий…',
   noCommentsViewer: 'На этой странице пока нет комментариев.',
   threadUnavailable: 'Обсуждение недоступно.',
-  commentDetached: 'Исходный элемент удалён.',
+  commentDetached: 'Комментарий не привязан к элементу.',
   commentTryAgain: 'Не удалось отправить. Попробуйте снова.',
   pinReplies: {
     one: ' ({count} ответ)',

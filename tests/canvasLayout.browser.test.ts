@@ -51,6 +51,7 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     expect(await page.$(AGENTS)).toBeNull()
     await page.click('[data-slot="top-bar"] button::-p-text(Ask Orbit)')
     await page.waitForSelector(AGENTS)
+    await page.locator(AGENTS + ' button::-p-text(Edit Board)').click()
     await page.waitForSelector(AGENTS + ' [data-slot="chip"]')
     const visible = await page.$eval(AGENTS, (panel) => {
       const row = panel.querySelector('[data-slot="chip"]')!.parentElement!
