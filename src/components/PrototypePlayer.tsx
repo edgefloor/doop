@@ -12,6 +12,8 @@ import {
 } from 'react'
 import { useComposedFrame } from '../lib/frameCompose'
 import type { Frame } from '../../shared/types'
+import { readingOrder } from '../../shared/frameOrder'
+import { canvasPages, framePageId, pageFrames } from '../../shared/pages'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
 import {
   defaultOverlay,
@@ -63,11 +65,13 @@ import { Pressable } from './ui/pressable'
 import { PrototypeComments } from './PrototypeComments'
 import { CommentThreadLayer } from './FrameLabelLayer'
 import {
+  AlertIcon,
   ArrowLeftIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CommentIcon,
+  EditIcon,
   ExitFullScreenIcon,
   ExportIcon,
   FullScreenIcon,
@@ -90,6 +94,11 @@ import { t as translate, useT } from '@/lib/i18n'
 import { usePlayerFullScreen } from '@/hooks/use-player-full-screen'
 
 type Point = { x: number; y: number }
+
+interface MissingTarget {
+  id: string
+  overlay: boolean
+}
 
 interface OverlayAnchor {
   id?: number
@@ -157,6 +166,8 @@ export function PrototypePlayer({
 }) {
   const frames = useStore((s) => s.canvas?.frames)
   const canvasId = useStore((s) => s.canvas?.id)
+  const prototypeMode = useStore((s) => s.prototypeMode)
+  const testing = !!onClose && prototypeMode && !slides && !syncUrl
   const frameById = useCallback(
     (id: string) => frames?.find((f) => f.id === id && (!slides || !f.hidden)),
     [frames, slides],
@@ -180,6 +191,7 @@ export function PrototypePlayer({
   const [overlays, setOverlaysState] = useState<Entry[]>([])
   const [move, setMoveState] = useState<Move | null>(null)
   const [readyOverlays, setReadyOverlays] = useState<ReadonlySet<number>>(() => new Set())
+  const [missing, setMissing] = useState<MissingTarget | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   /* the handlers below run from message listeners: they read the latest
      state through these refs, written together with the state */
@@ -194,6 +206,8 @@ export function PrototypePlayer({
      screen it uncovers takes it back (see ProtoScreen) */
   const focusHandoff = useRef(false)
   const setOverlays = (next: Entry[]) => {
+    // Every successful screen change also closes the overlays.
+    if (testing) setMissing(null)
     if (next.length < overlaysRef.current.length && screenHasFocus()) focusHandoff.current = true
     for (const entry of overlaysRef.current) {
       if (!entry.anchor || !anchorPoints.current.has(entry.key) || next.some(({ key }) => key === entry.key)) continue
@@ -280,6 +294,12 @@ export function PrototypePlayer({
     noticeTimer.current = window.setTimeout(() => setNotice(null), 2400)
   }
 
+  function missingTarget(id: string, overlay: boolean) {
+    if (!testing) return flash(translate(overlay ? 'panels.protoOverlayGone' : 'panels.protoScreenGone'))
+    setChromeHidden(false)
+    setMissing({ id, overlay })
+  }
+
   /* a navigation that starts while another animates snaps that one to its end */
   function settle() {
     const anims = running.current
@@ -289,7 +309,7 @@ export function PrototypePlayer({
   }
 
   function navigate(frameId: string, transition: ProtoTransition, duration: number) {
-    if (!frameById(frameId)) return flash(translate('panels.protoScreenGone'))
+    if (!frameById(frameId)) return missingTarget(frameId, false)
     settle()
     const current = stackRef.current
     const from = withScroll(current.at(-1)!)
@@ -337,7 +357,7 @@ export function PrototypePlayer({
     settle()
     const from = current.at(-1)!
     const prev = current.at(-2)!
-    if (!frameById(prev.frameId)) return flash(translate('panels.protoScreenGone'))
+    if (!frameById(prev.frameId)) return missingTarget(prev.frameId, false)
     const to = { ...prev, key: nextKey() }
     setOverlays([])
     setStack([...current.slice(0, -2), to])
@@ -366,7 +386,7 @@ export function PrototypePlayer({
   /* swap: the new overlay takes the top one's place (or opens, with none
      up), and the focus the replaced one held moves into it */
   function openOverlay(i: Interaction, anchor: OverlayAnchor | undefined, swap = false) {
-    if (!frameById(i.target!)) return flash(translate('panels.protoOverlayGone'))
+    if (!frameById(i.target!)) return missingTarget(i.target!, true)
     const entry: Entry = {
       ...entryFor(i.target!, nextKey(), i.transition, i.duration),
       overlay: overlaySettings(i),
@@ -627,6 +647,8 @@ export function PrototypePlayer({
          arrow would nudge the selected frame, Delete would remove it) */
       e.stopPropagation()
       if (e.key === 'Escape') return handlers.current.escape()
+      // Activating a test control must not also run the design's key action.
+      if ((e.key === 'Enter' || e.key === ' ') && target?.closest('[data-proto-test-control]')) return
       if (e.repeat || e.metaKey || e.ctrlKey) return
       const win = handlers.current.topWindow()
       const letter = e.altKey || e.shiftKey ? '' : pressedKey(e)
@@ -799,6 +821,23 @@ export function PrototypePlayer({
     },
   })
 
+  const topOverlay = overlays.at(-1)
+  const frameMenu = !slides && (
+    <FrameMenu
+      currentId={shownFrame?.id}
+      label={shownFrame?.name ?? t('panels.protoMissing')}
+      testing={testing}
+      overlayId={topOverlay?.frameId}
+      pending={!!(move && !move.ready && shownFrame)}
+      overlayPending={!!(topOverlay && !readyOverlays.has(topOverlay.key))}
+      /* the screen already shown: picking it again only closes an overlay over it */
+      onPick={(id) => {
+        if (id !== current.frameId) navigate(id, 'instant', 0)
+        else if (overlays.length) setOverlays([])
+      }}
+    />
+  )
+
   const tools = (
     <>
       <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoHotspots')} onClick={flashHotspots}>
@@ -831,6 +870,7 @@ export function PrototypePlayer({
         fullScreen.on ? 'top-0 z-[960]' : 'top-[var(--app-inset,0px)] z-[80]',
       )}
       role="dialog"
+      tabIndex={testing ? -1 : undefined}
       aria-label={t('panels.protoAria', { name: shownFrame?.name ?? t('panels.protoMissingLower') })}
       /* Hidden controls keep their room, and a click there
          (where they were) brings them back: under Fill, or on a screen larger
@@ -852,17 +892,7 @@ export function PrototypePlayer({
           data-proto-bar=""
         >
           <div className={cn('flex min-w-0 items-center', slides ? 'flex-1' : 'gap-1')}>
-            {!slides && (
-              <FrameMenu
-                currentId={shownFrame?.id}
-                label={shownFrame?.name ?? t('panels.protoMissing')}
-                /* the screen already shown: picking it again only closes an overlay over it */
-                onPick={(id) => {
-                  if (id !== current.frameId) navigate(id, 'instant', 0)
-                  else if (overlays.length) setOverlays([])
-                }}
-              />
-            )}
+            {!testing && frameMenu}
             <IconButton
               size="sm"
               className={cn(playerBtn, slides && 'max-sm:hidden')}
@@ -920,16 +950,32 @@ export function PrototypePlayer({
                 <ExportIcon size="rail" />
               </IconButton>
             )}
-            {onClose && (
-              <IconButton
+            {testing ? (
+              <Button
                 size="sm"
-                className={playerBtn}
-                aria-label={t('panels.protoExit')}
+                variant="inverse"
+                className="ml-1 bg-white/10 text-code-ink hover:bg-white/15 max-xs:px-2"
+                data-proto-test-control=""
+                aria-label={t('canvas.testBackToEditor')}
                 title={t('panels.protoExitTitle')}
                 onClick={onClose}
               >
-                <XIcon size="rail" />
-              </IconButton>
+                <EditIcon size="rail" className="max-xs:hidden" />
+                <span className="max-xs:hidden">{t('canvas.testBackToEditor')}</span>
+                <span className="xs:hidden">{t('canvas.testEdit')}</span>
+              </Button>
+            ) : (
+              onClose && (
+                <IconButton
+                  size="sm"
+                  className={playerBtn}
+                  aria-label={t('panels.protoExit')}
+                  title={t('panels.protoExitTitle')}
+                  onClick={onClose}
+                >
+                  <XIcon size="rail" />
+                </IconButton>
+              )
             )}
           </div>
         </div>
@@ -1088,8 +1134,48 @@ export function PrototypePlayer({
             </div>
           )}
         </div>
-        {!slides && <Pager frameId={current.frameId} hidden={chromeHidden} onStep={step} />}
+        {!slides && (
+          <Pager
+            frameId={current.frameId}
+            hidden={chromeHidden}
+            onStep={step}
+            location={testing && frameMenu}
+            error={testing && missing && <MissingTargetNotice target={missing} onDismiss={() => setMissing(null)} />}
+          />
+        )}
       </CommentThreadLayer.Provider>
+    </div>
+  )
+}
+
+/** Occupies the pager's space until dismissed or the next successful move.
+ * Keep the design and the actual location in view even for a broken link. */
+function MissingTargetNotice({ target, onDismiss }: { target: MissingTarget; onDismiss: () => void }) {
+  const t = useT()
+  return (
+    <div
+      role="alert"
+      className="flex max-w-1/2 shrink-0 items-center gap-1 rounded-pill bg-warning/10 px-1.5 py-1 text-code-ink xs:gap-1.5 xs:px-2"
+    >
+      <AlertIcon size="rail" className="shrink-0 text-warning max-xs:hidden" />
+      <div className="min-w-0 text-caption/3.5 xs:text-label">
+        <div>{t(target.overlay ? 'canvas.testMissingOverlay' : 'panels.protoMissing')}</div>
+        <div className="truncate font-mono text-caption text-code-ink/75" title={target.id}>
+          {target.id}
+        </div>
+      </div>
+      <IconButton
+        size="sm"
+        className={playerBtn}
+        data-proto-test-control=""
+        aria-label={t('canvas.dismiss')}
+        onClick={() => {
+          onDismiss()
+          interactiveScreen()?.focus()
+        }}
+      >
+        <XIcon size="rail" />
+      </IconButton>
     </div>
   )
 }
@@ -1097,7 +1183,19 @@ export function PrototypePlayer({
 /** Figma's ‹ n / N › under the screens: steps through the frames of the
  *  shown screen's page in reading order, as a navigation with no transition,
  *  so Back returns from a step. Not shown when there is nowhere to step. */
-function Pager({ frameId, hidden, onStep }: { frameId: string; hidden: boolean; onStep: (frameId: string) => void }) {
+function Pager({
+  frameId,
+  hidden,
+  onStep,
+  location,
+  error,
+}: {
+  frameId: string
+  hidden: boolean
+  onStep: (frameId: string) => void
+  location?: ReactNode
+  error?: ReactNode
+}) {
   /* the canvas's own fields, not the canvas: presence, cursors and agent
      status change it all the time under a playing prototype */
   const id = useStore((s) => s.canvas?.id)
@@ -1110,8 +1208,16 @@ function Pager({ frameId, hidden, onStep }: { frameId: string; hidden: boolean; 
   /* the strip is there whether or not there is anywhere to step, so going to
      a page of one frame, or a frame added to this one, never moves the screens */
   return (
-    <div className={cn('flex h-14 shrink-0 items-center justify-center', hidden && chromeOff)} data-proto-pager="">
-      {place && <PagerControls place={place} onStep={onStep} />}
+    <div
+      className={cn(
+        'flex h-14 shrink-0 items-center justify-center',
+        location && 'gap-2 px-2 sm:gap-4 max-xs:[&_[data-proto-count]]:min-w-0 max-xs:[&_[data-proto-count]]:px-1.5',
+        hidden && chromeOff,
+      )}
+      data-proto-pager=""
+    >
+      {location}
+      {error || (place && <PagerControls place={place} onStep={onStep} />)}
     </div>
   )
 }
@@ -1256,10 +1362,18 @@ const chromeOff = 'invisible'
 function FrameMenu({
   currentId,
   label,
+  testing,
+  overlayId,
+  pending,
+  overlayPending,
   onPick,
 }: {
   currentId: string | undefined
   label: string
+  testing: boolean
+  overlayId?: string
+  pending: boolean
+  overlayPending: boolean
   onPick: (frameId: string) => void
 }) {
   const t = useT()
@@ -1269,18 +1383,62 @@ function FrameMenu({
   const [open, setOpen] = useState(false)
   const groups = open && canvas ? jumpTargets(canvas) : []
   const titled = groups.length > 1
+  const screen = testing && canvas?.frames.find((f) => f.id === currentId)
+  const overlay = testing && canvas?.frames.find((f) => f.id === overlayId)
+  const screenLabel = pending ? t('common.loading') : label || t('canvas.untitled')
+  const overlayLabel = !overlay
+    ? t('canvas.testMissingOverlay')
+    : overlayPending
+      ? t('common.loading')
+      : overlay.name || t('canvas.untitled')
+  // Match the inspector's page and reading-order number, even for identical names.
+  function address(frame: Frame) {
+    if (!canvas) return
+    const pageId = framePageId(canvas, frame)
+    const page = canvasPages(canvas).find((p) => p.id === pageId)
+    const position = readingOrder(pageFrames(canvas, pageId)).indexOf(frame) + 1
+    return `${page?.name ?? pageId} · ${position}`
+  }
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild data-proto-menu-trigger="" onKeyDown={(e) => e.stopPropagation()}>
         <Pressable
-          className="flex max-w-[220px] min-w-0 items-center gap-1 rounded-pill px-2 py-1 text-caption text-code-ink/80 hover:bg-white/10 hover:text-code-ink"
+          className={cn(
+            'flex min-w-0 items-center gap-1 rounded-pill px-2 py-1 text-caption text-code-ink/80 hover:bg-white/10 hover:text-code-ink',
+            testing ? 'w-auto gap-2 max-xs:gap-1 max-xs:px-1' : 'max-w-[220px]',
+          )}
           aria-label={t('panels.protoJumpTo')}
+          aria-describedby={testing ? 'prototype-location' : undefined}
           data-proto-frame-menu=""
         >
-          <span className="truncate" data-proto-current="">
-            {label}
-          </span>
-          <ChevronDownIcon size={12} className="shrink-0" />
+          {testing ? (
+            <span
+              id="prototype-location"
+              role="status"
+              aria-atomic="true"
+              className="flex min-w-0 flex-col sm:flex-row sm:items-center sm:gap-3"
+            >
+              <span className="flex min-w-0 items-baseline gap-1.5">
+                {t('canvas.testScreen')}
+                <span className="truncate text-body font-medium text-code-ink" data-proto-current="">
+                  {screenLabel}
+                </span>
+              </span>
+              {overlayId && (
+                <span className="flex min-w-0 items-baseline gap-1.5 sm:border-l sm:border-white/20 sm:pl-3">
+                  {t('canvas.testOverlay')}
+                  <span className="truncate text-body font-medium text-code-ink" data-proto-current-overlay="">
+                    {overlayLabel}
+                  </span>
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="truncate" data-proto-current="">
+              {label}
+            </span>
+          )}
+          <ChevronDownIcon size={12} className={cn('shrink-0', testing && 'rotate-180')} />
         </Pressable>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -1291,6 +1449,26 @@ function FrameMenu({
         onKeyDown={(e) => e.stopPropagation()}
         onCloseAutoFocus={returnToScreen}
       >
+        {testing && open && (
+          <>
+            <div className="space-y-2 px-2.5 py-2 text-body wrap-anywhere">
+              <div>
+                <span className="text-caption text-ink-soft">{t('canvas.testScreen')}</span>
+                <div>{screenLabel}</div>
+                {screen && <div className="text-caption text-ink-soft">{address(screen)}</div>}
+              </div>
+              {overlayId && (
+                <div>
+                  <span className="text-caption text-ink-soft">{t('canvas.testOverlay')}</span>
+                  <div>{overlayLabel}</div>
+                  {overlay && <div className="text-caption text-ink-soft">{address(overlay)}</div>}
+                </div>
+              )}
+            </div>
+            <DropdownMenuSeparator />
+            <DropdownMenuCaption>{t('panels.protoJumpTo')}</DropdownMenuCaption>
+          </>
+        )}
         <DropdownMenuRadioGroup value={currentId ?? ''}>
           {groups.map(({ page, frames }, index) => (
             <Fragment key={page.id}>

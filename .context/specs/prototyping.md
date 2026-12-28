@@ -141,7 +141,11 @@ have room for Comment only in the strip; Prototype mode toggles from the Canvas 
   target (a frame picker over every frame on the canvas, a selector or a URL), transition and
   duration. Each change rewrites the element's attributes through `saveFrameHtml`, one undo step.
   Locked layers and frames are read-only; script-created elements, which have no markup, say so.
-  The Flow row makes the frame its page's start.
+  The destination list previews a frame on the current page without changing selection. Search,
+  arrows and Enter choose a destination. Escape cancels a draft. The page and position in reading
+  order distinguish frames with the same name. The Flow section sets the page start and can test
+  from this frame without changing the start. In this mode the player shows the current screen
+  and top overlay, and keeps missing IDs visible until dismissed or a successful move.
 - **Overlay settings** (overlay and swap-overlay rows): a Position select, X / Y offset fields
   (anchor only), and Close-when-clicking-outside and Darken-the-background checkboxes, each one
   write and one undo step. A switch between overlay and swap keeps the settings. A backdrop still
@@ -156,10 +160,11 @@ have room for Comment only in the strip; Prototype mode toggles from the Canvas 
 - **Connectors** (`PrototypeOverlay`, world space): every live frame on the
   page reports its hotspots through `tondo:proto-scan` (script-created ones included), each outlined
   with a thin dotted line. An interaction that opens a frame on the page gets a connector into that
-  frame from a hollow node beside the hotspot's edge. Every other one gets an action badge: a small
+  frame from a hollow node beside the hotspot's edge. Navigation uses a solid line and an arrow,
+  overlays a dashed line and a ring. Every other one gets an action badge: a small
   solid blue square with a white glyph (Close overlay a boxed X, Back an arrow left, scroll an arrow
   down, a URL the external-link glyph, a frame on another page an arrow right, a missing frame an
-  arrow right in the failure red), joined to the hotspot's node by a short curve. The badge has no
+  warning in the failure red), joined to the hotspot's node by a short curve. The badge has no
   text; what it does (or the target it names) is its accessible name. Badges, curves and nodes never
   take the pointer: a click on one reaches the design beneath. A node sits a few pixels
   outside its hotspot's right edge, clear of a label set tight to the box; when a neighbouring
@@ -179,8 +184,10 @@ have room for Comment only in the strip; Prototype mode toggles from the Canvas 
   they would sit over whatever lies where they are (a closed menu's item over the card beneath it).
   Their interactions stay in the HTML, and the Prototype tab shows and edits them when the element
   is picked (from the layers list, say).
-- **Drag to connect**: the picked element has a handle on its right edge; dropping it on another
-  frame replaces the element's click-navigation with one to that frame (one undo step).
+- **Drag to connect**: dropping the picked element's handle on another frame adds a click
+  navigation, or changes the target of its first click in place. Motion, overlay settings and
+  sibling actions survive the single undoable edit. A non-frame click, cancelled drag or
+  concurrent source edit leaves the design untouched.
 
 ## Agents
 

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
 import {
@@ -16,13 +16,25 @@ import {
   type ProtoTransition,
   type ProtoTrigger,
 } from '../../shared/prototype'
-import { useStore } from '../lib/store'
+import { canEditOpenCanvas, useStore } from '../lib/store'
 import { isLayerLocked } from '../lib/layerEdits'
 import { elementInteractions, saveInteractions, setFlowStart } from '../lib/prototype'
 import { inspectElement } from '../lib/frameBridge'
+import { actionById, runAction } from '../lib/actions/registry'
+import { PRESENT_SHORTCUT_HINT } from '../lib/keys'
+import {
+  DestinationList,
+  DestinationPopover,
+  PrototypeDestination,
+  prototypeTargets,
+  type LinkSource,
+} from './PrototypeDestination'
+import { Button } from './ui/button'
+import { Popover, PopoverAnchor, PopoverTrigger } from './ui/popover'
 import { Checkbox } from './ui/checkbox'
+import { Input } from './ui/input'
 import { IconButton } from './ui/icon-button'
-import { DelayIcon, DurationIcon, PlusIcon, TrashIcon } from './ui/icons'
+import { DelayIcon, DurationIcon, PlayIcon, PlusIcon, TrashIcon } from './ui/icons'
 import { Switch } from './ui/switch'
 import { NumberField, PropertyRow, PropertySection, SelectField, TextField } from './ui/property-field'
 import { useT, type PlainMessageKey } from '../lib/i18n'
@@ -75,37 +87,15 @@ export function InteractionsPanel({ frame, selector }: { frame: Frame; selector:
   const pages = canvas ? canvasPages(canvas) : []
   const pageId = canvas ? framePageId(canvas, frame) : null
   const page = pages.find((p) => p.id === pageId)
-  const targets = useMemo(() => {
-    if (!canvas) return []
-    const pageNames = new Map(canvasPages(canvas).map((p) => [p.id, p.name]))
-    const multiPage = pageNames.size > 1
-    return canvas.frames
-      .filter((f) => f.id !== frame.id)
-      .map((f) => ({
-        value: f.id,
-        label: multiPage ? `${f.name} · ${pageNames.get(framePageId(canvas, f)) ?? ''}` : f.name,
-      }))
-  }, [canvas, frame.id])
+  const targets = useMemo(() => (canvas ? prototypeTargets(canvas, frame.id) : []), [canvas, frame.id])
+  const source = { frameId: frame.id, selector, targets }
 
   function save(next: Interaction[]) {
-    const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id) ?? frame
-    if (!saveInteractions(live, selector, next)) useStore.getState().pushNotice(t('inspector.layerNotEditable'))
-  }
-
-  const firstTarget = targets[0]?.value
-  function add() {
-    if (!list) return
-    const action: ProtoAction = firstTarget ? 'navigate' : 'back'
-    save([
-      ...list,
-      {
-        trigger: 'click',
-        action,
-        ...(firstTarget ? { target: firstTarget } : {}),
-        transition: 'instant',
-        duration: DEFAULT_PROTO_DURATION,
-      },
-    ])
+    const state = useStore.getState()
+    const live = state.canvas?.frames.find((f) => f.id === frame.id)
+    // An anchor measurement can finish after a peer or a newer edit changed the link.
+    if (!live || !canEditOpenCanvas(state) || live.html !== frame.html || !saveInteractions(live, selector, next))
+      state.pushNotice(t('inspector.layerNotEditable'))
   }
 
   return (
@@ -115,9 +105,12 @@ export function InteractionsPanel({ frame, selector }: { frame: Frame; selector:
         action={
           list &&
           !locked && (
-            <IconButton size="sm" aria-label={t('inspector.addInteraction')} onClick={add}>
-              <PlusIcon size="rail" />
-            </IconButton>
+            <AddInteraction
+              key={`${frame.id}:${selector}`}
+              source={{ ...source, index: list.length }}
+              list={list}
+              onAdd={(i) => save([...list, i])}
+            />
           )
         }
       >
@@ -131,10 +124,10 @@ export function InteractionsPanel({ frame, selector }: { frame: Frame; selector:
           <div className="flex flex-col gap-2.5" data-interactions="">
             {list.map((interaction, index) => (
               <InteractionRow
-                key={index}
-                index={index}
+                key={`${frame.id}:${selector}:${index}`}
+                source={{ ...source, index }}
+                shadowed={list.slice(0, index).some((other) => sameTrigger(other, interaction))}
                 interaction={interaction}
-                targets={targets}
                 disabled={locked}
                 triggerHeight={() =>
                   inspectElement(frame.id, selector)
@@ -150,6 +143,15 @@ export function InteractionsPanel({ frame, selector }: { frame: Frame; selector:
       </PropertySection>
       {canvas && page && (
         <PropertySection title={t('inspector.flow')}>
+          <Button
+            size="sm"
+            block
+            data-test-prototype=""
+            title={`${t('canvas.presentFromFrame')} · ${PRESENT_SHORTCUT_HINT}`}
+            onClick={() => runAction(actionById('present'))}
+          >
+            <PlayIcon size="rail" /> {t('inspector.testFromHere')}
+          </Button>
           <PropertyRow label={t('inspector.flowStartRow')}>
             <span className="flex flex-1 items-center justify-between gap-2 text-caption text-ink-soft">
               {page.startFrameId === frame.id ? t('inspector.startsHere') : t('inspector.startFlowHere')}
@@ -167,18 +169,137 @@ export function InteractionsPanel({ frame, selector }: { frame: Frame; selector:
   )
 }
 
+function leavesFrame(action: ProtoAction) {
+  return action === 'navigate' || opensOverlay(action)
+}
+
+function withAction(i: Interaction, action: ProtoAction, destination?: string): Interaction {
+  const { target: _target, overlay: _overlay, ...rest } = i
+  const target = leavesFrame(action)
+    ? destination
+    : action === 'scroll-to'
+      ? 'body'
+      : action === 'url'
+        ? 'https://example.com'
+        : undefined
+  const overlay = opensOverlay(action) ? overlaySettings(i) : undefined
+  return { ...rest, action, ...(target ? { target } : {}), ...(overlay ? { overlay } : {}) }
+}
+
+function withTrigger(i: Interaction, trigger: ProtoTrigger): Interaction {
+  const { delay: _delay, key: _key, ...rest } = i
+  return {
+    ...rest,
+    trigger,
+    ...(trigger === 'delay' ? { delay: 1000 } : {}),
+    ...(trigger === 'key' ? { key: 'ArrowRight' } : {}),
+  }
+}
+
+// The runtime runs only the first matching pointer or key action. Delays all fire.
+function sameTrigger(a: Interaction, b: Interaction) {
+  return a.trigger !== 'delay' && a.trigger === b.trigger && (a.trigger !== 'key' || a.key === b.key)
+}
+
+function AddInteraction({
+  source,
+  list,
+  onAdd,
+}: {
+  source: LinkSource
+  list: Interaction[]
+  onAdd: (i: Interaction) => void
+}) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const [trigger, setTrigger] = useState<ProtoTrigger>('click')
+  const [action, setAction] = useState<ProtoAction>('navigate')
+  const [key, setKey] = useState('ArrowRight')
+  const hasTargets = source.targets.length > 1
+  const draft = withTrigger({ trigger, action, transition: 'instant', duration: DEFAULT_PROTO_DURATION }, trigger)
+  if (trigger === 'key') draft.key = key.trim() === 'Space' ? ' ' : key.trim()
+  const used = list.some((i) => sameTrigger(i, draft))
+  function add(id?: string) {
+    onAdd(withAction(draft, action, id))
+    setOpen(false)
+  }
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next && list.length >= 20) return useStore.getState().pushNotice(t('panels.protoInteractionLimit'))
+        if (next) {
+          setAction(hasTargets ? 'navigate' : 'back')
+          setTrigger('click')
+          setKey('ArrowRight')
+        }
+        setOpen(next)
+      }}
+    >
+      <PopoverTrigger asChild>
+        <IconButton size="sm" aria-label={t('inspector.addInteraction')}>
+          <PlusIcon size="rail" />
+        </IconButton>
+      </PopoverTrigger>
+      <DestinationPopover aria-label={t('inspector.addInteraction')}>
+        <div className="flex gap-1.5 p-2">
+          <SelectField
+            label={t('inspector.rowTrigger')}
+            value={trigger}
+            options={TRIGGERS.map(({ value, label }) => ({ value, label: t(label) }))}
+            onChange={setTrigger}
+          />
+          <SelectField
+            label={t('inspector.rowAction')}
+            value={action}
+            options={ACTIONS.filter(({ value }) => hasTargets || !leavesFrame(value)).map(({ value, label }) => ({
+              value,
+              label: t(label),
+            }))}
+            onChange={setAction}
+          />
+        </div>
+        {trigger === 'key' && (
+          <label className="flex items-center gap-2 px-2 pb-2 text-label text-ink-soft">
+            {t('inspector.rowKey')}
+            <Input
+              variant="field"
+              inputSize="auto"
+              value={key}
+              maxLength={32}
+              placeholder="ArrowRight"
+              onChange={(e) => setKey(e.target.value)}
+            />
+          </label>
+        )}
+        {trigger === 'key' && !draft.key ? null : used ? (
+          <p className="px-3 pb-3 text-label text-ink-soft">{t('inspector.usedTrigger')}</p>
+        ) : leavesFrame(action) ? (
+          <DestinationList source={source} onPick={add} />
+        ) : (
+          <div className="px-2 pb-2">
+            <Button size="sm" block onClick={() => add()}>
+              {t('inspector.addInteraction')}
+            </Button>
+          </div>
+        )}
+      </DestinationPopover>
+    </Popover>
+  )
+}
+
 function InteractionRow({
-  index,
+  source,
+  shadowed,
   interaction,
-  targets,
   disabled,
   triggerHeight,
   onChange,
   onRemove,
 }: {
-  index: number
+  source: LinkSource
+  shadowed: boolean
   interaction: Interaction
-  targets: { value: string; label: string }[]
   disabled: boolean
   /** the element's height in design px (0 when unknown), to open an
    *  anchored overlay just below it */
@@ -188,38 +309,16 @@ function InteractionRow({
 }) {
   const t = useT()
   const i = interaction
-  const n = index + 1
+  const n = source.index + 1
   const triggers = TRIGGERS.map(({ value, label }) => ({ value, label: t(label) }))
   const actions = ACTIONS.map(({ value, label }) => ({ value, label: t(label) }))
   const transitions = TRANSITIONS.map(({ value, label }) => ({ value, label: t(label) }))
-  const firstTarget = targets[0]?.value
-
-  function setTrigger(trigger: ProtoTrigger) {
-    const { delay: _delay, key: _key, ...rest } = i
-    onChange({
-      ...rest,
-      trigger,
-      ...(trigger === 'delay' ? { delay: 1000 } : {}),
-      ...(trigger === 'key' ? { key: 'ArrowRight' } : {}),
-    })
-  }
+  const [pending, setPending] = useState<ProtoAction | null>(null)
+  const actionField = useRef<HTMLDivElement>(null)
 
   function setAction(action: ProtoAction) {
-    const { target: _target, overlay: _overlay, ...rest } = i
-    const leaves = (a: ProtoAction) => a === 'navigate' || opensOverlay(a)
-    const target = leaves(action)
-      ? leaves(i.action)
-        ? i.target
-        : firstTarget
-      : action === 'scroll-to'
-        ? 'body'
-        : action === 'url'
-          ? 'https://example.com'
-          : undefined
-    if (leaves(action) && !target) return
-    /* overlay and swap share their settings: a switch between them keeps them */
-    const overlay = opensOverlay(action) ? overlaySettings(i) : undefined
-    onChange({ ...rest, action, ...(target ? { target } : {}), ...(overlay ? { overlay } : {}) })
+    if (leavesFrame(action) && !leavesFrame(i.action)) return setPending(action)
+    onChange(withAction(i, action, i.target))
   }
 
   const settings = opensOverlay(i.action) ? overlaySettings(i) : null
@@ -237,13 +336,7 @@ function InteractionRow({
     void triggerHeight().then((height) => setOverlay({ ...next, offset: { x: 0, y: Math.round(height) } }))
   }
 
-  const leavesFrame = i.action === 'navigate' || opensOverlay(i.action)
   const positions = POSITIONS.map(({ value, label }) => ({ value, label: t(label) }))
-  const targetOptions =
-    leavesFrame && i.target && !targets.some((target) => target.value === i.target)
-      ? [{ value: i.target, label: t('inspector.missingFrame', { id: i.target }) }, ...targets]
-      : targets
-
   return (
     <fieldset
       disabled={disabled}
@@ -255,12 +348,13 @@ function InteractionRow({
           label={t('inspector.triggerN', { n })}
           value={i.trigger}
           options={triggers}
-          onChange={setTrigger}
+          onChange={(trigger) => onChange(withTrigger(i, trigger))}
         />
         <IconButton size="sm" variant="danger" aria-label={t('inspector.removeInteractionN', { n })} onClick={onRemove}>
           <TrashIcon size="rail" />
         </IconButton>
       </PropertyRow>
+      {shadowed && <p className="mt-1 text-caption text-accent-ink">{t('inspector.usedTrigger')}</p>}
       {i.trigger === 'delay' && (
         <PropertyRow label={t('inspector.rowAfter')}>
           <NumberField
@@ -283,22 +377,44 @@ function InteractionRow({
           />
         </PropertyRow>
       )}
-      <PropertyRow label={t('inspector.rowAction')}>
-        <SelectField label={t('inspector.actionN', { n })} value={i.action} options={actions} onChange={setAction} />
-      </PropertyRow>
-      {leavesFrame && (
-        <PropertyRow label={t('inspector.rowFrame')}>
-          {targetOptions.length ? (
-            <SelectField
-              label={t('inspector.targetFrameN', { n })}
-              value={i.target ?? ''}
-              options={targetOptions}
-              onChange={(target) => onChange({ ...i, target })}
+      <Popover
+        open={!!pending}
+        onOpenChange={(open) => {
+          if (!open) setPending(null)
+        }}
+      >
+        <PopoverAnchor asChild>
+          <div ref={actionField}>
+            <PropertyRow label={t('inspector.rowAction')}>
+              <SelectField
+                label={t('inspector.actionN', { n })}
+                value={pending ?? i.action}
+                options={actions}
+                onChange={setAction}
+              />
+            </PropertyRow>
+          </div>
+        </PopoverAnchor>
+        <DestinationPopover
+          aria-label={t('inspector.targetFrameN', { n })}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            actionField.current?.querySelector('select')?.focus()
+          }}
+        >
+          {pending && (
+            <DestinationList
+              source={source}
+              onPick={(id) => {
+                onChange(withAction(i, pending, id))
+                setPending(null)
+              }}
             />
-          ) : (
-            <span className="text-caption text-ink-faint">{t('inspector.addAnotherFrame')}</span>
           )}
-        </PropertyRow>
+        </DestinationPopover>
+      </Popover>
+      {leavesFrame(i.action) && i.target && (
+        <PrototypeDestination source={source} targetId={i.target} onPick={(target) => onChange({ ...i, target })} />
       )}
       {i.action === 'scroll-to' && (
         <PropertyRow label={t('inspector.rowElement')}>
@@ -372,7 +488,7 @@ function InteractionRow({
           </div>
         </PropertyRow>
       )}
-      {leavesFrame && (
+      {leavesFrame(i.action) && (
         <PropertyRow label={t('inspector.rowMotion')}>
           <SelectField
             label={t('inspector.transitionN', { n })}
@@ -380,17 +496,18 @@ function InteractionRow({
             options={transitions}
             onChange={(transition) => onChange({ ...i, transition })}
           />
-          {i.transition !== 'instant' && (
-            <NumberField
-              label={t('inspector.durationN', { n })}
-              prefix={<DurationIcon size="rail" />}
-              className="max-w-[88px]"
-              value={i.duration}
-              unit="ms"
-              max={MAX_PROTO_DURATION}
-              onCommit={(duration) => onChange({ ...i, duration: Math.round(duration) })}
-            />
-          )}
+        </PropertyRow>
+      )}
+      {leavesFrame(i.action) && i.transition !== 'instant' && (
+        <PropertyRow label={t('inspector.rowDuration')}>
+          <NumberField
+            label={t('inspector.durationN', { n })}
+            prefix={<DurationIcon size="rail" />}
+            value={i.duration}
+            unit="ms"
+            max={MAX_PROTO_DURATION}
+            onCommit={(duration) => onChange({ ...i, duration: Math.round(duration) })}
+          />
         </PropertyRow>
       )}
     </fieldset>

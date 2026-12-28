@@ -1204,7 +1204,7 @@ export function Stage({
               <GhostFrames />
               <FlowOverlay />
               <GuideLines stage={ref} />
-              <PrototypeOverlay />
+              <PrototypeOverlay insets={insets} bounds={bounds} />
               <PrototypeAnchorPreview />
               {clientIntegrations.map(({ id, StageOverlay }) => StageOverlay && <StageOverlay key={id} />)}
               <SnapGuides />

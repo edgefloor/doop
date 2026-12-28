@@ -434,6 +434,16 @@ page: [INDEX.md](INDEX.md).
   selected; with one selected, or an element picked in it, only the links into and out of it, as
   Figma does); MCP has `get_prototype` and
   `set_prototype_start`. `tests/prototype.browser.test.ts` drives the player in Chromium.
+- In Prototype mode, Add interaction and the destination field open a searchable frame list.
+  Hover or use the arrow keys to highlight a target on the current page. Enter commits the
+  choice, Escape cancels. Page and reading-order position distinguish namesakes. The handle
+  rewires the first click the player would run, keeping its action, motion, overlay settings
+  and other triggers. An existing non-frame click needs an explicit change in the inspector.
+- Test from here opens the selected frame in the editor's player. The pager identifies the
+  screen and top overlay, with their page and position in the jump menu. Following a broken
+  link keeps the current design in place and shows the missing ID. Back to editor returns to
+  the selected element. See `tests/prototypeWorkflow.browser.test.ts` and
+  `tests/prototypeAuthor.browser.test.ts`.
 - Left and right arrows step the pager when the design has no use for them. The player asks
   the screen for an authored key action first. With focus in the iframe, `keyRelay.ts` waits
   for the design's handlers and relays unclaimed arrows over the runtime port. Fields, horizontal

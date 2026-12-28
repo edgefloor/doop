@@ -14,6 +14,7 @@ export function FramePreview({
   revision,
   fit = false,
   empty = 'empty canvas',
+  unavailable = 'preview unavailable',
   className,
 }: {
   frameId?: string | null
@@ -21,6 +22,8 @@ export function FramePreview({
   fit?: boolean
   /** what an empty box says; `null` for a plain blank (a tiny thumb) */
   empty?: ReactNode
+  /** a failed render, distinct from an empty well */
+  unavailable?: ReactNode
   /** the fallback text's size and color; the image itself always fills the box */
   className?: string
 }) {
@@ -31,7 +34,7 @@ export function FramePreview({
     )
   if (!frameId) return fallback(empty)
   const src = `/i/${frameId}.jpg?preview` + (revision === undefined ? '' : `=current&v=${revision}`)
-  if (failedSrc === src) return fallback('preview unavailable')
+  if (failedSrc === src) return fallback(unavailable)
   return (
     <img
       src={src}
@@ -70,6 +73,7 @@ export function FrameThumb({
   fit = false,
   size = 'sm',
   empty = THUMB_EMPTY[size],
+  unavailable,
   className,
 }: {
   frameId?: string | null
@@ -78,6 +82,8 @@ export function FrameThumb({
   size?: FrameThumbSize
   /** what an empty well says; defaults per size, `null` for a plain blank */
   empty?: ReactNode
+  /** a failed render, distinct from an empty well */
+  unavailable?: ReactNode
   /** placement only (margins, flex); the box comes from `size` */
   className?: string
 }) {
@@ -90,7 +96,14 @@ export function FrameThumb({
       )}
       aria-hidden
     >
-      <FramePreview frameId={frameId} revision={revision} fit={fit} empty={empty} className="text-micro" />
+      <FramePreview
+        frameId={frameId}
+        revision={revision}
+        fit={fit}
+        empty={empty}
+        unavailable={unavailable}
+        className="text-micro"
+      />
     </span>
   )
 }
