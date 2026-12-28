@@ -13,6 +13,14 @@ export interface McpConnection extends Pick<OrbitOptions, 'execute' | 'codeMode'
   close(): Promise<void>
 }
 
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
 /** Connect to a trusted Streamable HTTP server. The SDK is an optional peer. */
 export async function connectMcp(options: McpOptions, signal?: AbortSignal): Promise<McpConnection> {
   const names = new Set(options.tools)
@@ -68,17 +76,25 @@ export async function connectMcp(options: McpOptions, signal?: AbortSignal): Pro
       execute: (block, signal) => call(block.name, block.input, signal),
       codeMode: {
         tools,
-        async execute(name, input, signal) {
+        async execute(name, input, signal, notify) {
           const result = await call(name, input, signal)
-          const text = result.content
-            .map((part) => (part.type === 'text' ? part.text : '[image omitted, call this tool directly to view it]'))
-            .join('\n')
-          if (result.is_error) throw new Error(text)
-          try {
-            return JSON.parse(text)
-          } catch {
-            return text
+          const parts = result.content.map((part) =>
+            part.type === 'text' ? part.text : '[image omitted, call this tool directly to view it]',
+          )
+          if (result.is_error) throw new Error(parts.join('\n'))
+          // Only separate an unambiguous JSON answer followed by prose.
+          if (notify && parts.length > 1 && result.content.every((part) => part.type === 'text')) {
+            const primary = parseJson(parts[0]!)
+            const rest = parts.slice(1)
+            if (primary !== undefined && rest.every((part) => parseJson(part) === undefined)) {
+              const notice = rest.join('\n').trim()
+              if (notice) notify(notice)
+              return primary
+            }
           }
+          const text = parts.join('\n')
+          const value = parseJson(text)
+          return value === undefined ? text : value
         },
       },
     }

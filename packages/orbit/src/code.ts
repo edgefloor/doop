@@ -3,7 +3,7 @@ import type { Tool } from './index.ts'
 /** Only list capabilities that can safely be composed by generated JavaScript. */
 export interface CodeMode {
   tools: Tool[]
-  execute(name: string, input: unknown, signal: AbortSignal): Promise<unknown>
+  execute(name: string, input: unknown, signal: AbortSignal, notify?: (text: string) => void): Promise<unknown>
   timeoutMs?: number
   memoryLimitBytes?: number
   maxCalls?: number
@@ -22,6 +22,8 @@ export const codeTool: Tool = {
 }
 
 const MAX_RESULT = 24000
+const MAX_NOTICES = MAX_RESULT / 2
+const TRUNCATED = '\n[Notices truncated]'
 
 export async function runCode(
   mode: CodeMode,
@@ -31,9 +33,12 @@ export async function runCode(
   interruption: () => string | undefined = () => (signal.aborted ? 'Execution canceled.' : undefined),
 ): Promise<{ output: { content: string; is_error?: boolean }; store?: Record<string, unknown> }> {
   let dispatched = false
+  // Keep host notices outside the VM so selecting a field or throwing can't discard them.
+  let notices = ''
   const fail = (content: string) => {
     const warning = dispatched ? ' Host calls may have taken effect. Inspect the current state before retrying.' : ''
-    return { output: { content: content.slice(0, MAX_RESULT - warning.length) + warning, is_error: true } }
+    const suffix = warning + notices
+    return { output: { content: content.slice(0, MAX_RESULT - suffix.length) + suffix, is_error: true } }
   }
   if (signal.aborted) return fail('Execution canceled.')
   const code = input && typeof input === 'object' && 'code' in input ? input.code : null
@@ -72,7 +77,11 @@ export async function runCode(
           if (reason) throw new Error(reason)
           ctx.signal.throwIfAborted()
           dispatched = true
-          return mode.execute(tool.name, args, ctx.signal)
+          return mode.execute(tool.name, args, ctx.signal, (text) => {
+            if (ctx.signal.aborted || notices.length > MAX_NOTICES) return
+            notices += `\n[${tool.name}] ${text}`
+            if (notices.length > MAX_NOTICES) notices = notices.slice(0, MAX_NOTICES) + TRUNCATED
+          })
         })
         pending = result.then(
           () => {},
@@ -101,7 +110,11 @@ export async function runCode(
     if (!result.ok) return fail(`${result.error.kind}: ${result.error.message}`)
     if (result.calls.some((call) => call.status === 'cancelled'))
       return fail('Unfinished calls. Await every tool call.')
-    const content = JSON.stringify(result.value ?? null)
+    const value = result.value ?? null
+    // Escaping a large notice can otherwise crowd out even a one-character answer.
+    while (notices && JSON.stringify(notices).length > MAX_NOTICES)
+      notices = notices.slice(0, notices.length / 2) + TRUNCATED
+    const content = JSON.stringify(notices ? { result: value, notices: notices.trim() } : value)
     if (content.length > MAX_RESULT) return fail('Result too large. Return a smaller summary.')
     const next = { ...store, ...result.storeWrites.set }
     for (const key of result.storeWrites.delete) delete next[key]
