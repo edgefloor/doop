@@ -13,7 +13,14 @@ export interface StylePriority {
   fallback: string | null
 }
 
-type HtmlDraft = { html: string; state: 'dirty' } | { state: 'saved' }
+export interface HtmlSource {
+  html: string
+  updatedAt: number
+}
+
+type HtmlDraft =
+  | { html: string; state: 'dirty'; base?: HtmlSource; failure?: 'conflict' | 'retry' }
+  | { state: 'saved' }
 
 /** One visit to a canvas. Already submitted writes may finish after navigation,
  *  but they cannot publish into a later visit, even to the same canvas. */

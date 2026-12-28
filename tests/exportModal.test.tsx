@@ -9,6 +9,8 @@ import { ExportModal } from '../src/components/ExportModal'
 import { api } from '../src/lib/api'
 import { posthog } from '../src/lib/posthog'
 import { useStore } from '../src/lib/store'
+import { beginFrameSave } from '../src/lib/frameSaves'
+import { editorSession } from '../src/lib/editorSession'
 import { downloadFramesPdf, downloadFramesPrintPdf } from '../src/lib/frameExport'
 
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
@@ -388,4 +390,52 @@ it('tracks duplicate names by id and keeps a moved page in place across unchecki
   await click(checkboxes(dialog)[0])
   await click(buttonNamed(dialog, 'Download PDF (2 pages)'))
   expect(downloadFramesPdf).toHaveBeenCalledExactlyOnceWith('canvas', [covers[2], covers[0]])
+})
+
+it('requires a new review after a change, keeping manual order and excluding withdrawn or newly added pages', async () => {
+  const opening = [base, frames[1]!, { ...base, id: 'c', name: 'Third' }, { ...base, id: 'd', name: 'Gone' }]
+  const canvas = { id: 'canvas', name: 'Proof', frames: opening, createdAt: 0, updatedAt: 0 }
+  useStore.getState().setCanvas(canvas)
+  const dialog = await open(opening)
+  await click(card(dialog, 'PDF document'))
+  await move(dialog, 3, 1)
+  const current = [
+    { ...base, updatedAt: 5, name: 'New price' },
+    { ...frames[1]!, hidden: true },
+    opening[2]!,
+    { ...base, id: 'new' },
+  ]
+  act(() => useStore.getState().setCanvas({ ...canvas, frames: current }))
+  expect(buttonNamed(dialog, 'Download PDF (4 pages)')).toBeUndefined()
+  expect(dialog.textContent).toContain('Selected frames changed')
+  await click(buttonNamed(dialog, 'Refresh pages'))
+  expect(checkboxes(dialog).map((el) => el.checked)).toEqual([true, true, false])
+  expect(dialog.textContent).toContain('New price')
+  expect(dialog.textContent).not.toContain('Gone')
+  expect(dialog.querySelector('img[src="/i/a.jpg?preview=current&v=5"]')).toBeTruthy()
+  await click(buttonNamed(dialog, 'Download PDF (2 pages)'))
+  expect(downloadFramesPdf).toHaveBeenCalledExactlyOnceWith('canvas', [current[2], current[0]])
+})
+
+it('holds delivery only for chosen frames with pending or failed HTML', async () => {
+  const dialog = await open()
+  await click(card(dialog, 'PDF document'))
+  const { htmlDrafts } = editorSession()
+  try {
+    let finish!: () => void
+    act(() => {
+      finish = beginFrameSave('a')
+    })
+    expect(dialog.textContent).toContain('Wait for edits')
+    act(() => {
+      htmlDrafts.setState({ a: { state: 'dirty', html: 'unconfirmed', failure: 'retry' } })
+      finish()
+    })
+    expect(dialog.textContent).toContain('unsaved HTML')
+    await click(checkboxes(dialog)[0])
+    await click(buttonNamed(dialog, 'Download PDF'))
+    expect(downloadFramesPdf).toHaveBeenCalledExactlyOnceWith('canvas', [frames[1]])
+  } finally {
+    act(() => htmlDrafts.setState({}, true))
+  }
 })

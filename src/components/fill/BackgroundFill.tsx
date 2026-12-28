@@ -267,7 +267,7 @@ function FillRow({
   function fields(swatch: ReactNode) {
     if (fill.kind === 'other') return swatch
     return (
-      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_54px] gap-px overflow-hidden rounded-row bg-line-soft focus-within:ring-1 focus-within:ring-brand [&_[data-field]]:rounded-none [&_[data-field]]:px-1.5">
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_54px] gap-px phone:grid-cols-[minmax(0,1fr)_64px] phone:[&_[data-field]]:min-h-10 overflow-hidden rounded-row bg-line-soft focus-within:ring-1 focus-within:ring-brand [&_[data-field]]:rounded-none [&_[data-field]]:px-1.5">
         {fill.kind === 'solid' ? renderColor(stop, edit, swatch) : swatch}
         {opacityField}
       </div>

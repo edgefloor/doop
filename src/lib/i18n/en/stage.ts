@@ -114,7 +114,7 @@ export const stage = {
   previouslyApprovedByOn: 'Previously approved by {name} on {date}',
   approverVia: '{name} via {agent}',
   approvalHistory: 'View version history',
-  approvalUnsaved: 'HTML changes didn’t save. Edit the code to try again.',
+  approvalUnsaved: 'Resolve the unsaved draft in Code before changing status.',
   approvalStale: 'This frame changed. Review it and reopen Status to sign off.',
   signOff: 'Sign-off',
   saving: 'Saving…',

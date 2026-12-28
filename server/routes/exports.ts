@@ -37,7 +37,7 @@ export function mountExportRoutes(app: express.Express): void {
     const pdf = await import('../pdfExport.ts')
     const frameIds = typeof req.query.frames === 'string' ? req.query.frames.split(',').filter(Boolean) : undefined
     const pageId = typeof req.query.page === 'string' && req.query.page ? req.query.page : undefined
-    const selection = pdf.selectPdfFrames(canvas, { frameIds, pageId })
+    const selection = pdf.selectPdfFrames(canvas, { frameIds, pageId, revisions: req.query.revisions })
     if (!selection.ok) return res.status(selection.status).json({ error: selection.error })
     if (!pdf.pdfRendererAvailable()) {
       return res.status(503).json({ error: pdf.PDF_UNAVAILABLE_MESSAGE })
@@ -68,7 +68,7 @@ export function mountExportRoutes(app: express.Express): void {
     const print = await import('../printExport.ts')
     const frameIds = typeof req.query.frames === 'string' ? req.query.frames.split(',').filter(Boolean) : undefined
     const pageId = typeof req.query.page === 'string' && req.query.page ? req.query.page : undefined
-    const selection = pdf.selectPdfFrames(canvas, { frameIds, pageId })
+    const selection = pdf.selectPdfFrames(canvas, { frameIds, pageId, revisions: req.query.revisions })
     if (!selection.ok) return res.status(selection.status).json({ error: selection.error })
     if (!print.printExportAvailable()) return res.status(503).json({ error: print.PRINT_UNAVAILABLE_MESSAGE })
     if (!pdf.takePdfExportSlot(req.user!.id)) {

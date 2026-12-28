@@ -36,7 +36,9 @@ offboarding, ownership confirmation and seat retention. The workspace defaults b
   Copying keeps permissions unchanged. If the clipboard is unavailable, the dialog selects the canvas URL
   for manual copying. Only the owner sets link access and lists the design in Community. These controls
   wait for workspace policy. Owners and workspace admins manage invitations in each person's role menu,
-  where an invitee can also leave. Workspace and folder grants apply separately. Failed reads have their
+  where an invitee can also leave. When a link grants more than the invitation, a note appears
+  beside the invite form and each affected person. The invitation email names the invited role.
+  Workspace and folder grants apply separately. Failed reads have their
   own retry controls and edits appear after a successful save. Tests in `shareModal.browser.test.ts`.
 - Where access is read: every decision reads Postgres (`server/accessReads.ts`), so a change made in
   the database applies without a restart. The person's side is their workspaces and roles, those

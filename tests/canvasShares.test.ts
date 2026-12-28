@@ -13,7 +13,10 @@ describe('shareEmail', () => {
       { name: 'Alice', email: 'alice@example.com' },
       { name: 'Bob', email: 'bob@example.com' },
       { id: 'c1', name: 'Landing' },
+      'comment',
     )
+    expect(mail.text).toContain('invited you to comment on “Landing”')
+    expect(mail.text).not.toContain('edit')
     expect(mail.to).toBe('bob@example.com')
     expect(mail.subject).toBe('Alice shared “Landing” with you')
     expect(mail.text).toContain('Hi Bob,')
@@ -22,7 +25,8 @@ describe('shareEmail', () => {
   })
 
   it('greets an account without a name', () => {
-    const mail = shareEmail({ name: 'Alice', email: 'a@x' }, { name: '', email: 'b@x' }, { id: 'c', name: 'N' })
+    const mail = shareEmail({ name: 'Alice', email: 'a@x' }, { name: '', email: 'b@x' }, { id: 'c', name: 'N' }, 'view')
+    expect(mail.text).toContain('invited you to view “N”')
     expect(mail.text).toContain('Hi there,')
   })
 })

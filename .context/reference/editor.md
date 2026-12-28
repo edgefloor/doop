@@ -270,7 +270,12 @@ page: [INDEX.md](INDEX.md).
 - The Inspector HTML editor (`src/hooks/use-frame-html-editor.ts`) debounces typing for 700ms.
   Switching frames or closing the panel submits the last edit immediately. Pending and failed
   drafts belong to their frame for this canvas visit. Returning to a frame restores its draft,
-  and streamed HTML waits until the field loses focus and the draft has saved.
+  and streamed HTML waits until the field loses focus and the draft has saved. Each draft saves
+  against the revision shown when editing began, advanced only by its own successful saves. Only
+  successful edits enter undo. Failed drafts remain available to copy, download, retry after a
+  transient failure, or discard with confirmation to return to the current frame. The wide title
+  bar reports pending saves and failed drafts. Unloading the document with a dirty HTML draft
+  requests a browser warning. Drafts are not stored across visits.
   Tests in `inspectorAutosave.test.tsx` and `inspectorPageLoading.test.tsx`.
 - Rulers and guides (`src/components/Rulers.tsx`, math in `src/lib/rulers.ts`): ⇧R or the zoom menu
   toggles `<canvas>` rulers docked on the stage's top and left edges (the top bar and the floating

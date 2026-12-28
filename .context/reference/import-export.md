@@ -74,7 +74,12 @@ page: [INDEX.md](INDEX.md).
   Its menu moves the frame directly to another page position, with thumbnails and names of the
   included pages. Reset order restores canvas reading order without changing the selection.
   Going Back keeps the order and selection for this dialog, shared with Presentation link.
-  They never rearrange the canvas or integration exports. Moving pages alone leaves the print
+  If a selected frame changes, refresh the checklist before continuing. This keeps the chosen
+  order, unchecks newly hidden pages and omits deleted frames and frames moved to another page.
+  A selected frame still saving, streaming or holding unsaved Inspector HTML also holds delivery.
+  The editor sends the reviewed revisions and visibility in `revisions` in page order. Both PDF
+  routes reject a mismatch with 409 before rendering, even if the room update has yet to arrive.
+  These choices never rearrange the canvas or integration exports. Moving pages alone leaves the print
   color list intact. The direct Export frames to PDF command uses the same visible defaults
   and reading order. Tests in `exportModal.test.tsx`, `exportModal.browser.test.ts` and `actionRegistry.test.ts`.
 - Presentation link previews and copies the same sequence of up to `MAX_PDF_FRAMES` visible

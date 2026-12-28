@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useStore as useDraftStore } from 'zustand'
+import { useStore } from '../lib/store'
+import { editorSession } from '../lib/editorSession'
+import { useFrameSaves } from '../lib/frameSaves'
 import { api } from '../lib/api'
 import { PresentationActions } from './PresentationActions'
 import { PrintColors, type InkWrite } from './PrintColors'
@@ -68,7 +72,7 @@ function checklistCopy(t: Translate, destination: string, count: number, target?
  * selection for this dialog only. Integrations keep their own layer order.
  */
 export function ExportModal({
-  frames,
+  frames: openingFrames,
   initialSelection,
   readOnly = true,
   onClose,
@@ -89,6 +93,10 @@ export function ExportModal({
   } | null>(null)
   const presenting = destination === 'presentation'
   const paged = presenting || destination === 'pdf' || destination === 'print'
+  const [reviewed, setReviewed] = useState<Frame[] | null>(null)
+  const frames = paged && reviewed ? reviewed : openingFrames
+  const live = useStore((s) => (paged && s.canvas?.id === openingFrames[0]?.canvasId ? s.canvas?.frames : undefined))
+  const current = useMemo(() => new Map((live ?? frames).map((frame) => [frame.id, frame])), [live, frames])
   const canvasOrder = useMemo(() => readingOrder(frames), [frames])
   const [pageOrder, setPageOrder] = useState<Frame[] | null>(null)
   const listed = paged ? (pageOrder ?? canvasOrder) : frames
@@ -104,6 +112,43 @@ export function ExportModal({
   const chosen = listed.filter((frame) => selected.has(frame.id))
   const pageNumbers = new Map(chosen.map((frame, i) => [frame.id, i]))
   const hasHidden = paged && visible.length < frames.length
+  const saving = useFrameSaves((s) => paged && chosen.some((frame) => !!s.pending[frame.id]))
+  const unsaved = useDraftStore(
+    editorSession().htmlDrafts,
+    (drafts) => paged && chosen.some((frame) => drafts[frame.id]?.state === 'dirty'),
+  )
+  const streaming = useStore((s) => paged && chosen.some((frame) => !!s.streams[frame.id]))
+  const busy = saving || streaming || unsaved
+  function changed(frame: Frame) {
+    const next = current.get(frame.id)
+    return (
+      !next || next.pageId !== frame.pageId || next.updatedAt !== frame.updatedAt || !!next.hidden !== !!frame.hidden
+    )
+  }
+  const stale = paged && chosen.some(changed)
+
+  // Keep the original set and manual sequence. A page hidden since review
+  // needs an explicit new check. New work elsewhere never joins the file.
+  function refreshPages() {
+    const refresh = (list: Frame[]) =>
+      list.flatMap((frame) => {
+        const next = current.get(frame.id)
+        return next && next.pageId === frame.pageId ? [next] : []
+      })
+    setSelected(
+      chosen
+        .filter((frame) => {
+          const next = current.get(frame.id)
+          return next && next.pageId === frame.pageId && (!next.hidden || frame.hidden)
+        })
+        .map((frame) => frame.id),
+    )
+    const next = refresh(frames)
+    const order = refresh(listed)
+    const natural = readingOrder(next)
+    setReviewed(next)
+    setPageOrder(order.every((frame, i) => frame.id === natural[i]?.id) ? null : order)
+  }
 
   function movePage(frame: Frame, target: Frame) {
     // Move one row in the full list. Unchecking and rechecking keeps its place.
@@ -157,7 +202,7 @@ export function ExportModal({
   }
 
   async function run() {
-    if (!destination || !chosen.length || overPdfLimit) return
+    if (!destination || !chosen.length || overPdfLimit || stale || busy) return
     if (destination === 'print' && !readOnly) {
       const session = inkSession.current?.signal
       // Some browsers keep focus in a number input when a button is clicked.
@@ -317,6 +362,7 @@ export function ExportModal({
                       <span className="font-mono">
                         {Math.round(frame.width)} × {Math.round(frame.height)}
                       </span>
+                      {paged && changed(frame) && <span className="text-warning-ink">{t('panels.exportChanged')}</span>}
                       {paged && frame.hidden && <span className="text-ink-soft">{t('panels.exportHidden')}</span>}
                     </span>
                   </span>
@@ -335,6 +381,10 @@ export function ExportModal({
             <PrintOptionsRow value={print} onChange={setPrint} />
             {chosen[0] && (
               <PrintColors
+                key={canvasOrder
+                  .filter((frame) => selected.has(frame.id))
+                  .map((frame) => frame.updatedAt)
+                  .join(',')}
                 queueSave={readOnly ? undefined : queueSave}
                 canvasId={chosen[0].canvasId}
                 frameIds={canvasOrder.filter((frame) => selected.has(frame.id)).map((frame) => frame.id)}
@@ -362,7 +412,32 @@ export function ExportModal({
         ) : (
           checklist
         )}
-        {presenting ? (
+        {stale || busy ? (
+          <div className="mt-3 border-t border-line-soft pt-3">
+            <p role="alert" className="text-label text-warning-ink">
+              {saving || streaming
+                ? t('panels.exportWaiting')
+                : unsaved
+                  ? t('panels.exportUnsaved')
+                  : t('panels.exportReview')}
+            </p>
+            <div className="mt-2 flex justify-end gap-2">
+              <Button variant="ghost" disabled={waitingForColors} onClick={() => setDestination(null)}>
+                {t('common.back')}
+              </Button>
+              {stale && (
+                <Button
+                  variant="primary"
+                  className="min-w-0 shrink whitespace-normal"
+                  disabled={waitingForColors || busy}
+                  onClick={refreshPages}
+                >
+                  {t('panels.exportRefresh')}
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : presenting ? (
           <PresentationActions frames={selectionError ? [] : chosen} onBack={() => setDestination(null)} />
         ) : (
           <ImportStepFooter backDisabled={waitingForColors} onBack={() => setDestination(null)}>

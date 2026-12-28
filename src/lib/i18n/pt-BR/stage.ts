@@ -113,7 +113,7 @@ export const stage: Catalog['stage'] = {
   previouslyApprovedByOn: 'Aprovado anteriormente por {name} em {date}',
   approverVia: '{name} via {agent}',
   approvalHistory: 'Ver histórico de versões',
-  approvalUnsaved: 'Não foi possível salvar o HTML. Edite o código para tentar de novo.',
+  approvalUnsaved: 'Resolva o rascunho não salvo em Código antes de mudar o status.',
   approvalStale: 'O frame mudou. Revise-o e reabra o menu de status para aprovar.',
   signOff: 'Aprovação',
   saving: 'Salvando…',

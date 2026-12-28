@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { Frame } from '../shared/types'
 import { Inspector } from '../src/components/Inspector'
 import { TooltipProvider } from '../src/components/ui/tooltip'
-import { api } from '../src/lib/api'
+import { api, ApiError } from '../src/lib/api'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
 import { useFrameSaves } from '../src/lib/frameSaves'
 import { useStore } from '../src/lib/store'
@@ -95,8 +95,8 @@ it('saves both frames when typing in the next frame before the debounce expires'
   type('B1')
   await tick()
   expect(vi.mocked(api.updateFrame).mock.calls).toEqual([
-    ['a', { html: 'A2' }],
-    ['b', { html: 'B1' }],
+    ['a', { html: 'A2' }, 1],
+    ['b', { html: 'B1' }, 1],
   ])
   expect(useFrameSaves.getState().pending).toEqual({})
   expect(editorSession().history.undo).toMatchObject([{ frameId: 'a' }, { frameId: 'b' }])
@@ -133,7 +133,7 @@ it('submits the last edit on close and keeps late failures out of a new visit', 
   show(null)
   openEditorSession('c')
   await tick()
-  expect(api.updateFrame).toHaveBeenCalledWith('a', { html: 'A1' })
+  expect(api.updateFrame).toHaveBeenCalledWith('a', { html: 'A1' }, 1)
   await act(async () => slow.reject(new Error('old failure')))
   expect(useStore.getState().notice).toBeNull()
   expect(editorSession().history.undo).toEqual([])
@@ -143,10 +143,13 @@ it('submits the last edit on close and keeps late failures out of a new visit', 
 it('orders slow writes within one frame and keeps their original destination after navigation', async () => {
   vi.mocked(api.updateFrame).mockRestore()
   let release!: (response: Response) => void
-  const calls: [string, string][] = []
+  const calls: [string, string, number][] = []
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-    const { html } = JSON.parse(String(init?.body ?? '{}')) as { html: string }
-    calls.push([String(url), html])
+    const { html, expectedUpdatedAt } = JSON.parse(String(init?.body ?? '{}')) as {
+      html: string
+      expectedUpdatedAt: number
+    }
+    calls.push([String(url), html, expectedUpdatedAt])
     if (html === 'A1')
       return new Promise<Response>((resolve) => {
         release = resolve
@@ -161,8 +164,8 @@ it('orders slow writes within one frame and keeps their original destination aft
   type('B1')
   await tick()
   expect(calls).toEqual([
-    ['/api/frames/a', 'A1'],
-    ['/api/frames/b', 'B1'],
+    ['/api/frames/a', 'A1', 1],
+    ['/api/frames/b', 'B1', 1],
   ])
   expect(useFrameSaves.getState().pending.a).toBeGreaterThan(0)
   show(null)
@@ -170,11 +173,11 @@ it('orders slow writes within one frame and keeps their original destination aft
   useStore
     .getState()
     .setCanvas({ id: 'other', name: 'Other', frameStore: 'actor', frames: [], createdAt: 1, updatedAt: 1 })
-  await act(async () => release(Response.json({ ...a, html: 'A1' })))
+  await act(async () => release(Response.json({ ...a, html: 'A1', updatedAt: 2 })))
   expect(calls).toEqual([
-    ['/api/frames/a', 'A1'],
-    ['/api/frames/b', 'B1'],
-    ['/api/frames/a', 'A2'],
+    ['/api/frames/a', 'A1', 1],
+    ['/api/frames/b', 'B1', 1],
+    ['/api/frames/a', 'A2', 2],
   ])
   expect(editorSession().history.undo).toEqual([])
   expect(useFrameSaves.getState().pending).toEqual({})
@@ -208,4 +211,44 @@ it('pulls the latest streamed HTML on blur without replacing focused text', asyn
   await tick(250)
   expect(field().value).toBe('complete')
   expect(api.updateFrame).not.toHaveBeenCalled()
+})
+
+it('protects another edit while focused, retains the rejected draft and never adds it to undo', async () => {
+  act(() => field().focus())
+  const remote = { ...a, html: 'new price', updatedAt: 2 }
+  act(() => useStore.getState().upsertFrame(remote))
+  show(remote)
+  vi.mocked(api.updateFrame).mockRejectedValueOnce(new ApiError(409, '{}'))
+  type('old price + local title')
+  await tick()
+  expect(api.updateFrame).toHaveBeenCalledWith('a', { html: 'old price + local title' }, 1)
+  expect(editorSession().history.undo).toEqual([])
+  expect(container.querySelector('footer')!.textContent).toContain('Unsaved')
+  show(null)
+  show(remote)
+  expect(field().value).toBe('old price + local title')
+  expect(container.textContent).toContain('This frame changed')
+  const discard = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Discard draft')!
+  act(() => discard.click())
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(
+    (b) => b.textContent === 'Discard draft',
+  )!
+  act(() => confirm.click())
+  expect(field().value).toBe('new price')
+  expect(api.updateFrame).toHaveBeenCalledTimes(1)
+})
+
+it('retries a failed draft against its original revision after returning to the frame', async () => {
+  vi.mocked(api.updateFrame).mockRejectedValueOnce(new Error('offline'))
+  type('local')
+  await tick()
+  show(null)
+  show({ ...a, html: 'remote', updatedAt: 3 })
+  vi.mocked(api.updateFrame).mockRejectedValueOnce(new ApiError(409, '{}'))
+  const retry = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!
+  act(() => retry.click())
+  await tick()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'local' }, 1)
+  expect(editorSession().history.undo).toEqual([])
+  expect(container.textContent).toContain('This frame changed')
 })

@@ -221,6 +221,22 @@ describe.skipIf(!findBrowserPath())('canvas sharing', () => {
     }
   })
 
+  it('shows stronger link access beside a limited invite and existing grants on a phone', async () => {
+    const page = await pages.open()
+    await share(page, 'folder', true)
+    await page.waitForSelector(member)
+    const notices = () =>
+      page.$$eval(
+        '[data-slot=modal] [role=status]',
+        (els) => els.filter((el) => el.textContent?.includes('link still allows editing')).length,
+      )
+    expect(await notices()).toBe(2)
+    await page.click(`${modal} [aria-label="What the person you invite can do"]`)
+    await page.locator('[role=option]::-p-text(Can comment)').click()
+    expect(await notices()).toBe(3)
+    expect(await page.$eval(modal, (dialog) => dialog.scrollWidth <= dialog.clientWidth)).toBe(true)
+  })
+
   it('clears the old folder, public link and gallery when moving to a locked workspace', async () => {
     const page = await pages.open()
     await share(page, 'folder')
@@ -232,5 +248,6 @@ describe.skipIf(!findBrowserPath())('canvas sharing', () => {
     expect(await page.$(`${modal} input[type=checkbox]`)).toBeNull()
     expect(await page.$eval(workspace, (el) => el.textContent)).toBe('Archive')
     expect(await page.$eval(modal, (el) => el.textContent)).not.toContain('Campaign')
+    expect(await page.$eval(modal, (el) => el.textContent)).not.toContain('link still allows')
   })
 })

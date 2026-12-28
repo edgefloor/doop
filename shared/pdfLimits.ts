@@ -19,3 +19,8 @@ export function pdfRenderBudgetMs(frameCount: number): number {
   const waves = Math.ceil(Math.max(1, frameCount) / PDF_RENDER_CONCURRENCY)
   return waves * PDF_FRAME_RENDER_MS
 }
+
+/** Bind each requested page to the frame revision and visibility reviewed by the sender. */
+export function pdfRevisions(frames: readonly { updatedAt: number; hidden?: boolean }[]): string {
+  return frames.map((frame) => String(frame.updatedAt) + (frame.hidden ? 'h' : '')).join(',')
+}

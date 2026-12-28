@@ -14,6 +14,7 @@ import {
 import { cropRaster, frameSvg, rasterizeFrame } from '../src/lib/frameRaster'
 import { inspectElement } from '../src/lib/frameBridge'
 import { useStore } from '../src/lib/store'
+import { beginFrameSave } from '../src/lib/frameSaves'
 
 /* the browser's own render comes first; these tests are about the server
    fallback unless they make it succeed */
@@ -128,7 +129,7 @@ it('downloads a print PDF with the selected ink profile and reports its prefligh
   )
   await downloadFramesPrintPdf('canvas', [frame], { bleedMm: 3, cropMarks: true, pdfx: 'x4', profile: 'coated paper' })
   expect(fetch).toHaveBeenCalledWith(
-    '/api/canvases/canvas/export-print.pdf?frames=export-frame&bleed=3&marks=1&pdfx=x4&profile=coated%20paper',
+    '/api/canvases/canvas/export-print.pdf?frames=export-frame&bleed=3&marks=1&pdfx=x4&profile=coated%20paper&revisions=0',
     expect.anything(),
   )
   expect(clicked[0]?.download).toBe('Poster-print.pdf')
@@ -250,10 +251,10 @@ it('binds several frames into one PDF request and saves the file the server name
     ),
   )
 
-  await downloadFramesPdf('canvas', [frame, { ...frame, id: 'second' }])
+  await downloadFramesPdf('canvas', [frame, { ...frame, id: 'second', updatedAt: 72, hidden: true }])
 
   expect(fetch).toHaveBeenCalledExactlyOnceWith(
-    '/api/canvases/canvas/export.pdf?frames=export-frame,second',
+    '/api/canvases/canvas/export.pdf?frames=export-frame,second&revisions=0,72h',
     expect.anything(),
   )
   expect(clicked[0]!.download).toBe('Deck.pdf')
@@ -573,4 +574,27 @@ it('says why an SVG could not be made instead of asking the server', async () =>
   expect(useStore.getState().notice?.text).toBe(
     'Couldn’t export the SVG — an image or embed in this frame can’t be read here. Try PNG.',
   )
+})
+
+it('never saves a PDF rejected after the reviewed revision changed', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ error: 'Changed' }, { status: 409 })),
+  )
+  await downloadFramesPdf('canvas', [frame])
+  expect(clicked).toHaveLength(0)
+  expect(useStore.getState().notice?.text).toContain('Review the pages')
+})
+
+it('holds direct PDF commands while the last selected edit is waiting to save', async () => {
+  vi.stubGlobal('fetch', vi.fn())
+  const finish = beginFrameSave(frame.id)
+  try {
+    await downloadFramesPdf('canvas', [frame])
+    await downloadFramesPrintPdf('canvas', [frame], { bleedMm: 0, cropMarks: false, pdfx: 'x4' })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(useStore.getState().notice?.text).toContain('Wait for edits')
+  } finally {
+    finish()
+  }
 })

@@ -1,4 +1,4 @@
-import { pdfRenderBudgetMs } from '../../shared/pdfLimits'
+import { pdfRenderBudgetMs, pdfRevisions } from '../../shared/pdfLimits'
 import {
   DEFAULT_EXPORT_SCALE,
   exportScaleSuffix,
@@ -15,6 +15,8 @@ import { clipToFrame, cropRaster, frameSvg, rasterizeFrame, type ClipRect } from
 import { useSyncExternalStore } from 'react'
 import { useStore, type NoticeDetails } from './store'
 import { t } from './i18n'
+import { editorSession } from './editorSession'
+import { useFrameSaves } from './frameSaves'
 import type { optionalFormats } from '../integrations/optionalFormats'
 import { formats } from '../integrations/formats'
 import type { ElementExportFormat } from './exportSettings'
@@ -52,7 +54,7 @@ function frameExportUrl(frame: Frame, format: RasterFormat, scale = DEFAULT_EXPO
 /** Frames of one canvas as one multi-page PDF, a page per frame in the order given. */
 function framesPdfUrl(canvasId: string, frames: readonly Frame[]): string {
   const ids = frames.map((frame) => encodeURIComponent(frame.id)).join(',')
-  return `/api/canvases/${encodeURIComponent(canvasId)}/export.pdf?frames=${ids}`
+  return `/api/canvases/${encodeURIComponent(canvasId)}/export.pdf?frames=${ids}&revisions=${pdfRevisions(frames)}`
 }
 
 /** The server names the file; fall back to `fallback` if the header is
@@ -298,6 +300,7 @@ async function fetchFile(
 ): Promise<Fetched> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+    if (res.status === 409 && label === 'PDF') return { ok: false, message: t('panels.exportStale') }
     if (res.status === 429) {
       /* no header, or an unreadable one, means the server's default minute */
       const header = res.headers.get('Retry-After')
@@ -393,13 +396,25 @@ async function downloadExport(
   report(outcome.text, outcome.warnings, outcome.downloads, format)
 }
 
+/* Direct commands and the Inspector bypass the checklist. The server may
+   still have the previous text even when the revision number matches. */
+function pdfReady(frames: readonly Frame[]) {
+  const { pending } = useFrameSaves.getState()
+  const { streams, pushNotice } = useStore.getState()
+  const drafts = editorSession().htmlDrafts.getState()
+  if (frames.some(({ id }) => pending[id] || streams[id])) pushNotice(t('panels.exportWaiting'))
+  else if (frames.some(({ id }) => drafts[id]?.state === 'dirty')) pushNotice(t('panels.exportUnsaved'))
+  else return true
+  return false
+}
+
 /** Render frames of one canvas into a single PDF (a page per frame, in the
  *  order given) and download it, reporting through the canvas toast like the
  *  other exports. One request, so no batch pacing, but it waits as long as
  *  the server may take to print that many frames. */
 export async function downloadFramesPdf(canvasId: string, frames: readonly Frame[]): Promise<void> {
   const [first] = frames
-  if (!first) return
+  if (!first || !pdfReady(frames)) return
   const outcome = await tracked(
     frames.map((frame) => frame.id),
     () => {
@@ -430,7 +445,7 @@ function framesPrintPdfUrl(canvasId: string, frames: readonly Frame[], options: 
   const ids = frames.map((frame) => encodeURIComponent(frame.id)).join(',')
   const profile = options.profile ? `&profile=${encodeURIComponent(options.profile)}` : ''
   const query = `frames=${ids}&bleed=${options.bleedMm}&marks=${options.cropMarks ? 1 : 0}&pdfx=${options.pdfx}${profile}`
-  return `/api/canvases/${encodeURIComponent(canvasId)}/export-print.pdf?${query}`
+  return `/api/canvases/${encodeURIComponent(canvasId)}/export-print.pdf?${query}&revisions=${pdfRevisions(frames)}`
 }
 
 /** The print PDF downloaded and reported like the PDF export; its preflight lands in the toast's warnings. */
@@ -440,7 +455,7 @@ export async function downloadFramesPrintPdf(
   options: PrintPdfOptions,
 ): Promise<void> {
   const [first] = frames
-  if (!first) return
+  if (!first || !pdfReady(frames)) return
   const outcome = await tracked(
     frames.map((frame) => frame.id),
     () => {

@@ -104,7 +104,7 @@ export const stage: Catalog['stage'] = {
   previouslyApprovedByOn: 'Ранее одобрено · {name} · {date}',
   approverVia: '{name} через {agent}',
   approvalHistory: 'История версий',
-  approvalUnsaved: 'Не удалось сохранить HTML. Измените код, чтобы повторить попытку.',
+  approvalUnsaved: 'Перед сменой статуса проверьте несохранённый черновик в разделе «Код».',
   approvalStale: 'Фрейм изменился. Проверьте его и снова откройте меню статуса для одобрения.',
   signOff: 'Одобрение',
   saving: 'Сохранение…',

@@ -114,6 +114,17 @@ describe.skipIf(!findBrowserPath())('frame fill', () => {
     expect(await page.$('[aria-label="Stop 2"]')).toBeTruthy()
   })
 
+  it('fits a three-digit opacity at phone text size', async () => {
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await open('<body style="background:#142a24"><div id="content"></div></body>')
+    await page.waitForSelector(OPACITY)
+    const result = await page.$eval(OPACITY, (el) => {
+      const field = el as HTMLInputElement
+      return { value: field.value, fits: field.scrollWidth <= field.clientWidth }
+    })
+    expect(result).toEqual({ value: '100', fits: true })
+  })
+
   it('keeps hue and saturation when typing HSL from white without changing opacity', async () => {
     const frame = await open('<body style="background:rgba(255,255,255,.5)"><div id="content"></div></body>')
     await page.click('[aria-label="Edit fill"]')

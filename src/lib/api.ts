@@ -939,7 +939,7 @@ export const api = {
     })
     return sendWhileBusy(() => req<Frame>(`/api/canvases/${canvasId}/frames`, { method: 'POST', body }))
   },
-  updateFrame: async (frameId: string, patch: Partial<Frame>, expectedUpdatedAt?: number, after?: Promise<void>) => {
+  updateFrame: async (frameId: string, patch: Partial<Frame>, version?: number, after?: Promise<number>) => {
     /* HTML made from a frame whose page this browser has not read (or holds
        stale) would save a blank or old design over the real one */
     if (patch.html !== undefined && !frameHtmlReady(useStore.getState(), frameId))
@@ -956,6 +956,10 @@ export const api = {
       /* `requestId`: an edit sent to the actor whose answer was lost; on a canvas the actor
          writes, the server hands it to the actor under that id, which answers one it already
          committed as committed rather than writing it twice */
+      // A queued Inspector edit keeps the destination where it was typed. Only
+      // its own preceding save can advance the revision it was based on.
+      const canvas = useStore.getState().canvas
+      const expectedUpdatedAt = after ? await after : version
       const save = (fields: Partial<Frame>, against = expectedUpdatedAt, requestId?: string) =>
         patchFrame(frameId, {
           ...fields,
@@ -963,10 +967,6 @@ export const api = {
           actor: actor(),
           ...(requestId ? { requestId } : {}),
         })
-      /* A queued Inspector edit belongs to the canvas where it was typed.
-         Capture its source and destination before waiting for the prior write. */
-      const canvas = useStore.getState().canvas
-      if (after) await after
       if (canvas?.frameStore === 'actor' && actorTakes(sent)) {
         const edited = await editOnActor(
           canvas.id,

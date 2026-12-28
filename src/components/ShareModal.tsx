@@ -1,7 +1,7 @@
 import { useTondo } from '../lib/tondo'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { COMMUNITY_CATEGORIES, type ClientCanvas, type CommunityCategory } from '../../shared/types'
-import { toLinkAccess, type CanvasRole, type LinkAccess } from '../../shared/canvasRole'
+import { roleAllows, toLinkAccess, type CanvasRole, type LinkAccess } from '../../shared/canvasRole'
 import { navigate } from '../lib/navigate'
 import type { WorkspaceSummary } from '../../shared/types'
 import { api, ApiError, paywalledWorkspace, type CanvasMember } from '../lib/api'
@@ -248,6 +248,15 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
   const sharingOff = workspace?.linkSharing === 'off'
   const linkAccess = sharingOff ? 'none' : toLinkAccess(canvas.linkAccess)
 
+  function strongerLink(role: CanvasRole) {
+    if (!policyKnown || linkAccess === 'none' || roleAllows(role, linkAccess)) return null
+    return (
+      <p role="status" className="col-span-full pb-1 text-label text-warning-ink">
+        {linkAccess === 'edit' ? t('panels.shareLinkEdits') : t('panels.shareLinkComments')}
+      </p>
+    )
+  }
+
   const run: RunChange = async (target, failure, change) => {
     if (busy) return
     setBusy(true)
@@ -406,6 +415,7 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
           <Button type="submit" className="h-9 phone:h-10" disabled={busy || !members.data || !email.trim()}>
             {t('panels.shareInvite')}
           </Button>
+          {strongerLink(inviteRole)}
         </form>
       )}
       {failure('invite')}
@@ -434,6 +444,7 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
                 />
               }
             />
+            {!person.owner && strongerLink(person.role ?? 'edit')}
             {failure(`member-${person.userId}`)}
           </div>
         ))}

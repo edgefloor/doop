@@ -114,7 +114,7 @@ export const stage: Catalog['stage'] = {
   previouslyApprovedByOn: '此前由 {name} 于 {date} 批准',
   approverVia: '{name}（通过 {agent}）',
   approvalHistory: '查看版本历史',
-  approvalUnsaved: 'HTML 更改未保存。请编辑代码后重试。',
+  approvalUnsaved: '更改状态前，请先处理「代码」中未保存的草稿。',
   approvalStale: '画框已更改。请先检查，再重新打开状态菜单进行批准。',
   signOff: '批准',
   saving: '保存中…',

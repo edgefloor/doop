@@ -67,7 +67,9 @@ import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
 import { getIdentity, setName } from '../lib/identity'
 import { hasIncoming, pasteFilesCentered, splitIncoming } from '../lib/frameClipboard'
-import { openEditorSession } from '../lib/editorSession'
+import { editorSession, openEditorSession } from '../lib/editorSession'
+import { useStore as useDraftStore } from 'zustand'
+import { useFrameSaves } from '../lib/frameSaves'
 import { libraryResumeWaits } from '../lib/libraryResume'
 import { authClient } from '../lib/auth'
 import { avatarUrl } from '../../shared/avatar'
@@ -403,7 +405,14 @@ export function CanvasPage({
   useEffect(() => {
     const session = openEditorSession(canvasId, userId)
     connect(canvasId, guest)
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    const stop = session.htmlDrafts.subscribe((drafts) => {
+      if (Object.values(drafts).some((draft) => draft.state === 'dirty')) window.addEventListener('beforeunload', warn)
+      else window.removeEventListener('beforeunload', warn)
+    })
     return () => {
+      stop()
+      window.removeEventListener('beforeunload', warn)
       disconnect()
       clearCaptureStyles()
       useStore.getState().setCanvas(null)
@@ -799,9 +808,7 @@ export function CanvasPage({
             {!guest && <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />}
             {connected ? (
               /* nothing to save for someone who can only look */
-              !readOnly && (
-                <span className="ml-1 whitespace-nowrap text-ink-faint max-xl:hidden">{t('canvas.autoSaved')}</span>
-              )
+              !readOnly && <CanvasSaveStatus />
             ) : (
               <span role="status" title={t('canvas.reconnecting')} className="ml-1 whitespace-nowrap text-accent-ink">
                 <SyncIcon className="size-3.5 motion-safe:animate-spin sm:hidden" aria-hidden />
@@ -1382,6 +1389,19 @@ function CanvasIdMenu({ canvasId, onCopied }: { canvasId: string; onCopied: (msg
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+function CanvasSaveStatus() {
+  const t = useT()
+  const pending = useFrameSaves((state) => Object.keys(state.pending).length > 0)
+  const unsaved = useDraftStore(editorSession().htmlDrafts, (drafts) =>
+    Object.values(drafts).some((draft) => draft.state === 'dirty' && draft.failure),
+  )
+  return (
+    <span className={cn('ml-1 whitespace-nowrap max-xl:hidden', unsaved ? 'text-warning-ink' : 'text-ink-faint')}>
+      {unsaved ? t('inspector.unsaved') : pending ? t('inspector.saving') : t('canvas.autoSaved')}
+    </span>
   )
 }
 

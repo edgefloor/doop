@@ -159,7 +159,7 @@ it('shows a reopened sign-off after a remote edit and holds sign-off during stre
     useStore.setState({ streams: {} })
     root.render(<Control unsaved />)
   })
-  expect(container.textContent).toContain('HTML changes didn’t save')
+  expect(container.textContent).toContain('Resolve the unsaved draft')
   open()
   expect(option('Approved').hasAttribute('data-disabled')).toBe(true)
 })
@@ -313,7 +313,7 @@ it('blocks context-menu approval from the first HTML keystroke until the debounc
   act(() => {
     vi.advanceTimersByTime(700)
   })
-  expect(update).toHaveBeenCalledWith('f', { html: '<h1>Latest edit</h1>' })
+  expect(update).toHaveBeenCalledWith('f', { html: '<h1>Latest edit</h1>' }, frame.updatedAt)
   expect(item().hasAttribute('data-disabled')).toBe(true)
   await act(async () => finish({ ...frame, updatedAt: 11, html: '<h1>Latest edit</h1>' }))
   expect(useFrameSaves.getState().pending.f).toBeUndefined()

@@ -41,6 +41,7 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
 import { IconButton } from './ui/icon-button'
+import { ConfirmDialog } from './ui/alert-dialog'
 import { Button } from './ui/button'
 import { Spinner } from './ui/toast'
 import { Input } from './ui/input'
@@ -93,7 +94,8 @@ export function Inspector({
   style?: CSSProperties
 }) {
   const t = useT()
-  const { draft, saveState, htmlReady, onHtmlChange, setEditing } = useFrameHtmlEditor(frame)
+  const { draft, saveState, htmlReady, failure, discard, onHtmlChange, setEditing } = useFrameHtmlEditor(frame)
+  const [discarding, setDiscarding] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
   /* a PDF can take a while, and the button is where the person is looking,
      so it says so until the export lands */
@@ -110,6 +112,7 @@ export function Inspector({
   const [copyFrame, setCopyFrame] = useState(frame.id)
   if (copyFrame !== frame.id) {
     setCopyFrame(frame.id)
+    setDiscarding(false)
     setHtmlCopy('idle')
     setCopiedUrl(false)
   }
@@ -365,6 +368,44 @@ export function Inspector({
                 {t('inspector.saveHtml')}
               </Button>
             </div>
+            {failure && (
+              <div className="mt-2 grid gap-1.5">
+                <p role="alert" className="text-caption text-warning-ink">
+                  {failure === 'conflict' ? t('inspector.htmlConflict') : t('inspector.saveFailed')}
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {failure === 'retry' && (
+                    <Button
+                      size="sm"
+                      className="phone:min-h-10"
+                      variant="ghost"
+                      disabled={!htmlReady}
+                      onClick={() => onHtmlChange(draft)}
+                    >
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    className="phone:min-h-10"
+                    variant="bare-danger"
+                    disabled={!htmlReady}
+                    onClick={() => setDiscarding(true)}
+                  >
+                    {t('inspector.discardHtml')}
+                  </Button>
+                </div>
+                <ConfirmDialog
+                  open={discarding}
+                  onOpenChange={setDiscarding}
+                  title={t('inspector.discardHtml')}
+                  description={t('inspector.discardHtmlHint')}
+                  confirmLabel={t('inspector.discardHtml')}
+                  destructive
+                  onConfirm={discard}
+                />
+              </div>
+            )}
             {htmlCopy === 'failed' && (
               <p className="pt-2 text-caption text-accent-ink">{t('inspector.copyHtmlFailed')}</p>
             )}
@@ -388,11 +429,13 @@ export function Inspector({
       </div>
       <footer className="flex flex-none items-center justify-between gap-2 border-t border-line-soft py-2 pr-2 pl-3">
         <span className="min-w-0 truncate text-caption text-ink-faint">
-          {saveState === 'dirty'
-            ? t('inspector.saving')
-            : saveState === 'saved'
-              ? t('inspector.saved')
-              : t('inspector.lastEditBy', { name: frame.updatedBy })}
+          {failure
+            ? t('inspector.unsaved')
+            : saveState === 'dirty'
+              ? t('inspector.saving')
+              : saveState === 'saved'
+                ? t('inspector.saved')
+                : t('inspector.lastEditBy', { name: frame.updatedBy })}
         </span>
         <span className="flex flex-none items-center gap-0.5">
           <Button

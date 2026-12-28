@@ -298,6 +298,8 @@ export const panels: Catalog['panels'] = {
   shareOwner: 'Владелец',
   shareLeave: 'Покинуть холст',
   shareRemove: 'Убрать {name}',
+  shareLinkEdits: 'Ссылка на холст по-прежнему разрешает редактирование.',
+  shareLinkComments: 'Ссылка на холст по-прежнему разрешает комментирование.',
   shareCanEdit: 'Редактирование',
   shareCanComment: 'Комментарии',
   shareCanView: 'Просмотр',
@@ -331,6 +333,14 @@ export const panels: Catalog['panels'] = {
   exportMoveToPage: 'Переместить на страницу',
   exportResetOrder: 'Сбросить порядок',
   exportSelectVisible: 'Выбрать видимые',
+  exportChanged: 'Изменено',
+  exportReview:
+    'Выбранные фреймы изменились. Обновите список, чтобы увидеть изменения. Недавно скрытые фреймы будут сняты с выбора.',
+  exportRefresh: 'Обновить страницы',
+  exportWaiting: 'Дождитесь завершения правок, прежде чем отправлять страницы.',
+  exportUnsaved:
+    'В выбранном фрейме есть несохранённый HTML. Проверьте черновик в разделе «Код» или снимите выбор с фрейма.',
+  exportStale: 'Выбранные фреймы изменились. Проверьте страницы в меню экспорта и повторите попытку.',
   exportHidden: 'Скрыт на холсте',
   exportSelectAll: 'Выделить всё',
   exportClear: 'Очистить',

@@ -109,5 +109,5 @@ it('shows the real HTML when the page arrives while the field has focus, and sav
   })
   await act(async () => vi.advanceTimersByTime(2000))
   expect(update).toHaveBeenCalledTimes(1)
-  expect(update).toHaveBeenCalledWith('f', { html: '<h1>The actual design!</h1>' })
+  expect(update).toHaveBeenCalledWith('f', { html: '<h1>The actual design!</h1>' }, 10)
 })

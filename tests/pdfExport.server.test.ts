@@ -247,6 +247,15 @@ describe('selectPdfFrames', () => {
     expect(ids(selectPdfFrames(canvas, { frameIds: ['c', 'a', 'c'] }))).toEqual(['c', 'a'])
   })
 
+  it('checks page revisions and explicit visibility in delivery order', () => {
+    const changed = { ...canvas, frames: [{ ...at('a', 0, 0), updatedAt: 8, hidden: true }, at('b', 0, 100)] }
+    const pick = (revisions: string) => selectPdfFrames(changed, { frameIds: ['b', 'a'], revisions })
+    expect(ids(pick('0,8h'))).toEqual(['b', 'a'])
+    expect(pick('0,8')).toMatchObject({ ok: false, status: 409 })
+    expect(pick('0,7h')).toMatchObject({ ok: false, status: 409 })
+    expect(pick('8h,0')).toMatchObject({ ok: false, status: 409 })
+  })
+
   it('reads a whole page in reading order', () => {
     expect(ids(selectPdfFrames(canvas, {}))).toEqual(['a', 'b', 'c'])
   })
@@ -335,6 +344,13 @@ describe('GET /api/canvases/:id/export.pdf', () => {
     expect((await stranger.get(`/api/canvases/${canvasId}/export.pdf?frames=${wide.id}`)).status).toBe(403)
     expect((await stranger.get(`/api/canvases/${canvasId}/export.pdf`)).status).toBe(403)
     expect((await new Client(server).get(`/api/canvases/${canvasId}/export.pdf`)).status).toBe(401)
+  })
+
+  it('refuses stale pages before starting either renderer', async () => {
+    for (const route of ['export.pdf', 'export-print.pdf']) {
+      const result = await owner.get(`/api/canvases/${canvasId}/${route}?frames=${wide.id}&revisions=0`)
+      expect(result.status).toBe(409)
+    }
   })
 
   it('refuses frames that are not on the canvas', async () => {

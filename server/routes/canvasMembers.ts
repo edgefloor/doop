@@ -14,13 +14,8 @@ import { requireCanvas } from '../middleware/canvasAccess.ts'
 import { loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 
 export function mountCanvasMemberRoutes(app: express.Express): void {
-  /* ------------------------------------------------------------------ */
-  /* Collaborators: Figma-style invites. The owner invites existing tondo */
-  /* accounts by email; members get full edit access regardless of the   */
-  /* link setting. Management is owner-only (members may remove          */
-  /* themselves); the people list is visible to anyone with access.      */
-  /* ------------------------------------------------------------------ */
-
+  // Invitations, workspace roles and link grants add up. Owners and workspace
+  // admins manage invites, invitees can leave, and anyone with access sees the list.
   app.get('/api/canvases/:id/members', loadCanvasContent, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'view')
     if (!c) return
@@ -85,7 +80,7 @@ export function mountCanvasMemberRoutes(app: express.Express): void {
     const isNew = !c.memberIds?.includes(row.id)
     if (isNew) {
       await store.addMember(c.id, row.id, req.user!.id, role)
-      void emailShare(req.user!, row.id, c)
+      void emailShare(req.user!, row.id, c, role)
       userEvents.notifyUsers([row.id], { type: 'canvases' })
     } else await store.setMemberRole(c.id, row.id, role)
     res.json({ userId: row.id, name: row.name, email: row.email, image: avatarUrl(row.image), owner: false, role })

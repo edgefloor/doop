@@ -3,7 +3,7 @@ import type { Frame as PuppeteerFrame } from 'puppeteer-core'
 import type { Canvas, Frame } from '../shared/types.ts'
 import { readingOrder } from '../shared/frameOrder.ts'
 import { canvasPages, pageFrames } from '../shared/pages.ts'
-import { MAX_PDF_FRAMES, PDF_RENDER_CONCURRENCY } from '../shared/pdfLimits.ts'
+import { MAX_PDF_FRAMES, PDF_RENDER_CONCURRENCY, pdfRevisions } from '../shared/pdfLimits.ts'
 import { composedHtml, wholeDocument } from './frameCompose.ts'
 import { finishAnimationsInPage } from './quickScreenshot.ts'
 import { designPx } from './renderLimits.ts'
@@ -175,7 +175,7 @@ export async function renderFramesPdf(frames: readonly Frame[]): Promise<Buffer>
   return Buffer.from(await merged.save())
 }
 
-export type PdfFrameSelection = { ok: true; frames: Frame[] } | { ok: false; status: 400 | 404; error: string }
+export type PdfFrameSelection = { ok: true; frames: Frame[] } | { ok: false; status: 400 | 404 | 409; error: string }
 
 /**
  * The frames a PDF of `canvas` covers, in page order: the listed ids in the
@@ -183,7 +183,10 @@ export type PdfFrameSelection = { ok: true; frames: Frame[] } | { ok: false; sta
  * name), or else every visible frame on `pageId`, the first page when that is
  * unset too, in reading order (rows top to bottom, each row left to right).
  */
-export function selectPdfFrames(canvas: Canvas, request: { frameIds?: string[]; pageId?: string }): PdfFrameSelection {
+export function selectPdfFrames(
+  canvas: Canvas,
+  request: { frameIds?: string[]; pageId?: string; revisions?: unknown },
+): PdfFrameSelection {
   let frames: Frame[]
   if (request.frameIds?.length) {
     const ids = [...new Set(request.frameIds)]
@@ -199,6 +202,8 @@ export function selectPdfFrames(canvas: Canvas, request: { frameIds?: string[]; 
   if (!frames.length) return { ok: false, status: 400, error: 'There are no frames to export' }
   if (frames.length > MAX_PDF_FRAMES)
     return { ok: false, status: 400, error: `A PDF holds at most ${MAX_PDF_FRAMES} frames — export fewer at once` }
+  if (request.revisions !== undefined && request.revisions !== pdfRevisions(frames))
+    return { ok: false, status: 409, error: 'The selected frames changed. Review the pages before exporting.' }
   return { ok: true, frames }
 }
 

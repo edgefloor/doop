@@ -44,6 +44,25 @@ describe.skipIf(!findBrowserPath())('PDF pages in Export', () => {
     expect(new URL((await request).url()).searchParams.get('frames')).toBe('Cover,Map,Notes')
   })
 
+  it('refreshes a withdrawn page by touch without losing the order or adding the hidden frame', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 320, height: 568, isMobile: true, hasTouch: true })
+    await checklist(page)
+    await page.tap('[aria-label="Move Cover, Page 3"]')
+    await page.waitForSelector('[role="menuitemradio"]')
+    await page.locator('[role="menuitemradio"] ::-p-text(Map)').click()
+    await page.waitForSelector('[aria-label="Move Cover, Page 1"]')
+    await page.evaluate(() => window.canvasPageHarness.patchFrame('Map', { updatedAt: 12, hidden: true }))
+    await page.waitForSelector('[role="dialog"] [role="alert"]')
+    expect(await page.$('[role="dialog"] ::-p-text(Download PDF)')).toBeNull()
+    await page.locator('[role="dialog"] ::-p-text(Refresh pages)').click()
+    await page.waitForSelector('[aria-label="Move Notes, Page 2"]')
+    expect(await order(page)).toEqual(['Move Cover, Page 1', 'Move Notes, Page 2'])
+    const request = page.waitForRequest((req) => new URL(req.url()).pathname.endsWith('/export.pdf'))
+    await page.locator('::-p-text(Download PDF)').click()
+    expect(new URL((await request).url()).searchParams.get('frames')).toBe('Cover,Notes')
+  })
+
   it('moves a page by touch and resets the order without restoring unchecked frames', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 320, height: 568, isMobile: true, hasTouch: true })
