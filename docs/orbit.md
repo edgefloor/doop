@@ -17,9 +17,15 @@ Choose a connection in the composer before sending. The selection applies to tha
 
 1. Open **Settings** and connect a model account. The options depend on the server configuration.
 2. Open a canvas. Use **Ask Orbit** to describe a change, or mention `@orbit` in a comment on a specific element. If a custom agent already uses that handle, use `@designer`.
-3. Watch the frame update on the canvas. Leave a follow-up in the same thread to refine the result.
+3. When the task finishes, choose **Reply** under the answer in the canvas chat to refine the result.
 
-For a first task, select a heading and ask Orbit to shorten it to six words while preserving the font and layout. Check that the heading changed and the rest of the frame stayed intact.
+You can start without selecting a layer. Try “On the pricing page, shorten the heading above ‘Start Free Trial’ to six words. Keep the font and layout.” Orbit can search for the button text and inspect the frame to find the heading. If several frames use the same copy, include the frame name.
+
+## Continue a task
+
+Choose **Reply** on one of your completed exchanges and check the original task shown above the field. For example, send “Keep the wording, but make the heading quieter.” Replies continue the original task’s conversation, even when you reply to an earlier answer. Use the regular composer to start a separate task.
+
+Press Escape or choose **Cancel reply** to return to your separate draft with its attachments intact. You need edit access to reply.
 
 ## Accounts and usage
 
