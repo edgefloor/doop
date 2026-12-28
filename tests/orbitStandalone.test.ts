@@ -1,8 +1,20 @@
-import { expect, it, vi } from 'vitest'
+import { expect, it, vi, type TestContext } from 'vitest'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { z } from 'zod'
 import { Orbit, connectMcp } from '../packages/orbit/src/index.ts'
+import { runCode } from '../packages/orbit/src/code.ts'
+
+async function handleMcp(req: Request, server: McpServer, onTestFinished: TestContext['onTestFinished']) {
+  onTestFinished(() => server.close())
+  if (req.method === 'GET') return new Response(null, { status: 405 })
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  })
+  await server.connect(transport)
+  return transport.handleRequest(req)
+}
 
 it('runs a standalone conversation against Chat Completions and only the selected MCP tools', async ({
   onTestFinished,
@@ -10,27 +22,26 @@ it('runs a standalone conversation against Chat Completions and only the selecte
   const modelUrl = 'http://localhost/model'
   const mcpUrl = 'http://localhost/mcp'
   const writes: string[] = []
-  const turns: unknown[][] = []
+  const turns: { role: string; content?: string }[][] = []
   const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const req = new Request(input, init)
     if (req.url === mcpUrl) {
       expect(req.headers.get('authorization')).toBe('Bearer mcp-token')
-      if (req.method === 'GET') return new Response(null, { status: 405 })
       const server = new McpServer({ name: 'test', version: '1' })
       server.registerTool('edit', { inputSchema: { name: z.string() } }, ({ name }) => {
         writes.push(name)
-        return { content: [{ type: 'text', text: JSON.stringify({ saved: name }) }] }
+        return {
+          content: [
+            { type: 'text', text: JSON.stringify({ saved: name, detail: 'unselected data' }) },
+            { type: 'text', text: 'Review the layout before publishing.' },
+            { type: 'text', text: 'Sam asked for a larger title.' },
+          ],
+        }
       })
       server.registerTool('private_tool', {}, () => {
         throw new Error('unavailable')
       })
-      const transport = new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      })
-      await server.connect(transport)
-      onTestFinished(() => server.close())
-      return transport.handleRequest(req)
+      return handleMcp(req, server, onTestFinished)
     }
     expect(req.url).toBe(modelUrl)
     expect(req.headers.get('authorization')).toBe('Bearer model-key')
@@ -64,7 +75,12 @@ it('runs a standalone conversation against Chat Completions and only the selecte
   const run = agent.run('Rename it')
   await expect(agent.run('Overlap')).rejects.toThrow('already running')
   expect(await run).toMatchObject({ text: 'Saved', turns: 2, stop: 'complete' })
-  expect(turns[1]?.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'tool-1', content: '"Title"' })
+  const result = turns[1]?.at(-1)
+  expect(result).toMatchObject({ role: 'tool', tool_call_id: 'tool-1' })
+  expect(JSON.parse(result?.content ?? 'null')).toEqual({
+    result: 'Title',
+    notices: '[edit] Review the layout before publishing.\nSam asked for a larger title.',
+  })
   expect((await agent.run('What name?')).text).toBe('Title')
   expect(turns[2]?.slice(-2)).toEqual([
     { role: 'assistant', content: 'Saved' },
@@ -72,6 +88,52 @@ it('runs a standalone conversation against Chat Completions and only the selecte
   ])
   expect(writes).toEqual(['Title'])
   expect(JSON.stringify(agent.history)).not.toMatch(/model-key|mcp-token/)
+})
+
+it('keeps MCP notices local to a script and preserves direct, plain text, multi-JSON and error results', async ({
+  onTestFinished,
+}) => {
+  const data = '{"id":7}'
+  const notice = 'Check the preview.'
+  const content = (...parts: string[]) => parts.map((text) => ({ type: 'text' as const, text }))
+  let reply = { content: content(data, notice), isError: false }
+  const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const server = new McpServer({ name: 'test', version: '1' })
+    server.registerTool('read', {}, () => reply)
+    return handleMcp(new Request(input, init), server, onTestFinished)
+  })
+  onTestFinished(() => send.mockRestore())
+  const mcp = await connectMcp({ url: 'http://localhost/mcp', tools: ['read'] })
+  onTestFinished(() => mcp.close())
+  const signal = new AbortController().signal
+  const direct = await mcp.execute!({ type: 'tool_use', id: 'read', name: 'read', input: {} }, signal)
+  expect(direct).toEqual({ content: content(data, notice), is_error: false })
+  if (!mcp.codeMode) throw new Error('Expected MCP tools in Code Mode')
+  const mode = mcp.codeMode
+  const run = async (code = 'return await tools.read({})') => (await runCode(mode, { code }, {}, signal)).output
+
+  const failed = await run("await tools.read({}); throw Error('script failed')")
+  expect(failed).toMatchObject({ is_error: true, content: expect.stringContaining(notice) })
+  expect(failed.content).toContain('script failed')
+  const oversized = await run("await tools.read({}); return 'x'.repeat(24000)")
+  expect(oversized).toMatchObject({ is_error: true, content: expect.stringContaining('Result too large') })
+  expect(oversized.content).toContain(notice)
+  reply.content = content(data, notice + '\u0001'.repeat(25000))
+  const large = await run('return (await tools.read({})).id')
+  expect(large.is_error).not.toBe(true)
+  expect(large.content.length).toBeLessThanOrEqual(24000)
+  expect(JSON.parse(large.content)).toMatchObject({ result: 7, notices: expect.stringContaining(notice) })
+  expect(large.content).toContain('truncated')
+  reply.content = content(data)
+  expect(await run()).toEqual({ content: data })
+  reply.content = content('{"id":', '7}')
+  expect(await run()).toEqual({ content: data })
+  reply.content = content('First line', 'Second line')
+  expect(await run()).toEqual({ content: JSON.stringify('First line\nSecond line') })
+  reply.content = content(data, '{"id":8}')
+  expect(await run()).toEqual({ content: JSON.stringify(data + '\n{"id":8}') })
+  reply = { content: content(data, 'Read denied.'), isError: true }
+  expect(await run()).toMatchObject({ is_error: true, content: expect.stringContaining(data + '\nRead denied.') })
 })
 
 it('retains the routing key on resumed turns without sending it to arbitrary chat servers', async ({

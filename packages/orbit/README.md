@@ -27,6 +27,8 @@ npx orbit --session design "On canvas CANVAS_ID, replace the heading in Notes wi
 
 The selected tools are available both directly and inside Code Mode. Use direct calls for images. The MCP server enforces the account's permissions. A tool name grants access to all arguments that server accepts for the credential. Give the agent only the tools and account access it needs.
 
+When a successful MCP reply starts with a JSON text block followed by prose, the script receives the parsed value. Orbit sends the model `{ result, notices }` with the script's return value and the tool's accompanying text, even when the script selects just one field. Notices also accompany script errors. Orbit marks truncated notices and counts them toward the 24,000-character result limit. Without notices, the model receives the usual script result. Plain text and multiple independent JSON blocks stay joined, and direct calls keep their content blocks.
+
 With Tondo, `list_files` and `read_file` default to the current canvas. Set `scope` to `account` for your uploads or `workspace` for files on editable canvases in the current workspace. Pass the same scope and a selected image ID to `copy_image_to_canvas` to make that image available on the destination canvas.
 
 ## Embed a session
