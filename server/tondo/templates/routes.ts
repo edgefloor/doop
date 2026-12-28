@@ -6,9 +6,9 @@ import { loadCanvasContent } from '../../middleware/canvasLoading.ts'
 import { store } from '../../store.ts'
 import type { ResourceCatalog } from '../catalog.ts'
 import { permissions, requireSource, sessionMember, TemplateError } from './access.ts'
-import { list, publish, templateCatalog } from './catalog.ts'
+import { list, preview, publish, templateCatalog } from './catalog.ts'
 import { sourceChoices } from './snapshot.ts'
-import { publication } from './validation.ts'
+import { previewParams, publication } from './validation.ts'
 
 export function mountTemplateRoutes(app: express.Express, catalog: ResourceCatalog) {
   const templates = templateCatalog(catalog)
@@ -29,6 +29,9 @@ export function mountTemplateRoutes(app: express.Express, catalog: ResourceCatal
     const source = store.getCanvas(req.params.id)
     if (!source) throw new TemplateError(404, 'Canvas unavailable.')
     res.json(sourceChoices(source))
+  })
+  app.get(root + '/:id/:version/preview', async (req, res) => {
+    res.json(await preview(sessionMember(req), previewParams.parse(req.params)))
   })
   app.post(root, async (req, res) => {
     res.json(await publish(catalog, sessionMember(req), await publication.parseAsync(req.body)))

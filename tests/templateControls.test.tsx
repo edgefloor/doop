@@ -33,9 +33,9 @@ it('preserves the workspace when browsing and selecting a subset of a source can
         { id: 'b', name: 'Course' },
       ],
       frames: [
-        { id: 'x', name: 'Scratch', pageId: 'a' },
-        { id: 'y', name: 'Screens', pageId: 'a' },
-        { id: 'z', name: 'Exercise', pageId: 'b' },
+        { id: 'x', name: 'Scratch', pageId: 'a', width: 320, height: 480 },
+        { id: 'y', name: 'Screens', pageId: 'a', width: 320, height: 480 },
+        { id: 'z', name: 'Exercise', pageId: 'b', width: 320, height: 480 },
       ],
     }),
   )
@@ -105,8 +105,8 @@ it('publishes the exact frames reviewed in the dialog without a brand provider',
       return Response.json({
         pages: [{ id: 'p', name: 'Page' }],
         frames: [
-          { id: 'first', pageId: 'p', name: 'Exercise' },
-          { id: 'draft', pageId: 'p', name: 'Secret' },
+          { id: 'first', pageId: 'p', name: 'Exercise', width: 320, height: 480 },
+          { id: 'draft', pageId: 'p', name: 'Secret', width: 320, height: 480 },
         ],
       })
     if (init.method === 'POST') {
@@ -137,23 +137,30 @@ it('publishes the exact frames reviewed in the dialog without a brand provider',
   expect(document.body.textContent).toContain('Site · v1')
 })
 
+const item = {
+  id: 'design',
+  name: 'First',
+  version: 1,
+  category: '',
+  description: '',
+  tags: [],
+  cover: null,
+  pages: ['Page'],
+  frames: ['Intro'],
+  visibility: 'platform' as const,
+  canPublish: false,
+}
+
 it('retries an interrupted launch with the same request ID and chosen historical version', async () => {
-  const item = {
-    id: 'design',
-    name: 'First',
-    version: 1,
-    category: '',
-    description: '',
-    tags: [],
-    cover: null,
-    pages: ['Page'],
-    frames: ['Intro'],
-    visibility: 'platform' as const,
-    canPublish: false,
-  }
   const posted: string[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (url === resourceChoices.brands) return Response.json({ items: [] })
+    if (url === '/api/tondo/templates/design/1/preview')
+      return Response.json({
+        canCopy: true,
+        pages: [{ id: 'p', name: 'Page' }],
+        frames: [{ id: 'f', pageId: 'p', name: 'Intro', width: 390, height: 844 }],
+      })
     posted.push(String(init.body))
     return Response.json({ error: 'Try again' }, { status: 409 })
   })
@@ -177,4 +184,56 @@ it('retries an interrupted launch with the same request ID and chosen historical
     name: 'First',
     requestId: expect.any(String),
   })
+})
+
+it('checks the workspace on retry and keeps a restricted preview searchable without creating', async () => {
+  let attempts = 0
+  const calls = vi.fn(async (url: string) => {
+    if (url === resourceChoices.brands + '?workspaceId=ws%2B1') return Response.json({ items: [] })
+    expect(url).toBe('/api/tondo/templates/design/1/preview?workspaceId=ws%2B1')
+    if (!attempts++) return new Response(null, { status: 403 })
+    return Response.json({
+      canCopy: false,
+      pages: [{ id: 'p', name: 'Page' }],
+      frames: Array.from({ length: 6 }, (_, i) => ({
+        id: 'f' + i,
+        name: 'Intro ' + i,
+        pageId: 'p',
+        width: 320,
+        height: 480,
+      })),
+    })
+  })
+  vi.stubGlobal('fetch', calls)
+  await act(async () =>
+    root.render(<TemplateDetail workspaceId="ws+1" versions={[item]} selected={item} onClose={vi.fn()} />),
+  )
+  const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+  expect(dialog.querySelector('[role=alert]')?.textContent).toContain('version is unavailable')
+  expect(dialog.querySelector<HTMLButtonElement>('[type=submit]')?.disabled).toBe(true)
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[role=alert] button')!.click())
+  expect(dialog.textContent).toContain('doesn’t allow private copies')
+  const search = dialog.querySelector<HTMLInputElement>('input[type=search]')!
+  expect(search.disabled).toBe(false)
+  expect(search.closest('fieldset[disabled]')).toBeNull()
+  expect(dialog.querySelector('[type=checkbox], [type=submit]')).toBeNull()
+  expect(attempts).toBe(2)
+})
+
+it('prevents a copy when the pinned kit is unavailable', async () => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === resourceChoices.brands) return Response.json({ items: [] })
+    return Response.json({
+      canCopy: true,
+      pages: [{ id: 'p', name: 'Page' }],
+      frames: [{ id: 'f', pageId: 'p', name: 'Intro', width: 320, height: 480 }],
+    })
+  })
+  const pinned = { ...item, brand }
+  await act(async () =>
+    root.render(<TemplateDetail workspaceId={null} versions={[pinned]} selected={pinned} onClose={vi.fn()} />),
+  )
+  const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+  expect(dialog.textContent).toContain('v3 is unavailable')
+  expect(dialog.querySelector<HTMLButtonElement>('[type=submit]')?.disabled).toBe(true)
 })

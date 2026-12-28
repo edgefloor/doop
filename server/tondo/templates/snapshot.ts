@@ -1,10 +1,12 @@
 import { nanoid } from 'nanoid'
 import { isCanvasElementHtml, previewFrameOf } from '../../../shared/canvasPreview.ts'
+import { referenceNames } from '../../../shared/componentCommands.ts'
+import type { ComponentDef } from '../../../shared/components.ts'
 import { stackOf } from '../../../shared/frameStack.ts'
 import { canvasPages, framePageId } from '../../../shared/pages.ts'
 import { TONDO_ATTR } from '../../../shared/tondoAttrs.ts'
 import type { TemplatePublish, TemplateSource } from '../../../shared/tondoTemplates.ts'
-import type { Canvas } from '../../../shared/types.ts'
+import type { Canvas, Frame } from '../../../shared/types.ts'
 import { withoutImportIdentity } from '../../communityOrigins.ts'
 import { parsePublicHttpUrl } from '../../publicUrl.ts'
 import { writtenFrames } from '../../writeOut.ts'
@@ -19,6 +21,10 @@ export function sourceChoices(source: Canvas): TemplateSource {
         id: frame.id,
         name: frame.name,
         pageId: framePageId(source, frame),
+        width: frame.width,
+        height: frame.height,
+        hidden: frame.hidden,
+        locked: frame.locked,
       })),
   }
 }
@@ -60,17 +66,36 @@ export function catalogText(text: string) {
 }
 
 const componentMarker = new RegExp(
-  String.raw`(?:${TONDO_ATTR.instance}|${TONDO_ATTR.component}|component)\s*=\s*["']([^"']+)["']`,
+  String.raw`\s(?:${TONDO_ATTR.instance}|${TONDO_ATTR.component}|component)\s*=\s*["']([^"']+)["']`,
   'gi',
 )
 
-export async function snapshot(source: Canvas, selection?: TemplatePublish['selection']): Promise<Canvas> {
+/** Follow selected mains and nested instances, including swaps in component overrides. */
+function requiredComponents(components: ComponentDef[], frames: Frame[], frameIds: ReadonlySet<string>) {
+  const byId = new Map(components.map((def) => [def.id, def]))
+  const byName = new Map(components.map((def) => [def.name.toLowerCase(), def]))
+  const keep = new Set(components.filter((def) => def.mainFrameId && frameIds.has(def.mainFrameId)))
+  function include(ref: string) {
+    const def = byId.get(ref) ?? byName.get(ref.trim().toLowerCase())
+    if (def) keep.add(def)
+  }
+  function follow(html: string) {
+    for (const match of html.matchAll(componentMarker)) include(match[1]!)
+    for (const ref of referenceNames(html).keys()) include(ref)
+  }
+  for (const frame of frames) follow(frame.html)
+  // Set iteration visits newly added dependencies once, even for cycles.
+  for (const def of keep) follow(def.template)
+  return components.filter((def) => keep.has(def))
+}
+
+export async function selectDesign(source: Canvas, selection?: TemplatePublish['selection']) {
   const pageIds = selection && new Set(selection.pageIds)
   const frameIds = selection && new Set(selection.frameIds)
   const select = () => source.frames.filter((frame) => !frame.demo && (!frameIds || frameIds.has(frame.id)))
   const written = await writtenFrames(source.id, select)
   const pages = canvasPages(source).filter((page) => !pageIds || pageIds.has(page.id))
-  const frames = select()
+  const frames = select().map((frame) => written.whole(frame))
   if (
     !frames.length ||
     (pageIds && (pageIds.size !== pages.length || frames.some((frame) => !pageIds.has(framePageId(source, frame))))) ||
@@ -78,6 +103,15 @@ export async function snapshot(source: Canvas, selection?: TemplatePublish['sele
   )
     throw new TemplateError(400, 'Select frames from pages on this canvas.')
 
+  const guides = source.guides?.filter((guide) => !pageIds || pageIds.has(guide.pageId))
+  let components = source.components?.filter((def) => def.status !== 'deleted')
+  if (frameIds && components && (frames.length !== source.frames.length || pages.length !== canvasPages(source).length))
+    components = requiredComponents(components, frames, frameIds)
+  return { pages, frames, guides, components }
+}
+
+export async function snapshot(source: Canvas, selection?: TemplatePublish['selection']): Promise<Canvas> {
+  const { pages, frames, guides, components } = await selectDesign(source, selection)
   // An allowlist deliberately leaves out membership, imports, approvals, code
   // connections and historical versions that might contain unpublished work.
   const design: Canvas = {
@@ -107,64 +141,34 @@ export async function snapshot(source: Canvas, selection?: TemplatePublish['sele
       createdAt: 0,
       updatedAt: 0,
       updatedBy: '',
-      html: withoutImportIdentity(written.whole(frame).html),
+      html: withoutImportIdentity(frame.html),
     })),
     thumbnailFrameId: source.thumbnailFrameId,
-    guides: source.guides?.filter((guide) => !pageIds || pageIds.has(guide.pageId)),
+    guides,
     printColors: source.printColors,
     tokens: source.tokens,
     tokenThemes: source.tokenThemes,
     guidelines: source.guidelines,
-    components: source.components
-      ?.filter((def) => def.status !== 'deleted')
-      .map((def) => ({
-        id: def.id,
-        name: def.name,
-        description: def.description,
-        template: withoutImportIdentity(def.template),
-        css: def.css,
-        rawCss: def.rawCss,
-        head: def.head.map(withoutImportIdentity),
-        props: def.props,
-        slots: def.slots,
-        rev: def.rev,
-        renderRev: def.renderRev,
-        mainFrameId: def.mainFrameId,
-        history: [],
-        createdAt: 0,
-        updatedAt: 0,
-        updatedBy: '',
-      })),
+    components: components?.map((def) => ({
+      id: def.id,
+      name: def.name,
+      description: def.description,
+      template: withoutImportIdentity(def.template),
+      css: def.css,
+      rawCss: def.rawCss,
+      head: def.head.map(withoutImportIdentity),
+      props: def.props,
+      slots: def.slots,
+      rev: def.rev,
+      renderRev: def.renderRev,
+      mainFrameId: def.mainFrameId,
+      history: [],
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: '',
+    })),
   }
   const detached = structuredClone(design)
-  if (
-    selection &&
-    detached.components &&
-    (frames.length !== source.frames.length || pages.length !== canvasPages(source).length)
-  ) {
-    // Follow nested instances as well as mains. Excluded frames must not
-    // resurface through definitions that only those frames use.
-    const referenced = new Set<string>()
-    const note = (text: string) => {
-      for (const match of text.matchAll(componentMarker)) referenced.add(match[1]!)
-    }
-    for (const frame of detached.frames) note(frame.html)
-    const keep = new Set<string>()
-    let size
-    do {
-      size = keep.size
-      for (const def of detached.components) {
-        if (
-          keep.has(def.id) ||
-          !(referenced.has(def.id) || referenced.has(def.name) || (def.mainFrameId && frameIds?.has(def.mainFrameId)))
-        )
-          continue
-        keep.add(def.id)
-        note(def.template)
-      }
-    } while (size !== keep.size)
-    detached.components = detached.components.filter((def) => keep.has(def.id))
-  }
   rekey(detached, nanoid(10), '', 0, new Set(source.frames.map((frame) => frame.id)))
   return detached
 }

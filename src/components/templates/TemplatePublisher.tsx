@@ -129,6 +129,7 @@ function PublishForm({
       lessonVersion: target?.lesson?.version.toString() ?? '',
       brand: target?.brand,
       cover: target?.cover ?? null,
+      coverFrameId: undefined as string | undefined,
     }
   }
   const [draft, setDraft] = useState(() => draftFor())
@@ -253,7 +254,12 @@ function PublishForm({
               {t('templates.tagLimit')}
             </p>
           )}
-          <CoverUpload cover={cover} onChange={(cover) => update({ cover })} busy={uploading} onBusy={setUploading} />
+          <CoverUpload
+            cover={cover}
+            onChange={(cover) => update({ cover, coverFrameId: undefined })}
+            busy={uploading}
+            onBusy={setUploading}
+          />
         </div>
         <div className="flex min-w-0 flex-col gap-3">
           <Field label={t('templates.scope')} labelVariant="form" hint={t(`templates.${visibility}Hint`)}>
@@ -274,8 +280,13 @@ function PublishForm({
             workspaceId={workspaceId}
             canvasId={canvas.id}
             selection={selection}
-            onChange={setSelection}
-            onCover={(cover) => update({ cover })}
+            onChange={(next) => {
+              setSelection(next)
+              if (draft.coverFrameId && !next?.frameIds.includes(draft.coverFrameId)) {
+                update({ cover: null, coverFrameId: undefined })
+              }
+            }}
+            onCover={(cover, coverFrameId) => update({ cover, coverFrameId })}
           />
           {emptySelection && (
             <p role="alert" className="text-body text-accent-ink">

@@ -86,9 +86,11 @@ export async function requireSource(member: CatalogMember, id: string) {
 
 /** The independent server grants the whole workspace access at its root.
  * Only hosted workspaces keep an unshared canvas private to its creator. */
+export function canCopy(member: CatalogMember) {
+  return env.TONDO_HOSTED || !personalCanvasHome(member.userId)
+}
+
 export function privateHome(member: CatalogMember) {
-  if (env.TONDO_HOSTED) return member.workspaceId!
-  if (personalCanvasHome(member.userId))
-    throw new TemplateError(403, 'Your workspace does not allow private personal canvases.')
-  return undefined
+  if (!canCopy(member)) throw new TemplateError(403, 'Your workspace does not allow private personal canvases.')
+  return env.TONDO_HOSTED ? member.workspaceId! : undefined
 }

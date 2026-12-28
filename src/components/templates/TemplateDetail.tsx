@@ -1,57 +1,101 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { nanoid } from 'nanoid'
-import type { BrandApplication } from '../../../shared/tondoResources'
 import { MAX_CANVAS_NAME } from '../../../shared/pages'
-import type { TemplateSummary } from '../../../shared/tondoTemplates'
+import type { TemplateInstance, TemplatePreview, TemplateSummary } from '../../../shared/tondoTemplates'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Disclosure } from '@/components/ui/collapsible'
 import { Field } from '@/components/ui/field'
-import { ArrowRightIcon, BookOpenIcon, FrameIcon, PageIcon } from '@/components/ui/icons'
+import { ArrowRightIcon, BookOpenIcon, FullScreenIcon, LockIcon } from '@/components/ui/icons'
 import { Input } from '@/components/ui/input'
-import { Modal, ModalActions, ModalLede, ModalTitle } from '@/components/ui/modal'
+import { Modal, ModalLede, ModalTitle } from '@/components/ui/modal'
+import { Pressable } from '@/components/ui/pressable'
 import { MetaLine } from '@/components/ui/tile'
-import { errorMessage } from '@/lib/api'
+import { ApiError, errorMessage } from '@/lib/api'
 import { openCanvasTab } from '@/lib/desktop'
 import { useT } from '@/lib/i18n'
 import { navigate } from '@/lib/navigate'
-import { instantiateTemplate } from '@/lib/tondoTemplates'
+import { instantiateTemplate, previewTemplate } from '@/lib/tondoTemplates'
 import { BrandPicker } from './BrandPicker'
 import { TemplateCover } from './TemplateCover'
 import { TemplateSelect } from './TemplateSelect'
+import { TemplateSelection } from './TemplateSelection'
 
-export function TemplateDetail({
-  versions,
-  selected,
-  workspaceId,
-  onClose,
-}: {
+type Draft = Pick<TemplateInstance, 'selection' | 'brand'>
+type Props = {
   versions: TemplateSummary[]
   selected: TemplateSummary
+  initialSearch?: string
   workspaceId: string | null
   onClose: () => void
-}) {
+}
+
+export function TemplateDetail({ versions, selected, initialSearch, workspaceId, onClose }: Props) {
   const t = useT()
   const nameId = useId()
   const [item, setItem] = useState(selected)
   const [name, setName] = useState<string>()
-  const [brand, setBrand] = useState<BrandApplication>()
+  const [brandReady, setBrandReady] = useState(!selected.brand)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const request = useRef<{ payload: string; id: string } | null>(null)
+  // A published version has its own IDs, even if all the names are identical.
+  const [drafts, setDrafts] = useState<Record<number, Draft>>({})
+  const draft = drafts[item.version]
+  const [preview, setPreview] = useState<TemplatePreview>()
+  const [failure, setFailure] = useState<'unavailable' | 'contentsFailed'>()
+  const [attempt, setAttempt] = useState(0)
+  const requests = useRef(new Map<string, string>())
   const canvasName = (name ?? item.name).trim()
 
+  useEffect(() => {
+    const controller = new AbortController()
+    previewTemplate(workspaceId, item, controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted) setPreview(result)
+      },
+      (cause) => {
+        if (controller.signal.aborted) return
+        const denied = cause instanceof ApiError && [401, 403, 404].includes(cause.status)
+        setFailure(denied ? 'unavailable' : 'contentsFailed')
+      },
+    )
+    return () => controller.abort()
+  }, [workspaceId, item, attempt])
+
+  function update(patch: Draft) {
+    setDrafts({ ...drafts, [item.version]: { ...draft, ...patch } })
+    setError(undefined)
+  }
+
+  const selection =
+    draft?.selection ??
+    (preview && {
+      pageIds: preview.pages.map((page) => page.id),
+      frameIds: preview.frames.map((frame) => frame.id),
+    })
+  const partial =
+    preview &&
+    selection &&
+    (selection.frameIds.length !== preview.frames.length || selection.pageIds.length !== preview.pages.length)
+  const canCreate = brandReady && preview?.canCopy && !!selection?.frameIds.length && !!canvasName && !busy
+
   async function create() {
-    if (busy || !canvasName) return
+    if (!canCreate) return
     setBusy(true)
     setError(undefined)
     try {
-      const input = { template: { id: item.id, version: item.version }, name: canvasName, brand }
-      // A lost response can mean the canvas already exists. Retry the same
-      // request unless the user has changed what they want to create.
+      const input = {
+        template: { id: item.id, version: item.version },
+        name: canvasName,
+        brand: draft?.brand,
+        selection: partial ? selection : undefined,
+      }
+      // A lost response can mean the canvas already exists. Keep retry IDs
+      // while comparing versions, but never reuse one for different contents.
       const payload = JSON.stringify(input)
-      if (request.current?.payload !== payload) request.current = { payload, id: nanoid() }
-      const { canvasId } = await instantiateTemplate(workspaceId, { ...input, requestId: request.current.id })
+      const requestId = requests.current.get(payload) ?? nanoid()
+      requests.current.set(payload, requestId)
+      const { canvasId } = await instantiateTemplate(workspaceId, { ...input, requestId })
       onClose()
       if (!openCanvasTab(canvasId, canvasName)) navigate('/c/' + canvasId)
     } catch (cause) {
@@ -63,55 +107,28 @@ export function TemplateDetail({
   return (
     <Modal
       size="xl"
+      className="max-w-[min(864px,calc(100vw-24px))] p-0"
       showClose={!busy}
       onClose={() => {
         if (!busy) onClose()
       }}
     >
-      <ModalTitle className="pr-6 text-heading font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-title">
-        {item.name}
-      </ModalTitle>
-      <ModalLede asChild>
-        <MetaLine className="flex-wrap text-ink-soft">
-          <span>{t(`templates.${item.visibility}`)}</span>
-          {item.category && <span className="[overflow-wrap:anywhere]">{item.category}</span>}
-          <span>{t('templates.revision', { version: item.version })}</span>
-        </MetaLine>
-      </ModalLede>
-      <form
-        className="mt-5 grid gap-5 sm:grid-cols-2 sm:gap-6"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void create()
-        }}
-      >
-        <div className="flex min-w-0 flex-col gap-3">
-          <div className="overflow-hidden rounded-card shadow-ring">
-            <TemplateCover cover={item.cover} />
-          </div>
-          {item.description && (
-            <p className="whitespace-pre-wrap text-copy text-ink-soft [overflow-wrap:anywhere]">{item.description}</p>
-          )}
-          {item.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {item.tags.map((tag) => (
-                <Badge shape="pill" className="text-ink-soft" key={tag}>
-                  {tag}
-                </Badge>
-              ))}
-            </div>
-          )}
-          {item.lesson && (
-            <p className="flex items-center gap-2 text-body text-ink-soft [overflow-wrap:anywhere]">
-              <BookOpenIcon aria-hidden className="shrink-0" />
-              {t('templates.lesson', { id: item.lesson.id, version: item.lesson.version })}
-            </p>
-          )}
+      <div className="flex flex-wrap items-center gap-2 pt-5 pr-12 pb-2 pl-5 sm:gap-6 sm:pb-4">
+        <div className="min-w-0 flex-[1_1_11rem]">
+          <ModalTitle className="text-heading font-semibold tracking-tight [overflow-wrap:anywhere] pr-0 sm:text-title">
+            {item.name}
+          </ModalTitle>
+          <ModalLede asChild>
+            <MetaLine className="text-ink-soft">
+              <span>{t(`templates.${item.visibility}`)}</span>
+              {item.category && <span className="min-w-0 [overflow-wrap:anywhere]">{item.category}</span>}
+            </MetaLine>
+          </ModalLede>
         </div>
-        <div className="flex min-w-0 flex-col gap-4">
-          <Field label={t('templates.version')} labelVariant="form">
+        <div className="max-w-full">
+          {versions.length > 1 ? (
             <TemplateSelect
-              disabled={busy || versions.length < 2}
+              disabled={busy}
               label={t('templates.version')}
               value={String(item.version)}
               options={versions.map((v, index) => ({
@@ -120,75 +137,184 @@ export function TemplateDetail({
               }))}
               onChange={(value) => {
                 const next = versions.find((v) => String(v.version) === value)
-                if (next) {
-                  setItem(next)
-                  setBrand(undefined)
+                if (next && next !== item) {
+                  setPreview(undefined)
+                  setFailure(undefined)
                   setError(undefined)
+                  setItem(next)
                 }
               }}
             />
-          </Field>
-          <div key={item.version} className="grid gap-3 rounded-card bg-sub p-3 xs:grid-cols-2">
-            <ContentsList
-              label={t('templates.pages', { count: item.pages.length })}
-              names={item.pages}
-              icon={PageIcon}
-            />
-            <ContentsList
-              label={t('templates.frames', { count: item.frames.length })}
-              names={item.frames}
-              icon={FrameIcon}
-            />
-          </div>
-          <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
-            <Field label={t('templates.canvasName')} labelVariant="form" htmlFor={nameId}>
-              <Input
-                className="max-md:h-11"
-                maxLength={MAX_CANVAS_NAME}
-                id={nameId}
-                variant="well"
-                value={name ?? item.name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
-            </Field>
-            <BrandPicker workspaceId={workspaceId} defaultKit={item.brand} value={brand} onChange={setBrand} />
-          </fieldset>
-          {error && (
-            <p role="alert" className="text-body text-accent-ink [overflow-wrap:anywhere]">
-              {error}
-            </p>
+          ) : (
+            <Badge tone="outline" className="w-fit">
+              {t('templates.revision', { version: item.version })}
+            </Badge>
           )}
-          <ModalActions className="mt-auto">
-            <Button type="submit" variant="primary" size="lg" block disabled={busy || !canvasName}>
-              {busy ? t('templates.creating') : t('templates.use')}
-              <ArrowRightIcon />
-            </Button>
-          </ModalActions>
         </div>
+      </div>
+      <div className="grid gap-2 px-5 pb-4 sm:pt-2 sm:pb-5 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] sm:gap-6">
+        <Overview key={item.version} item={item} />
+        <div className="min-w-0">
+          {failure ? (
+            <div
+              role="alert"
+              className="flex min-h-32 flex-col items-center justify-center gap-3 rounded-card bg-sub p-4 text-center text-copy"
+            >
+              {t(`templates.${failure}`)}
+              <Button
+                onClick={() => {
+                  setFailure(undefined)
+                  setAttempt(attempt + 1)
+                }}
+              >
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : !preview || !selection ? (
+            <p role="status" className="grid min-h-32 place-items-center rounded-card bg-sub text-copy text-ink-soft">
+              {t('common.loading')}
+            </p>
+          ) : (
+            <>
+              <TemplateSelection
+                key={item.version}
+                source={preview}
+                initialSearch={item === selected ? initialSearch : undefined}
+                selection={selection}
+                busy={busy}
+                readOnly={!preview.canCopy}
+                onChange={(selection) => update({ selection })}
+              />
+              {partial && selection.frameIds.length > 0 && (
+                <p className="mt-2 text-label text-ink-soft">{t('templates.partialHint')}</p>
+              )}
+            </>
+          )}
+          <fieldset className="mt-3 min-w-0 empty:hidden" disabled={busy || !!failure || !preview?.canCopy}>
+            <BrandPicker
+              onReady={setBrandReady}
+              workspaceId={workspaceId}
+              defaultKit={item.brand}
+              value={draft?.brand}
+              onChange={(brand) => update({ brand })}
+            />
+          </fieldset>
+        </div>
+      </div>
+      <form
+        className="border-t border-line-soft px-5 py-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void create()
+        }}
+      >
+        {preview && !preview.canCopy ? (
+          <p role="alert" className="flex items-start gap-2 text-copy">
+            <LockIcon className="shrink-0" />
+            {t('templates.privateUnavailable')}
+          </p>
+        ) : (
+          <>
+            <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:gap-4">
+              <Field className="flex-1" label={t('templates.canvasName')} labelVariant="form" htmlFor={nameId}>
+                <Input
+                  inputSize="lg"
+                  maxLength={MAX_CANVAS_NAME}
+                  id={nameId}
+                  variant="well"
+                  value={name ?? item.name}
+                  onChange={(e) => {
+                    setName(e.target.value)
+                    setError(undefined)
+                  }}
+                  required
+                />
+              </Field>
+              <Button type="submit" variant="primary" size="lg" className="whitespace-normal" disabled={!canCreate}>
+                {busy ? t('templates.creating') : t('templates.use')}
+                <ArrowRightIcon />
+              </Button>
+            </fieldset>
+            <p role="status" className="mt-2 flex items-start gap-1.5 text-label text-ink-soft">
+              <LockIcon aria-hidden size={14} className="mt-px shrink-0" />
+              {selection?.frameIds.length === 0 ? t('templates.selectFrame') : t('templates.privateHint')}
+            </p>
+            {error && (
+              <p role="alert" className="mt-2 text-body text-accent-ink [overflow-wrap:anywhere]">
+                {error}
+              </p>
+            )}
+          </>
+        )}
       </form>
     </Modal>
   )
 }
 
-function ContentsList({ label, names, icon: Icon }: { label: string; names: string[]; icon: typeof FrameIcon }) {
+function Overview({ item }: { item: TemplateSummary }) {
+  const t = useT()
+  const [expanded, setExpanded] = useState(false)
+  const details = (
+    <div className="flex min-w-0 flex-col gap-3">
+      {item.description && (
+        <p className="max-h-28 overflow-auto whitespace-pre-wrap text-copy text-ink-soft [overflow-wrap:anywhere]">
+          {item.description}
+        </p>
+      )}
+      {item.tags.length > 0 && (
+        <div className="flex max-h-16 flex-wrap gap-1 overflow-auto">
+          {item.tags.map((tag) => (
+            <Badge shape="pill" className="text-ink-soft" key={tag} title={tag}>
+              {tag}
+            </Badge>
+          ))}
+        </div>
+      )}
+      {item.lesson && (
+        <p className="flex items-center gap-2 text-body text-ink-soft [overflow-wrap:anywhere]">
+          <BookOpenIcon aria-hidden className="shrink-0" />
+          {t('templates.lesson', { id: item.lesson.id, version: item.lesson.version })}
+        </p>
+      )}
+    </div>
+  )
   return (
-    <Disclosure
-      defaultOpen={names.length <= 3}
-      className="min-w-0 text-body"
-      triggerClassName="w-full gap-1.5 font-medium max-md:min-h-11"
-      label={
+    <div className="flex min-w-0 items-center gap-3 sm:flex-col sm:items-stretch max-sm:empty:hidden">
+      {item.cover ? (
+        <Pressable
+          className="group relative shrink-0 overflow-hidden rounded-card shadow-ring max-sm:w-24"
+          aria-label={t('templates.enlarge')}
+          onClick={() => setExpanded(true)}
+        >
+          <TemplateCover cover={item.cover} />
+          <span className="absolute right-1 bottom-1 grid size-6 sm:right-2 sm:bottom-2 sm:size-8 place-items-center rounded-row bg-surface/90 text-ink shadow-ring">
+            <FullScreenIcon size={16} />
+          </span>
+        </Pressable>
+      ) : (
+        <div className="overflow-hidden rounded-card shadow-ring max-sm:hidden">
+          <TemplateCover cover={null} pages={item.pages} />
+        </div>
+      )}
+      {expanded && item.cover && (
+        <Modal size="xl" onClose={() => setExpanded(false)} className="max-w-[min(960px,calc(100vw-24px))]">
+          <ModalTitle className="truncate">{item.name}</ModalTitle>
+          <ModalLede className="sr-only">{t('templates.revision', { version: item.version })}</ModalLede>
+          <img src={item.cover} alt={item.name} className="mx-auto mt-3 max-h-[70dvh] object-contain" />
+        </Modal>
+      )}
+      {(item.description || item.tags.length > 0 || item.lesson) && (
         <>
-          <Icon className="shrink-0" aria-hidden size="rail" />
-          {label}
+          <div className="max-sm:hidden">{details}</div>
+          <Disclosure
+            className="min-w-0 flex-1 text-body sm:hidden"
+            triggerClassName="min-h-10 font-medium"
+            label={t('common.details')}
+          >
+            {details}
+          </Disclosure>
         </>
-      }
-    >
-      <ul className="space-y-1.5 text-ink-soft [overflow-wrap:anywhere]">
-        {names.map((name, i) => (
-          <li key={i}>{name}</li>
-        ))}
-      </ul>
-    </Disclosure>
+      )}
+    </div>
   )
 }
