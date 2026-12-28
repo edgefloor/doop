@@ -23,7 +23,7 @@ export function LivePresence({
   others,
   onRenameSelf,
 }: {
-  me: { name: string; image?: string; color: string }
+  me: { name: string; image?: string; color: string } | null
   others: Presence[]
   onRenameSelf: () => void
 }) {
@@ -38,7 +38,10 @@ export function LivePresence({
   }, [active.length])
 
   const speaking = active.length ? active[tick % active.length] : undefined
-  const online = others.length + 1
+  /* Silent guests have no face in the room, even on a browser that
+     remembers the last person who signed in. */
+  const online = others.length + (me ? 1 : 0)
+  if (!online) return null
 
   return (
     <BarPill
@@ -47,17 +50,19 @@ export function LivePresence({
       aria-live="polite"
     >
       <span className="-mx-1 flex min-w-0 items-center overflow-x-auto p-1 [scrollbar-width:none]">
-        <Pressable
-          layout="inline"
-          focus="none"
-          className="relative z-[1] rounded-full transition-transform hover:z-10 hover:-translate-y-px focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-faint"
-          title={t('canvas.youAre', { name: me.name })}
-          onClick={onRenameSelf}
-        >
-          <PresenceFace name={me.name} image={me.image} color={me.color} kind="user" />
-        </Pressable>
+        {me && (
+          <Pressable
+            layout="inline"
+            focus="none"
+            className="relative z-[1] rounded-full transition-transform hover:z-10 hover:-translate-y-px focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-faint"
+            title={t('canvas.youAre', { name: me.name })}
+            onClick={onRenameSelf}
+          >
+            <PresenceFace name={me.name} image={me.image} color={me.color} kind="user" />
+          </Pressable>
+        )}
         {others.length > 0 && (
-          <span className="-ml-[7px] flex shrink-0 items-center">
+          <span className="flex shrink-0 items-center not-first:-ml-[7px]">
             <PeerAvatars others={others} />
           </span>
         )}

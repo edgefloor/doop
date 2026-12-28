@@ -1,8 +1,7 @@
 import { useTondo } from '../lib/tondo'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { COMMUNITY_CATEGORIES, type ClientCanvas, type CommunityCategory } from '../../shared/types'
 import { toLinkAccess, type CanvasRole, type LinkAccess } from '../../shared/canvasRole'
-import type { FolderSummary } from '../../shared/folders'
 import { navigate } from '../lib/navigate'
 import type { WorkspaceSummary } from '../../shared/types'
 import { api, ApiError, paywalledWorkspace, type CanvasMember } from '../lib/api'
@@ -12,8 +11,19 @@ import { posthog } from '../lib/posthog'
 import { Avatar } from './ui/avatar'
 import { Button } from './ui/button'
 import { Checkbox } from './ui/checkbox'
-import { IconButton } from './ui/icon-button'
-import { BuildingIcon, CopyIcon, FolderIcon, XIcon } from './ui/icons'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu'
+import { MenuButton } from './ui/menu-button'
+import { readCanvasLayout } from '../hooks/use-mobile'
+import { BuildingIcon, CopyIcon, FolderIcon, LinkIcon, LockIcon } from './ui/icons'
 import { useAccessSummary } from './FolderModals'
 import { Input } from './ui/input'
 import { PersonRow } from './ui/list'
@@ -27,6 +37,7 @@ type ShareableCanvas = Pick<
   ClientCanvas,
   | 'id'
   | 'name'
+  | 'role'
   | 'ownerId'
   | 'linkAccess'
   | 'memberIds'
@@ -37,7 +48,10 @@ type ShareableCanvas = Pick<
   | 'category'
 >
 type SharePatch = Partial<
-  Pick<ShareableCanvas, 'linkAccess' | 'memberIds' | 'workspaceId' | 'publishedAt' | 'description' | 'category'>
+  Pick<
+    ShareableCanvas,
+    'linkAccess' | 'memberIds' | 'workspaceId' | 'folderId' | 'publishedAt' | 'description' | 'category'
+  >
 >
 
 /* What each share-link level grants, as the picker and the read-out say it. */
@@ -77,7 +91,7 @@ const INVITE_ROLE_LABELS: Record<CanvasRole, PlainMessageKey> = {
 const INVITE_ROLE_ORDER: readonly CanvasRole[] = ['view', 'comment', 'edit']
 
 /* One sharing surface for the canvas and dashboard. The caller owns canvas
-   state; this component reports optimistic access changes back to it. */
+   state; this component reports saved access changes back to it. */
 type ShareProps = {
   canvas: ShareableCanvas
   onChange: (patch: SharePatch) => void
@@ -89,6 +103,46 @@ export function ShareModal(props: ShareProps) {
   if (!hosted) return <SelfHostedShare {...props} />
   return <OrganizationShare {...props} org={hosted.org} source={hosted.config.source} />
 }
+
+/* A missing response must never look like an empty list or a permissive policy.
+   Each section can retry without replacing another section's saved changes. */
+function useShareResource<T>(load: () => Promise<T>) {
+  const [data, setData] = useState<T>()
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let active = true
+    void load().then(
+      (value) => {
+        if (active) setData(value)
+      },
+      () => {
+        if (active) setFailed(true)
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [load, attempt])
+  function retry() {
+    setFailed(false)
+    setAttempt((n) => n + 1)
+  }
+  return { data, setData, failed, retry }
+}
+
+function LoadError({ message, retry }: { message: string; retry: () => void }) {
+  const t = useT()
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-label text-accent-ink">
+      {message}
+      <Button size="sm" onClick={retry}>
+        {t('common.retry')}
+      </Button>
+    </div>
+  )
+}
+
 function OrganizationShare({
   canvas,
   org,
@@ -97,12 +151,12 @@ function OrganizationShare({
 }: ShareProps & { org: { name: string; id: string }; source: string }) {
   const { data: session } = authClient.useSession()
   const t = useT()
-  const owner = canvas.ownerId === session?.user.id
-  const [shared, setShared] = useState<boolean>()
+  const owner = !!canvas.ownerId && canvas.ownerId === session?.user.id
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   const load = useCallback(
-    async (op?: string) => {
+    async (op?: 'share' | 'unshare') => {
+      if (!owner) return undefined
       const r = await fetch(
         '/api/tondo/membership',
         op
@@ -118,39 +172,38 @@ function OrganizationShare({
       if (!p) throw Error()
       return !!p.shared
     },
-    [canvas.id, canvas.workspaceId],
+    [canvas.id, canvas.workspaceId, owner],
   )
-  useEffect(() => {
-    if (!owner) return
-    let mounted = true
-    void load().then(
-      (value) => {
-        if (mounted) setShared(value)
-      },
-      () => {
-        if (mounted) setError(true)
-      },
-    )
-    return () => {
-      mounted = false
-    }
-  }, [load, owner])
+  const { data: shared, setData: setShared, failed, retry } = useShareResource(load)
   return (
     <Modal size="sm" onClose={onClose}>
-      <ModalTitle>{t('panels.shareTitle', { name: canvas.name })}</ModalTitle>
-      <p className="my-4 text-body text-ink-soft">
-        {org.name} ·{' '}
-        {shared === false
-          ? t('teams.private')
-          : owner && shared === undefined
-            ? t('common.loading')
-            : t('teams.shared')}
+      <ModalTitle className="wrap-anywhere">{t('panels.shareTitle', { name: canvas.name })}</ModalTitle>
+      <p className="my-4 text-body wrap-anywhere text-ink-soft">
+        {org.name}
+        {!failed && (
+          <>
+            {' '}
+            ·{' '}
+            {!owner
+              ? t('teams.shared')
+              : shared === undefined
+                ? t('common.loading')
+                : shared
+                  ? t('teams.shared')
+                  : t('teams.private')}
+          </>
+        )}
       </p>
       <p className="my-4 text-body text-ink-soft">{t('teams.libraryHelp')}</p>
-      {error && <p role="alert">{t('panels.shareAccessFailed')}</p>}
-      {owner && (
+      {failed && <LoadError message={t('panels.shareLoadAccess')} retry={retry} />}
+      {error && (
+        <p role="alert" className="mb-2 text-label text-accent-ink">
+          {t('panels.shareAccessFailed')}
+        </p>
+      )}
+      {owner && shared !== undefined && (
         <Button
-          disabled={busy || shared === undefined}
+          disabled={busy}
           onClick={() => {
             setBusy(true)
             setError(false)
@@ -171,107 +224,92 @@ function OrganizationShare({
     </Modal>
   )
 }
-function SelfHostedShare({
-  canvas,
-  onChange,
-  onClose,
-  onCopied,
-}: {
-  canvas: ShareableCanvas
-  onChange: (patch: SharePatch) => void
-  onClose: () => void
-  onCopied: () => void
-}) {
+
+type ChangeTarget = 'invite' | 'workspace' | 'link' | 'gallery' | `member-${string}`
+type RunChange = (target: ChangeTarget, failure: PlainMessageKey, change: () => Promise<void>) => Promise<void>
+
+function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
   const { data: session } = authClient.useSession()
   const meId = session?.user?.id
-  const isOwner = !!canvas.ownerId && canvas.ownerId === meId
-  const storedLinkAccess = toLinkAccess(canvas.linkAccess)
-  const [people, setPeople] = useState<CanvasMember[] | null>(null)
-  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([])
+  const t = useT()
+  const members = useShareResource(useCallback(() => api.listMembers(canvas.id), [canvas.id]))
+  const teams = useShareResource(api.listWorkspaces)
+  const workspaces = teams.data?.workspaces
+  const workspace = workspaces?.find((w) => w.id === canvas.workspaceId)
   const [upgrade, setUpgrade] = useState<string | null>(null)
   const [email, setEmail] = useState('')
   const [inviteRole, setInviteRole] = useState<CanvasRole>('edit')
-  const [folder, setFolder] = useState<FolderSummary | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const t = useT()
-
-  useEffect(() => {
-    let active = true
-    api
-      .listMembers(canvas.id)
-      .then((members) => active && setPeople(members))
-      .catch(() => active && setPeople([]))
-    api
-      .listWorkspaces()
-      .then((res) => active && setWorkspaces(res.workspaces))
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [canvas.id])
-
-  /* filed in a folder: its access, not the whole workspace's, is who sees it */
-  const { workspaceId: canvasWorkspace, folderId: canvasFolder } = canvas
-  useEffect(() => {
-    if (!canvasWorkspace || !canvasFolder) return
-    let active = true
-    api
-      .listFolders(canvasWorkspace)
-      .then((res) => active && setFolder(res.folders.find((f) => f.id === canvasFolder) ?? null))
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [canvasWorkspace, canvasFolder])
-  const accessSummary = useAccessSummary()
-
-  const workspace = canvas.workspaceId ? workspaces.find((w) => w.id === canvas.workspaceId) : undefined
-  /* the owner invites and sets roles; so do the workspace's admins on its canvases */
-  const canInvite = isOwner || (!!workspace && workspace.role !== 'member')
-  const inFolder = canvas.folderId ? folder : null
-  /* the workspace's admins keep its canvases to the team: no link, no gallery */
+  const [error, setError] = useState<{ target: ChangeTarget; message: string } | null>(null)
+  const canEdit = canvas.role === undefined || canvas.role === 'edit'
+  const isOwner = canEdit && !!canvas.ownerId && canvas.ownerId === meId
+  const canInvite = isOwner || (canEdit && (workspace?.role === 'admin' || workspace?.role === 'owner'))
+  const policyKnown = !canvas.workspaceId || !!workspace
   const sharingOff = workspace?.linkSharing === 'off'
-  const linkAccess = sharingOff ? 'none' : storedLinkAccess
+  const linkAccess = sharingOff ? 'none' : toLinkAccess(canvas.linkAccess)
 
-  async function move(target: string) {
+  const run: RunChange = async (target, failure, change) => {
     if (busy) return
-    const workspaceId = target || null
     setBusy(true)
     setError(null)
     try {
-      await api.moveCanvas(canvas.id, workspaceId)
-      posthog.capture('canvas_moved', { into: !!workspaceId })
-      /* filed where sharing is off, the server made it private on the way in */
-      const closes = workspaces.find((w) => w.id === workspaceId)?.linkSharing === 'off'
-      onChange({
-        workspaceId: workspaceId ?? undefined,
-        ...(closes
-          ? { linkAccess: undefined, publishedAt: undefined, description: undefined, category: undefined }
-          : {}),
-      })
+      await change()
     } catch (caught) {
       const walled = paywalledWorkspace(caught)
       if (walled) setUpgrade(walled)
-      else
-        setError(
-          caught instanceof ApiError
-            ? String(caught.body.error ?? t('panels.shareMoveFailed'))
-            : t('panels.shareMoveFailed'),
+      else if (caught instanceof ApiError && caught.body.code === 'link_sharing_off' && workspace) {
+        /* The workspace policy changed while the dialog was open. */
+        teams.setData(
+          (current) =>
+            current && {
+              ...current,
+              workspaces: current.workspaces.map((item) =>
+                item.id === workspace.id ? { ...item, linkSharing: 'off' } : item,
+              ),
+            },
         )
+      } else {
+        const detail = caught instanceof ApiError ? (caught.body.message ?? caught.body.error) : undefined
+        setError({ target, message: typeof detail === 'string' ? detail : t(failure) })
+      }
     } finally {
       setBusy(false)
     }
   }
 
-  async function invite() {
+  function failure(target: ChangeTarget) {
+    return (
+      error?.target === target && (
+        <p role="alert" className="mt-1 text-label wrap-anywhere text-accent-ink">
+          {error.message}
+        </p>
+      )
+    )
+  }
+
+  function move(target: string) {
+    const workspaceId = target === PERSONAL_WORKSPACE ? null : target
+    void run('workspace', 'panels.shareMoveFailed', async () => {
+      await api.moveCanvas(canvas.id, workspaceId)
+      posthog.capture('canvas_moved', { into: !!workspaceId })
+      /* Moves land at the root and a locked destination closes public sharing. */
+      const closes = workspaces?.find((w) => w.id === workspaceId)?.linkSharing === 'off'
+      onChange({
+        workspaceId: workspaceId ?? undefined,
+        folderId: undefined,
+        ...(closes
+          ? { linkAccess: undefined, publishedAt: undefined, description: undefined, category: undefined }
+          : {}),
+      })
+    })
+  }
+
+  function invite() {
     const clean = email.trim()
-    if (!clean || busy || people === null) return
-    setBusy(true)
-    setError(null)
-    try {
+    if (!clean || !members.data) return
+    void run('invite', 'panels.shareInviteFailed', async () => {
       const member = await api.inviteMember(canvas.id, clean, inviteRole)
-      setPeople((current) =>
+      members.setData((current) =>
         current?.some((person) => person.userId === member.userId)
           ? current.map((person) => (person.userId === member.userId ? member : person))
           : [...(current ?? []), member],
@@ -280,272 +318,374 @@ function SelfHostedShare({
         onChange({ memberIds: [...(canvas.memberIds ?? []), member.userId] })
       }
       setEmail('')
-    } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? String(caught.body.error ?? t('panels.shareInviteFailed'))
-          : t('panels.shareInviteFailed'),
-      )
-    }
-    setBusy(false)
+    })
   }
 
-  async function remove(userId: string) {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
+  function remove(userId: string) {
+    void run(`member-${userId}`, 'panels.shareRemoveFailed', async () => {
       await api.removeMember(canvas.id, userId)
-      setPeople((current) => current?.filter((person) => person.userId !== userId) ?? null)
+      members.setData((current) => current?.filter((person) => person.userId !== userId))
       onChange({ memberIds: canvas.memberIds?.filter((id) => id !== userId) })
       if (userId === meId && !isOwner) navigate('/')
-    } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? String(caught.body.error ?? t('panels.shareRemoveFailed'))
-          : t('panels.shareRemoveFailed'),
-      )
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
-  async function setRole(userId: string, role: CanvasRole) {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
+  function setRole(userId: string, role: CanvasRole) {
+    void run(`member-${userId}`, 'panels.shareRoleFailed', async () => {
       await api.setMemberRole(canvas.id, userId, role)
-      setPeople(
-        (current) => current?.map((person) => (person.userId === userId ? { ...person, role } : person)) ?? null,
-      )
-    } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? String(caught.body.error ?? t('panels.shareRoleFailed'))
-          : t('panels.shareRoleFailed'),
-      )
-    } finally {
-      setBusy(false)
-    }
+      members.setData((current) => current?.map((person) => (person.userId === userId ? { ...person, role } : person)))
+    })
   }
 
-  async function setLink(next: LinkAccess) {
-    if (busy || next === linkAccess) return
-    setBusy(true)
-    setError(null)
-    try {
+  function setLink(next: LinkAccess) {
+    if (next === linkAccess) return
+    void run('link', 'panels.shareAccessFailed', async () => {
       await api.setLinkAccess(canvas.id, next)
       onChange({ linkAccess: next === 'none' ? undefined : next })
-    } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? String(caught.body.error ?? t('panels.shareAccessFailed'))
-          : t('panels.shareAccessFailed'),
-      )
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function copy() {
-    setError(null)
-    try {
-      await navigator.clipboard.writeText(`${location.origin}/c/${canvas.id}`)
-      posthog.capture('canvas_link_shared')
-      onCopied()
-    } catch {
-      setError(t('panels.shareCopyFailed'))
-    }
+    })
   }
 
   return (
-    <Modal size="sm" onClose={onClose}>
-      <>
-        <ModalTitle className="min-w-0">{t('panels.shareTitle', { name: canvas.name })}</ModalTitle>
-        {canInvite && (
-          <>
-            <div className="mt-4 flex flex-col items-stretch gap-2 sm:flex-row">
-              <Input
-                variant="well"
-                className="flex-1"
-                autoFocus
-                placeholder={t('panels.shareInvitePlaceholder')}
-                value={email}
-                disabled={busy}
-                onChange={(event) => setEmail(event.target.value)}
-                onKeyDown={(event) => event.key === 'Enter' && invite()}
-              />
-              <RolePicker
-                value={inviteRole}
-                disabled={busy}
-                label={t('panels.shareInviteRoleAria')}
-                onPick={setInviteRole}
-              />
-              <Button
-                variant="primary"
-                className="justify-center"
-                disabled={busy || people === null || !email.trim()}
-                onClick={invite}
-              >
-                {t('panels.shareInvite')}
-              </Button>
-            </div>
-          </>
+    <Modal onClose={onClose} className="max-xs:p-4">
+      <ModalTitle className="line-clamp-2 wrap-anywhere" title={canvas.name}>
+        {t('panels.shareTitle', { name: canvas.name })}
+      </ModalTitle>
+      <CanvasLink
+        canvasId={canvas.id}
+        access={linkAccess}
+        editable={isOwner && policyKnown}
+        lockedBy={sharingOff ? workspace.name : undefined}
+        loading={!!canvas.workspaceId && !teams.data}
+        failed={teams.failed}
+        busy={busy}
+        onPick={setLink}
+        onCopied={onCopied}
+      />
+      {failure('link')}
+      {teams.failed && (
+        <div className="mt-3">
+          <LoadError message={t('panels.shareLoadWorkspace')} retry={teams.retry} />
+        </div>
+      )}
+
+      <h3 className="mt-4 mb-2 flex items-center gap-1.5 text-body font-medium">
+        {t('panels.sharePeopleHeading')}
+        {members.data && <span className="text-label font-normal text-ink-soft">{members.data.length}</span>}
+      </h3>
+      {canInvite && (
+        <form
+          className="grid grid-cols-[1fr_auto] items-center gap-2 sm:grid-cols-[1fr_auto_auto]"
+          onSubmit={(event) => {
+            event.preventDefault()
+            invite()
+          }}
+        >
+          <Input
+            type="email"
+            variant="well"
+            className="max-sm:col-span-2 phone:h-10"
+            autoFocus={readCanvasLayout() !== 'phone'}
+            aria-label={t('panels.shareInvitePlaceholder')}
+            placeholder={t('panels.shareInvitePlaceholder')}
+            value={email}
+            readOnly={busy}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+          <Select value={inviteRole} disabled={busy} onValueChange={(next) => setInviteRole(next as CanvasRole)}>
+            <SelectTrigger className="text-body phone:h-10" aria-label={t('panels.shareInviteRoleAria')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {INVITE_ROLE_ORDER.map((role) => (
+                <SelectItem key={role} value={role}>
+                  {t(INVITE_ROLE_LABELS[role])}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button type="submit" className="h-9 phone:h-10" disabled={busy || !members.data || !email.trim()}>
+            {t('panels.shareInvite')}
+          </Button>
+        </form>
+      )}
+      {failure('invite')}
+      <div className="-mx-1 mt-2 max-h-[36vh] overflow-y-auto px-1 py-0.5">
+        {members.failed ? (
+          <LoadError message={t('panels.shareLoadPeople')} retry={members.retry} />
+        ) : (
+          !members.data && <p className="text-label text-ink-soft">{t('common.loading')}</p>
         )}
-        {error && <p className="mx-[2px] mt-2 text-label text-accent-ink">{error}</p>}
-        <div className="mt-[14px] mb-1 flex max-h-[40vh] flex-col gap-[2px] overflow-y-auto">
-          {(people ?? []).map((person) => (
+        {members.data?.map((person) => (
+          <div key={person.userId}>
             <PersonRow
-              key={person.userId}
-              className="px-[2px] py-1.5"
+              className="py-1.5"
               avatar={<Avatar name={person.name} image={person.image} size={28} />}
               name={person.userId === meId ? t('panels.shareYou', { name: person.name }) : person.name}
               detail={person.email}
               trailing={
-                person.owner ? (
-                  <span className="text-label text-ink-faint">{t('panels.shareOwner')}</span>
-                ) : (
-                  <>
-                    {canInvite ? (
-                      <RolePicker
-                        value={person.role ?? 'edit'}
-                        disabled={busy}
-                        label={t('panels.shareRoleAria', { name: person.name })}
-                        onPick={(role) => void setRole(person.userId, role)}
-                      />
-                    ) : (
-                      <span className="text-label text-ink-faint">{t(INVITE_ROLE_LABELS[person.role ?? 'edit'])}</span>
-                    )}
-                    {(canInvite || person.userId === meId) && (
-                      <IconButton
-                        variant="danger"
-                        size="sm"
-                        aria-label={
-                          person.userId === meId
-                            ? t('panels.shareLeave')
-                            : t('panels.shareRemove', { name: person.name })
-                        }
-                        disabled={busy}
-                        onClick={() => remove(person.userId)}
-                      >
-                        <XIcon width={14} height={14} />
-                      </IconButton>
-                    )}
-                  </>
-                )
+                <MemberActions
+                  person={person}
+                  self={person.userId === meId}
+                  canInvite={canInvite}
+                  otherAccess={!!canvas.workspaceId || linkAccess !== 'none'}
+                  busy={busy}
+                  onRemove={() => remove(person.userId)}
+                  onPick={(role) => setRole(person.userId, role)}
+                />
               }
             />
-          ))}
-          {people === null && <p className="text-label text-ink-faint">{t('common.loading')}</p>}
-          {inFolder && workspace && (
-            <PersonRow
-              className="px-[2px] py-1.5"
-              avatar={
-                <span className="grid size-7 flex-none place-items-center rounded-full bg-paper-deep text-ink-soft">
-                  <FolderIcon width={14} height={14} aria-hidden />
-                </span>
-              }
-              name={t('panels.shareInFolder', { folder: inFolder.name })}
-              detail={accessSummary(inFolder.access, workspace.name)}
-            />
-          )}
-          {canvas.workspaceId && !canvas.folderId && (
-            <PersonRow
-              className="px-[2px] py-1.5"
-              avatar={
-                <span className="grid size-7 flex-none place-items-center rounded-full bg-paper-deep text-ink-soft">
-                  <BuildingIcon width={14} height={14} aria-hidden />
-                </span>
-              }
-              name={
-                workspace ? t('panels.shareEveryoneIn', { name: workspace.name }) : t('panels.shareEveryoneInWorkspace')
-              }
-              detail={
-                workspace
-                  ? t('panels.sharePeople', { count: workspace.memberCount })
-                  : t('panels.shareWorkspaceMembers')
-              }
-              trailing={<span className="text-label text-ink-faint">{t('panels.shareCanEdit')}</span>}
-            />
-          )}
-        </div>
-        {/* filing: a workspace canvas is open to the whole team, so the
-            choice sits with the access controls rather than in a menu */}
-        {isOwner && workspaces.length > 0 && (
-          <div className="mt-2.5 flex flex-col gap-2 border-t border-line-soft pt-3.5 sm:flex-row sm:items-center">
-            <span className="text-body font-medium text-ink">{t('panels.shareWorkspace')}</span>
-            <Select
-              value={canvas.workspaceId ?? PERSONAL_WORKSPACE}
-              disabled={busy}
-              onValueChange={(value) => void move(value === PERSONAL_WORKSPACE ? '' : value)}
-            >
-              <SelectTrigger className="sm:ml-auto sm:w-[240px]" aria-label={t('panels.shareWorkspaceAria')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={PERSONAL_WORKSPACE}>{t('panels.sharePersonal')}</SelectItem>
-                {workspaces.map((w) => (
-                  <SelectItem key={w.id} value={w.id}>
-                    {w.name}
-                    {w.active ? '' : ` ${t('panels.shareNeedsPlan')}`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {failure(`member-${person.userId}`)}
           </div>
-        )}
-        <div className="mt-2.5 flex flex-col items-stretch justify-between gap-2.5 border-t border-line-soft pt-3.5 sm:flex-row sm:items-center">
-          {isOwner ? (
-            <div className="flex items-center gap-2">
-              <span className="text-body font-medium text-ink">{t('panels.shareAnyoneCan')}</span>
-              <Select
-                value={linkAccess}
-                disabled={busy || sharingOff}
-                onValueChange={(value) => void setLink(toLinkAccess(value))}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-[132px]"
-                  aria-label={t('panels.shareLinkAria')}
-                  title={t('panels.shareLinkTitle')}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {LINK_ACCESS_ORDER.map((level) => (
-                    <SelectItem key={level} value={level}>
-                      {t(LINK_ACCESS_LABELS[level])}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ) : (
-            <span className="text-label text-ink-faint">{t(LINK_ACCESS_SUMMARY[linkAccess])}</span>
-          )}
-          <Button className="justify-center gap-2" onClick={copy}>
-            <CopyIcon className="size-3.5" />
-            {t('panels.shareCopyLink')}
-          </Button>
+        ))}
+      </div>
+      {isOwner && workspaces && workspaces.length > 0 && policyKnown && (
+        <div className="mt-2 flex items-center justify-between gap-3 border-t border-line-soft pt-3">
+          <div>
+            <span className="text-body font-medium">{t('panels.shareWorkspace')}</span>
+            {workspace && !canvas.folderId && (
+              <p className="text-label text-ink-soft">
+                {t('panels.sharePeople', { count: workspace.memberCount })} · {t('panels.shareCanEdit')}
+              </p>
+            )}
+          </div>
+          <Select value={canvas.workspaceId ?? PERSONAL_WORKSPACE} disabled={busy} onValueChange={move}>
+            <SelectTrigger size="sm" className="max-w-[55%] phone:h-10" aria-label={t('panels.shareWorkspaceAria')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="max-w-[calc(100vw-24px)] wrap-anywhere">
+              <SelectItem value={PERSONAL_WORKSPACE}>{t('panels.sharePersonal')}</SelectItem>
+              {workspaces.map((w) => (
+                <SelectItem key={w.id} value={w.id}>
+                  {w.name}
+                  {w.active ? '' : ` ${t('panels.shareNeedsPlan')}`}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-        {sharingOff && (
-          <p className="mx-[2px] mt-2 text-label text-ink-faint">
-            {t('panels.shareLinkSharingOff', { name: workspace.name })}
-          </p>
-        )}
-        {isOwner && !sharingOff && (
-          <CommunityListing canvas={canvas} busy={busy} setBusy={setBusy} setError={setError} onChange={onChange} />
-        )}
-        {upgrade && (
-          <UpgradeModal
-            workspaceId={upgrade}
-            reason={t('panels.shareUpgradeReason')}
-            onClose={() => setUpgrade(null)}
+      )}
+      {failure('workspace')}
+      {workspace && canvas.folderId ? (
+        <FolderAccess key={canvas.folderId} workspace={workspace} folderId={canvas.folderId} />
+      ) : (
+        teams.data &&
+        canvas.workspaceId &&
+        !isOwner &&
+        !canvas.folderId && (
+          <PersonRow
+            className="mt-2"
+            avatar={<BuildingIcon size="rail" aria-hidden />}
+            name={
+              workspace ? t('panels.shareEveryoneIn', { name: workspace.name }) : t('panels.shareEveryoneInWorkspace')
+            }
+            detail={
+              workspace ? t('panels.sharePeople', { count: workspace.memberCount }) : t('panels.shareWorkspaceMembers')
+            }
+            trailing={<span className="text-label text-ink-soft">{t('panels.shareCanEdit')}</span>}
           />
-        )}
-      </>
+        )
+      )}
+      {isOwner && policyKnown && !sharingOff && (
+        <CommunityListing canvas={canvas} busy={busy} run={run} onChange={onChange} />
+      )}
+      {failure('gallery')}
+      {upgrade && (
+        <UpgradeModal workspaceId={upgrade} reason={t('panels.shareUpgradeReason')} onClose={() => setUpgrade(null)} />
+      )}
     </Modal>
+  )
+}
+
+function CanvasLink({
+  canvasId,
+  access,
+  editable,
+  lockedBy,
+  loading,
+  failed,
+  busy,
+  onPick,
+  onCopied,
+}: {
+  canvasId: string
+  access: LinkAccess
+  editable: boolean
+  lockedBy?: string
+  loading: boolean
+  failed: boolean
+  busy: boolean
+  onPick: (access: LinkAccess) => void
+  onCopied: () => void
+}) {
+  const t = useT()
+  const url = `${location.origin}/c/${canvasId}`
+  const [manual, setManual] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  const Icon = access === 'none' ? LockIcon : LinkIcon
+  const label = t(LINK_ACCESS_LABELS[access])
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url)
+    } catch {
+      setManual(true)
+      field.current?.select()
+      return
+    }
+    posthog.capture('canvas_link_shared')
+    onCopied()
+  }
+  return (
+    <div className="mt-4 rounded-card bg-sub p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {loading ? (
+          <span className="text-body text-ink-soft">{failed ? t('panels.shareLink') : t('common.loading')}</span>
+        ) : editable ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <MenuButton
+                variant="quiet"
+                className="-ml-1.5 h-9 text-body font-medium text-ink phone:h-10"
+                icon={<Icon aria-hidden />}
+                disabled={lockedBy !== undefined}
+                aria-label={`${t('panels.shareLinkAria')} · ${label}`}
+              >
+                {label}
+              </MenuButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent width="lg" align="start">
+              <DropdownMenuRadioGroup value={access} onValueChange={(next) => onPick(toLinkAccess(next))}>
+                {LINK_ACCESS_ORDER.map((level) => (
+                  <DropdownMenuRadioItem
+                    disabled={busy}
+                    key={level}
+                    value={level}
+                    description={t(LINK_ACCESS_SUMMARY[level])}
+                  >
+                    {t(LINK_ACCESS_LABELS[level])}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <span className="flex items-center gap-1.5 text-body font-medium">
+            <Icon aria-hidden />
+            {label}
+          </span>
+        )}
+        <Button variant="primary" className="phone:h-10" disabled={busy} onClick={copy}>
+          <CopyIcon size="rail" aria-hidden />
+          {t('panels.shareCopyLink')}
+        </Button>
+      </div>
+      {!loading && (
+        <p aria-live="polite" className="mt-1.5 text-label wrap-anywhere text-ink-soft">
+          {lockedBy !== undefined
+            ? t('panels.shareLinkSharingOff', { name: lockedBy })
+            : t(LINK_ACCESS_SUMMARY[access])}
+        </p>
+      )}
+      {manual && (
+        <>
+          <p role="alert" className="mt-2 text-label text-accent-ink">
+            {t('panels.shareCopyFailed')}
+          </p>
+          <Input
+            ref={field}
+            className="mt-2"
+            aria-label={t('panels.shareLink')}
+            value={url}
+            readOnly
+            autoFocus
+            onFocus={(event) => event.currentTarget.select()}
+            onClick={(event) => event.currentTarget.select()}
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+function MemberActions({
+  person,
+  self,
+  canInvite,
+  otherAccess,
+  busy,
+  onRemove,
+  onPick,
+}: {
+  person: CanvasMember
+  self: boolean
+  canInvite: boolean
+  otherAccess: boolean
+  busy: boolean
+  onRemove: () => void
+  onPick: (role: CanvasRole) => void
+}) {
+  const t = useT()
+  const role = person.role ?? 'edit'
+  const label = person.owner ? t('panels.shareOwner') : t(INVITE_ROLE_LABELS[role])
+  if (person.owner || (!canInvite && !self)) return <span className="text-label text-ink-soft">{label}</span>
+  const remove = self ? t('panels.shareLeave') : t('panels.shareRemove', { name: person.name })
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <MenuButton
+          variant="quiet"
+          className="h-8 phone:h-10"
+          aria-label={`${t('panels.shareRoleAria', { name: person.name })} · ${label}`}
+        >
+          {label}
+        </MenuButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent width="md">
+        <DropdownMenuLabel className="px-2.5 py-2 text-body font-medium wrap-anywhere">
+          {person.name}
+          <span className="block text-label font-normal text-ink-soft">{person.email}</span>
+        </DropdownMenuLabel>
+        {canInvite && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuRadioGroup
+              value={role}
+              onValueChange={(next) => {
+                if (next !== role) onPick(next as CanvasRole)
+              }}
+            >
+              {INVITE_ROLE_ORDER.map((value) => (
+                <DropdownMenuRadioItem disabled={busy} key={value} value={value}>
+                  {t(INVITE_ROLE_LABELS[value])}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={busy} tone="danger" className="wrap-anywhere" onSelect={onRemove}>
+          {remove}
+        </DropdownMenuItem>
+        {otherAccess && <p className="px-2.5 py-1.5 text-caption text-ink-soft">{t('panels.shareOtherAccess')}</p>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function FolderAccess({ workspace, folderId }: { workspace: WorkspaceSummary; folderId: string }) {
+  const t = useT()
+  const accessSummary = useAccessSummary()
+  const { data, failed, retry } = useShareResource(useCallback(() => api.listFolders(workspace.id), [workspace.id]))
+  const folder = data?.folders.find((item) => item.id === folderId)
+  if (failed) return <LoadError message={t('panels.shareLoadFolder')} retry={retry} />
+  return (
+    folder && (
+      <PersonRow
+        className="mt-2"
+        avatar={<FolderIcon size="rail" aria-hidden />}
+        name={t('panels.shareInFolder', { folder: folder.name })}
+        detail={accessSummary(folder.access, workspace.name)}
+      />
+    )
   )
 }
 
@@ -555,14 +695,12 @@ function SelfHostedShare({
 function CommunityListing({
   canvas,
   busy,
-  setBusy,
-  setError,
+  run,
   onChange,
 }: {
   canvas: ShareableCanvas
   busy: boolean
-  setBusy: (busy: boolean) => void
-  setError: (error: string | null) => void
+  run: RunChange
   onChange: (patch: SharePatch) => void
 }) {
   const published = canvas.publishedAt !== undefined
@@ -571,11 +709,8 @@ function CommunityListing({
   const dirty = published && (description.trim() !== (canvas.description ?? '') || category !== canvas.category)
   const t = useT()
 
-  async function save(next: boolean) {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
+  function save(next: boolean) {
+    void run('gallery', 'panels.sharePublishFailed', async () => {
       if (next) {
         const listing = await api.publishCanvas(canvas.id, { description: description.trim(), category })
         if (!published) posthog.capture('canvas_published')
@@ -585,33 +720,23 @@ function CommunityListing({
         posthog.capture('canvas_unpublished')
         onChange({ publishedAt: undefined, description: undefined, category: undefined })
       }
-    } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? String(caught.body.error ?? t('panels.sharePublishFailed'))
-          : t('panels.sharePublishFailed'),
-      )
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   return (
     <div className="mt-3.5 border-t border-line-soft pt-3.5">
-      <label
-        className="flex cursor-pointer items-center gap-2 text-body font-medium text-ink"
-        title={t('panels.shareGalleryTitle')}
-      >
+      <label className="flex cursor-pointer items-center gap-2 text-body font-medium text-ink">
         <Checkbox checked={published} disabled={busy} onChange={(event) => save(event.target.checked)} />
         {t('panels.shareGallery')}
       </label>
-      <p className="mt-1 pl-[26px] text-label leading-snug text-ink-faint">{t('panels.shareGalleryBlurb')}</p>
+      <p className="mt-1 pl-7 text-label leading-snug text-ink-soft">{t('panels.shareGalleryBlurb')}</p>
       {published && (
-        <div className="mt-3 flex flex-col gap-2.5 pl-[26px]">
+        <div className="mt-3 flex flex-col gap-2.5 pl-7">
           <Textarea
             rows={2}
             maxLength={280}
             variant="well"
+            aria-label={t('panels.shareDescriptionPlaceholder')}
             placeholder={t('panels.shareDescriptionPlaceholder')}
             value={description}
             disabled={busy}
@@ -637,33 +762,5 @@ function CommunityListing({
         </div>
       )}
     </div>
-  )
-}
-
-function RolePicker({
-  value,
-  disabled,
-  label,
-  onPick,
-}: {
-  value: CanvasRole
-  disabled: boolean
-  label: string
-  onPick: (role: CanvasRole) => void
-}) {
-  const t = useT()
-  return (
-    <Select value={value} disabled={disabled} onValueChange={(next) => onPick(next as CanvasRole)}>
-      <SelectTrigger size="sm" className="w-[130px] flex-none" aria-label={label}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {INVITE_ROLE_ORDER.map((role) => (
-          <SelectItem key={role} value={role}>
-            {t(INVITE_ROLE_LABELS[role])}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   )
 }

@@ -15,7 +15,7 @@ import { ExportOptions, FRAME_FORMATS } from './ExportOptions'
 import { commitFrameEdit } from '../lib/frameMutations'
 import { deleteFrameTracked } from '../lib/history'
 import { setFramesLocked } from '../lib/layerEdits'
-import { FrameHistoryModal } from './FrameHistoryModal'
+import { actionById, runAction } from '../lib/actions/registry'
 import { FrameApprovalControl } from './FrameApproval'
 import { cn } from '@/lib/utils'
 import { Panel, PanelClose, PanelHeader, type PanelSurface } from './ui/panel'
@@ -101,7 +101,9 @@ export function Inspector({
   const exportSettings = useExportSettings()
   /* what the frame actually renders at: a huge frame caps a large pick */
   const exportScale = fitExportScale(frame, exportSettings.scale)
-  const [historyOpen, setHistoryOpen] = useState(false)
+  /* CanvasPage owns the dialog so a layout switch can replace this Inspector
+     without dropping the comparison. */
+  const showHistory = () => runAction(actionById('version-history'))
   const [htmlCopy, setHtmlCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const copyTimer = useRef<number | null>(null)
@@ -222,7 +224,12 @@ export function Inspector({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <SlotDraftRecovery frameId={frame.id} />
         <InspectorGroup title={t('inspector.groupDevelopment')}>
-          <FrameApprovalControl key={frame.id} frame={frame} hasUnsavedChanges={saveState === 'dirty'} />
+          <FrameApprovalControl
+            key={frame.id}
+            frame={frame}
+            hasUnsavedChanges={saveState === 'dirty'}
+            onHistory={showHistory}
+          />
         </InspectorGroup>
         {/* Reset the box drafts together so a typed value never carries over to another frame. */}
         <PropertyScrubContext.Provider key={frame.id} value={boxScrub}>
@@ -392,7 +399,7 @@ export function Inspector({
             variant="bare"
             size="sm"
             className="h-7 rounded-row px-2 text-label font-normal"
-            onClick={() => setHistoryOpen(true)}
+            onClick={showHistory}
           >
             {t('inspector.history')}
           </Button>
@@ -408,7 +415,6 @@ export function Inspector({
           </Button>
         </span>
       </footer>
-      {historyOpen && <FrameHistoryModal frame={frame} onClose={() => setHistoryOpen(false)} />}
     </Panel>
   )
 }

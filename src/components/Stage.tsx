@@ -770,7 +770,14 @@ export function Stage({
      first-visit view. Lay it out before the new page paints, and not before
      the page's frames have arrived from the room. */
   useLayoutEffect(() => {
-    if (!canvasId || !activePageId || pageLoading) return
+    /* Signing in from a guest sheet replaces the room under this stage.
+       The guest join had no comments, so follow the link again after auth. */
+    if (!canvasId) {
+      deepLinkHandled.current = false
+      cameraPage.current = null
+      return
+    }
+    if (!activePageId || pageLoading) return
     if (deepLinkHandled.current && cameraPage.current === activePageId) return
     const state = useStore.getState()
     if (state.following) {
@@ -783,12 +790,18 @@ export function Stage({
        linked root's own frame wins over the one the link names */
     const linkedId = params?.get('comment')
     const linked = linkedId ? state.comments.find((c) => c.id === linkedId && !c.parentId) : undefined
+    /* Editors following review mail should see the conversation index too.
+       On a phone this selects the tab without opening a sheet over the pin. */
+    if (linked) state.setPanelTab('comments')
     const focusId = linked ? linked.frameId : params?.get('frame')
     const target = focusId ? state.canvas?.frames.find((f) => f.id === focusId) : null
     if (target) {
       const element = params?.get('element')
       focusFrame(target, isElementId(element) ? elementIdSelector(element) : null)
-      if (linked) useStore.getState().setOpenCommentThread(linked.id)
+      if (linked) {
+        state.setInspectorOpen(false)
+        state.setOpenCommentThread(linked.id)
+      }
       return
     }
     const pinned = params ? linkedCanvasComment(params.get('comment')) : null
@@ -1159,7 +1172,19 @@ export function Stage({
           <div className="pointer-events-none absolute inset-0" ref={bindLabelLayer} />
           {/* an open comment thread, in screen px above the badges, so no
                 badge covers it; CommentPin keeps it on its pin */}
-          <div data-comment-ui className="pointer-events-none absolute inset-0" ref={setThreadLayer} />
+          <div data-comment-ui className="pointer-events-none absolute inset-0" ref={setThreadLayer}>
+            {/* The stage is larger than the space between its panels. Leave the
+                bottom controls and software keyboard clear of review actions. */}
+            <div
+              data-comment-area
+              className="absolute"
+              style={{
+                ...insets,
+                top: `max(${insets.top}px, var(--viewport-top, 0px))`,
+                bottom: `max(${uiHidden ? 0 : Math.max(insets.bottom, 56)}px, var(--keyboard-inset, 0px))`,
+              }}
+            />
+          </div>
           {showRulers && <Rulers stage={ref} />}
         </div>
       </ContextMenuArea>

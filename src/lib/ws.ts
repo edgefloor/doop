@@ -2,6 +2,7 @@ import type { ClientMessage, Frame, ServerMessage, WireFrame } from '../../share
 import { isPeerViewport } from '../../shared/viewport'
 import { roleAllows } from '../../shared/canvasRole'
 import { canvasPages, framePageId } from '../../shared/pages'
+import { t } from './i18n'
 import { getIdentity } from './identity'
 import { editorOpeningSearch, editorSession } from './editorSession'
 import { frameHtmlReady, pageHtmlReady } from './pages'
@@ -374,6 +375,11 @@ function handle(msg: ServerMessage) {
       }
       {
         const firstJoin = s.canvas?.id !== msg.canvas.id
+        /* Guest joins intentionally omit comments. Only a signed-in room can
+           tell the recipient that a linked thread is outside the available history. */
+        const linked = firstJoin && !joinedAsGuest && new URLSearchParams(location.search).get('comment')
+        if (linked && !msg.comments.some((c) => c.id === linked && !c.parentId))
+          s.pushNotice(t('stage.threadUnavailable'))
         stopViews()
         if (msg.frameViews?.mode === 'source' && msg.frameViews.version === 1) {
           stopActorReads()

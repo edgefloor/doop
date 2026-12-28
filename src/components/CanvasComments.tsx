@@ -3,12 +3,11 @@ import { colorFor, type ElementComment } from '../../shared/types'
 import { canvasPages } from '../../shared/pages'
 import { isCanvasComment, type CanvasComment } from '../../shared/comments'
 import { useStore } from '../lib/store'
-import { api, noticeFailure } from '../lib/api'
+import { api } from '../lib/api'
 import { getIdentity } from '../lib/identity'
 import type { ComposerPlacement } from '../lib/composerPlacement'
 import { posthog } from '../lib/posthog'
-import { isResidentLimit } from './TeamAllowance'
-import { CommentComposer, CommentPin, CommentThread, PIN_SCALE } from './CommentPopovers'
+import { CommentComposer, CommentPin, CanvasThread, PIN_SCALE } from './CommentPopovers'
 import { cn } from '@/lib/utils'
 import { CommentIcon } from './ui/icons'
 import { useT } from '../lib/i18n'
@@ -28,12 +27,6 @@ export interface CanvasComposeAt {
    keeps its screen size at every zoom like the pins */
 const ANCHOR_SCALE = 'origin-top-left [transform:scale(calc(1/var(--zoom,1)))]'
 
-/* the wall explains a hit limit; anything else is logged */
-function reportLimit(err: unknown) {
-  if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-  else console.error(err)
-}
-
 /** Comments pinned to the canvas itself — a point on the page rather than
  *  an element: their pins on the active page, the thread that is open, and
  *  the composer the Comment tool opens where the canvas was clicked. Lives
@@ -52,10 +45,11 @@ export function CanvasComments({
   const pageId = useStore((s) => (s.canvas ? (s.activePageId ?? canvasPages(s.canvas)[0]!.id) : null))
   const all = useStore((s) => s.comments)
   /* only thread roots get a pin; replies live inside the root's popover */
-  const roots = all.filter(
-    (c): c is CanvasComment => isCanvasComment(c) && c.pageId === pageId && !c.parentId && !c.resolvedAt,
-  )
   const openThread = useStore((s) => s.openCommentThreadId)
+  const roots = all.filter(
+    (c): c is CanvasComment =>
+      isCanvasComment(c) && c.pageId === pageId && !c.parentId && (!c.resolvedAt || c.id === openThread),
+  )
   /* ⇧C hides the pins (an open thread stays); the Comment tool shows them */
   const pinsShown = useStore((s) => s.viewOptions.comments || s.tool === 'comment')
   const rootRef = useRef<HTMLDivElement>(null)
@@ -82,11 +76,9 @@ export function CanvasComments({
 
   function post(text: string, mentions: string[]) {
     if (!canvasId || !pageId || !composeAt) return
-    api
+    return api
       .addCanvasComment(canvasId, { pageId, x: composeAt.x, y: composeAt.y, text, mentions })
       .then(() => posthog.capture('canvas_comment_created'))
-      .catch(reportLimit)
-    onComposeDone()
   }
 
   return (
@@ -108,28 +100,7 @@ export function CanvasComments({
             top={c.y}
             onToggle={() => useStore.getState().setOpenCommentThread(open ? null : c.id)}
           >
-            <CommentThread
-              thread={thread}
-              onReply={(text, mentions) =>
-                api
-                  .replyComment(c.id, text, mentions)
-                  .then(() => posthog.capture('element_comment_replied'))
-                  .catch((err) => {
-                    /* the wall explains a hit limit; anything else surfaces
-                       in the thread so the draft survives */
-                    if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-                    throw err
-                  })
-              }
-              onResolve={() => {
-                api
-                  .resolveComment(c.id)
-                  .then(() => posthog.capture('element_comment_resolved'))
-                  .catch(noticeFailure(t('stage.resolveFailed')))
-                useStore.getState().setOpenCommentThread(null)
-              }}
-              onRetry={(id) => api.retryComment(id).catch(reportLimit)}
-            />
+            <CanvasThread thread={thread} />
           </CommentPin>
         )
       })}
@@ -153,7 +124,12 @@ export function CanvasComments({
             className={cn('absolute -top-[13px]', composeAt.placement.side === 'left' ? 'right-[20px]' : 'left-[20px]')}
             style={composeAt.placement.shift ? { transform: `translateX(${composeAt.placement.shift}px)` } : undefined}
           >
-            <CommentComposer placeholder={t('stage.commentHere')} onSubmit={post} onCancel={onComposeDone} />
+            <CommentComposer
+              key={composeAt.at}
+              placeholder={t('stage.commentHere')}
+              onSubmit={post}
+              onCancel={onComposeDone}
+            />
           </div>
         </div>
       )}

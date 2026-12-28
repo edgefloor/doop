@@ -291,7 +291,9 @@ describe.skipIf(!findBrowserPath())('comment thread stacking', { timeout: 30_000
   })
 
   it('stays on its pin while the camera zooms and pans', async () => {
+    /* Start away from the edge, so fitting the initial card needs no sideways shift. */
     await seed()
+    await page.evaluate(() => window.rulersHarness.viewport({ x: 90, y: 40, zoom: 1 }))
     await (await page.waitForSelector('[aria-label^="Tester:"]'))!.click()
     await page.waitForSelector('[data-comment-popover]')
     await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
@@ -335,6 +337,42 @@ describe.skipIf(!findBrowserPath())('comment thread stacking', { timeout: 30_000
       (top + bottom) / 2,
     )
     expect(stack[0]).toBe('popover')
+  })
+
+  it('keeps the selected point and text for a retry when a new comment fails', async () => {
+    const sent: string[] = []
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url())
+      if (!pathname.startsWith('/api/')) return void request.continue()
+      if (pathname === '/api/canvases/c/comments') {
+        sent.push(request.postData() ?? '')
+        return void request.respond({
+          status: sent.length === 1 ? 503 : 200,
+          contentType: 'application/json',
+          body: '{}',
+        })
+      }
+      void request.respond({ status: 200, contentType: 'application/json', body: '[]' })
+    })
+    await seed()
+    await page.click('[aria-label^="Comment mode"]')
+    await page.mouse.click(1000, 685)
+    const field = '[data-comment-composer] textarea'
+    await page.waitForSelector(field)
+    await page.type(field, 'Check the handoff here.')
+    await page.keyboard.down('Control')
+    await page.keyboard.press('Enter')
+    await page.keyboard.up('Control')
+    await page.waitForSelector('[data-comment-composer] [role=alert]')
+    expect(await page.$eval(field, (el) => el.value)).toBe('Check the handoff here.')
+    const action = (await page.waitForSelector('[data-comment-composer] button::-p-text(Post)'))!
+    const box = (await action.boundingBox())!
+    expect(box.y + box.height).toBeLessThan(800)
+    await action.click()
+    await page.waitForSelector(field, { hidden: true })
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toBe(sent[0])
   })
 
   it('draws the composer above the prototype connectors', async () => {

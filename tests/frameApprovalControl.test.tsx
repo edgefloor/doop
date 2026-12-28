@@ -47,11 +47,13 @@ const approved: Frame = {
 let root: Root
 let container: HTMLDivElement
 
+const onHistory = vi.fn()
+
 function Control({ unsaved = false }: { unsaved?: boolean }) {
   const current = useStore((s) => s.canvas!.frames[0]!)
   return (
     <TooltipProvider delayDuration={0}>
-      <FrameApprovalControl frame={current} hasUnsavedChanges={unsaved} />
+      <FrameApprovalControl frame={current} hasUnsavedChanges={unsaved} onHistory={onHistory} />
     </TooltipProvider>
   )
 }
@@ -86,6 +88,7 @@ async function choose(name: string) {
 }
 
 beforeEach(() => {
+  onHistory.mockClear()
   useStore.getState().setCanvas({ id: 'c', name: 'Canvas', frames: [frame], createdAt: 1, updatedAt: 10 })
   useStore.setState({ streams: {}, notice: null })
   useFrameSaves.setState({ pending: {} })
@@ -105,7 +108,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('waits for confirmation, shows attribution on hover or focus, and lets a person move it back to draft', async () => {
+it('waits for confirmation, describes the status with visible attribution, and lets a person move it back to draft', async () => {
   let finish!: (result: Frame) => void
   const save = vi.spyOn(api, 'setFrameStatus').mockImplementationOnce(
     () =>
@@ -115,16 +118,22 @@ it('waits for confirmation, shows attribution on hover or focus, and lets a pers
   )
   expect(picker().textContent).toContain('Draft')
   await choose('Approved')
-  expect(picker().disabled).toBe(true)
+  expect(picker().getAttribute('aria-disabled')).toBe('true')
+  expect(picker().getAttribute('aria-busy')).toBe('true')
+  open()
+  expect(document.querySelector('[role="listbox"]')).toBeNull()
+  expect(container.querySelector('[role="status"]')?.textContent).toBe('Saving…')
   expect(useStore.getState().canvas!.frames[0]!.approval).toBeUndefined()
   expect(save).toHaveBeenCalledWith('f', 'approved', 10)
   await act(async () => finish(approved))
-  expect(picker().disabled).toBe(false)
+  expect(picker().getAttribute('aria-disabled')).toBe('false')
   expect(picker().textContent).toContain('Approved')
   expect(container.textContent).toContain('approved for implementation')
-  await act(async () => picker().focus())
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Set by Reviewer')
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(new Date(11).toLocaleString(getLocale()))
+  const description = document.getElementById(picker().getAttribute('aria-describedby')!)!
+  expect(description.textContent).toContain('Set by Reviewer')
+  expect(description.textContent).toContain(
+    new Date(11).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }),
+  )
   save.mockResolvedValueOnce({ ...approved, updatedAt: 12, approval: null })
   await choose('Draft')
   expect(save).toHaveBeenLastCalledWith('f', 'draft', 11)
@@ -133,13 +142,14 @@ it('waits for confirmation, shows attribution on hover or focus, and lets a pers
 
 it('shows a reopened sign-off after a remote edit and holds sign-off during streaming or unsaved edits', () => {
   act(() => useStore.getState().upsertFrame({ ...approved, approval: { ...approved.approval!, ...REVIEW } }))
-  expect(container.textContent).toContain('This design changed after approval')
+  expect(container.textContent).toContain('Previously approved by Reviewer')
   expect(container.textContent).toContain('Changed since approval')
   expect(picker().textContent).toContain('Ready for review')
   open()
   expect(option('Approved').hasAttribute('data-disabled')).toBe(false)
   key(option('Approved'), 'Escape')
   act(() => useStore.setState({ streams: { f: { name: 'Agent', color: '#000' } } }))
+  expect(container.textContent).toContain('Wait for changes to finish saving')
   open()
   expect(option('Approved').hasAttribute('data-disabled')).toBe(true)
   expect(option('Implemented').hasAttribute('data-disabled')).toBe(true)
@@ -149,8 +159,51 @@ it('shows a reopened sign-off after a remote edit and holds sign-off during stre
     useStore.setState({ streams: {} })
     root.render(<Control unsaved />)
   })
+  expect(container.textContent).toContain('HTML changes didn’t save')
   open()
   expect(option('Approved').hasAttribute('data-disabled')).toBe(true)
+})
+
+it('lets a restricted editor inspect a reopened sign-off after losing permission mid-pick', () => {
+  const save = vi.spyOn(api, 'setFrameStatus')
+  act(() =>
+    useStore.getState().upsertFrame({
+      ...approved,
+      approval: { ...approved.approval!, ...REVIEW, approvedVia: 'Orbit' },
+    }),
+  )
+  open()
+  act(() => useStore.getState().setRole('edit', false))
+  expect(picker().disabled).toBe(true)
+  expect(document.querySelector('[role="listbox"]')).toBeNull()
+  expect(container.textContent).toContain('Previously approved by Reviewer via Orbit')
+  expect(container.textContent).toContain('Only approvers can change the status')
+  const history = container.querySelector<HTMLButtonElement>('button[data-slot="button"]')!
+  expect(history.textContent).toBe('View version history')
+  act(() => history.click())
+  expect(onHistory).toHaveBeenCalledOnce()
+  act(() => useStore.getState().setRole('edit', true))
+  expect(picker().disabled).toBe(false)
+  expect(document.querySelector('[role="listbox"]')).toBeNull()
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('requires a fresh pick to sign off a revision that arrived with the list open', async () => {
+  const save = vi.spyOn(api, 'setFrameStatus').mockResolvedValueOnce({ ...approved, updatedAt: 13 })
+  key(picker(), 'a')
+  expect(save).not.toHaveBeenCalled()
+  open()
+  act(() => useStore.getState().upsertFrame({ ...frame, updatedAt: 12, html: '<h1>New totals</h1>' }))
+  expect(document.querySelector('[role="listbox"]')?.textContent).toContain('This frame changed')
+  for (const name of ['Approved', 'Implemented']) {
+    expect(option(name).hasAttribute('data-disabled')).toBe(true)
+    key(option(name), 'Enter')
+  }
+  expect(option('Ready for review').hasAttribute('data-disabled')).toBe(false)
+  expect(save).not.toHaveBeenCalled()
+  key(option('Ready for review'), 'Escape')
+  await choose('Approved')
+  expect(save).toHaveBeenCalledExactlyOnceWith('f', 'approved', 12)
 })
 
 it('offers the workspace’s own statuses', () => {

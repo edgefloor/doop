@@ -272,9 +272,13 @@ export function CanvasPage({
   useLayoutEffect(() => {
     const s = useStore.getState()
     s.setAgentsOpen(readCanvasLayout() === 'wide' && !singleRightColumn())
-    s.resetLayersOpen()
-    return subscribeCanvasLayout(s.resetLayersOpen)
-  }, [])
+    /* Give a shared conversation room beside the design, without changing
+       the recipient's saved editor layout. */
+    const review = guest || !!new URLSearchParams(location.search).get('comment')
+    const resetLayers = () => s.resetLayersOpen(review)
+    resetLayers()
+    return subscribeCanvasLayout(resetLayers)
+  }, [guest])
   /* ?connect=1 (the "connect your agent" email) lands on the Connect AI
      modal; the flag comes off the URL once the page is up so a reload or a
      copied link does not reopen it */
@@ -706,11 +710,13 @@ export function CanvasPage({
   // At tablet widths the two groups fit alongside the drawing tools.
   const toolsAlongBottom = isPhone && viewportWidth >= 768
   const stageInsets: StageInsets =
-    uiHidden || docked || mobileGuest
+    uiHidden || docked
       ? NO_INSETS
-      : isPhone
-        ? { top: toolsAlongBottom ? 56 : 100, bottom: 56, left: 0, right: 0 }
-        : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
+      : mobileGuest
+        ? { top: 56, bottom: guestSheetExpanded ? 18 : 56, left: 0, right: 0 }
+        : isPhone
+          ? { top: toolsAlongBottom ? 56 : 100, bottom: 56, left: 0, right: 0 }
+          : { top: BAR_H + rulerInset, right: chrome.right, bottom: guest ? 40 : 0, left: chrome.left + rulerInset }
   /* docked, the stage is the gap between the bar and the columns; ⌘. gives
      it the whole window back */
   const stageBounds: StageInsets | undefined =
@@ -789,7 +795,7 @@ export function CanvasPage({
                 {role === 'comment' ? t('canvas.canComment') : t('canvas.viewOnly')}
               </Badge>
             )}
-            <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />
+            {!guest && <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />}
             {connected ? (
               /* nothing to save for someone who can only look */
               !readOnly && (
@@ -806,7 +812,7 @@ export function CanvasPage({
           {editorReady && <LessonPanel canvasId={canvasId} hidden={uiHidden} onConnect={openConnect} />}
         </div>
         <div className="@container/presence flex min-w-24 flex-1 justify-center max-sm:hidden">
-          <LivePresence me={meFace} others={others} onRenameSelf={() => setRenaming(true)} />
+          <LivePresence me={guest ? null : meFace} others={others} onRenameSelf={() => setRenaming(true)} />
         </div>
         {isWide ? (
           <div className="ml-auto flex flex-none items-center gap-2">
@@ -1096,7 +1102,15 @@ export function CanvasPage({
               the open state they read from is untouched, so they are back
               as they were when ⌘. restores the chrome */}
           <Sheet
-            open={!templatesShown && !readOnly && frameSelected && inspectorOpen && !deferPanel && !uiHidden}
+            open={
+              !historyFrame &&
+              !templatesShown &&
+              !readOnly &&
+              frameSelected &&
+              inspectorOpen &&
+              !deferPanel &&
+              !uiHidden
+            }
             /* closing the sheet keeps the frame selected: tapping its name
                brings the properties back, as it first opened them */
             onOpenChange={(open) => {
@@ -1115,7 +1129,7 @@ export function CanvasPage({
               <SelectedFrame>{(frame) => <Inspector frame={frame} surface="inline" />}</SelectedFrame>
             </SheetContent>
           </Sheet>
-          <Sheet open={agentsOpen && !uiHidden} onOpenChange={setAgentsOpen}>
+          <Sheet open={!historyFrame && agentsOpen && !uiHidden} onOpenChange={setAgentsOpen}>
             <SheetContent
               side="bottom"
               showCloseButton={false}
@@ -1150,7 +1164,17 @@ export function CanvasPage({
       )}
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
       {linkOpen && <LinkDialog onClose={() => setLinkOpen(false)} />}
-      {historyFrame && <FrameHistoryModal frame={historyFrame} onClose={() => setHistoryFrame(null)} />}
+      {historyFrame && (
+        <FrameHistoryModal
+          frame={historyFrame}
+          onClose={() => {
+            /* Rotation can turn both desktop panels into sheets. Return only
+               to the inspector that opened the comparison. */
+            if (isPhone && inspectorOpen && frameSelected) setAgentsOpen(false)
+            setHistoryFrame(null)
+          }}
+        />
+      )}
       <Input
         ref={placeImageRef}
         type="file"

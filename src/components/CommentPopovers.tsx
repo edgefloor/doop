@@ -31,9 +31,13 @@ import { MentionText, useAgentMention, useMentionPicker } from './MentionPicker'
 import { copyCommentLink } from '../lib/commentLink'
 import { RoleMark } from './RoleMark'
 import { roleDisplayName, roleHandle, agentDisplayName, commentAuthor } from '../lib/roleDisplayName'
+import { useThreadActions } from './useThreadActions'
 import { useSkillMenu } from './SkillMenu'
 import { useT, type Translate } from '../lib/i18n'
 import { usePointerGesture } from './stage/usePointerGesture'
+import { isResidentLimit } from './TeamAllowance'
+import { fitComposer, placeThread } from './commentPlacement'
+import { timeAgo } from '../lib/time'
 import { CommentThreadLayer } from './FrameLabelLayer'
 
 /* The comment UI — pins, the composer, an open thread — is shared by the
@@ -114,6 +118,7 @@ export function CommentPin({
   top,
   onToggle,
   still = false,
+  align = 'center',
   children,
 }: {
   /** root comment first, then its replies oldest → newest */
@@ -125,12 +130,13 @@ export function CommentPin({
   /** a pin off the canvas (the prototype player): no drag to re-pin and no
    *  menu, both of which read the canvas's camera and layers */
   still?: boolean
+  align?: 'left' | 'center' | 'right'
   children: ReactNode
 }) {
   const [root] = thread
   const agentItem = [...thread].reverse().find((x) => x.forAgent && !x.resolvedAt)
   const working = agentItem?.claimedBy && !agentItem.failedAt
-  const movable = useStore(canCommentOpenCanvas) && !still
+  const movable = useStore(canCommentOpenCanvas) && !still && !root.resolvedAt
   const dragId = useStore((s) => s.commentDrag?.id)
   const dragged = dragId === root.id
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -167,6 +173,7 @@ export function CommentPin({
        following the camera below, and is measured again once the pin has its box back */
     const hasBox = () => pin.getClientRects().length > 0
     /* the anchor is the pin's box in the layer, the thread hangs under it */
+    const placement = placeThread(threadLayer, anchor, align)
     const place = () => {
       if (!hasBox()) return
       const p = pin.getBoundingClientRect()
@@ -175,6 +182,7 @@ export function CommentPin({
       anchor.style.top = `${p.top - l.top}px`
       anchor.style.width = `${p.width}px`
       anchor.style.height = `${p.height}px`
+      placement?.position()
     }
     place()
     /* a pin back from a parked frame pops in again */
@@ -200,18 +208,20 @@ export function CommentPin({
          constant screen size, so its centre moves with the camera. Worked
          out here rather than measured: the Stage may not have moved the
          world for this camera yet */
-      const cx = parseFloat(anchor.style.left) + anchor.offsetWidth / 2
-      const cy = parseFloat(anchor.style.top) + anchor.offsetHeight / 2
+      const cx = parseFloat(anchor.style.left) + parseFloat(anchor.style.width) / 2
+      const cy = parseFloat(anchor.style.top) + parseFloat(anchor.style.height) / 2
       anchor.style.left = `${parseFloat(anchor.style.left) + ((cx - u.x) / u.zoom) * v.zoom + v.x - cx}px`
       anchor.style.top = `${parseFloat(anchor.style.top) + ((cy - u.y) / u.zoom) * v.zoom + v.y - cy}px`
+      placement?.position()
     })
     return () => {
       unsub()
       unsubCamera()
       back.disconnect()
+      placement?.disconnect()
       cancelAnimationFrame(raf)
     }
-  }, [showThread, threadLayer, left, top, still])
+  }, [showThread, threadLayer, left, top, still, align])
 
   function onPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
     e.stopPropagation()
@@ -306,21 +316,29 @@ export function CommentPin({
         onToggle()
       }}
     >
-      <span
-        aria-hidden="true"
-        className={cn(
-          'pointer-events-none relative grid size-full place-items-center rounded-pin border-2 border-white text-body text-white motion-safe:animate-[chip-in_0.25s_ease]',
-          agentItem?.failedAt
-            ? 'bg-accent-ink font-semibold shadow-[0_0_0_3px_rgba(208,52,31,0.2),var(--shadow-card)]'
-            : 'shadow-card',
-          working &&
-            "after:absolute after:-inset-1.5 after:rounded-pin after:border-2 after:border-white after:opacity-50 after:content-[''] after:[animation:stream-pulse_1.1s_ease-in-out_infinite]",
-          'motion-safe:transition-[scale] motion-safe:duration-fast motion-safe:ease-out-cubic motion-safe:group-hover/comment-pin:scale-110 motion-safe:group-active/comment-pin:scale-[0.96]',
-        )}
-        style={agentItem?.failedAt ? undefined : { backgroundColor: fill }}
-      >
-        {agentItem?.failedAt ? '!' : working ? <SparkIcon size={14} /> : <CommentIcon size={14} />}
-      </span>
+      {showThread && !still ? (
+        <span
+          aria-hidden
+          className="pointer-events-none size-5 rounded-full border-2 shadow-card ring-2 ring-white"
+          style={{ borderColor: fill }}
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none relative grid size-full place-items-center rounded-pin border-2 border-white text-body text-white motion-safe:animate-[chip-in_0.25s_ease]',
+            agentItem?.failedAt
+              ? 'bg-accent-ink font-semibold shadow-[0_0_0_3px_rgba(208,52,31,0.2),var(--shadow-card)]'
+              : 'shadow-card',
+            working &&
+              "after:absolute after:-inset-1.5 after:rounded-pin after:border-2 after:border-white after:opacity-50 after:content-[''] after:[animation:stream-pulse_1.1s_ease-in-out_infinite]",
+            'motion-safe:transition-[scale] motion-safe:duration-fast motion-safe:ease-out-cubic motion-safe:group-hover/comment-pin:scale-110 motion-safe:group-active/comment-pin:scale-[0.96]',
+          )}
+          style={agentItem?.failedAt ? undefined : { backgroundColor: fill }}
+        >
+          {agentItem?.failedAt ? '!' : working ? <SparkIcon size={14} /> : <CommentIcon size={14} />}
+        </span>
+      )}
     </Pressable>
   )
   const pin = (
@@ -383,13 +401,21 @@ export function CommentComposer({
   placeholder,
 }: {
   /** `mentions`: the people picked from the @ list (server/canvasPeople.ts) */
-  onSubmit: (text: string, mentions: string[]) => void
+  onSubmit: (text: string, mentions: string[]) => Promise<unknown> | void
   onCancel: () => void
   initialText?: string
   placeholder?: string
 }) {
   const t = useT()
   const [text, setText] = useState(initialText)
+  const [sending, setSending] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const canComment = useStore(canCommentOpenCanvas)
+  const layer = useContext(CommentThreadLayer)
+  const card = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (card.current && layer) return fitComposer(layer, card.current)
+  }, [layer])
   const taRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => taRef.current?.focus(), [])
   /* Keyboard activation and links open a thread without an outside press.
@@ -403,7 +429,23 @@ export function CommentComposer({
     [],
   )
   const mentions = useMentionPicker({ value: text, onChange: setText, fieldRef: taRef })
-  const send = () => text.trim() && onSubmit(text, mentions.picked(text))
+  async function send() {
+    if (!text.trim() || sending || !canComment) return
+    setSending(true)
+    setFailed(false)
+    try {
+      await onSubmit(text, mentions.picked(text))
+      /* An earlier request must never close a newer composer. */
+      if (taRef.current) onCancel()
+    } catch (error) {
+      if (isResidentLimit(error)) useStore.getState().setLimitWall(true)
+      if (!taRef.current) useStore.getState().pushNotice(t('stage.commentFailed'))
+      else {
+        setSending(false)
+        setFailed(true)
+      }
+    }
+  }
   const canvasId = useStore((s) => s.canvas?.id)
   const skillMenu = useSkillMenu({ from: canvasId ? { canvasId } : undefined, text, setText, inputRef: taRef })
   /* @mention a resident agent to route the comment to it; without one the
@@ -412,11 +454,16 @@ export function CommentComposer({
   const canAskAgents = useStore(canEditOpenCanvas)
   const mentioned = useAgentMention(text, mentions.picked(text))
   return (
-    <div className="w-[240px] rounded-pill border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]">
+    <div
+      ref={card}
+      data-comment-composer
+      className="w-[240px] rounded-panel bg-surface p-3 shadow-pop motion-safe:animate-[fade-in_0.18s_ease]"
+    >
       <div className="relative">
         {skillMenu.menu}
         <Textarea
           ref={taRef}
+          readOnly={sending || !canComment}
           variant="bare"
           className="min-h-[58px] desktop:text-body"
           value={text}
@@ -435,7 +482,10 @@ export function CommentComposer({
             if (skillMenu.onKeyDown(e) || mentions.onKeyDown(e)) return
             /* keys that finish an IME composition belong to it */
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send()
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault()
+              void send()
+            }
             if (e.key === 'Escape') onCancel()
           }}
         />
@@ -447,6 +497,7 @@ export function CommentComposer({
           {roster.map((role) => (
             <Button
               key={role.id}
+              disabled={sending}
               variant="ghost"
               size="pill"
               className="border-dashed px-2 font-semibold text-ink-soft hover:border-brand hover:bg-transparent hover:text-brand"
@@ -460,6 +511,11 @@ export function CommentComposer({
           ))}
         </div>
       )}
+      {failed && (
+        <p role="alert" className="mb-1.5 text-caption text-accent-ink">
+          {t('stage.commentTryAgain')}
+        </p>
+      )}
       <div className="flex items-center justify-end gap-2">
         {mentioned && (
           <span className="mr-auto inline-flex items-center gap-1 text-caption font-semibold text-brand">
@@ -470,14 +526,35 @@ export function CommentComposer({
         <Button
           variant="solid"
           size="pill"
-          className="px-3.5 py-[5px] text-label/4"
-          disabled={!text.trim()}
-          onClick={send}
+          className="px-3.5 py-[5px] text-label/4 phone:h-10"
+          disabled={!text.trim() || sending || !canComment}
+          onClick={() => void send()}
         >
-          {t('stage.post')}
+          {t(sending ? 'stage.posting' : 'stage.post')}
         </Button>
       </div>
     </div>
+  )
+}
+
+type PinnedThread = readonly [ElementComment, ...ElementComment[]]
+
+export function CanvasThread({ thread, detached }: { thread: PinnedThread; detached?: boolean }) {
+  const { reply, resolve, resolving } = useThreadActions(thread[0].id)
+  return (
+    <CommentThread
+      thread={thread}
+      detached={detached}
+      onReply={reply}
+      onResolve={() => void resolve()}
+      resolving={resolving}
+      onRetry={(id) =>
+        void api.retryComment(id).catch((err) => {
+          if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
+          else console.error(err)
+        })
+      }
+    />
   )
 }
 
@@ -509,12 +586,16 @@ function agentStatus(c: ElementComment, t: Translate): ReactNode {
 
 export function CommentThread({
   thread,
+  detached = false,
+  resolving = false,
   onReply,
   onResolve,
   onRetry,
 }: {
   /** root comment first, then its replies oldest → newest */
-  thread: readonly [ElementComment, ...ElementComment[]]
+  thread: PinnedThread
+  resolving?: boolean
+  detached?: boolean
   onReply: PostReply
   onResolve: () => void
   onRetry: (commentId: string) => void
@@ -523,8 +604,8 @@ export function CommentThread({
   const [root] = thread
   /* a view link reads the thread; replying and resolving need comment
      access, and re-running an agent needs edit (the server holds both) */
-  const canComment = useStore(canCommentOpenCanvas)
-  const canEdit = useStore(canEditOpenCanvas)
+  const canComment = useStore(canCommentOpenCanvas) && !root.resolvedAt
+  const canEdit = useStore(canEditOpenCanvas) && !root.resolvedAt
   const userId = authClient.useSession().data?.user.id
   const [editing, setEditing] = useState<ElementComment | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -536,13 +617,21 @@ export function CommentThread({
     <div
       data-comment-popover
       tabIndex={-1}
-      className="absolute top-[calc(100%_+_8px)] left-1/2 w-[250px] -translate-x-1/2 cursor-default rounded-pill border border-line bg-surface p-2.5 text-left shadow-pop animate-[chip-in_0.18s_ease]"
+      className="absolute top-[calc(100%_+_8px)] left-1/2 flex w-[min(280px,calc(100vw-16px))] -translate-x-1/2 cursor-default flex-col rounded-panel bg-surface p-3 text-left shadow-pop motion-safe:animate-[chip-in_0.18s_ease]"
       onClick={(e) => e.stopPropagation()}
       /* inside the thread the browser's own menu (copy, paste) stays */
       onContextMenu={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div ref={listRef} className="-mx-1 max-h-[240px] overflow-y-auto px-1">
+      {detached && <p className="mb-2 text-label text-ink-soft">{t('stage.commentDetached')}</p>}
+      <div
+        ref={listRef}
+        onScroll={(e) => {
+          const list = e.currentTarget
+          list.style.maskImage = list.scrollTop > 1 ? 'linear-gradient(transparent, black 16px)' : ''
+        }}
+        className="-mx-1 min-h-0 max-h-[280px] overflow-y-auto overscroll-contain px-1"
+      >
         {thread.map((c, i) => {
           const status = agentStatus(c, t)
           return (
@@ -551,16 +640,24 @@ export function CommentThread({
                 <b className="min-w-0 truncate font-medium" style={{ color: commentAuthorColor(c.from) }}>
                   {commentAuthor(c)}
                 </b>
-                <span className="flex flex-none items-center gap-1">
+                <span className="flex min-w-0 items-center gap-1">
+                  {!status && (
+                    <time
+                      dateTime={new Date(c.at).toISOString()}
+                      className="whitespace-nowrap text-caption text-ink-faint"
+                    >
+                      {timeAgo(c.at)}
+                    </time>
+                  )}
                   {status && (
-                    <span className="inline-flex items-center gap-1 whitespace-nowrap text-caption font-semibold text-brand">
+                    <span className="inline-flex min-w-0 items-center gap-1 truncate text-caption font-semibold text-brand">
                       {status}
                     </span>
                   )}
                   {!editing && canComment && canEditComment(c, userId) && (
                     <IconButton
                       size="sm"
-                      className="-my-1 size-[22px] text-ink-faint hover:text-ink"
+                      className="-my-1 size-[22px] text-ink-faint hover:text-ink phone:-my-2 phone:size-9"
                       aria-label={t('stage.editComment')}
                       title={t('stage.editComment')}
                       onClick={() => setEditing(c)}
@@ -570,7 +667,7 @@ export function CommentThread({
                   )}
                 </span>
               </div>
-              {editing?.id === c.id ? (
+              {canComment && editing?.id === c.id ? (
                 <CommentEditor original={editing} onClose={() => setEditing(null)} />
               ) : (
                 <div className="mt-1 whitespace-pre-wrap break-words text-body text-ink">
@@ -601,7 +698,17 @@ export function CommentThread({
         })}
       </div>
       {!canComment && (
-        <div className="mt-1.5">
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-line-soft pt-2">
+          {root.resolvedAt && (
+            <span role="status" className="flex min-w-0 items-center gap-1.5 text-label text-ink-soft">
+              <CheckIcon size={14} className="shrink-0" />
+              <span className="truncate">
+                {root.resolvedBy
+                  ? t('stage.resolvedBy', { name: agentDisplayName(root.resolvedBy) })
+                  : t('stage.filterResolved')}
+              </span>
+            </span>
+          )}
           <ThreadLink root={root} />
         </div>
       )}
@@ -610,6 +717,7 @@ export function CommentThread({
           root={root}
           placeholder={canEdit ? t('stage.replyAskAgent') : t('stage.replyEllipsis')}
           onReply={onReply}
+          resolving={resolving}
           onResolve={onResolve}
         />
       )}
@@ -622,7 +730,7 @@ function ThreadLink({ root }: { root: ElementComment }) {
   return (
     <IconButton
       size="sm"
-      className="text-ink-soft hover:text-ink"
+      className="text-ink-soft hover:text-ink phone:size-10"
       aria-label={t('stage.copyCommentLink')}
       title={t('stage.copyCommentLink')}
       onClick={() => void copyCommentLink(root)}
@@ -707,11 +815,13 @@ function CommentEditor({ original, onClose }: { original: ElementComment; onClos
 
 /** The reply field and Resolve / Reply actions under an open thread. */
 function ThreadReply({
+  resolving,
   root,
   placeholder,
   onReply,
   onResolve,
 }: {
+  resolving: boolean
   root: ElementComment
   placeholder: string
   onReply: PostReply
@@ -731,12 +841,14 @@ function ThreadReply({
   })
   return (
     <>
-      <div className="relative mt-2">
+      <div className="relative mt-2 border-t border-line-soft pt-2">
         {skillMenu.menu}
         <Textarea
           ref={fieldRef}
           variant="bare"
-          className="min-h-[38px] desktop:text-body"
+          className="block min-h-[38px] desktop:text-body"
+          aria-label={t('stage.replyTo', { name: commentAuthor(root) })}
+          readOnly={resolving}
           value={reply}
           placeholder={placeholder}
           {...skillMenu.inputProps}
@@ -751,18 +863,24 @@ function ThreadReply({
           }}
           onKeyDown={(e) => {
             if (skillMenu.onKeyDown(e) || mentions.onKeyDown(e)) return
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing)
+            if (!resolving && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing)
               void onSend(mentions.picked(reply))
           }}
         />
         {mentions.list}
       </div>
-      {failed && <div className="mt-1 text-caption text-accent-ink">{t('stage.replyFailed')}</div>}
+      {failed && (
+        <div role="alert" className="mt-1 text-caption text-accent-ink">
+          {t('stage.replyFailed')}
+        </div>
+      )}
       <div className="mt-1.5 flex items-center gap-1.5">
         <Button
           variant="ghost"
           size="pill"
-          className="px-2.5 text-ink-soft hover:border-ink-soft hover:bg-transparent hover:text-ink"
+          disabled={sending || resolving || !!reply.trim()}
+          aria-busy={resolving}
+          className="h-7 px-2.5 text-ink-soft hover:border-ink-soft hover:bg-transparent hover:text-ink phone:h-10"
           onClick={onResolve}
         >
           <CheckIcon size={12} />
@@ -781,8 +899,8 @@ function ThreadReply({
         <Button
           variant="solid"
           size="pill"
-          className={cn('px-3 py-[4px] text-label/4', !mentioned && 'ml-auto')}
-          disabled={!reply.trim() || sending}
+          className={cn('h-7 px-3 py-[4px] text-label/4 phone:h-10', !mentioned && 'ml-auto')}
+          disabled={!reply.trim() || sending || resolving}
           onClick={() => void onSend(mentions.picked(reply))}
         >
           {sending ? t('stage.posting') : t('stage.reply')}

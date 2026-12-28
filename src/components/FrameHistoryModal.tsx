@@ -1,5 +1,5 @@
 import { agentDisplayName } from '../lib/roleDisplayName'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Frame, FrameVersion, FrameVersionInfo } from '../../shared/types'
 import { api, errorMessage } from '../lib/api'
 import { recordUpdate } from '../lib/history'
@@ -8,6 +8,7 @@ import { timeAgo } from '../lib/time'
 import { AgentIcon } from './AgentIcon'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
+import { ToggleChipGroup, ToggleChipItem } from './ui/toggle-chip'
 import { ListMeta, ListRow, ListSummary, ListTitle } from './ui/list'
 import { Modal, ModalActions, ModalLede, ModalSpacer, ModalTitle } from './ui/modal'
 import { getLocale, t as translate, useT } from '@/lib/i18n'
@@ -28,8 +29,10 @@ export function FrameHistoryModal({ frame, onClose }: { frame: Frame; onClose: (
   const live = useStore((s) => s.canvas?.frames.find((f) => f.id === frame.id)) ?? frame
   /* a view or comment link may browse the history, not restore from it */
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const opener = useRef<HTMLElement | null>(null)
   const [versions, setVersions] = useState<FrameVersionInfo[] | null>(null)
   const [selected, setSelected] = useState<FrameVersionInfo | 'current' | null>(null)
+  const [compareCurrent, setCompareCurrent] = useState(false)
   const [loaded, setLoaded] = useState<FrameVersion | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -76,21 +79,35 @@ export function FrameHistoryModal({ frame, onClose }: { frame: Frame; onClose: (
   }
 
   /* who wrote the picked state, and when — known from the listing before its HTML loads */
-  const picked =
-    selected === 'current'
-      ? { label: t('panels.historyCurrentBy'), name: live.updatedBy, kind: undefined, at: live.updatedAt }
-      : selected
-        ? { label: t('panels.historyBy'), name: selected.savedBy, kind: selected.savedByKind, at: selected.savedAt }
-        : null
-  const shown: Shown | null =
-    selected === 'current'
-      ? { html: live.html, width: live.width, height: live.height }
-      : selected && loaded?.id === selected.id
-        ? loaded
-        : null
+  const previous = selected && selected !== 'current' ? selected : null
+  const current = selected === 'current' || compareCurrent
+  const picked = current
+    ? {
+        label: t(previous ? 'panels.historyBy' : 'panels.historyCurrentBy'),
+        name: live.updatedBy,
+        kind: undefined,
+        at: live.updatedAt,
+      }
+    : previous
+      ? { label: t('panels.historyBy'), name: previous.savedBy, kind: previous.savedByKind, at: previous.savedAt }
+      : null
+  const shown: Shown | null = current
+    ? { html: live.html, width: live.width, height: live.height }
+    : previous && loaded?.id === previous.id
+      ? loaded
+      : null
 
   return (
-    <Modal size="xl" onClose={onClose}>
+    <Modal
+      size="xl"
+      onClose={onClose}
+      onEscapeKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+      onOpenAutoFocus={() => {
+        if (document.activeElement instanceof HTMLElement) opener.current = document.activeElement
+      }}
+      onCloseAutoFocus={() => opener.current?.focus({ preventScroll: true })}
+    >
       <div className="flex flex-wrap items-baseline gap-2.5">
         <ModalTitle className="break-words">{t('panels.historyTitle', { name: live.name })}</ModalTitle>
         {shown && (
@@ -102,22 +119,51 @@ export function FrameHistoryModal({ frame, onClose }: { frame: Frame; onClose: (
       {error && <p className="mt-2.5 text-body text-accent-ink">{error}</p>}
       {picked ? (
         <>
-          <div className="mt-1.5 flex items-center gap-1.5 text-caption text-ink-faint">
-            {picked.label} <Author name={picked.name} kind={picked.kind} /> ·{' '}
-            {new Date(picked.at).toLocaleString(getLocale())}
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {previous && versions && (
+              <ToggleChipGroup
+                className="gap-1"
+                aria-label={t('panels.historyCompare')}
+                value={current ? 'current' : 'previous'}
+                disabled={busy}
+                onValueChange={(value) => setCompareCurrent(value === 'current')}
+              >
+                <ToggleChipItem size="sm" className="phone:min-h-10" value="previous">
+                  v{versions.length - versions.indexOf(previous)}
+                </ToggleChipItem>
+                <ToggleChipItem size="sm" className="phone:min-h-10" value="current">
+                  {t('panels.historyCurrent')}
+                </ToggleChipItem>
+              </ToggleChipGroup>
+            )}
+            <div
+              className="flex min-w-0 flex-wrap items-center gap-1.5 text-caption wrap-anywhere text-ink-soft"
+              aria-live="polite"
+            >
+              {picked.label} <Author name={picked.name} kind={picked.kind} /> ·{' '}
+              {new Date(picked.at).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' })}
+            </div>
           </div>
           {shown ? (
             <VersionPreview title={live.name} version={shown} />
           ) : (
             <ModalLede>{t('panels.historyLoadingVersion')}</ModalLede>
           )}
-          <ModalActions>
-            <Button variant="ghost" disabled={busy} onClick={() => setSelected(null)}>
+          <ModalActions className="[&>button]:max-xs:flex-none">
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setSelected(null)
+                setCompareCurrent(false)
+                setError(null)
+              }}
+            >
               {t('common.back')}
             </Button>
             <ModalSpacer />
-            {selected && selected !== 'current' && !readOnly && (
-              <Button variant="primary" disabled={busy || !shown} onClick={() => void restore(selected)}>
+            {previous && !current && !readOnly && (
+              <Button variant="primary" disabled={busy || !shown} onClick={() => void restore(previous)}>
                 {busy ? t('panels.memoryRestoring') : t('panels.memoryRestore')}
               </Button>
             )}
@@ -176,21 +222,31 @@ function Author({ name, kind }: { name: string; kind?: FrameVersion['savedByKind
 
 /** The version's HTML at its own size, scaled to fit; no scripts run. */
 function VersionPreview({ title, version }: { title: string; version: Shown }) {
-  const w = Math.min(PREVIEW_W, window.innerWidth - 110)
-  const scale = Math.min(1, w / version.width)
+  const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }))
+  useEffect(() => {
+    const resize = () => setViewport({ width: window.innerWidth, height: window.innerHeight })
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
+  const height = viewport.height * 0.55
+  const fitWidth = Math.min(1, (viewport.width - 68) / version.width, PREVIEW_W / version.width)
+  /* Show a phone design end to end. Keep long pages legible and scrollable. */
+  const scale = Math.min(fitWidth, Math.max(height / version.height, fitWidth * 0.65))
   return (
-    <div
-      className="mt-3.5 overflow-auto rounded-card border border-line bg-surface"
-      style={{ height: Math.min(version.height * scale, window.innerHeight * 0.55) }}
-    >
-      <iframe
-        className="pointer-events-none origin-top-left border-0"
-        title={title}
-        srcDoc={version.html}
-        sandbox=""
-        tabIndex={-1}
-        style={{ width: version.width, height: version.height, transform: `scale(${scale})` }}
-      />
+    <div className="mt-3.5 max-h-[55vh] overflow-auto rounded-card border border-line bg-sub">
+      <div
+        className="mx-auto overflow-hidden bg-surface"
+        style={{ width: version.width * scale, height: version.height * scale }}
+      >
+        <iframe
+          className="pointer-events-none origin-top-left border-0"
+          title={title}
+          srcDoc={version.html}
+          sandbox=""
+          tabIndex={-1}
+          style={{ width: version.width, height: version.height, transform: `scale(${scale})` }}
+        />
+      </div>
     </div>
   )
 }
