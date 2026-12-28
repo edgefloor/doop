@@ -219,6 +219,18 @@ it('offers what the library publishes, minus what the canvas already uses, and p
   expect(mocks.capture).toHaveBeenCalledExactlyOnceWith('component_interacted', { action: 'insert_instance' })
 })
 
+it('finds a state across the library signature and name before showing an empty search', async () => {
+  const library = { ...kit, components: [{ ...kit.components[0]!, signature: 'Button(tone: solid|ghost)' }] }
+  const props = { libraries: [library], query: 'GHOST  button', empty: <p>No results</p> }
+  await render(props)
+  expect(container.querySelector('[data-library-card="Button"]')).toBeTruthy()
+  expect(container.textContent).not.toContain('No results')
+  mocks.components = [{ id: 'c1', source: { canvasId: 'lib1', library: true } }]
+  await render(props)
+  expect(container.textContent).toContain('No results')
+  expect(container.querySelector('[data-library-card]')).toBeNull()
+})
+
 it('lets a card be dragged, carrying where it comes from and importing nothing yet', async () => {
   await render({ libraries: [kit] })
   const card = container.querySelector('[data-library-card="Button"]')!

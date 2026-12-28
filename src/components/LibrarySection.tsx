@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { activeComponents, type WireComponentDef } from '../../shared/components'
 import type { WorkspaceSummary } from '../../shared/types'
 import { api, errorMessage, type CanvasLibrary, type ComponentLibrary, type LibraryChangeEntry } from '../lib/api'
+import { matchesComponent } from '../lib/componentSearch'
 import { trackComponentInteraction } from '../lib/componentEvents'
 import { LIBRARY_COMPONENT_DRAG_TYPE, libraryDragData, placeComponent } from '../lib/components'
 import { useT } from '../lib/i18n'
@@ -435,6 +436,7 @@ export function LibrarySection({
   canvasId,
   canEdit,
   query,
+  empty,
   status,
   libraries,
   onPublish,
@@ -443,6 +445,7 @@ export function LibrarySection({
   canvasId: string
   canEdit: boolean
   query: string
+  empty?: ReactNode
   status: CanvasLibrary | null
   libraries: ComponentLibrary[]
   /** open the publish dialog */
@@ -458,29 +461,31 @@ export function LibrarySection({
      browser's memory, so this state only asks for the render that reads it back */
   const [, setDismissals] = useState(0)
   const upsell = upsellVisible(count)
-  if (!status || !canEdit) return null
+  if (!status || !canEdit) return empty ?? null
 
   if (!status.entitled) {
-    if (!upsell) return null
+    if (!upsell) return empty ?? null
     const planRequired = status.blocked === 'plan_required'
     return (
-      <UpsellCard
-        planRequired={planRequired}
-        billing={status.billing}
-        onStart={() => {
-          posthog.capture('library_upsell_clicked', { plan_required: planRequired })
-          onWall(planRequired ? { workspaceId: status.workspaceId } : {})
-        }}
-        onDismiss={() => {
-          posthog.capture('library_upsell_dismissed', { plan_required: planRequired })
-          dismissUpsell(count)
-          setDismissals((times) => times + 1)
-        }}
-      />
+      <>
+        {empty}
+        <UpsellCard
+          planRequired={planRequired}
+          billing={status.billing}
+          onStart={() => {
+            posthog.capture('library_upsell_clicked', { plan_required: planRequired })
+            onWall(planRequired ? { workspaceId: status.workspaceId } : {})
+          }}
+          onDismiss={() => {
+            posthog.capture('library_upsell_dismissed', { plan_required: planRequired })
+            dismissUpsell(count)
+            setDismissals((times) => times + 1)
+          }}
+        />
+      </>
     )
   }
 
-  const wanted = query.trim().toLowerCase()
   const linked = new Set(
     (components ?? []).flatMap((def: WireComponentDef) =>
       def.source?.library ? [`${def.source.canvasId}:${def.id}`] : [],
@@ -492,7 +497,7 @@ export function LibrarySection({
       entries: library.components.filter(
         (entry) =>
           !linked.has(`${library.id}:${entry.id}`) &&
-          (!wanted || `${entry.name} ${entry.description ?? ''}`.toLowerCase().includes(wanted)),
+          matchesComponent(query, entry.name, entry.description ?? '', entry.signature),
       ),
     }))
     .filter((group) => group.entries.length)
@@ -501,6 +506,7 @@ export function LibrarySection({
 
   return (
     <>
+      {!offered.length && empty}
       {offered.map(({ library, entries }) => (
         <section key={library.id} className="flex flex-col gap-2" data-library={library.name}>
           <h3 className="mt-1 border-t border-line-soft pt-2.5 text-caption text-ink-soft">

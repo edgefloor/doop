@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_PREVIEW_SIDE, PREVIEW_SIZE_MESSAGE } from '../../shared/components'
 import type { ComponentPreview } from '../lib/api'
+import { useT } from '../lib/i18n'
+import { Button } from './ui/button'
 import { useStore } from '../lib/store'
 
 /** A short fingerprint of a string, to key a refetch on content rather than identity. */
@@ -57,6 +59,8 @@ interface CardProps {
   sheetKey: string
   load: () => Promise<ComponentPreview>
   height?: number
+  onReady?: (key: string) => void
+  onRetry?: () => void
 }
 
 /** Keep the card's space and drag target as the list scrolls. Only nearby
@@ -74,7 +78,9 @@ export function ComponentThumb({ height = 96, ...props }: CardProps) {
   )
 }
 
-function CardPreview({ title, sheetKey, load, height = 96 }: CardProps) {
+export function CardPreview({ title, sheetKey, load, height = 96, onReady, onRetry }: CardProps) {
+  const t = useT()
+  const [failed, setFailed] = useState(false)
   const [preview, setPreview] = useState<ComponentPreview>()
   const loader = useRef(load)
   useEffect(() => {
@@ -84,11 +90,24 @@ function CardPreview({ title, sheetKey, load, height = 96 }: CardProps) {
       .then((next) => {
         if (live) setPreview(next)
       })
-      .catch(console.error)
+      .catch(() => {
+        if (live) setFailed(true)
+      })
     return () => {
       live = false
     }
   }, [])
+  if (failed)
+    return (
+      <div role="status" className="flex h-full flex-col items-center justify-center gap-2 text-caption text-ink-soft">
+        {t('components.previewFailed')}
+        {onRetry && (
+          <Button size="sm" onClick={onRetry}>
+            {t('common.retry')}
+          </Button>
+        )}
+      </div>
+    )
   if (!preview) return <div data-component-thumb="loading" className="size-full animate-pulse bg-surface" />
   if ('image' in preview)
     return (
@@ -97,11 +116,12 @@ function CardPreview({ title, sheetKey, load, height = 96 }: CardProps) {
           className="pointer-events-none size-full object-contain"
           draggable={false}
           src={preview.image}
+          onError={() => setFailed(true)}
           alt={title}
         />
       </div>
     )
-  return <LiveSheet title={title} sheetKey={sheetKey} height={height} loaded={preview} />
+  return <LiveSheet title={title} sheetKey={sheetKey} height={height} loaded={preview} onReady={onReady} />
 }
 
 /** First view, or no stored image. Fit the sandboxed sheet as images and fonts arrive. */
@@ -110,7 +130,9 @@ function LiveSheet({
   sheetKey,
   height,
   loaded,
+  onReady,
 }: {
+  onReady?: (key: string) => void
   title: string
   sheetKey: string
   height: number
@@ -137,10 +159,11 @@ function LiveSheet({
       const size = reportedSize(event.data)
       if (!size || !shown || event.source !== shown.contentWindow) return
       setMeasured(size)
+      onReady?.(sheetKey)
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [])
+  }, [onReady, sheetKey])
   const ready = !!measured && boxWidth > 0
   const sheetWidth = Math.max(loaded.width, measured?.width ?? 0)
   const sheetHeight = Math.max(loaded.height, measured?.height ?? 0)

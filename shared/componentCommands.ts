@@ -1224,6 +1224,9 @@ export interface InsertInput {
   /** inside or beside this element (a data-tondo-id or selector); the page body when unset */
   target?: string
   position?: InstancePosition
+  /** Optional baselines for a placement reviewed in the editor. */
+  expectedRev?: number
+  expectedUpdatedAt?: number
 }
 
 function useFor(def: ComponentDef, props: Record<string, string> | undefined, instanceId = ''): string {
@@ -1238,6 +1241,10 @@ export function insertInstanceIn(
 ): { frame: Frame; instanceId: string } {
   const def = requireComponent(store, input.component)
   const frame = requireFrame(store, input.frameId)
+  if (input.expectedRev !== undefined && (input.component !== def.id || input.expectedRev !== def.rev))
+    fail('The component changed. Review it before inserting.')
+  if (input.expectedUpdatedAt !== undefined && (frame.locked || input.expectedUpdatedAt !== frame.updatedAt))
+    fail('The destination changed. Review it before inserting.')
   const markup = useFor(def, input.props)
   const position = input.position ?? 'append'
   const html = insertAt(frame.html, markup, input.target, position)

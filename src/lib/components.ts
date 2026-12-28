@@ -401,43 +401,79 @@ export function changeInstance(frame: Frame, change: InstanceChangeInput) {
   })
 }
 
-/** Into the selected element when there is one, else at the end of the selected frame,
- *  else onto the canvas in a frame of its own. */
-export async function placeComponent(def: WireComponentDef) {
+/** A reviewed insertion pins the destination. An absent frame means the
+ * person explicitly chose a new one, even if a layer is selected. */
+interface ComponentPlacement {
+  frame: Frame | null
+  target?: string
+  props: Record<string, string>
+}
+
+/** After the selected element, at the end of a frame, or in a new frame. */
+export async function placeComponent(def: WireComponentDef, placement?: ComponentPlacement): Promise<boolean> {
   const s = useStore.getState()
-  const frame = s.selectedId ? s.canvas?.frames.find((candidate) => candidate.id === s.selectedId) : undefined
+  if (!s.canvas || !canEditOpenCanvas(s)) return false
+  const canvasId = s.canvas.id
+  const frameId = placement ? placement.frame?.id : s.selectedId
+  const frame = frameId ? s.canvas.frames.find((candidate) => candidate.id === frameId) : undefined
   try {
+    if (placement && s.canvas.components?.find((item) => item.id === def.id && !isDeleted(item))?.rev !== def.rev)
+      return false
+    if (placement?.frame && (!frame || frame.updatedAt !== placement.frame.updatedAt || !frameHtmlReady(s, frame.id)))
+      return false
     if (frame) {
-      const target = s.selectedElement?.frameId === frame.id ? s.selectedElement.selector : undefined
+      const target = placement
+        ? placement.target
+        : s.selectedElement?.frameId === frame.id
+          ? s.selectedElement.selector
+          : undefined
       if (target && linkedLayers(frame, [target]) === 'internal') {
         s.pushNotice(t('components.detachFirst'))
-        return
+        return false
       }
       if (frame.locked || (target && isLayerLocked(frame, target))) {
         s.pushNotice(t('components.locked'))
-        return
+        return false
       }
-      const { frame: next } = target
-        ? await api.insertInstance(
-            frame.id,
-            { component: def.id, target, position: 'after' },
-            await savedWithPick(frame),
-          )
-        : await api.insertInstance(frame.id, { component: def.id })
+      const stands = target || placement ? await savedWithPick(frame) : undefined
+      const { frame: next, instanceId } = await api.insertInstance(
+        frame.id,
+        {
+          component: def.id,
+          ...(target && { target, position: 'after' }),
+          ...(placement && { props: placement.props, expectedRev: def.rev, expectedUpdatedAt: frame.updatedAt }),
+        },
+        stands,
+      )
+      const current = useStore.getState()
+      const held = current.canvas?.frames.find((item) => item.id === frame.id)
+      if (current.canvas?.id !== canvasId || !held || held.updatedAt > next.updatedAt) return true
       adopt(frame, next)
-      return
+      if (placement) {
+        current.select(frame.id)
+        const instance = isElementId(instanceId) && readDocument(next.html).querySelector(elementIdSelector(instanceId))
+        if (instance) current.pickElement({ frameId: frame.id, selector: elementPath(instance) }, true)
+        if (frame.id !== s.selectedId) current.requestFlyTo(frame.id)
+      }
+      return true
     }
-    if (!s.canvas) return
-    const created = await api.createFrame(s.canvas.id, {
+    const use = document.createElement('tondo-use')
+    use.setAttribute('component', def.id)
+    for (const [name, value] of Object.entries(placement?.props ?? {})) use.setAttribute(name, value)
+    const created = await api.createFrame(canvasId, {
       name: def.name,
       ...(s.activePageId ? { pageId: s.activePageId } : {}),
-      html: `<!doctype html><html><head></head><body style="margin:0"><tondo-use component="${def.id}"></tondo-use></body></html>`,
+      html: `<!doctype html><html><head></head><body style="margin:0">${use.outerHTML}</body></html>`,
     })
+    if (useStore.getState().canvas?.id !== canvasId) return true
     useStore.getState().upsertFrame(created)
     recordCreate(created)
     useStore.getState().select(created.id)
+    if (placement) useStore.getState().requestFlyTo(created.id)
+    return true
   } catch (error) {
-    notifyFailure(error, t('components.placeFailed'))
+    if (!placement) notifyFailure(error, t('components.placeFailed'))
+    return false
   }
 }
 

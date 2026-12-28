@@ -1007,6 +1007,12 @@ export const api = {
     }
   },
   components: (canvasId: string) => req<ComponentInfo[]>(`/api/canvases/${canvasId}/components`),
+  componentVariant: (canvasId: string, component: WireComponentDef, props: Record<string, string>) => {
+    const query = new URLSearchParams({ variant: JSON.stringify(props), rev: String(component.rev) })
+    return req<Extract<ComponentPreview, { html: string }>>(
+      `/api/canvases/${canvasId}/components/${component.id}/preview?${query}`,
+    )
+  },
   componentPreview: (canvasId: string, componentId: string) =>
     req<ComponentPreview>(`/api/canvases/${canvasId}/components/${componentId}/preview?thumbnail=1`),
   componentLibraries: (canvasId: string, publishedOnly = false) =>
@@ -1098,7 +1104,14 @@ export const api = {
     }),
   insertInstance: (
     frameId: string,
-    body: { component: string; props?: Record<string, string>; target?: string; position?: string },
+    body: {
+      component: string
+      props?: Record<string, string>
+      target?: string
+      position?: string
+      expectedRev?: number
+      expectedUpdatedAt?: number
+    },
     /** is the target still where `target` says? */
     stands?: () => boolean,
   ) =>

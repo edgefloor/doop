@@ -821,7 +821,7 @@ export function LayersPanel({
           )}
         </PanelHeader>
       </PanelTabsRoot>
-      {tab === 'components' && <ComponentsPanel shared={library} />}
+      {tab === 'components' && <ComponentsPanel key={canvasId} shared={library} onReveal={onClose} />}
       {tab === 'tokens' && (
         <PanelBody className="flex flex-col pb-2">
           <TokensSection />

@@ -183,7 +183,10 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     }
     page.on('request', countInsert)
     try {
-      await page.click('[data-component-card="Pill"]')
+      await page.click('[data-component-card="Pill"] [aria-haspopup="dialog"]')
+      await page.waitForSelector('[data-component-preview]')
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[data-component-preview]', { hidden: true })
       expect(await frameHtml()).not.toContain(' data-tondo-instance=')
       await Promise.all([
         page.waitForResponse(
@@ -1110,6 +1113,194 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     await shortcut('z')
     await until(async () => !(await frameHtml()).includes(url), 'undo the entire linked image fill')
     await page.waitForSelector('[data-fill="solid"]')
+  })
+
+  it('finds and places a component state without replacing a local exception', async ({ onTestFailed }) => {
+    if (SHOTS)
+      onTestFailed(async () => {
+        await page.screenshot({ path: SHOTS + '/journey-failure.png' })
+      })
+    const project = await page.evaluate(async () => {
+      async function post(url: string, body: unknown) {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        if (!response.ok) throw new Error(await response.text())
+        return response.json()
+      }
+      const { id } = await post('/api/canvases', { name: 'Northline · ticketing' })
+      const path = '/api/canvases/' + id
+      const names = ['Arrival', 'Baggage', 'Boarding', 'Booking', 'Departure', 'Transfer']
+      for (const name of names)
+        for (const size of ['Compact', 'Wide', 'Inline'])
+          await post(path + '/components', {
+            name: name + ' / Status / ' + size,
+            html: '<div class="tag">' + name + '</div>',
+            css: '.tag{font:500 18px sans-serif;padding:12px 24px;color:#234862;background:#e6f4ff;border-radius:20px}',
+          })
+      const { component } = await post(path + '/components', {
+        name: 'Boarding / Status / Gate',
+        description: 'Live departure boards and passenger itineraries',
+        props: [
+          { name: 'tone', type: 'enum', options: ['scheduled', 'boarding', 'delayed'] },
+          { name: 'signal', type: 'boolean', default: 'true' },
+        ],
+        html: '<div class="flight"><i data-tondo-if="signal">●</i><span data-tondo-prop="route">Oslo</span><strong>Gate 7</strong></div>',
+        css: '.flight{box-sizing:border-box;display:flex;align-items:center;width:320px;padding:18px 22px;gap:12px;background:#e6effc;color:#204579;border-radius:14px;font:500 20px sans-serif}.flight[data-tone="boarding"]{background:#d6f5ea;color:#086554}.flight[data-tone="delayed"]{background:#ffe5cb;color:#92370c}.flight strong{margin-left:auto;font:600 16px sans-serif}.flight i{font:16px sans-serif}',
+      })
+      const frame = await post(path + '/frames', {
+        name: 'Departures',
+        width: 400,
+        height: 480,
+        html: `<!doctype html><html><body style="margin:40px;display:grid;gap:14px;font:16px sans-serif;color:#142941"><small>NORTHLINE &nbsp; / &nbsp; T2</small><h1>Departures</h1><tondo-use component="${component.id}" route="Lisbon" tone="boarding"></tondo-use></body></html>`,
+      })
+      return { id: id as string, def: component.id as string, frame: frame.id as string }
+    })
+    await page.goto(web.origin + '/c/' + project.id)
+    await page.waitForSelector(`[data-row-key="${project.frame}"]`)
+    await page.click(`[data-row-key="${project.frame}"]`)
+    await switchTab('Components')
+    const search = 'input[placeholder="Search components"]'
+    await page.type(search, 'boarding')
+    await page.waitForSelector('[data-component-card="Boarding / Status / Gate"] [data-component-thumb="ready"]')
+    await page.type(search, ' delayed')
+    const card = '[data-component-card="Boarding / Status / Gate"]'
+    const open = card + ' [aria-haspopup="dialog"]'
+    const dialog = '[data-component-preview]:not([inert])'
+    const insert = dialog + ' footer button:not([role="combobox"]):not(:disabled)'
+    const updateGate = async (from: number, to: number) => {
+      await page.evaluate(
+        async (id, find, replace) => {
+          const response = await fetch(id, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ find, replace }),
+          })
+          if (!response.ok) throw new Error(await response.text())
+        },
+        `/api/canvases/${project.id}/components/${project.def}`,
+        'Gate ' + from,
+        'Gate ' + to,
+      )
+    }
+    const preview = async () => {
+      await page.waitForSelector(insert)
+      await page.$eval(dialog, async (el) => {
+        await Promise.all(el.getAnimations().map((anim) => anim.finished))
+      })
+      const sheet = await page.waitForSelector(dialog + ' iframe')
+      return (await sheet!.contentFrame())!.evaluate(() => {
+        const row = document.querySelector<HTMLElement>('.flight')!
+        return [row.dataset.tone, row.textContent, getComputedStyle(row).backgroundColor]
+      })
+    }
+    expect(await page.$$('[data-component-card]')).toHaveLength(1)
+    if (SHOTS) await page.screenshot({ path: SHOTS + '/after-search.png' })
+    await page.focus(open)
+    await page.keyboard.press('Enter')
+    expect(await preview()).toEqual(['delayed', '●OsloGate 7', 'rgb(255, 229, 203)'])
+    await page.click(dialog + ' [role="switch"]')
+    expect(await preview()).toEqual(['delayed', 'OsloGate 7', 'rgb(255, 229, 203)'])
+    expect(await page.$eval(dialog + ' [role="combobox"]', (el) => el.textContent)).toBe('Departures')
+    if (SHOTS) await page.screenshot({ path: SHOTS + '/after-preview.png' })
+    await updateGate(7, 9)
+    await page.waitForSelector(dialog + ' [role="status"]')
+    expect(await page.$(insert)).toBeNull()
+    if (SHOTS) await page.screenshot({ path: SHOTS + '/after-stale.png' })
+    await clickByText('Update preview', dialog)
+    expect(await preview()).toEqual(['delayed', 'OsloGate 9', 'rgb(255, 229, 203)'])
+    const [saved] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith('/instances') && r.request().method() === 'POST'),
+      page.click(insert),
+    ])
+    expect(saved.ok(), await saved.text()).toBe(true)
+    expect(JSON.parse(saved.request().postData()!)).toMatchObject({
+      component: project.def,
+      props: { tone: 'delayed', signal: 'false' },
+    })
+    await page.waitForSelector('[data-component-preview]', { hidden: true })
+    const checkRows = async (gate: number) => {
+      await until(async () => {
+        for (const child of page.frames()) {
+          // A new main revision replaces the thumbnail while we read the stage.
+          // Puppeteer throws synchronously for a frame already detached.
+          if (child.detached) continue
+          const rows = await child
+            .evaluate(() =>
+              [...document.querySelectorAll<HTMLElement>('.flight[data-tondo-instance]')].map((el) => [
+                el.textContent,
+                getComputedStyle(el).backgroundColor,
+              ]),
+            )
+            .catch(() => [])
+          if (rows.length === 2 && rows.every((row) => row[0]?.endsWith('Gate ' + gate))) {
+            expect(rows).toEqual([
+              ['●LisbonGate ' + gate, 'rgb(214, 245, 234)'],
+              ['OsloGate ' + gate, 'rgb(255, 229, 203)'],
+            ])
+            return true
+          }
+        }
+        return false
+      }, 'both customized rows in the displayed frame')
+    }
+    await checkRows(9)
+    if (SHOTS) await page.screenshot({ path: SHOTS + '/after-insert.png' })
+    await updateGate(9, 12)
+    await checkRows(12)
+    await page.reload()
+    await checkRows(12)
+    if (SHOTS) await page.screenshot({ path: SHOTS + '/after-return.png' })
+
+    try {
+      await page.setViewport({ width: 390, height: 844, hasTouch: true, isMobile: true })
+      await page.waitForSelector('button[aria-label="Layers"]')
+      await page.tap('button[aria-label="Layers"]')
+      await page.waitForSelector('[data-slot="panel-icon-tab"]')
+      await page.$eval('[data-slot="sheet-content"]', async (sheet) => {
+        await Promise.all(sheet.getAnimations().map((animation) => animation.finished))
+      })
+      await switchTab('Components')
+      await page.waitForSelector(search)
+      await page.type(search, 'gate delayed')
+      await page.waitForSelector(open)
+      await page.tap(open)
+      expect(await preview()).toEqual(['delayed', '●OsloGate 12', 'rgb(255, 229, 203)'])
+      if (SHOTS) await page.screenshot({ path: SHOTS + '/after-phone.png' })
+      expect(await page.$eval(dialog, (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await page.tap(dialog + ' [role="switch"]')
+      expect(await preview()).toEqual(['delayed', 'OsloGate 12', 'rgb(255, 229, 203)'])
+      await page.tap(dialog + ' [data-slot="toggle-chip"]')
+      expect(await preview()).toEqual(['scheduled', 'OsloGate 12', 'rgb(230, 239, 252)'])
+      await page.tap(dialog + ' [role="combobox"]')
+      await page.waitForSelector('[role="listbox"]')
+      await page.$eval('[role="listbox"]', async (list) => {
+        await Promise.all(list.getAnimations().map((animation) => animation.finished))
+      })
+      const departures = await page.waitForSelector('[role="option"]::-p-text(Departures)')
+      await departures!.tap()
+      await page.waitForSelector('[role="listbox"]', { hidden: true })
+      const [mobile] = await Promise.all([
+        page.waitForResponse(
+          (response) => response.url().endsWith('/instances') && response.request().method() === 'POST',
+        ),
+        page.tap(insert),
+      ])
+      expect(mobile.ok()).toBe(true)
+      expect(JSON.parse(mobile.request().postData()!).props).toEqual({ signal: 'false' })
+      await page.waitForSelector('[data-slot="components-panel"]', { hidden: true })
+      // Closing the sheet reveals the destination while the camera is
+      // still travelling. Check the settled frame, including its left edge.
+      await page.waitForFunction(() => {
+        const rect = document.querySelector('[data-frame-box]')?.getBoundingClientRect()
+        return rect && rect.left >= 0 && rect.right <= innerWidth && Math.abs(rect.left + rect.right - innerWidth) < 2
+      })
+      if (SHOTS) await page.screenshot({ path: SHOTS + '/phone-insert.png' })
+    } finally {
+      await page.setViewport({ width: 1400, height: 900 })
+    }
   })
 
   // Both runs restart the server and drive dozens of edits, uploads and undos.

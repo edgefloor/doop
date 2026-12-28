@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useRef, useState } from 'react'
-import { activeComponents, type WireComponentDef } from '../../shared/components'
+import { activeComponents, componentSignature, type WireComponentDef } from '../../shared/components'
 import { api, noticeFailure } from '../lib/api'
+import { matchesComponent, matchingChoices } from '../lib/componentSearch'
 import { trackComponentInteraction } from '../lib/componentEvents'
 import { COMPONENT_DRAG_TYPE, goToMain, placeComponent, removeComponent, renameComponent } from '../lib/components'
 import { useT } from '../lib/i18n'
@@ -9,6 +10,8 @@ import { useLibraryResume } from '../lib/libraryResume'
 import { cn } from '@/lib/utils'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { ImportBrowser } from './ComponentImport'
+import { ComponentPreviewDialog } from './ComponentPreviewDialog'
+import { Pressable } from './ui/pressable'
 import { ComponentThumb, usePreviewStamp } from './ComponentThumb'
 import { LibraryNotices, LibrarySection, LibraryUpgradeFlow, PublishLibraryDialog } from './LibrarySection'
 import { ConfirmDialog } from './ui/alert-dialog'
@@ -27,7 +30,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
-import { BookOpenIcon, ComponentIcon, MoreHorizontalIcon, WebIcon } from './ui/icons'
+import { BookOpenIcon, ComponentIcon, MoreHorizontalIcon, SlidersIcon, WebIcon, ZoomInIcon } from './ui/icons'
 import { IconButton } from './ui/icon-button'
 import { Input } from './ui/input'
 import { PanelSearch } from './ui/panel'
@@ -74,7 +77,13 @@ interface CardAction {
 
 /** The library rail: what this canvas has, what it could turn into components,
  *  and what other canvases offer. */
-export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanvasLibrary> }) {
+export function ComponentsPanel({
+  shared,
+  onReveal,
+}: {
+  shared: ReturnType<typeof useCanvasLibrary>
+  onReveal?: () => void
+}) {
   const t = useT()
   const canvasId = useStore((s) => s.canvas?.id)
   const components = useStore((s) => s.canvas?.components)
@@ -92,7 +101,9 @@ export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanva
     reload: shared.reload,
     onPublish: (only) => setPublishing(only ? { only } : {}),
   })
+  const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
+  const [preview, setPreview] = useState<WireComponentDef | null>(null)
   /* importing: the panel lists the other canvases, and one picked opens its components */
   const [browsing, setBrowsing] = useState<'canvases' | 'community' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<WireComponentDef | null>(null)
@@ -101,9 +112,9 @@ export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanva
   const renameFromMenu = useRef(false)
 
   const shown = useMemo(() => {
-    const wanted = query.trim().toLowerCase()
+    const wanted = query.trim()
     return activeComponents(components)
-      .filter((def) => !wanted || `${def.name} ${def.description}`.toLowerCase().includes(wanted))
+      .filter((def) => !wanted || matchesComponent(wanted, componentSignature(def), def.description))
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [components, query])
 
@@ -185,6 +196,7 @@ export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanva
     <>
       <div
         className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-3 pt-2 pb-3"
+        ref={list}
         data-slot="components-panel"
       >
         <LibraryNotices canvasId={canvasId} canEdit={canEdit} status={status} onPublish={() => share()} />
@@ -199,13 +211,12 @@ export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanva
             </Button>
           </div>
         )}
-        {shown.length === 0 && (
-          <p className="px-0.5 text-caption text-ink-soft">
-            {components?.length ? t('components.noMatch') : t('components.empty')}
-          </p>
-        )}
         {shown.map((def) => {
           const actions = actionsFor(def)
+          const choices = def.props.filter((prop) => prop.type === 'boolean' || prop.type === 'enum')
+          const matches = matchingChoices(def, query)
+          const matched = Object.values(matches)
+          const state = choices.flatMap((prop) => prop.options ?? prop.name)
           return (
             <ContextMenu key={def.id}>
               <ContextMenuTrigger asChild disabled={renaming === def.id}>
@@ -223,11 +234,22 @@ export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanva
                       event.dataTransfer.effectAllowed = 'copy'
                     }}
                   >
-                    <ComponentThumb
-                      title={t('components.previewTitle', { name: def.name })}
-                      sheetKey={`${canvasId}:${def.id}:${def.rev}:${previewStamp}`}
-                      load={() => api.componentPreview(canvasId, def.id)}
-                    />
+                    <Pressable
+                      focus="ring"
+                      className="group/preview relative rounded-row"
+                      aria-label={t('components.openPreview', { name: def.name })}
+                      aria-haspopup="dialog"
+                      onClick={() => setPreview(def)}
+                    >
+                      <ComponentThumb
+                        title={t('components.previewTitle', { name: def.name })}
+                        sheetKey={`${canvasId}:${def.id}:${def.rev}:${previewStamp}`}
+                        load={() => api.componentPreview(canvasId, def.id)}
+                      />
+                      <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-row bg-surface p-1.5 text-ink-soft opacity-0 shadow-ring transition-opacity group-hover/preview:opacity-100 group-focus-visible/preview:opacity-100 phone:opacity-100">
+                        <ZoomInIcon size="rail" aria-hidden />
+                      </span>
+                    </Pressable>
                     <span className="flex min-w-0 items-center gap-1.5 text-body text-ink">
                       {def.source?.library ? (
                         <BookOpenIcon
@@ -242,7 +264,8 @@ export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanva
                         <ComponentNameInput def={def} onDone={() => setRenaming(null)} />
                       ) : (
                         <span
-                          className="truncate"
+                          className="line-clamp-2 wrap-anywhere"
+                          title={def.name}
                           onDoubleClick={canEdit && !def.source?.library ? () => setRenaming(def.id) : undefined}
                         >
                           {def.name}
@@ -275,6 +298,23 @@ export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanva
                       </DropdownMenu>
                     </span>
                   </div>
+                  {state.length > 0 && (
+                    <Pressable
+                      className={cn(
+                        'flex min-w-0 items-center gap-1.5 rounded-tag text-caption text-ink-soft hover:text-ink',
+                        matched.length > 0 && 'font-medium text-brand',
+                      )}
+                      aria-haspopup="dialog"
+                      onClick={() => setPreview(def)}
+                    >
+                      <SlidersIcon size="rail" className="shrink-0" aria-hidden />
+                      <span className="truncate">
+                        {matched.length
+                          ? t('components.openPreview', { name: matched.join(' · ') })
+                          : state.join(' · ')}
+                      </span>
+                    </Pressable>
+                  )}
                   {def.description && <p className="line-clamp-2 text-caption text-ink-soft">{def.description}</p>}
                 </article>
               </ContextMenuTrigger>
@@ -291,7 +331,26 @@ export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanva
             </ContextMenu>
           )
         })}
+        {preview && (
+          <ComponentPreviewDialog
+            canvasId={canvasId}
+            initial={preview}
+            query={query}
+            stamp={previewStamp}
+            onClose={(placed) => {
+              setPreview(null)
+              if (placed) onReveal?.()
+            }}
+          />
+        )}
         <LibrarySection
+          empty={
+            shown.length === 0 ? (
+              <p className="px-0.5 text-caption text-ink-soft">
+                {query.trim() ? t('components.noMatch') : t('components.empty')}
+              </p>
+            ) : null
+          }
           canvasId={canvasId}
           canEdit={canEdit}
           query={query}
@@ -339,7 +398,14 @@ export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanva
           }}
         />
       </div>
-      <PanelSearch value={query} placeholder={t('components.search')} onChange={setQuery} />
+      <PanelSearch
+        value={query}
+        placeholder={t('components.search')}
+        onChange={(value) => {
+          setQuery(value)
+          if (list.current) list.current.scrollTop = 0
+        }}
+      />
     </>
   )
 }
