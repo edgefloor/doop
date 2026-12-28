@@ -9,6 +9,7 @@ import { currentMe, offersUpgrade } from '../me'
 import { openUpgrade } from '../upgrade'
 import { offersFeedback, openFeedback } from '../feedback'
 import { currentPageCanvas } from '../pages'
+import { comparisonIds } from '../frameComparison'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
 import { runViewCommand } from '../viewMenu'
@@ -88,6 +89,7 @@ export interface ActionHost {
   findStep(dir: 1 | -1): void
   openExport(): void
   openImport(): void
+  openFrameComparison(): void
   openVersionHistory(): void
   openLink(): void
   placeImage(): void
@@ -620,6 +622,16 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [code('Digit2', { shift: true })],
     enabled: hasSelection,
     run: () => runViewCommand('zoom-selection'),
+  },
+  {
+    id: 'compare-frames',
+    label: 'stage.compareFrames',
+    menu: 'view',
+    section: 2,
+    keys: [code('Digit3', { shift: true })],
+    enabled: () => !!comparisonIds(store()),
+    hideWhenDisabled: true,
+    run: () => h()?.openFrameComparison(),
   },
   {
     id: 'return-from-find',

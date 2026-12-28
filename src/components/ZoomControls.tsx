@@ -1,4 +1,6 @@
 import { useState, type RefObject } from 'react'
+import { actionById, runAction } from '../lib/actions/registry'
+import { comparisonIds } from '../lib/frameComparison'
 import { useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { useCanvasLayout } from '../hooks/use-mobile'
@@ -14,7 +16,7 @@ import {
 } from './ui/dropdown-menu'
 import { Toolbar, ToolbarButton, ToolbarControl, ToolbarDivider } from './ui/toolbar'
 import { Input } from './ui/input'
-import { ArrowLeftIcon, ChevronDownIcon, FullScreenIcon, MinusIcon, PlusIcon } from './ui/icons'
+import { ArrowLeftIcon, ChevronDownIcon, FullScreenIcon, MinusIcon, PanelsDockedIcon, PlusIcon } from './ui/icons'
 import { useT } from '../lib/i18n'
 
 /* The zoom pill in the open canvas: step out, the current
@@ -39,6 +41,10 @@ export function ZoomControls({
 }) {
   const t = useT()
   const isPhone = useCanvasLayout() === 'phone'
+  const compare = useStore(comparisonIds)
+  const again = useStore((s) => s.selectedIds.length === 1)
+  const compareLabel = t(again ? 'stage.compareAgain' : 'stage.compareFrames')
+  const openComparison = () => runAction(actionById('compare-frames'))
   const canReturn = useStore((s) => !!s.findOrigin)
   const returnFromFind = useStore((s) => s.returnFromFind)
   const hasSelection = useStore((s) => s.selectedIds.length > 0)
@@ -67,6 +73,20 @@ export function ZoomControls({
       aria-label={t('canvas.toolZoom')}
       className="h-9 shrink-0 px-1 py-0 phone:h-10 phone:[&_button]:h-8 phone:[&_button]:min-w-8 max-[360px]:[&_button]:min-w-7"
     >
+      {compare && !isPhone && (
+        <>
+          <ToolbarButton
+            aria-label={compareLabel}
+            title={compareLabel + ' ⇧3'}
+            onClick={openComparison}
+            className="flex w-auto gap-1.5 px-2 font-medium text-ink"
+          >
+            <PanelsDockedIcon />
+            <span className="max-lg:hidden">{t(again ? 'stage.compareAgain' : 'stage.compareShort')}</span>
+          </ToolbarButton>
+          <ToolbarDivider />
+        </>
+      )}
       {canReturn && !isPhone && (
         <>
           <ToolbarControl label={`${t('actions.returnFromFind')} ⇧0`} side="top" onClick={returnFromFind}>
@@ -141,6 +161,7 @@ export function ZoomControls({
             {t('canvas.zoomToSelection')}
             {hint('⇧2')}
           </DropdownMenuItem>
+          {compare && isPhone && <DropdownMenuItem onSelect={openComparison}>{compareLabel}</DropdownMenuItem>}
           <DropdownMenuItem onSelect={() => onZoomTo(0.5)}>{t('canvas.zoomTo', { percent: 50 })}</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => onZoomTo(1)}>
             {t('canvas.zoomTo', { percent: 100 })}

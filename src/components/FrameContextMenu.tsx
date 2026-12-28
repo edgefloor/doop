@@ -28,7 +28,8 @@ import {
 } from './ui/context-menu'
 import { CheckIcon } from './ui/icons'
 import { MenuHint } from './ui/menu'
-import { ActionHint, MoveToPageMenu } from './ActionMenuItem'
+import { comparisonIds } from '../lib/frameComparison'
+import { ActionHint, ActionMenuItem, MoveToPageMenu } from './ActionMenuItem'
 import { FrameExportModal } from './FrameExportModal'
 import { clientIntegrations } from '../integrations'
 import { FrameHistoryModal } from './FrameHistoryModal'
@@ -138,6 +139,7 @@ function FrameMenuItems({
   const isThumbnail = useStore((s) => s.canvas?.thumbnailFrameId === frame.id)
   const groupIds = selectedIds.includes(frame.id) ? selectedIds : [frame.id]
   const groupSize = groupIds.length
+  const compare = useStore(comparisonIds)
   const pendingSave = useFrameSaves((s) => groupIds.some((id) => !!s.pending[id]))
   const streaming = useStore((s) => groupIds.some((id) => !!s.streams[id]))
   /* Hide/Show reads as one item: the group shows when every frame in it is hidden */
@@ -226,6 +228,7 @@ function FrameMenuItems({
         {t('stage.copyLink')}
         {groupSize === 1 && <ActionHint id="copy-link" />}
       </ContextMenuItem>
+      {groupSize > 1 && compare && <ActionMenuItem id="compare-frames" />}
       <OrbitMenuItems
         canvasId={frame.canvasId}
         readOnly={readOnly}
