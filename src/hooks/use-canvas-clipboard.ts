@@ -3,6 +3,8 @@ import { useEffect } from 'react'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
 import { isMenuTarget, isModalTarget, isTypingTarget } from '../lib/keys'
 import {
+  type PdfSource,
+  singlePdf,
   copyFrames,
   hasFrameClip,
   hasIncoming,
@@ -22,7 +24,11 @@ import {
 import { isCanvasClipboard, pendingCanvasCopy, writeCanvasClipboard } from '../lib/canvasClipboard'
 import { t as translate } from '../lib/i18n'
 
-export function useCanvasClipboard(canvasId: string, setToast: (message: string | null) => void) {
+export function useCanvasClipboard(
+  canvasId: string,
+  setToast: (message: string | null) => void,
+  reviewPdf?: (input: PdfSource) => void,
+) {
   /* Native copy/cut/paste events let us write the selection's token and read
      clipboard images without asking for clipboard-read permission. */
   useEffect(() => {
@@ -98,6 +104,8 @@ export function useCanvasClipboard(canvasId: string, setToast: (message: string 
       const incoming = splitIncoming([...(e.clipboardData?.files ?? [])], svgMarkupOf(e.clipboardData))
       if (hasIncoming(incoming)) {
         e.preventDefault()
+        const file = singlePdf(incoming)
+        if (file && reviewPdf) return reviewPdf({ file, via: 'paste' })
         pasteFilesCentered(canvasId, incoming).catch((err: Error) => {
           setToast(translate('canvas.pasteImageFailed', { error: err.message }))
           window.setTimeout(() => setToast(null), 4000)
@@ -147,5 +155,5 @@ export function useCanvasClipboard(canvasId: string, setToast: (message: string 
       window.removeEventListener('cut', onCut)
       window.removeEventListener('paste', onPaste)
     }
-  }, [canvasId, setToast])
+  }, [canvasId, setToast, reviewPdf])
 }

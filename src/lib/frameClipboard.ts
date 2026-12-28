@@ -1,9 +1,9 @@
 import { editorSession } from './editorSession'
-import { trackSave } from './editorMutation'
+import { beginMutation, trackSave } from './editorMutation'
 import type { Frame } from '../../shared/types'
 import { api } from './api'
 import { createFrameCopies, discardCopies, type FrameRequest } from './copiedFrames'
-import { useStore } from './store'
+import { canEditOpenCanvas, useStore } from './store'
 import { useCamera } from './camera'
 import { frameHtmlReady } from './pages'
 import { t } from './i18n'
@@ -11,8 +11,11 @@ import { posthog } from './posthog'
 import { recordCreates, replaceFramesTracked } from './history'
 import { ELEMENT_CLIP_KEY, FRAME_CLIP_KEY as CLIP_KEY } from './clipboardKeys'
 import { stageViewportSize } from './framePlacement'
+import { boundsOf } from './rulers'
+import { pageFrames } from '../../shared/pages'
+import { rotatedBounds } from '../../shared/frameRotation'
 import { importSvgInBrowser, looksLikeSvg } from './svgImport'
-import { importPdf, isPdfFile } from './pdfImport'
+import { importPdf, isPdfFile, storePictures, type ImportedPdfPage } from './pdfImport'
 import { formats } from '../integrations/formats'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
@@ -292,6 +295,18 @@ export interface IncomingFiles {
   markup?: string | null
 }
 
+export interface PdfSource {
+  file: File
+  at?: { x: number; y: number }
+  via: 'paste' | 'drop' | 'picker'
+}
+
+/** Preserve the single undo step for mixed and multi-file drops. */
+export function singlePdf(incoming: IncomingFiles) {
+  const { pdfs, vectors, documents, images } = incoming
+  return pdfs.length === 1 && !vectors.length && !documents?.length && !images.length ? pdfs[0] : undefined
+}
+
 function documentReader(file: File) {
   return formats.find((format) => format.clipboard?.accepts(file))?.clipboard
 }
@@ -315,6 +330,107 @@ export function splitIncoming(files: File[], markup: string | null = null): Inco
 
 export function hasIncoming({ images, vectors, pdfs, documents, markup }: IncomingFiles): boolean {
   return images.length > 0 || vectors.length > 0 || pdfs.length > 0 || !!documents?.length || !!markup
+}
+
+/** Keep the row together. Walk down only as far as the first clear gap,
+ *  checking the page again after uploads in case someone added work. */
+function clearPdfRow(row: ReturnType<typeof rowSlots>, frames: Frame[]) {
+  const box = boundsOf(row)!
+  const obstacles = frames
+    .map((frame) => rotatedBounds(frame, frame.rotation ?? 0))
+    .filter((f) => f.x < box.x + box.width + IMAGE_ROW_GAP && f.x + f.width + IMAGE_ROW_GAP > box.x)
+    .sort((a, b) => a.y - b.y)
+  let top = box.y
+  for (const frame of obstacles) {
+    if (frame.y >= top + box.height + IMAGE_ROW_GAP) break
+    top = Math.max(top, Math.ceil(frame.y + frame.height + IMAGE_ROW_GAP))
+  }
+  for (const slot of row) slot.y += top - box.y
+}
+
+async function uploadPicture(canvasId: string, bytes: Uint8Array, mime: string) {
+  return (await api.uploadAsset(canvasId, new Blob([bytes as BlobPart], { type: mime }))).url
+}
+
+const PDF_BATCH_SIZE = 4
+
+async function inPdfBatches<T, R>(items: T[], save: (item: T, index: number) => Promise<R>) {
+  const results: PromiseSettledResult<R>[] = []
+  for (let i = 0; i < items.length; i += PDF_BATCH_SIZE) {
+    const batch = items.slice(i, i + PDF_BATCH_SIZE)
+    results.push(...(await Promise.allSettled(batch.map((item, j) => save(item, i + j)))))
+  }
+  return results
+}
+
+/** Commit only the reviewed pages. Keep every result in its input slot so
+ *  retry can omit successes, even when both uploads and creates fail. */
+export async function placePdfPages(
+  canvasId: string,
+  pages: ImportedPdfPage[],
+  at?: { x: number; y: number },
+  onSaved?: (count: number) => void,
+): Promise<PromiseSettledResult<Frame>[]> {
+  if (!pages.length) return []
+  const mutation = beginMutation(canvasId)
+  const pageId = useStore.getState().activePageId
+  let stopped = false
+  const canPlace = () => {
+    const state = useStore.getState()
+    return !stopped && mutation.current() && state.activePageId === pageId && canEditOpenCanvas(state)
+  }
+  const cancelled = new Error('The original page is no longer open for editing.')
+  if (!pageId || !canPlace()) return pages.map(() => ({ status: 'rejected', reason: cancelled }))
+  const row = rowSlots(
+    pages.map(({ width, height }) => ({ width, height, exact: true })),
+    at,
+  )
+  // Leaving and coming back during an upload still ends the original import.
+  const unsubscribe = useStore.subscribe(() => {
+    if (!canPlace()) stopped = true
+  })
+  return mutation.track(commit(pageId).finally(unsubscribe))
+
+  async function storePage(page: ImportedPdfPage) {
+    if (!canPlace()) throw cancelled
+    // One upload at a time per page. storePictures normally falls back to
+    // inline data on failure. Keep the rejection for a page-level retry.
+    let last = Promise.resolve('')
+    const html = await storePictures(page.html, (bytes, mime) => {
+      last = last.then(() => {
+        if (!canPlace()) throw cancelled
+        return uploadPicture(canvasId, bytes, mime)
+      })
+      return last
+    })
+    await last
+    return html
+  }
+
+  async function commit(targetPage: string) {
+    const stored = await inPdfBatches(pages, storePage)
+    const { canvas } = useStore.getState()
+    if (canvas && canPlace()) clearPdfRow(row, pageFrames(canvas, targetPage))
+    let saved = 0
+    const results = await inPdfBatches(stored, async (result, i) => {
+      if (result.status === 'rejected') throw result.reason
+      if (!canPlace()) throw cancelled
+      const frame = await api.createFrame(canvasId, {
+        ...row[i]!,
+        name: pages[i]!.name,
+        html: result.value,
+        pageId: targetPage,
+      })
+      onSaved?.(++saved)
+      return frame
+    })
+    const created = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
+    if (created.length && mutation.current()) {
+      recordCreates(created)
+      if (canPlace()) useStore.getState().selectMany(created.map((frame) => frame.id))
+    }
+    return results
+  }
 }
 
 /** One frame to create, sized and named, with its markup ready. */
@@ -370,6 +486,7 @@ async function importIncoming(
   }))
   if (sources.length && !vectors.length && !images.length && !documents.length)
     throw new Error('The SVG has no shapes to import.')
+  const errors = new Set<string>()
   const read = await Promise.allSettled(
     documents.map(async ({ file, reader }) => {
       reader?.validate(file)
@@ -378,14 +495,13 @@ async function importIncoming(
         fileStem(file.name) || (reader ? 'Document' : 'PDF'),
         {
           importSvg: importSvgInBrowser,
+          onTruncated: (count) => errors.add(t('panels.pdfTruncated', { file: file.name, count })),
           /* pictures become assets, so a photo-heavy page stays under the frame's size cap */
-          storeImage: async (bytes, mime) =>
-            (await api.uploadAsset(canvasId, new Blob([bytes as BlobPart], { type: mime }))).url,
+          storeImage: (bytes, mime) => uploadPicture(canvasId, bytes, mime),
         },
       )
     }),
   )
-  const errors = new Set<string>()
   const pages = read.flatMap<Prepared>((result, index) => {
     const { reader } = documents[index]!
     if (result.status === 'rejected') {
@@ -416,6 +532,10 @@ async function importIncoming(
     prepared.map((p) => p.size),
     at,
   )
+  if (incoming.pdfs.length && prepared.length) {
+    const { canvas, activePageId } = useStore.getState()
+    if (canvas?.id === canvasId && activePageId) clearPdfRow(placed, pageFrames(canvas, activePageId))
+  }
   /* a bitmap whose upload fails (too large, say) drops out on its own; the
      others keep their slots */
   const ready = await Promise.allSettled(

@@ -1,3 +1,4 @@
+import { isModalTarget } from '../lib/keys'
 import { useEffect } from 'react'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { trackComponentInteraction } from '../lib/componentEvents'
@@ -8,10 +9,14 @@ import {
   dropLibraryComponent,
   parseLibraryDrag,
 } from '../lib/components'
-import { dropFiles, hasIncoming, splitIncoming } from '../lib/frameClipboard'
+import { type PdfSource, singlePdf, dropFiles, hasIncoming, splitIncoming } from '../lib/frameClipboard'
 import { t as translate } from '../lib/i18n'
 
-export function useCanvasDrop(canvasId: string, setToast: (message: string | null) => void) {
+export function useCanvasDrop(
+  canvasId: string,
+  setToast: (message: string | null) => void,
+  reviewPdf?: (input: PdfSource) => void,
+) {
   /* Image, SVG and PDF files dragged in from the desktop land as frames
      centered on the drop point. Every file drag is claimed, so a drop the
      canvas cannot take (a viewer, a spreadsheet) is refused instead of the browser opening the file in
@@ -50,7 +55,7 @@ export function useCanvasDrop(canvasId: string, setToast: (message: string | nul
       endDrag()
       if (!carriesFiles(e) || e.defaultPrevented) return
       e.preventDefault()
-      if (!canEditOpenCanvas(useStore.getState())) return
+      if (isModalTarget(document.body) || !canEditOpenCanvas(useStore.getState())) return
       const componentId = e.dataTransfer?.getData(COMPONENT_DRAG_TYPE)
       if (componentId) {
         trackComponentInteraction('insert_instance')
@@ -68,7 +73,10 @@ export function useCanvasDrop(canvasId: string, setToast: (message: string | nul
       }
       const incoming = splitIncoming([...(e.dataTransfer?.files ?? [])])
       if (!hasIncoming(incoming)) return
-      dropFiles(canvasId, incoming, { x: e.clientX, y: e.clientY }).catch((err: Error) => {
+      const at = { x: e.clientX, y: e.clientY }
+      const file = singlePdf(incoming)
+      if (file && reviewPdf) return reviewPdf({ file, at, via: 'drop' })
+      dropFiles(canvasId, incoming, at).catch((err: Error) => {
         setToast(translate('canvas.dropImageFailed', { error: err.message }))
         window.setTimeout(() => setToast(null), 4000)
       })
@@ -86,5 +94,5 @@ export function useCanvasDrop(canvasId: string, setToast: (message: string | nul
       window.removeEventListener('dragend', endDrag)
       endDrag()
     }
-  }, [canvasId, setToast])
+  }, [canvasId, setToast, reviewPdf])
 }

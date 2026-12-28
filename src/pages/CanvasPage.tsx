@@ -68,7 +68,7 @@ import { ShortcutsSheet } from '../components/ShortcutsSheet'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
 import { getIdentity, setName } from '../lib/identity'
-import { hasIncoming, pasteFilesCentered, splitIncoming } from '../lib/frameClipboard'
+import { hasIncoming, pasteFilesCentered, singlePdf, splitIncoming, type PdfSource } from '../lib/frameClipboard'
 import { editorSession, openEditorSession } from '../lib/editorSession'
 import { useStore as useDraftStore } from 'zustand'
 import { useFrameSaves } from '../lib/frameSaves'
@@ -359,14 +359,16 @@ export function CanvasPage({
      flag comes off the URL once the page is up, the same way ?connect=1 does —
      stripping it in the initializer loses it to the remount that follows the
      canvas load */
-  const [importRequested] = useState(() => new URLSearchParams(location.search).get('import'))
+  const [showImport, setShowImport] = useState<boolean | string | PdfSource>(() => {
+    const source = new URLSearchParams(location.search).get('import')
+    return source && source !== '1' ? source : !!(source || ghInstallPass || ghInstallError)
+  })
   useEffect(() => {
     const url = new URL(location.href)
     if (!url.searchParams.has('import')) return
     url.searchParams.delete('import')
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
-  const [showImport, setShowImport] = useState(!!ghInstallPass || !!ghInstallError || !!importRequested)
   /* the page's frames and the selection when Export opened — a snapshot,
      so canvas changes mid-flow don't swap what the checklist shows */
   const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[] } | null>(null)
@@ -448,8 +450,8 @@ export function CanvasPage({
   }, [selectedId])
 
   useCanvasKeyboard(!!presenting)
-  useCanvasClipboard(canvasId, setToast)
-  useCanvasDrop(canvasId, setToast)
+  useCanvasClipboard(canvasId, setToast, setShowImport)
+  useCanvasDrop(canvasId, setToast, setShowImport)
 
   function showToast(msg: string) {
     setToast(msg)
@@ -1243,7 +1245,9 @@ export function CanvasPage({
           const files = [...(e.target.files ?? [])]
           e.target.value = ''
           const incoming = splitIncoming(files)
-          if (!hasIncoming(incoming)) return
+          if (readOnly || !hasIncoming(incoming)) return
+          const file = singlePdf(incoming)
+          if (file) return setShowImport({ file, via: 'picker' })
           pasteFilesCentered(canvasId, incoming).catch((err: Error) =>
             showToast(translate('canvas.pasteImageFailed', { error: err.message })),
           )
@@ -1283,7 +1287,8 @@ export function CanvasPage({
           canvasId={canvasId}
           installPass={ghInstallPass}
           installError={ghInstallError}
-          initialSource={importRequested && importRequested !== '1' ? importRequested : null}
+          pdf={typeof showImport === 'object' ? showImport : undefined}
+          initialSource={typeof showImport === 'object' ? 'pdf' : typeof showImport === 'string' ? showImport : null}
           onClose={() => {
             setShowImport(false)
             setGhInstallPass(null)

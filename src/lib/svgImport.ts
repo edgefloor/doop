@@ -35,6 +35,8 @@ export interface ImportedSvg {
   height: number
   /** How many editable shapes, text and image layers the file gave. */
   layers: number
+  /** Expansion or traversal stopped at a safety limit. */
+  incomplete?: boolean
 }
 
 /** Where a shape's paint comes from: the browser's computed styles (so
@@ -276,11 +278,13 @@ function hrefOf(el: Element): string | null {
  *  symbol becomes a nested svg sized by the use. */
 function expandUses(root: Element, maxElements = MAX_ELEMENTS) {
   let budget = maxElements
+  let incomplete = false
   const stack: Element[] = []
   const expand = (use: Element, depth: number) => {
     const id = hrefOf(use)?.trim()
     const target = id?.startsWith('#') ? byId(root, id.slice(1)) : null
     if (!target || depth > 8 || stack.includes(target) || target.contains(use) || budget <= 0) {
+      incomplete = true
       use.remove()
       return
     }
@@ -316,6 +320,7 @@ function expandUses(root: Element, maxElements = MAX_ELEMENTS) {
     stack.pop()
   }
   for (const use of [...root.querySelectorAll('use')]) if (root.contains(use)) expand(use, 0)
+  return incomplete
 }
 
 /* ---- walking the tree ---- */
@@ -386,6 +391,7 @@ function nameOf(el: Element): string {
 class Walker {
   layers = 0
   visited = 0
+  incomplete = false
   private readonly read: StyleReader
   /** The viewport a shape's percentages refer to: the nearest svg's viewBox. */
   private viewport: Viewport
@@ -400,7 +406,10 @@ class Walker {
   }
 
   visit(el: Element, parentCtm: Matrix): Node | null {
-    if (++this.visited > this.maxElements || this.layers >= this.maxLayers) return null
+    if (++this.visited > this.maxElements || this.layers >= this.maxLayers) {
+      this.incomplete = true
+      return null
+    }
     const tag = el.localName
     if (el.namespaceURI !== SVG_NS || SKIP_TAGS.has(tag)) return null
     if (this.read(el, 'display') === 'none') return null
@@ -452,7 +461,7 @@ class Walker {
     }
   }
 
-  group(el: Element, ctm: Matrix): Node | null {
+  group(el: Element, ctm: Matrix): Extract<Node, { kind: 'group' }> | null {
     const children: Node[] = []
     for (const child of el.children) {
       const node = this.visit(child, ctm)
@@ -507,7 +516,11 @@ class Walker {
     element.removeAttribute('opacity')
     ;(element as HTMLElement).style.removeProperty('opacity')
     if (!element.getAttribute('style')) element.removeAttribute('style')
-    bakeStyles(element, el, this.read, [...PAINT_PROPS, ...TEXT_PROPS, ...EFFECT_PROPS])
+    // An image cannot use text styles. Copying the editor's inherited font
+    // stack would make a picture alone request the UI's hosted typefaces.
+    const props =
+      el.localName === 'image' ? [...PAINT_PROPS, ...EFFECT_PROPS] : [...PAINT_PROPS, ...TEXT_PROPS, ...EFFECT_PROPS]
+    bakeStyles(element, el, this.read, props)
     this.layers++
     return { kind: 'raw', name: nameOf(el), element, ctm, opacity: opacityOf(this.read(el, 'opacity')) }
   }
@@ -845,7 +858,7 @@ class Writer {
 
 /** Read one SVG document into a standalone canvas element. `null` when the
  *  markup is not SVG or draws nothing an element could hold. */
-function importSvg(root: SVGSVGElement, name: string, options: ImportOptions = {}): ImportedSvg | null {
+function importSvg(root: SVGSVGElement, name: string, options: ImportOptions, incomplete: boolean): ImportedSvg | null {
   const read = options.styles ?? attributeStyles
   const key = options.key ?? `svg${Math.random().toString(36).slice(2, 8)}`
   const size = rootSize(root)
@@ -857,11 +870,19 @@ function importSvg(root: SVGSVGElement, name: string, options: ImportOptions = {
      whole: it is walked as the group it is */
   const whole = walker.group(root, multiply(walker['transformOf'](root), rootCtm))
   if (!whole) return null
-  const unwrapped = unwrap([whole])
+  // The single-path shortcut stretches an icon to its shell. A page must
+  // preserve a lone mark's own size and position within the sheet.
+  const unwrapped = options.box === 'root' ? [{ ...whole, children: unwrap(whole.children) }] : unwrap([whole])
   const content = options.box === 'root' ? { x: 0, y: 0, ...size } : contentBox(unwrapped, { x: 0, y: 0, ...size })
   if (!content || content.width <= 0 || content.height <= 0) return null
   const html = new Writer(root, content, key, read).document(unwrapped, name)
-  return { html, width: content.width, height: content.height, layers: walker.layers }
+  return {
+    html,
+    width: content.width,
+    height: content.height,
+    layers: walker.layers,
+    ...(incomplete || walker.incomplete ? { incomplete: true } : {}),
+  }
 }
 
 /** Parse markup and import it with its own attributes as the styles. */
@@ -869,8 +890,7 @@ export function importSvgMarkup(markup: string, name: string, options: ImportOpt
   const root = parseSvgMarkup(markup)
   if (!root) return null
   sanitize(root)
-  expandUses(root, options.maxElements)
-  return importSvg(root, name, options)
+  return importSvg(root, name, options, expandUses(root, options.maxElements))
 }
 
 /** In a browser: mount the file out of sight, inside a shadow root so its
@@ -879,17 +899,17 @@ export function importSvgInBrowser(markup: string, name: string, options: Import
   const parsed = parseSvgMarkup(markup)
   if (!parsed) return null
   sanitize(parsed)
-  expandUses(parsed, options.maxElements)
+  const incomplete = expandUses(parsed, options.maxElements)
   const host = document.createElement('div')
   host.setAttribute('aria-hidden', 'true')
   /* out of sight without `visibility`, which would inherit into the file and hide every shape */
-  host.style.cssText = 'position:fixed;left:-100000px;top:0;opacity:0;pointer-events:none;contain:strict;'
+  host.style.cssText = 'all:initial;position:fixed;left:-100000px;top:0;opacity:0;pointer-events:none;contain:strict;'
   const shadow = host.attachShadow({ mode: 'closed' })
   const root = document.importNode(parsed, true) as unknown as SVGSVGElement
   shadow.append(root)
   document.body.append(host)
   try {
-    return importSvg(root, name, { ...options, styles: options.styles ?? computedStyles })
+    return importSvg(root, name, { ...options, styles: options.styles ?? computedStyles }, incomplete)
   } finally {
     host.remove()
   }
