@@ -24,6 +24,7 @@ vi.mock('../src/lib/api', () => ({
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 
 const { useStore } = await import('../src/lib/store')
+const room = await import('../src/lib/ws')
 const { TokensSection } = await import('../src/components/TokensPanel')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
 
@@ -105,6 +106,8 @@ describe('TokensSection', () => {
   afterEach(() => {
     act(() => root.unmount())
     container.remove()
+    vi.restoreAllMocks()
+    useStore.getState().setCanvas(null)
   })
 
   /* the theme rows under the Themes heading */
@@ -192,6 +195,139 @@ describe('TokensSection', () => {
     })
     /* only what changed: the rename and the cleared theme value */
     expect(setToken).toHaveBeenCalledWith('c1', '--color-ink', { newName: '--color-text', themes: { dark: null } })
+  })
+
+  it('groups unique frame references by page and follows aliases under the same theme only', () => {
+    const canvas = useStore.getState().canvas!
+    const hero = canvas.frames[0]!
+    act(() =>
+      useStore.getState().setCanvas({
+        ...canvas,
+        pages: [
+          { id: 'one', name: 'Storefront' },
+          { id: 'two', name: 'Orders' },
+        ],
+        frames: [
+          {
+            ...hero,
+            html: '<p style="color: var(--color-ink, red); background: var( --color-ink ); border-color: var(--action)">',
+          },
+          { ...hero, id: 'f2', pageId: 'two', name: 'Receipt', html: '<p style="color: var(--action)">' },
+          {
+            ...hero,
+            id: 'f3',
+            name: 'Unrelated',
+            html: '<p style="color:var(--wrong-theme); background:var(--color-ink-2)">',
+          },
+        ],
+        tokens: [
+          ...canvas.tokens!,
+          token('--link', 'color', '#fff', { themes: { dark: 'var(--color-ink)' } }),
+          token('--action', 'color', 'var(--link)'),
+          token('--wrong-theme', 'color', 'var(--link)', { themes: { dark: '#fff' } }),
+        ],
+      }),
+    )
+    act(() => button('color-ink').click())
+    const trigger = button('References')
+    expect(trigger.textContent).toContain('2 frames · 2 tokens')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(button('Delete').disabled).toBe(true)
+    const modal = document.querySelector('[data-slot="modal"]')!
+    expect(modal.textContent).toContain('Change the alias in “link”')
+    act(() => trigger.click())
+    expect(modal.textContent).toContain('linkAlias · dark')
+    expect(modal.textContent).toContain('actionvia link · dark')
+    expect(modal.textContent).toContain('StorefrontHeroDirect · via action')
+    expect(modal.textContent).toContain('OrdersReceiptvia action')
+    expect(modal.textContent).not.toContain('Unrelated')
+    expect(modal.textContent).not.toContain('wrong-theme')
+    type(input('Name'), 'brand')
+    expect(trigger.textContent).toContain('2 frames · 2 tokens')
+    act(() => useStore.getState().setTokensLocal(canvas.tokens!, ['dark']))
+    expect(trigger.textContent).toContain('1 frame')
+    expect(modal.textContent).not.toContain('Receipt')
+    expect(button('Delete').disabled).toBe(false)
+    expect(setToken).not.toHaveBeenCalled()
+  })
+
+  it('checks remaining pages on request, skips stale and pending HTML, and retries without losing the draft', async () => {
+    const canvas = useStore.getState().canvas!
+    const hero = canvas.frames[0]!
+    const card = { ...hero, id: 'card', pageId: 'two', name: 'Card' }
+    const waiting = { ...hero, id: 'waiting', pageId: 'one', name: 'Pending' }
+    act(() => {
+      useStore.getState().setCanvas(
+        {
+          ...canvas,
+          pages: [
+            { id: 'one', name: 'Storefront' },
+            { id: 'two', name: 'Orders' },
+          ],
+          frames: [hero, card, waiting],
+        },
+        ['one'],
+      )
+      useStore.setState({ pendingFrames: { waiting: true } })
+    })
+    const release = vi.fn()
+    const hold = vi.spyOn(room, 'showFrames').mockReturnValue(release)
+    const load = vi.spyOn(room, 'loadPages').mockRejectedValueOnce(new Error('timeout'))
+    act(() => button('color-ink').click())
+    type(input('Name'), 'brand')
+    const modal = document.querySelector('[data-slot="modal"]')!
+    expect(modal.textContent).toContain('1 of 3 frames checked')
+    expect(load).not.toHaveBeenCalled()
+    act(() => button('References').click())
+    expect(modal.textContent).toContain('Hero')
+    expect(modal.textContent).not.toContain('Pending')
+    expect(modal.textContent).not.toContain('Card')
+    await act(async () => button('Check all pages').click())
+    expect(modal.textContent).toContain('Couldn’t load all frames.')
+    expect(modal.textContent).toContain('Hero')
+    act(() => button('Try again').click())
+    expect(button('Checking…').disabled).toBe(true)
+    expect(load).toHaveBeenLastCalledWith(['two', 'one'])
+    act(() => useStore.getState().setPageFrames('one', [hero, { ...waiting, html: '<p/>' }]))
+    expect(modal.textContent).toContain('2 of 3 frames checked')
+    await act(async () => useStore.getState().setPageFrames('two', [card]))
+    expect(hold).toHaveBeenCalledWith(['card', 'waiting'])
+    expect(modal.textContent).toContain('2 frames')
+    expect(modal.textContent).toContain('OrdersCard')
+    expect(modal.textContent).not.toContain('frames checked')
+    expect(input('Name').value).toBe('brand')
+    expect(useStore.getState().activePageId).toBe('one')
+    act(() => button('Cancel').click())
+    expect(release).toHaveBeenCalledOnce()
+    expect(setToken).not.toHaveBeenCalled()
+  })
+
+  it('offers the same inspection to viewers and withdraws a delete confirmation when access changes', () => {
+    act(() => button('color-ink').click())
+    act(() => button('Delete').click())
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('1 frame')
+    act(() => useStore.getState().setRole('view', false))
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(document.body.textContent).toContain('View Color token')
+    expect(input('Name').disabled).toBe(true)
+    act(() => button('References').click())
+    expect(document.querySelector('[data-slot="modal"]')?.textContent).toContain('Hero')
+    expect(document.querySelector('[data-slot="modal-actions"]')?.textContent).toBe('Close')
+    act(() => useStore.getState().setRole('edit', true))
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  })
+
+  it('distinguishes partial results from an empty scan and refreshes when a stream settles', () => {
+    act(() => useStore.getState().setStream('f1', { name: 'Artist', color: '#eee' }))
+    act(() => button('color-ink').click())
+    const modal = document.querySelector('[data-slot="modal"]')!
+    expect(modal.textContent).toContain('No references found so far.')
+    expect(modal.textContent).toContain('0 of 1 frame checked')
+    expect(modal.textContent).not.toContain('Check all pages')
+    act(() => useStore.getState().setStream('f1', null))
+    expect(button('References').textContent).toContain('1 frame')
+    act(() => useStore.getState().patchFrameLocal('f1', { html: '<p style="color:#111">' }))
+    expect(modal.textContent).toContain('No references in frames or other tokens.')
   })
 
   it('edits the number on a click of its glyph, the scrub handle', () => {

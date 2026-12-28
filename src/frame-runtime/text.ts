@@ -58,9 +58,11 @@ export interface TextRunEdit {
 export interface TextStyleSummary {
   values: Partial<Record<TextStyleKey, string>> | null
   mixed: Partial<Record<TextStyleKey, boolean>>
+  metricBindings: Record<'line-height' | 'letter-spacing', string>
 }
 
-type TextStyleKey = 'fontFamily' | 'fontSize' | 'fontWeight' | 'color'
+const textStyleKeys = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'color'] as const
+type TextStyleKey = (typeof textStyleKeys)[number]
 
 const textProps: readonly string[] = TEXT_STYLE_PROPERTIES
 const layerTextProps: readonly string[] = LAYER_TEXT_PROPERTIES
@@ -98,30 +100,58 @@ export function isTextBlock(el: Element): boolean {
   })
 }
 
+/* getComputedStyle turns even a unitless line height into pixels. Keep a
+   ratio from the stylesheet when Typed OM exposes it, and keep an inline
+   length in its original unit so nudging it won't freeze it in pixels. */
+export function textMetric(
+  layer: HTMLElement,
+  run: HTMLElement,
+  cs: CSSStyleDeclaration,
+  key: 'lineHeight' | 'letterSpacing',
+  property: 'line-height' | 'letter-spacing',
+) {
+  let authored = run.style[key]
+  if (!authored && layer.style[key] && cs[key] === getComputedStyle(layer)[key]) authored = layer.style[key]
+  const token = /^var\(\s*(--[\w-]+)\s*\)$/.exec(authored)?.[1]
+  const binding = token ? authored : ''
+  if (token) authored = cs.getPropertyValue(token).trim()
+  if (authored && CSS.supports(property, authored) && /^(?:normal|[+-]?(?:\d*\.)?\d+[a-z%]*)$/i.test(authored))
+    return { value: authored, binding }
+  if (key === 'lineHeight' && cs.lineHeight !== 'normal' && run.computedStyleMap) {
+    const height = run.computedStyleMap().get('line-height')
+    if (height) return { value: String(height), binding }
+  }
+  return { value: cs[key], binding }
+}
+
 /* The text styles of el's runs, as the Design panel shows them: the
    selected run's while editing, else the first run's, with a flag for each
    property whose runs disagree (Figma's "Mixed"). */
-export function textStyleSummary(el: Element): TextStyleSummary {
+export function textStyleSummary(el: HTMLElement): TextStyleSummary {
   const nodes = textNodesIn(el, selectedTextRange(el))
-  const keys: TextStyleKey[] = ['fontFamily', 'fontSize', 'fontWeight', 'color']
   const mixed: TextStyleSummary['mixed'] = {}
+  const metricBindings = { 'line-height': '', 'letter-spacing': '' }
   let values: TextStyleSummary['values'] = null
   nodes.forEach((node) => {
-    const cs = getComputedStyle(node.parentElement!)
-    if (!values) {
-      const first: Partial<Record<TextStyleKey, string>> = {}
-      keys.forEach((key) => {
-        first[key] = cs[key]
-      })
-      values = first
-      return
-    }
-    const seen = values
-    keys.forEach((key) => {
-      if (cs[key] !== seen[key]) mixed[key] = true
+    const run = node.parentElement!
+    const cs = getComputedStyle(run)
+    const first = !values
+    const seen: Partial<Record<TextStyleKey, string>> = (values ??= {})
+    textStyleKeys.forEach((key) => {
+      if (mixed[key]) return
+      let value = cs[key]
+      if (key === 'lineHeight' || key === 'letterSpacing') {
+        const property = key === 'lineHeight' ? 'line-height' : 'letter-spacing'
+        const metric = textMetric(el, run, cs, key, property)
+        value = metric.value
+        if (first) metricBindings[property] = metric.binding
+        else if (metric.binding !== metricBindings[property] || value !== seen[key]) metricBindings[property] = ''
+      }
+      if (first) seen[key] = value
+      else if (value !== seen[key]) mixed[key] = true
     })
   })
-  return { values, mixed }
+  return { values, mixed, metricBindings }
 }
 
 export function isTextPatch(styles: StylePatch): boolean {

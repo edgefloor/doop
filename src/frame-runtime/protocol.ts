@@ -33,6 +33,7 @@ import type { TextFormatCommand, TextFormatState } from '../lib/richText'
 import type { DrawingHit, HitInfo, HoverHit } from './hit'
 import type { ImageCropQuery, ImageCropTarget } from './images'
 import type { PathInfo, PathQuery } from './paths'
+import type { StyleSample } from '../lib/repeatStyle'
 import type { Rect, Size } from './types'
 
 /** a message with nothing besides its type */
@@ -46,6 +47,14 @@ type Picked = { selected?: string | string[] }
 export type ReqId = number | string
 
 export interface FrameRequests {
+  'tondo:repeat-style': {
+    send: { id: number } & (
+      | { phase: 'read'; selectors: string[]; properties: string[] }
+      | { phase: 'preview' | 'apply'; source: string; targets: { selector: string; styles: Record<string, string> }[] }
+      | { phase: 'cancel' }
+    )
+    reply: { ok: boolean; previewUnavailable?: boolean; samples?: (StyleSample | null)[] }
+  }
   /** the element summary the Design panel shows */
   'tondo:inspect': { send: { selector: string }; reply: { info: ElementInfo | null } }
   /** the frame's own fill: what its root paints */

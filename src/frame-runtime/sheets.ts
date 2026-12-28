@@ -24,6 +24,16 @@ export let vOutlineSheet: CSSStyleSheet | null = null
    too. Only an inline `style="transition: … !important"` is out of reach. */
 export let stillSheet: CSSStyleSheet | null = null
 let stillHolds = 0
+
+export let repeatSheet: CSSStyleSheet | null = null
+
+export function setRepeatSheet(sheet: CSSStyleSheet | null) {
+  if (repeatSheet === sheet) return
+  const rest = document.adoptedStyleSheets.filter((s) => s !== repeatSheet)
+  repeatSheet = sheet
+  document.adoptedStyleSheets = sheet ? rest.concat(sheet) : rest
+}
+
 /* The canvas's cursor, worn by the whole document. On the canvas the frame
    sits under a shield that takes the pointer, but the browser can still
    show the cursor the document asks for (a link's hand, a design's

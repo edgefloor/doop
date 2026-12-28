@@ -159,9 +159,16 @@ export interface ElementInfo {
   fontSize: number | null
   fontWeight: string
   fontFamily: string
+  /** CSS literals including unitless line heights, relative lengths and normal. */
+  lineHeight: string
+  letterSpacing: string
+  /** Shared token bindings of the inspected runs, which can differ from their layer's. */
+  metricBindings?: Record<'line-height' | 'letter-spacing', string>
   /** Text properties whose runs disagree (the selected run's while editing,
    *  else the whole layer's); the Design panel shows "Mixed" for them. */
-  textMixed?: Partial<Record<'fontFamily' | 'fontSize' | 'fontWeight' | 'color', boolean>>
+  textMixed?: Partial<
+    Record<'fontFamily' | 'fontSize' | 'fontWeight' | 'lineHeight' | 'letterSpacing' | 'color', boolean>
+  >
   /** Font faces declared by this frame, including linked web fonts. */
   fontFamilies: string[]
   textAlign: string

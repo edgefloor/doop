@@ -43,6 +43,7 @@ import {
 import { setCropEditing } from './cropVisibility'
 import { imageCropTarget, replaceImage } from './images'
 import { inspect, rootFill } from './inspect'
+import { repeatStyle } from './repeatStyle'
 import { render } from './morph'
 import { editGeometry } from './move'
 import { pathInfo, setMovingDrawing, setPathEditing } from './paths'
@@ -256,6 +257,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   'tondo:runtime-port': (_d, ev) => {
     if (!runtimePort && ev.ports && ev.ports[0]) adoptRuntimePort(ev.ports[0])
   },
+  'tondo:repeat-style': (d) => answer('tondo:repeat-style-result', d.reqId, repeatStyle(d)),
   'tondo:inspect': (d) => answer('tondo:inspect-result', d.reqId, { info: inspect(d.selector) }),
   /* one Design panel edit across every layer picked in this frame: begun,
      previewed and committed as one undo step, then read back per layer */

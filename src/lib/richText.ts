@@ -13,7 +13,14 @@ export type TextFormatState = Partial<Record<TextFormatCommand, boolean>>
 
 /** Design panel text properties a selection inside an edited element scopes
  *  to its own runs; set on the whole layer, they override its runs. */
-export const TEXT_STYLE_PROPERTIES = ['font-family', 'font-size', 'font-weight', 'color'] as const
+export const TEXT_STYLE_PROPERTIES = [
+  'font-family',
+  'font-size',
+  'font-weight',
+  'line-height',
+  'letter-spacing',
+  'color',
+] as const
 
 /** The type a pasted look (⌥⌘V) carries from one text layer to another. It
  *  is read off the source's first text run, since ⌘B / ⌘I / ⌘U format a
