@@ -149,7 +149,7 @@ export const panels = {
   activityAgents: 'Agents',
   activityComments: 'Comments',
   activityCommentsOpen: { one: 'Comments · {count} open', other: 'Comments · {count} open' },
-  activityCommentsTitle: 'Comments — every thread pinned on this page',
+  activityCommentsTitle: 'Comments across the canvas',
   activityActivity: 'Activity',
   activityMemory: 'Memory',
   activityMemoryTitle: 'Design memory — style guides and saved decisions',

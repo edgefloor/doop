@@ -150,7 +150,7 @@ export const panels: Catalog['panels'] = {
   activityAgents: 'Агенты',
   activityComments: 'Комментарии',
   activityCommentsOpen: { one: 'Комментарии · открыто — {count}', other: 'Комментарии · открыто — {count}' },
-  activityCommentsTitle: 'Комментарии — все обсуждения на странице',
+  activityCommentsTitle: 'Комментарии на всём холсте',
   activityActivity: 'События',
   activityMemory: 'Память',
   activityMemoryTitle: 'Память дизайна — руководства по стилю и сохранённые решения',

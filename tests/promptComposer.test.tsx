@@ -1068,6 +1068,16 @@ describe('the Agents tab composer', () => {
     expect(useStore.getState().flyTo).toBeNull()
   })
 
+  it('leaves the reviewer in place when a frame arrives after they open a thread', async () => {
+    await render()
+    await type('a hero')
+    await press('Enter')
+    act(() => useStore.getState().setOpenCommentThread('feedback'))
+    act(() => useStore.getState().setOpenCommentThread(null))
+    act(() => useStore.getState().upsertFrame(frameOn(canvas.id, 'delivered')))
+    expect(useStore.getState().flyTo).toBeNull()
+  })
+
   it('flies the camera to the first new frame after a send', async () => {
     await render()
     await type('a hero')

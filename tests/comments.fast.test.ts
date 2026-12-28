@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { openThreadCount, pageThreads, threadState } from '../src/lib/comments'
+import { canvasThreads, matchThread, openThreadCount, pageThreads, threadState } from '../src/lib/comments'
 import { isComposingEnter } from '../src/lib/keys'
-import type { Canvas, ElementComment } from '../shared/types'
-
-/**
- * The Comments panel lists the threads on the page in view — pinned to its
- * frames or to the canvas itself: replies fold under their root, resolved
- * roots read as resolved, and the rail badge counts only the open ones.
- */
+import type { ElementComment } from '../shared/types'
 
 const frame = (id: string, pageId?: string) => ({
   id,
@@ -18,6 +12,9 @@ const frame = (id: string, pageId?: string) => ({
   width: 10,
   height: 10,
   html: '',
+  createdAt: 0,
+  updatedAt: 0,
+  updatedBy: 'Ada',
   ...(pageId ? { pageId } : {}),
 })
 const canvas = {
@@ -28,7 +25,7 @@ const canvas = {
     { id: 'p2', name: 'Page 2' },
   ],
   frames: [frame('legacy'), frame('hero', 'p1'), frame('pricing', 'p2')],
-} as unknown as Canvas
+}
 
 function comment(id: string, frameId: string, at: number, extra: Partial<ElementComment> = {}): ElementComment {
   return { id, canvasId: 'c', frameId, elementId: 'h1h1h1', snippet: '', from: 'Ada', text: id, at, ...extra }
@@ -48,6 +45,72 @@ const comments: ElementComment[] = [
   comment('orphan', 'hero', 15, { parentId: 'gone' }),
   comment('root-a', 'hero', 10),
 ]
+
+describe('canvasThreads', () => {
+  it('orders pins and frame threads across pages by latest activity, including resolved roots', () => {
+    const mixed = [canvasComment('pin', 'p2', 45), ...comments]
+    const threads = canvasThreads(mixed, canvas)
+    expect(threads.map((t) => [t.root.id, t.page.name])).toEqual([
+      ['root-a', 'Page 1'],
+      ['pin', 'Page 2'],
+      ['root-c', 'Page 2'],
+      ['root-b', 'Page 1'],
+    ])
+    expect(canvasThreads(mixed, null)).toEqual([])
+  })
+
+  it('follows a moved frame and skips missing frames and pages in both lists and badges', () => {
+    const moved = { ...canvas, frames: [frame('hero', 'p2'), frame('pricing', 'gone')] }
+    const pins = [
+      canvasComment('deleted-page', 'gone', 60),
+      canvasComment('other-canvas', 'p2', 75, { canvasId: 'other' }),
+      comment('other-reply', 'hero', 80, { canvasId: 'other', parentId: 'root-a' }),
+      comment('deleted-frame', 'absent', 55, { pageId: 'p1', x: 1, y: 1 }),
+      ...comments,
+    ]
+    const threads = canvasThreads(pins, moved)
+    expect(threads.map((t) => t.root.id)).toEqual(['root-a'])
+    expect(threads[0]?.page).toBe(moved.pages[1])
+    expect(threads[0]?.lastAt).toBe(50)
+    expect(pageThreads(pins, moved, 'p1')).toEqual([])
+    expect(pageThreads(pins, moved, 'p2')).toEqual(threads)
+    expect(openThreadCount(pins, moved, 'p1')).toBe(0)
+    expect(openThreadCount(pins, moved, 'p2')).toBe(1)
+    expect(openThreadCount(pins, moved, 'gone')).toBe(0)
+  })
+
+  it('assigns legacy frames and canvas pins to the implicit first page', () => {
+    const legacy = { id: 'c', frames: [frame('legacy')] }
+    const pins = [canvasComment('pin', 'c:page1', 50), ...comments]
+    expect(canvasThreads(pins, legacy).map((t) => [t.root.id, t.page.id])).toEqual([
+      ['pin', 'c:page1'],
+      ['root-b', 'c:page1'],
+    ])
+    expect(openThreadCount(pins, legacy, null)).toBe(1)
+  })
+})
+
+describe('matchThread', () => {
+  const root = comment('root', 'hero', 10, { from: 'María', text: 'Check the café layout' })
+  const early = comment('early', 'hero', 20, { parentId: root.id, from: 'Doop', authorKind: 'agent', text: 'Try red' })
+  const later = comment('later', 'hero', 30, { parentId: root.id, text: 'Try blue for the layout' })
+  const last = comment('last', 'hero', 40, { parentId: root.id, text: 'Done' })
+  const thread = canvasThreads([last, early, later, root], canvas)[0]!
+
+  it('prefers the root for blank, location, author and message matches, even when a reply also matches', () => {
+    for (const query of ['  ', 'PAGE 1', 'Hero', '  MARIA ', 'cafe', 'cafe\u0301', 'layout']) {
+      expect(matchThread(thread, query)).toBe(root)
+    }
+  })
+
+  it('finds the newest matching reply by text or displayed author without reordering replies', () => {
+    expect(matchThread(thread, '  tRy ')).toBe(later)
+    expect(matchThread(thread, 'orbit')).toBe(early)
+    expect(matchThread(thread, 'Doop')).toBeUndefined()
+    expect(matchThread(thread, '.*')).toBeUndefined()
+    expect(thread.replies).toEqual([early, later, last])
+  })
+})
 
 describe('pageThreads', () => {
   it('groups replies under their root, oldest first, and drops orphans', () => {
@@ -113,6 +176,7 @@ describe('comments pinned to the canvas', () => {
   })
 
   it('counts them in the open badge', () => {
+    expect(openThreadCount(mixed, canvas)).toBe(4)
     expect(openThreadCount(mixed, canvas, 'p1')).toBe(2)
     expect(openThreadCount(mixed, canvas, 'p2')).toBe(2)
     expect(openThreadCount([canvasComment('done', 'p1', 1, { resolvedAt: 2 })], canvas, 'p1')).toBe(0)

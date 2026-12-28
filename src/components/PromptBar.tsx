@@ -89,6 +89,9 @@ function flyToNextFrame(canvasId: string, taskId: string, extraKnown: string[]) 
     /* null while a canvas loads — only a different canvas ends the watch */
     if (!s.canvas) return
     if (s.canvas.id !== canvasId) return stop()
+    // A reviewer who opened a thread or chose a leader owns the camera,
+    // even if the agent delivers after they finish reading.
+    if (s.openCommentThreadId || s.following) return stop()
     // An in-place edit or a stopped request has no new frame coming.
     // Don't fly to the next thing a collaborator happens to draw.
     if (previous.tasks !== s.tasks) {

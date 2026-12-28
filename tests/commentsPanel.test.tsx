@@ -17,7 +17,11 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
-  useStore.setState({ openCommentThreadId: null, commentReplyDrafts: {} })
+  useStore.setState({
+    openCommentThreadId: null,
+    commentReplyDrafts: {},
+    commentFilters: useStore.getInitialState().commentFilters,
+  })
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -412,8 +416,78 @@ it('keeps the same draft and mention when moving between the panel and pin, then
   expect(useStore.getState().openCommentThreadId).toBe('fare')
   expect(container.querySelector('[aria-pressed=true]')?.textContent).toContain('Resolved')
   expect(container.querySelector('[data-comment-popover] [role=status]')?.textContent).toContain('Sam Lee')
-  expect(container.querySelector('textarea,input')).toBeNull()
+  expect(container.querySelector('textarea, [data-comment-popover] input')).toBeNull()
   expect(container.querySelector('[aria-label="Copy link to comment"]')).toBeTruthy()
   act(() => useStore.getState().setComments([]))
   expect(useStore.getState().openCommentThreadId).toBeNull()
+})
+
+it('searches other pages and preserves the query, scope and drafts across panel returns', async () => {
+  const { api } = await import('../src/lib/api')
+  vi.spyOn(api, 'canvasPeople').mockResolvedValue([])
+  const pin: ElementComment = {
+    id: 'fare',
+    canvasId: 'trip',
+    pageId: 'tickets',
+    x: 1540,
+    y: 200,
+    text: 'Which total?',
+    snippet: '',
+    from: 'Ada',
+    at: 1,
+  }
+  const reply = { ...pin, id: 'reply', parentId: pin.id, text: 'Include the upgrade.', from: 'Sam', at: 2 }
+  const canvas: Canvas = {
+    id: 'trip',
+    name: 'Trip',
+    createdAt: 1,
+    updatedAt: 3,
+    role: 'comment',
+    pages: [
+      { id: 'home', name: 'Overview' },
+      { id: 'tickets', name: 'Tickets' },
+    ],
+    frames: [],
+  }
+  useStore.setState({
+    canvas,
+    activePageId: 'home',
+    flyTo: null,
+    comments: [pin, reply, { ...reply, id: 'later', text: 'Approved', at: 3 }],
+    commentReplyDrafts: { fare: { text: 'I’ll check.', mentions: [] } },
+  })
+  const panel = <CommentsPanel />
+  await act(async () => root.render(panel))
+  const input = () => container.querySelector<HTMLInputElement>('[aria-label="Search comments"]')!
+  const row = () => container.querySelector<HTMLButtonElement>('[aria-label*="Which total"]')
+  const store = useStore.getState
+  expect(row()?.getAttribute('aria-label')).toContain('Tickets')
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), 'upgrade')
+    input().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(store()).toMatchObject({ activePageId: 'home', flyTo: null, openCommentThreadId: null })
+  expect(container.textContent).toContain(reply.text)
+  expect(container.textContent).not.toContain('Approved')
+  act(() => store().setCommentFilters({ pageOnly: true }))
+  expect(row()).toBeNull()
+  act(() => root.render(null))
+  await act(async () => root.render(panel))
+  expect(input().value).toBe('upgrade')
+  expect(row()).toBeNull()
+  await act(async () => store().setCommentFilters({ pageOnly: false }))
+  expect(container.querySelector('textarea')?.value).toBe('I’ll check.')
+  act(() => row()!.click())
+  expect(store()).toMatchObject({
+    activePageId: 'tickets',
+    openCommentThreadId: pin.id,
+    commentTargetId: reply.id,
+    flyTo: { point: { x: 1540, y: 200 } },
+  })
+  act(() => store().setRole('view', false))
+  act(() => store().setOpenCommentThread(null))
+  expect(container.querySelector('textarea')).toBeNull()
+  expect(store().commentTargetId).toBeNull()
+  act(() => store().setCanvas(null))
+  expect(store().commentFilters).toEqual(useStore.getInitialState().commentFilters)
 })

@@ -231,10 +231,12 @@ page: [INDEX.md](INDEX.md).
   followed to the frame it works on (`agentFollowFrame`, by `locatePresence`), fitted into the open
   stage, onto its page first, and again whenever that frame changes, moves or grows. Agents leave
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
-  follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
-  camera move of our own, Esc, the pill's ✕ or another canvas. When following ends without a move,
+  follow outlives that (`followedAgent` keeps it named and the pill says it is idle). Opening a comment
+  pin, choosing a camera destination or moving the camera ends a follow immediately, as do Esc, the
+  pill's ✕ and leaving the canvas. Opening a thread or starting a follow also cancels the pending
+  camera jump to a new frame from the prompt bar. When following ends without a move,
   the last followed view stays on screen. It cannot replace the saved page or camera until the
-  viewer moves the camera themselves. Tests include `follow.fast.test.ts` and `pageCanvas.browser.test.ts`.
+  viewer moves the camera themselves. Tests include `stageFollow.test.tsx`, `follow.fast.test.ts` and `pageCanvas.browser.test.ts`.
 - View options (`src/lib/viewOptions.ts`, per browser under `tondo:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read

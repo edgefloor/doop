@@ -6,6 +6,14 @@ page: [INDEX.md](INDEX.md).
 
 ## Comments
 
+- Comments opens on all pages. The rail and tab count open threads across the canvas, including
+  pins on pages whose frame HTML has yet to load. This page limits the panel to the current page.
+  Search matches page and frame names, displayed authors and messages in the room’s current history
+  (up to 100 messages). Open and Resolved counts reflect the search and page scope. The filters
+  survive closing the panel or phone sheet until leaving the canvas. A matching reply appears in
+  context under its root, even if a newer reply exists. Choosing the row opens the matching message.
+  New replies follow the reader only at the end of the thread. Latest reply jumps back there.
+  Tests include `comments.fast.test.ts`, `commentsPanel.test.tsx` and `commentReview.browser.test.ts`.
 - Only one pin is open at a time. An outside click, Escape or another pin closes it. A pan leaves it open.
   The pin and Comments panel share the draft, picked mention IDs, pending send and retry state until
   resolution or leaving the canvas. While a pin is open its row highlights the conversation and the

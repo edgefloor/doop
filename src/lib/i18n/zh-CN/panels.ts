@@ -147,7 +147,7 @@ export const panels: Catalog['panels'] = {
   activityAgents: 'Agent',
   activityComments: '评论',
   activityCommentsOpen: { one: '评论 · {count} 条未解决', other: '评论 · {count} 条未解决' },
-  activityCommentsTitle: '评论——此页面上固定的所有讨论串',
+  activityCommentsTitle: '画布中的所有评论',
   activityActivity: '动态',
   activityMemory: '记忆',
   activityMemoryTitle: '设计记忆——样式指南和已保存的决策',

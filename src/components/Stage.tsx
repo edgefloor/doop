@@ -498,19 +498,20 @@ export function Stage({
      Search and selection settle immediately, other destinations glide into view. */
   const flyTo = useStore((s) => s.flyTo)
   useEffect(() => {
-    if (!flyTo) return
+    const state = useStore.getState()
+    if (!flyTo || state.flyTo !== flyTo) return
     const el = ref.current
     if (!el) return
     const from = useCamera.getState().viewport
     if ('view' in flyTo) {
-      if (useStore.getState().activePageId !== flyTo.pageId) return
+      if (state.activePageId !== flyTo.pageId) return
       cameraPage.current = flyTo.pageId
       setViewport(flyTo.view)
       return
     }
-    const state = useStore.getState()
     let target: Viewport
     if ('point' in flyTo) {
+      cameraPage.current = state.activePageId
       target = {
         x: el.clientWidth / 2 - flyTo.point.x * from.zoom,
         y: el.clientHeight / 2 - flyTo.point.y * from.zoom,
@@ -550,7 +551,7 @@ export function Stage({
     const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
     let last = from
     let raf = requestAnimationFrame(function step(now: number) {
-      if (useCamera.getState().viewport !== last) return
+      if (useStore.getState().flyTo !== flyTo || useCamera.getState().viewport !== last) return
       const k = ease(Math.min(1, (now - start) / DURATION))
       setViewport({
         x: from.x + (target.x - from.x) * k,
@@ -806,6 +807,8 @@ export function Stage({
         return
       }
       const started = s.following !== prev.following
+      // A new leader may have no camera or frame yet.
+      if (started) target = null
       if (followedAgent(s)) {
         if (started || (agentFollowInputsChanged(s, prev) && agentFollowKey(agentFollowFrame(s)) !== agentKey))
           retarget()

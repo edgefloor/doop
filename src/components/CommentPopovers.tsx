@@ -24,7 +24,7 @@ import { Button } from './ui/button'
 import { Pressable } from './ui/pressable'
 import { Textarea } from './ui/textarea'
 import { Tooltip } from './ui/tooltip'
-import { CheckIcon, CommentIcon, EditIcon, LinkIcon, SparkIcon, SyncIcon } from './ui/icons'
+import { ArrowDownIcon, CheckIcon, CommentIcon, EditIcon, LinkIcon, SparkIcon, SyncIcon } from './ui/icons'
 import { IconButton } from './ui/icon-button'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
 import { MentionText, useAgentMention, useMentionPicker } from './MentionPicker'
@@ -608,11 +608,24 @@ export function CommentThread({
   const canEdit = useStore(canEditOpenCanvas) && !root.resolvedAt
   const userId = authClient.useSession().data?.user.id
   const [editing, setEditing] = useState<ElementComment | null>(null)
-  const listRef = useRef<HTMLDivElement>(null)
-  /* a long conversation opens (and grows) scrolled to its newest message */
-  useEffect(() => {
-    if (!editing) listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
-  }, [thread.length, editing])
+  const targetId = useStore((s) => (s.openCommentThreadId === root.id ? s.commentTargetId : null))
+  const { listRef, target, showLatest } = useThreadScroll(root.id, targetId, thread.length, !!editing)
+  const latest = showLatest && thread.length > 1 && (
+    <Button
+      size="inline"
+      variant="bare"
+      className="shrink-0 gap-1 self-start text-brand phone:size-10"
+      aria-label={t('stage.latestReply')}
+      title={t('stage.latestReply')}
+      onClick={() => {
+        const list = listRef.current!
+        list.scrollTop = list.scrollHeight
+      }}
+    >
+      <ArrowDownIcon className="size-3 phone:size-4" />
+      <span className="phone:sr-only">{t('stage.latestReply')}</span>
+    </Button>
+  )
   return (
     <div
       data-comment-popover
@@ -624,18 +637,18 @@ export function CommentThread({
       onPointerDown={(e) => e.stopPropagation()}
     >
       {detached && <p className="mb-2 text-label text-ink-soft">{t('stage.commentDetached')}</p>}
-      <div
-        ref={listRef}
-        onScroll={(e) => {
-          const list = e.currentTarget
-          list.style.maskImage = list.scrollTop > 1 ? 'linear-gradient(transparent, black 16px)' : ''
-        }}
-        className="-mx-1 min-h-0 max-h-[280px] overflow-y-auto overscroll-contain px-1"
-      >
+      <div ref={listRef} className="-mx-1 min-h-0 max-h-[280px] overflow-y-auto overscroll-contain px-1">
         {thread.map((c, i) => {
           const status = agentStatus(c, t)
           return (
-            <div key={c.id} className={cn(i > 0 && 'mt-2 border-t border-line-soft pt-2')}>
+            <div
+              key={c.id}
+              ref={c.id === targetId ? target : undefined}
+              className={cn(
+                i > 0 && 'mt-2 border-t border-line-soft pt-2',
+                c.id === targetId && 'rounded-row bg-brand/5 px-1.5 py-1.5',
+              )}
+            >
               <div className="flex items-center justify-between gap-2 text-label">
                 <b className="min-w-0 truncate font-medium" style={{ color: commentAuthorColor(c.from) }}>
                   {commentAuthor(c)}
@@ -709,11 +722,13 @@ export function CommentThread({
               </span>
             </span>
           )}
+          {latest}
           <ThreadLink root={root} />
         </div>
       )}
       {canComment && !editing && (
         <ThreadReply
+          latest={latest}
           root={root}
           placeholder={canEdit ? t('stage.replyAskAgent') : t('stage.replyEllipsis')}
           onReply={onReply}
@@ -723,6 +738,50 @@ export function CommentThread({
       )}
     </div>
   )
+}
+
+/** A search opens at the matching message. Keep following new replies only
+ *  while reading the end. Fitting the card above or below a moving pin can
+ *  resize the list between setting scrollTop and receiving its scroll event. */
+function useThreadScroll(rootId: string, targetId: string | null, length: number, editing: boolean) {
+  const listRef = useRef<HTMLDivElement>(null)
+  const target = useRef<HTMLDivElement>(null)
+  const atEnd = useRef(true)
+  const [showLatest, setShowLatest] = useState(false)
+  const follow = useEffectEvent((list: HTMLDivElement) => {
+    if (!editing && atEnd.current) list.scrollTop = list.scrollHeight
+  })
+
+  useLayoutEffect(() => {
+    const list = listRef.current!
+    const match = target.current
+    atEnd.current = !match
+    if (match) list.scrollTop = match.offsetTop - list.offsetTop - 12
+    let height = list.clientHeight
+    function sync() {
+      if (height !== list.clientHeight) return // resize will settle this
+      atEnd.current = list.scrollHeight - height - list.scrollTop <= 2
+      setShowLatest(!atEnd.current)
+      const top = list.scrollTop > 1 ? 'transparent, black 12px' : 'black'
+      const bottom = atEnd.current ? 'black' : 'black calc(100% - 12px), transparent'
+      list.style.maskImage = `linear-gradient(${top}, ${bottom})`
+    }
+    const resize = new ResizeObserver(() => {
+      height = list.clientHeight
+      follow(list)
+      sync()
+    })
+    resize.observe(list)
+    list.addEventListener('scroll', sync)
+    return () => {
+      resize.disconnect()
+      list.removeEventListener('scroll', sync)
+    }
+  }, [rootId, targetId])
+  useLayoutEffect(() => {
+    follow(listRef.current!)
+  }, [length, editing, rootId, targetId])
+  return { listRef, target, showLatest }
 }
 
 function ThreadLink({ root }: { root: ElementComment }) {
@@ -815,12 +874,14 @@ function CommentEditor({ original, onClose }: { original: ElementComment; onClos
 
 /** The reply field and Resolve / Reply actions under an open thread. */
 function ThreadReply({
+  latest,
   resolving,
   root,
   placeholder,
   onReply,
   onResolve,
 }: {
+  latest: ReactNode
   resolving: boolean
   root: ElementComment
   placeholder: string
@@ -841,7 +902,7 @@ function ThreadReply({
   })
   return (
     <>
-      <div className="relative mt-2 border-t border-line-soft pt-2">
+      <div className="relative mt-2 flex gap-1 border-t border-line-soft pt-2">
         {skillMenu.menu}
         <Textarea
           ref={fieldRef}
@@ -867,6 +928,7 @@ function ThreadReply({
               void onSend(mentions.picked(reply))
           }}
         />
+        {latest}
         {mentions.list}
       </div>
       {failed && (

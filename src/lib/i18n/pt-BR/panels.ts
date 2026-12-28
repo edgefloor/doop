@@ -149,7 +149,7 @@ export const panels: Catalog['panels'] = {
   activityAgents: 'Agentes',
   activityComments: 'Comentários',
   activityCommentsOpen: { one: 'Comentários · {count} aberto', other: 'Comentários · {count} abertos' },
-  activityCommentsTitle: 'Comentários — todas as conversas fixadas nesta página',
+  activityCommentsTitle: 'Comentários em todo o canvas',
   activityActivity: 'Atividade',
   activityMemory: 'Memória',
   activityMemoryTitle: 'Memória de design — guias de estilo e decisões salvas',
