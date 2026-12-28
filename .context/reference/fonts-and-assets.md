@@ -70,6 +70,16 @@ page: [INDEX.md](INDEX.md).
   Tondo stores AVIF unchanged and serves it as `image/avif`. As with other raster images, the description
   worker sends the model a JPEG preview and agents get the original image URL.
 
+- Browse uploads (`ImageUploads.tsx`, `server/routes/imagePicker.ts`) requires a signed-in editor.
+  `GET /api/canvases/:id/images` pages through ordinary images using the file tools’ access checks.
+  Search matches descriptions, canvas names and formats. Account results belong to the requester,
+  workspace results come from editable canvases in the current workspace, and hosted requests stay
+  in their organization. Private brand uploads never appear. The server binds an encrypted handle
+  to the requester, scope and destination. Only this canvas’s files include usable asset URLs.
+  `GET …/images/:handle/preview` rechecks access around a bounded raster preview, even for SVG.
+  `POST …/images/:handle/use` reuses a local file or copies the original into the destination
+  under its upload cap via `copyImageToCanvas`. Tests in `imagePickerRoutes.test.ts` and `orbitFiles.test.ts`.
+
 - Uploaded assets from the bucket (`GET /a/<id>.<ext>` in `server/routes/assets.ts`, `signedGetUrl` in
   `server/storage.ts`): the URL in frame HTML is always `/a/<id>.<ext>` on Tondo's origin. By default the
   server reads the asset's row, downloads the object and sends it (immutable, nosniff, open CORS). With

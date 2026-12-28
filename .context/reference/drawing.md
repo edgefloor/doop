@@ -229,8 +229,13 @@ page: [INDEX.md](INDEX.md).
   Drag a grip to the nearest gap (the line switches at row centres) or focus it and use the up and down arrows.
   Solid colours and each fill's opacity edit inline. Image and gradient opacity below 100% uses
   `-webkit-cross-fade` against a transparent gradient where supported, keeping source sizing and stop alphas.
-  The swatch opens Solid, Gradient and Image controls. A new image takes effect after a successful upload or
-  a checked HTTP(S) link. Use image link opens a blank field, keeping stored URLs out of the panel.
+  The swatch opens Solid, Gradient and Image controls. A new image takes effect after a successful upload,
+  a checked HTTP(S) link or a confirmed pick from Browse uploads. Use image link opens a blank field,
+  keeping stored URLs out of the panel. The same chooser serves image layers, backgrounds and component
+  image properties. Canvas, account and workspace results open in a thumbnail grid. Select a thumbnail
+  or use the arrow keys to inspect it before applying. An image from elsewhere requires Copy and use
+  image. Undo reverses the design edit and leaves the copy available on this canvas.
+  See [Images and icons](fonts-and-assets.md#images-and-icons) and `imageUploads.browser.test.ts`.
   Crop is available for a single CSS image and for native images. An `<img>` keeps its own source above
   its CSS backgrounds. SVG paint and multi-selection retain their own controls.
   The gradient preview sets a linear angle or a radial or angular (CSS conic) centre. Edit stops on the ramp

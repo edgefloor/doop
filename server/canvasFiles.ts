@@ -1,7 +1,10 @@
 import { and, desc, eq, gte, ilike, inArray, isNull, like, lt, or, sql } from 'drizzle-orm'
+import { PRO_UPLOAD_BYTES } from '../shared/billing.ts'
+import type { ImageScope } from '../shared/imagePicker.ts'
 import { MAX_CANVAS_NAME } from '../shared/pages.ts'
 import { fileSourceCanvases } from './access.ts'
-import { createAsset } from './assets.ts'
+import { createAsset, sniffMime } from './assets.ts'
+import { CanvasFileError } from './canvasFileError.ts'
 import { db } from './db/index.ts'
 import { assets, canvases } from './db/schema.ts'
 import { uploadCap } from './entitlements.ts'
@@ -23,7 +26,9 @@ const MAX_BYTES = 5 * 1024 * 1024
 interface FileAccess {
   canvasId: string
   userId?: string
-  scope?: 'canvas' | 'account' | 'workspace'
+  scope?: ImageScope
+  /** The editor always has a requester. Agent runs can be automated on the current canvas. */
+  picker?: true
 }
 
 const metadata = {
@@ -50,11 +55,11 @@ const urlFor = (file: { id: string; ext: string }) => `${env.BETTER_AUTH_URL}/a/
 // Hosted credentials belong to one organization. Unbound assets have no organization grant.
 async function fileFilter(access: FileAccess, sourceId?: string | null) {
   const { canvasId, scope = 'canvas' } = access
-  if (scope === 'canvas') return and(ordinaryUpload, eq(assets.canvasId, canvasId))
+  if (scope === 'canvas' && !access.picker) return and(ordinaryUpload, eq(assets.canvasId, canvasId))
   const userId = requester(access)
   const ids = await fileSourceCanvases(userId, canvasId, scope, sourceId)
   const editable = inArray(assets.canvasId, [...ids])
-  if (scope === 'workspace') return and(ordinaryUpload, editable)
+  if (scope !== 'account') return and(ordinaryUpload, editable)
   return and(
     ordinaryUpload,
     eq(assets.ownerId, userId),
@@ -75,11 +80,12 @@ interface FileListOptions extends FileAccess {
   uploaded_before?: string
 }
 
-function matchingMetadata(query: string) {
+function matchingMetadata(query: string, picker = false) {
   const pattern = `%${query.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`
   return or(
     ilike(assets.description, pattern),
-    ilike(assets.id, pattern),
+    // Searching by fragments of a private id would let a picker user reconstruct its public URL.
+    ilike(picker ? canvases.name : assets.id, pattern),
     ilike(assets.mime, pattern),
     ilike(assets.ext, pattern),
   )
@@ -93,7 +99,7 @@ export async function listFiles(access: FileListOptions, offset = 0) {
     throw new Error('uploaded_from must be earlier than uploaded_before.')
   const filter = and(
     await fileFilter(access),
-    query === undefined ? undefined : matchingMetadata(query),
+    query === undefined ? undefined : matchingMetadata(query, access.picker),
     kind === undefined ? undefined : fileKinds[kind],
     from === undefined ? undefined : gte(assets.createdAt, from),
     before === undefined ? undefined : lt(assets.createdAt, before),
@@ -129,14 +135,14 @@ async function findFile(access: FileAccess, id: string) {
   const [file] = await db
     .select(metadata)
     .from(assets)
-    .where(and(eq(assets.id, id), await fileFilter(access, sourceId)))
-  if (!file) throw new Error('File not found in this scope.')
+    .where(and(eq(assets.id, id), access.picker ? fileKinds.image : undefined, await fileFilter(access, sourceId)))
+  if (!file) throw new CanvasFileError(404, 'File not found in this scope.')
   return file
 }
 
 async function contents(file: { id: string; ext: string }) {
   const bytes = await getObject(`${file.id}.${file.ext}`)
-  if (!bytes) throw new Error('File not found in this scope.')
+  if (!bytes) throw new CanvasFileError(404, 'File not found in this scope.')
   return bytes
 }
 
@@ -161,10 +167,49 @@ export async function copyImageToCanvas(access: FileAccess, id: string, uploaded
   if (!source.mime.startsWith('image/')) throw new Error('Select an image to copy.')
   if (source.canvasId === canvasId) return { id: source.id, url: urlFor(source) }
   const cap = uploadCap({ canvasId, userId: ownerId })
-  if (source.size > cap.bytes) throw new Error(cap.message(source.size))
+  if (source.size > cap.bytes) throw new CanvasFileError(413, cap.message(source.size))
   const bytes = await contents(source)
   // Object storage can be slow. Recheck both canvases before sharing the bytes.
   await findFile(access, id)
+  if (bytes.length > cap.bytes) throw new CanvasFileError(413, cap.message(bytes.length))
+  if (access.picker && sniffMime(bytes) !== source.mime) throw new CanvasFileError(422, 'Invalid image.')
   const copy = await createAsset(bytes, { canvasId, ownerId, uploadedBy }, cap)
   return { id: copy.id, url: urlFor(copy) }
+}
+
+// A picker page may request twenty thumbnails at once. Bound downloads as well as
+// decodes, so the queue holds file references instead of full-size source buffers.
+let activePreviews = 0
+const waiting: (() => void)[] = []
+
+export async function previewImage(access: FileAccess & { picker: true }, id: string) {
+  if (waiting.length >= 2 * PAGE) throw new CanvasFileError(503, 'Image previews are busy. Try again shortly.')
+  if (activePreviews >= 2) await new Promise<void>((resolve) => waiting.push(resolve))
+  else activePreviews++
+  try {
+    const file = await findFile(access, id)
+    if (file.size > PRO_UPLOAD_BYTES) throw new CanvasFileError(413, 'Image too large to preview.')
+    const bytes = await getObject(`${file.id}.${file.ext}`, AbortSignal.timeout(15_000))
+    if (!bytes) throw new CanvasFileError(404, 'File not found in this scope.')
+    if (bytes.length > PRO_UPLOAD_BYTES || sniffMime(bytes) !== file.mime)
+      throw new CanvasFileError(422, 'Invalid image.')
+    const { default: sharp } = await import('sharp')
+    // Even SVGs leave the server as pixels. Strip metadata, preserve transparency
+    // and let small vector artwork render at the size of the preview.
+    const preview = await sharp(bytes, { limitInputPixels: 64_000_000, animated: false })
+      .autoOrient()
+      .resize(640, 640, { fit: 'inside', withoutEnlargement: file.mime !== 'image/svg+xml' })
+      .webp({ quality: 85 })
+      .timeout({ seconds: 5 })
+      .toBuffer()
+      .catch(() => {
+        throw new CanvasFileError(422, 'Cannot preview this image.')
+      })
+    await findFile(access, id)
+    return preview
+  } finally {
+    const next = waiting.shift()
+    if (next) next()
+    else activePreviews--
+  }
 }

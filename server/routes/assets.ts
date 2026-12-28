@@ -28,6 +28,7 @@ import { exportScaleSuffix, fitExportScale, fullFrameRenderScale, parseExportSca
 import { holdForResponse, loadCanvas } from '../middleware/canvasLoading.ts'
 import { requireCanvas } from '../middleware/canvasAccess.ts'
 import { sendRenderFailure } from '../middleware/errors.ts'
+import { mountImagePicker } from './imagePicker.ts'
 
 async function privateResource(req: express.Request, canvasId: string | null, ownerId?: string | null) {
   const s = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
@@ -331,6 +332,8 @@ export function mountPublicAssetRoutes(app: express.Express): void {
 }
 
 export function mountCanvasAssetRoutes(app: express.Express): void {
+  mountImagePicker(app)
+
   /* Pasted images use the same type detection and plan limits as MCP uploads.
      A capture stylesheet is stored with a fixed CSS media type and a 5 MB cap. */
   app.post(

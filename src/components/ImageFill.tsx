@@ -2,12 +2,14 @@ import { useRef, useState, type ReactNode } from 'react'
 import type { Frame } from '../../shared/types'
 import { PRO_UPLOAD_BYTES } from '../../shared/billing'
 import { api, errorMessage } from '../lib/api'
+import { editorSession } from '../lib/editorSession'
 import { replaceElementImage, type ElementInfo, type StylePatch } from '../lib/frameBridge'
 import { imageShellBox, parseObjectViewBox } from '../lib/imageCrop'
 import { isLayerLocked } from '../lib/layerEdits'
-import { useStore } from '../lib/store'
+import { canEditOpenCanvas, useStore } from '../lib/store'
+import { ImageUploads } from './ImageUploads'
 import { Button } from './ui/button'
-import { ArrowRightIcon, LinkIcon, UploadIcon, XIcon } from './ui/icons'
+import { ArrowRightIcon, GridIcon, LinkIcon, UploadIcon, XIcon } from './ui/icons'
 import { Input } from './ui/input'
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './ui/popover'
 import { PropertyRow } from './ui/property-field'
@@ -197,6 +199,7 @@ type ImageSettingsProps = {
   src: string
   disabled?: boolean
   onPick: (resolve: () => Promise<string>) => Promise<void>
+  close?: () => void
   /** offers Remove image while there is one */
   onClear?: () => void
   children?: ReactNode
@@ -253,6 +256,7 @@ export function ImagePicker({
         </Button>
       </PopoverTrigger>
       <PopoverContent
+        className="has-[[data-browsing-images]]:invisible"
         side="left"
         align="end"
         sideOffset={24}
@@ -277,6 +281,7 @@ export function ImagePicker({
           src={src}
           disabled={disabled}
           onPick={onPick}
+          close={() => setOpen(false)}
           onClear={
             onClear &&
             (() => {
@@ -291,13 +296,54 @@ export function ImagePicker({
     </Popover>
   )
 }
-export function ImageSettings({ canvasId, src, disabled, onPick, onClear, children }: ImageSettingsProps) {
+
+/** Opening the chooser is the start of the edit, even if comparison takes a while. */
+function imageTarget() {
+  const { canvas, selectedElement, selectedId } = useStore.getState()
+  const id = selectedElement?.frameId ?? selectedId
+  return {
+    id,
+    selector: selectedElement?.selector,
+    html: canvas?.frames.find((frame) => frame.id === id)?.html,
+    session: editorSession(),
+  }
+}
+
+export function ImageSettings({ canvasId, src, disabled, onPick, onClear, close, children }: ImageSettingsProps) {
   const t = useT()
   const input = useRef<HTMLInputElement>(null)
+  const browse = useRef<HTMLButtonElement>(null)
+  const [target, setTarget] = useState<ReturnType<typeof imageTarget> | null>(null)
   const [busy, setBusy] = useState<'upload' | 'url' | null>(null)
   const [error, setError] = useState<string | null>(null)
   // This is a new link, never the existing (possibly embedded) source.
   const [draft, setDraft] = useState<string | null>(null)
+
+  function checkTarget() {
+    const state = useStore.getState()
+    if (disabled || state.canvas?.id !== canvasId || !canEditOpenCanvas(state)) {
+      throw new Error(t('inspector.imageNotEditable'))
+    }
+    const current = imageTarget()
+    if (
+      !target ||
+      target.session.disposed ||
+      current.id !== target.id ||
+      current.selector !== target.selector ||
+      current.html !== target.html
+    ) {
+      throw new Error(t('inspector.imageDesignChanged'))
+    }
+  }
+
+  async function reuse(resolve: () => Promise<string>) {
+    checkTarget()
+    await onPick(async () => {
+      const url = await checkImageUrl(await resolve(), t)
+      checkTarget()
+      return url
+    })
+  }
 
   async function pick(source: File | string) {
     if (busy || disabled) return
@@ -359,6 +405,32 @@ export function ImageSettings({ canvasId, src, disabled, onPick, onClear, childr
             </span>
           </span>
         </Button>
+        <Button
+          ref={browse}
+          data-browsing-images={target ? '' : undefined}
+          size="bar"
+          className="w-full"
+          disabled={!!busy || disabled}
+          onClick={() => {
+            setError(null)
+            setTarget(imageTarget())
+          }}
+        >
+          <GridIcon size="rail" />
+          {t('inspector.browseImages')}
+        </Button>
+        {target && (
+          <ImageUploads
+            canvasId={canvasId}
+            src={src}
+            onPick={reuse}
+            onClose={(used) => {
+              setTarget(null)
+              if (used) close?.()
+              else requestAnimationFrame(() => browse.current?.focus({ preventScroll: true }))
+            }}
+          />
+        )}
         {draft === null ? (
           <Button
             variant="bare"
