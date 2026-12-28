@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { roleOf, toolAllowed, useStore } from '../lib/store'
+import { selectionBounds } from '../lib/selectionBounds'
+import { pickedSelectors, roleOf, toolAllowed, useStore } from '../lib/store'
 import { useCamera, type Viewport } from '../lib/camera'
 import { CanvasViews } from '../lib/canvasViews'
 import { editorViews } from '../lib/editorSession'
@@ -561,50 +562,70 @@ export function Stage({
     }
   }, [fitView, scheduleZoom])
 
-  /** where a fly-to lands: a frame fitted with padding, or a bare world
-   *  point centred at the zoom we already have (a peer's cursor) */
-  function flyTargetFor(
-    req: NonNullable<typeof flyTo>,
-    el: HTMLDivElement,
-    from: { x: number; y: number; zoom: number },
-  ): { x: number; y: number; zoom: number } | undefined {
-    if ('point' in req) {
-      return {
-        x: el.clientWidth / 2 - req.point.x * from.zoom,
-        y: el.clientHeight / 2 - req.point.y * from.zoom,
-        zoom: from.zoom,
-      }
-    }
-    /* the frame's box, even while its page's HTML is on its way */
-    const f = useStore.getState().canvas?.frames.find((x) => x.id === req.frameId)
-    if (!f) return undefined
-    return fitView(el, f, 1)
-  }
-
-  /* a fly-to request (prompt bar): glide the camera to the frame instead of
-     snapping, so the new design streams in on-screen with a bit of drama.
-     The request object stays in the store; only a NEW request re-runs this. */
+  /* The request stays in the store. Only a new request moves the camera.
+     Search and selection settle immediately, other destinations glide into view. */
   const flyTo = useStore((s) => s.flyTo)
   useEffect(() => {
     if (!flyTo) return
     const el = ref.current
     if (!el) return
     const from = useCamera.getState().viewport
-    const target = flyTargetFor(flyTo, el, from)
-    if (!target) return
-    /* the page it flies to is focused on the frame: fitting the whole page when
-       it arrives would take the camera off it */
-    if ('frameId' in flyTo) cameraPage.current = useStore.getState().activePageId
+    if ('view' in flyTo) {
+      if (useStore.getState().activePageId !== flyTo.pageId) return
+      cameraPage.current = flyTo.pageId
+      setViewport(flyTo.view)
+      return
+    }
+    const state = useStore.getState()
+    let target: Viewport
+    if ('point' in flyTo) {
+      target = {
+        x: el.clientWidth / 2 - flyTo.point.x * from.zoom,
+        y: el.clientHeight / 2 - flyTo.point.y * from.zoom,
+        zoom: from.zoom,
+      }
+    } else {
+      const frame = state.canvas?.frames.find((f) => f.id === flyTo.frameId)
+      if (!frame || (flyTo.focus && state.selectedId !== frame.id)) return
+      // Keep a page arriving in the background from fitting over this jump.
+      cameraPage.current = state.activePageId
+      target = fitView(el, frame, 1)
+      if (flyTo.focus) {
+        if (state.selectedElement?.frameId !== frame.id) {
+          setViewport(target)
+          return
+        }
+        const maxZoom = flyTo.focus === 'selection' ? MAX_ZOOM : Math.max(1.25, from.zoom)
+        void selectionBounds(frame, pickedSelectors(state)).then((box) => {
+          // A newer step, a changed frame or a manual pan wins over a late measurement.
+          const live = useStore.getState()
+          if (
+            ref.current !== el ||
+            live.flyTo !== flyTo ||
+            live.selectedElement !== state.selectedElement ||
+            live.selectedElements !== state.selectedElements ||
+            useCamera.getState().viewport !== from ||
+            live.canvas?.frames.find((f) => f.id === frame.id) !== frame
+          )
+            return
+          setViewport(box ? fitView(el, box, maxZoom) : target)
+        })
+        return
+      }
+    }
     const start = performance.now()
     const DURATION = 700
     const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+    let last = from
     let raf = requestAnimationFrame(function step(now: number) {
+      if (useCamera.getState().viewport !== last) return
       const k = ease(Math.min(1, (now - start) / DURATION))
       setViewport({
         x: from.x + (target.x - from.x) * k,
         y: from.y + (target.y - from.y) * k,
         zoom: from.zoom + (target.zoom - from.zoom) * k,
       })
+      last = useCamera.getState().viewport
       if (now - start < DURATION) raf = requestAnimationFrame(step)
     })
     return () => cancelAnimationFrame(raf)
@@ -732,10 +753,10 @@ export function Stage({
     if (c) fitFrames(c.frames, 'all')
   }, [fitFrames])
 
-  /* zoom to the selected frames — with nothing selected there is nothing to
-     fit, so the view stays put */
+  /* Fit the picked layers when inside a frame, otherwise the selected frames. */
   const fitSelection = useCallback(() => {
-    const { selectedIds } = useStore.getState()
+    const { selectedIds, selectedElement, requestFlyTo } = useStore.getState()
+    if (selectedElement) return requestFlyTo(selectedElement.frameId, 'selection')
     const frames = currentPageCanvas()?.frames.filter((f) => selectedIds.includes(f.id)) ?? []
     if (frames.length) fitFrames(frames, 'selection')
   }, [fitFrames])

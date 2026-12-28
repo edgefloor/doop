@@ -32,7 +32,7 @@ import { useT } from '@/lib/i18n'
  *  its "Layers" row: the two must read as one family (a browser test checks
  *  their typography). */
 export const sectionHeading = 'text-caption font-normal text-ink-faint'
-const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
+const sectionBtn = 'size-5 phone:size-9 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 
 /** `onFind` opens Find in the page list's and layer tree's place (`FindPanel`). */
 export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () => void }) {
@@ -357,7 +357,9 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
         pagesPct === null ? { maxHeight: pagesHeightCss(100, minPx) } : { height: pagesHeightCss(pagesPct, minPx) }
       }
     >
-      <div className={cn('mt-1.5 flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
+      <div
+        className={cn('mt-1.5 flex h-6 phone:h-9 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}
+      >
         <span data-slot="page-section-heading" className={sectionHeading}>
           {t('panels.pagesTitle')}
         </span>

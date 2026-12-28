@@ -14,6 +14,13 @@ export function usePinch(ref: RefObject<HTMLDivElement | null>, minZoom: number)
     const el = ref.current
     if (!el) return
     let prev: { dist: number; x: number; y: number } | null = null
+    let remaining: { x: number; y: number } | null = null
+
+    /* pointerdown runs before touchstart. A second finger must not
+       begin another edit, even if it lands on a grip or frame title. */
+    function onDown(e: PointerEvent) {
+      if (e.pointerType === 'touch' && !e.isPrimary) e.stopPropagation()
+    }
 
     function pinchOf(touches: TouchList) {
       const rect = el!.getBoundingClientRect()
@@ -28,6 +35,7 @@ export function usePinch(ref: RefObject<HTMLDivElement | null>, minZoom: number)
     function onStart(e: TouchEvent) {
       if (e.touches.length < 2) return
       e.preventDefault()
+      remaining = null
       prev = pinchOf(e.touches)
       gesture.pinching = true
     }
@@ -47,7 +55,23 @@ export function usePinch(ref: RefObject<HTMLDivElement | null>, minZoom: number)
       })
       prev = cur
     }
+    /* Either finger can be the last one down. It may have started on
+       an edit handle and never reached the stage's ordinary pan handler. */
+    function continuePan(e: PointerEvent) {
+      if (!remaining || e.pointerType !== 'touch') return
+      const vp = useCamera.getState().viewport
+      useStore.getState().setViewport({ ...vp, x: vp.x + e.clientX - remaining.x, y: vp.y + e.clientY - remaining.y })
+      remaining = { x: e.clientX, y: e.clientY }
+    }
+
+    function reset() {
+      prev = null
+      remaining = null
+      gesture.pinching = false
+    }
+
     function onEnd(e: TouchEvent) {
+      if (!gesture.pinching) return
       /* three fingers down and one lifts: the pair that remains may not be
          the pair being tracked, so measure it afresh instead of comparing
          it against the old pair's spread */
@@ -55,19 +79,23 @@ export function usePinch(ref: RefObject<HTMLDivElement | null>, minZoom: number)
         prev = pinchOf(e.touches)
         return
       }
+      const finger = e.touches[0]
+      if (!finger) return reset()
       prev = null
-      gesture.pinching = false
+      remaining = { x: finger.clientX, y: finger.clientY }
     }
-    el.addEventListener('touchstart', onStart, { passive: false })
-    el.addEventListener('touchmove', onMove, { passive: false })
-    el.addEventListener('touchend', onEnd)
-    el.addEventListener('touchcancel', onEnd)
+    const events = new AbortController()
+    const { signal } = events
+    el.addEventListener('pointerdown', onDown, { capture: true, signal })
+    el.addEventListener('touchstart', onStart, { passive: false, signal })
+    el.addEventListener('touchmove', onMove, { passive: false, signal })
+    window.addEventListener('touchend', onEnd, { capture: true, signal })
+    window.addEventListener('touchcancel', onEnd, { capture: true, signal })
+    window.addEventListener('pointermove', continuePan, { capture: true, signal })
+    window.addEventListener('blur', reset, { signal })
     return () => {
-      el.removeEventListener('touchstart', onStart)
-      el.removeEventListener('touchmove', onMove)
-      el.removeEventListener('touchend', onEnd)
-      el.removeEventListener('touchcancel', onEnd)
-      gesture.pinching = false
+      events.abort()
+      reset()
     }
   }, [ref, minZoom])
 }

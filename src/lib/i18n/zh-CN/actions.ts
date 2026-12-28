@@ -153,6 +153,8 @@ export const actions: Catalog['actions'] = {
 
   /* Find, in the Layers tab */
   findLabel: '查找',
+  returnFromFind: '返回搜索前的视图',
+  findPage: '搜索页面 · {page}',
   findPlaceholder: '查找…',
   findOptions: '查找选项',
   findAll: '全部',

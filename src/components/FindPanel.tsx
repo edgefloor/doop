@@ -50,6 +50,7 @@ import {
   XIcon,
 } from './ui/icons'
 import { Input } from './ui/input'
+import { MenuButton } from './ui/menu-button'
 import { PanelBody } from './ui/panel'
 import { Pressable } from './ui/pressable'
 import { SearchField } from './ui/search-field'
@@ -64,15 +65,16 @@ const canReplace = (row: FindRow | undefined): row is TextRow =>
 /** A result to count and step to: the open page's own row is where the person already is. */
 const isStep = (row: FindRow) => row.kind !== 'page' && isResult(row)
 
-/** Shows a result on the canvas: opens the page, or picks the frame, layer or text's element and flies to its frame. */
+/** Shows a result on the canvas: opens the page, or picks the frame, layer or text's element and fits it into view. */
 function reveal(row: FindRow) {
   const s = useStore.getState()
+  if (row.kind !== 'page' || row.page.id !== s.activePageId) s.rememberFindOrigin()
   if (row.kind === 'page') return s.setActivePage(row.page.id)
   s.select(row.frame.id)
   const selector = row.kind === 'layer' ? row.node.selector : row.kind === 'text' ? row.match.selector : null
   /* the frame alone: `select` keeps an element picked in a frame already selected */
   s.pickElement(selector ? { frameId: row.frame.id, selector } : null, true)
-  s.requestFlyTo(row.frame.id)
+  s.requestFlyTo(row.frame.id, 'result')
 }
 
 /**
@@ -82,7 +84,7 @@ function reveal(row: FindRow) {
  * another page is a click away, or ↩ when this page has none, since opening its page searches that one instead.
  * What to look for, and replacing it, are in the options menu. Esc or the ✕ goes back to the lists.
  */
-export function FindPanel({ canvasId }: { canvasId: string }) {
+export function FindPanel({ canvasId, onReveal }: { canvasId: string; onReveal?: () => void }) {
   const t = useT()
   const request = useStore((s) => s.find)
   const query = useStore((s) => s.findQuery)
@@ -151,7 +153,18 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
     reveal(row)
   }, [])
 
+  // A phone's sheet covers the canvas. Dismiss on a direct pick, but keep the
+  // next/previous controls, page changes and replacement workflow inside Find.
+  const pick = useCallback(
+    (row: FindRow) => {
+      go(row)
+      if (row.kind !== 'page' && !replacing) onReveal?.()
+    },
+    [go, onReveal, replacing],
+  )
+
   function step(dir: 1 | -1) {
+    if (loading) return
     const next = at === -1 ? (dir === 1 ? 0 : results.length - 1) : (at + dir + results.length) % results.length
     const row = results[next] ?? elsewhere.find(isResult)
     if (row) go(row)
@@ -235,11 +248,13 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
   }
 
   const asks = !!query.trim()
+  const page = pages && pages.length > 1 ? pages.find((item) => item.id === activePageId) : null
   return (
     <div
       role="search"
       aria-label={t('actions.findLabel')}
       data-slot="find"
+      aria-busy={loading}
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={onKeyDown}
     >
@@ -247,7 +262,7 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
         <div className="flex items-center gap-1">
           <SearchField
             ref={input}
-            className="min-w-0 flex-1"
+            className="min-w-0 flex-1 phone:h-10"
             value={query}
             placeholder={t('actions.findPlaceholder')}
             aria-label={t('actions.findLabel')}
@@ -280,7 +295,7 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
             onWholeWords={changing(setWholeWords)}
             onClosed={() => input.current?.focus()}
           />
-          <IconButton size="sm" aria-label={t('actions.closeFind')} onClick={close}>
+          <IconButton size="sm" className="phone:size-9" aria-label={t('actions.closeFind')} onClick={close}>
             <XIcon width={14} height={14} aria-hidden />
           </IconButton>
         </div>
@@ -319,47 +334,111 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
           </>
         )}
       </div>
-      {results.length > 0 && (
-        <div className="flex h-8 flex-none items-center justify-between pr-2.5 pl-3.5 text-caption text-ink-faint">
-          <span aria-live="polite" data-slot="find-count">
-            {at === -1
-              ? t('actions.findTotal', { count: results.length })
-              : t('actions.findCount', { current: at + 1, total: results.length })}
-          </span>
-          <span className="flex">
-            <IconButton size="sm" aria-label={t('actions.previousMatch')} onClick={() => step(-1)}>
-              <ArrowUpIcon width={14} height={14} aria-hidden />
-            </IconButton>
-            <IconButton size="sm" aria-label={t('actions.nextMatch')} onClick={() => step(1)}>
-              <ArrowDownIcon width={14} height={14} aria-hidden />
-            </IconButton>
-          </span>
+      {(page || results.length > 0) && (
+        <div className="flex h-9 flex-none items-center gap-1 px-2 text-caption text-ink-soft phone:h-11">
+          {page && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <MenuButton
+                  variant="quiet"
+                  className="min-w-0 shrink phone:h-10"
+                  icon={<PageIcon size="rail" className="shrink-0" />}
+                  aria-label={t('actions.findPage', { page: page.name })}
+                >
+                  <span className="truncate">{page.name}</span>
+                </MenuButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                width="md"
+                align="start"
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault()
+                  input.current?.focus()
+                }}
+              >
+                <DropdownMenuRadioGroup
+                  value={page.id}
+                  onValueChange={(id) => {
+                    if (id === page.id) return
+                    startOver()
+                    useStore.getState().rememberFindOrigin()
+                    useStore.getState().setActivePage(id)
+                  }}
+                >
+                  {pages?.map((item) => (
+                    <DropdownMenuRadioItem key={item.id} check="start" value={item.id} className="phone:min-h-11">
+                      <span className="line-clamp-2 wrap-anywhere" title={item.name}>
+                        {item.name}
+                      </span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {results.length > 0 && (
+            <>
+              <span
+                aria-live="polite"
+                data-slot="find-count"
+                className={cn('shrink-0 whitespace-nowrap tabular-nums', page ? 'ml-auto' : 'pl-1.5')}
+              >
+                {at === -1
+                  ? t('actions.findTotal', { count: results.length })
+                  : t('actions.findCount', { current: at + 1, total: results.length })}
+              </span>
+              <span className={cn('flex shrink-0', !page && 'ml-auto')}>
+                <IconButton
+                  size="sm"
+                  className="phone:size-10"
+                  aria-label={t('actions.previousMatch')}
+                  onClick={() => step(-1)}
+                >
+                  <ArrowUpIcon width={14} height={14} aria-hidden />
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  className="phone:size-10"
+                  aria-label={t('actions.nextMatch')}
+                  onClick={() => step(1)}
+                >
+                  <ArrowDownIcon width={14} height={14} aria-hidden />
+                </IconButton>
+              </span>
+            </>
+          )}
         </div>
       )}
       <PanelBody
+        key={activePageId}
         className="px-2 pb-2"
         onScroll={({ currentTarget: list }) => {
           const left = list.scrollHeight - list.scrollTop - list.clientHeight
           if (left < NEAR_END && shown < here.length + elsewhere.length) setLimit(shown + ROWS)
         }}
       >
+        {loading && (
+          <p role="status" className="px-3 py-4 text-center text-label text-ink-soft">
+            {t('stage.pageLoading')}
+          </p>
+        )}
         {asks && !loading && !here.length && !elsewhere.length && (
           <p className="px-3 pt-6 pb-2 text-center text-label text-ink-faint">
             {t('actions.findNone', { query: query.trim() })}
           </p>
         )}
         {here.slice(0, shown).map((row) => (
-          <ResultRow key={row.key} row={row} active={row.key === current} replacing={replacing} onPick={go} />
+          <ResultRow key={row.key} row={row} active={row.key === current} replacing={replacing} onPick={pick} />
         ))}
         {elsewhere.length > 0 && shownElsewhere > 0 && (
           <>
             <h3 className="px-2.5 pt-4 pb-1 text-caption font-normal text-ink-faint">{t('actions.findElsewhere')}</h3>
             {elsewhere.slice(0, shownElsewhere).map((row) => (
-              <ResultRow key={row.key} row={row} active={row.key === current} replacing={false} onPick={go} />
+              <ResultRow key={row.key} row={row} active={row.key === current} replacing={false} onPick={pick} />
             ))}
           </>
         )}
-        {!here.length && !elsewhere.length && (
+        {!loading && !here.length && !elsewhere.length && (
           <p className="px-3 pt-2 text-center text-caption text-ink-faint">{t('actions.findScope')}</p>
         )}
       </PanelBody>
@@ -408,6 +487,7 @@ function FindOptionsMenu({
       <DropdownMenuTrigger asChild>
         <IconButton
           size="sm"
+          className="phone:size-9"
           aria-label={t('actions.findOptions')}
           on={type !== 'all' || options.matchCase || options.wholeWords}
         >
@@ -514,9 +594,10 @@ const ResultRow = memo(function ResultRow({
       aria-current={active || undefined}
       onClick={() => onPick(row)}
       className={cn(
-        'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-row pr-2 text-left text-label text-ink-soft',
+        'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-row pr-2 text-left text-label text-ink-soft phone:h-11 phone:text-body',
         inside ? 'pl-7' : 'pl-2.5',
-        active ? 'bg-paper-deep text-ink' : 'hover:bg-sub',
+        active ? 'bg-brand/10 text-ink [&_svg]:text-brand' : 'hover:bg-sub',
+        !inside && 'font-medium text-ink',
         dimmed && 'opacity-50',
       )}
     >
@@ -549,8 +630,10 @@ const ResultRow = memo(function ResultRow({
           />
         )}
       </span>
-      {row.kind === 'layer' && row.context && (
-        <span className="max-w-[50%] flex-none truncate text-caption text-ink-faint">{row.context}</span>
+      {inside && row.context && (
+        <span title={row.context} className="max-w-[48%] flex-none truncate text-caption text-ink-soft">
+          {row.context}
+        </span>
       )}
       {row.kind === 'text' && replacing && !canReplace(row) && (
         <LockIcon

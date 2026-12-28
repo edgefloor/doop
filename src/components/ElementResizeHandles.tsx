@@ -129,20 +129,14 @@ export function ElementResizeHandles({
     e.stopPropagation()
     e.preventDefault()
     onResizing(true)
-    /* the drag's baseline: finger position and element size the deltas are
-       measured from. Re-anchored while a pinch owns the finger, so the drag
-       resumes from where the finger is (at the zoom it is now) rather than
-       jumping by the pinch's displacement, the way a frame drag does */
-    let origin = { x: e.clientX, y: e.clientY }
+    const origin = { x: e.clientX, y: e.clientY }
     /* the rendered box's far edges in world px, where a drag starts: flow
        layout grows the box right and down whichever side is pulled */
-    let edges = { right: frame.x + rect.x + rect.width, bottom: frame.y + rect.y + rect.height }
+    const edges = { right: frame.x + rect.x + rect.width, bottom: frame.y + rect.y + rect.height }
     const pointerId = e.pointerId
     /* the computed size is what the inline value has to express: a
        content-box element's width excludes its padding, its rect does not */
     let base: Size | null = null
-    /* the size the live document shows after the last applied move */
-    let current: Size | null = null
     let original: StylePatch | null = null
     let flexAxis: 'width' | 'height' | null = null
     /* a scaled element renders larger than its layout box: the pointer's
@@ -183,10 +177,7 @@ export function ElementResizeHandles({
       )
         .then((info: ElementInfo | null) => {
           inFlight = false
-          if (info) {
-            current = { width: info.width ?? info.rect.width, height: info.height ?? info.rect.height }
-            onGeometry(geometryOf(info))
-          }
+          if (info) onGeometry(geometryOf(info))
           /* the move that arrived while this one was out */
           if (!done) flush()
         })
@@ -251,18 +242,7 @@ export function ElementResizeHandles({
     }
     function onMove(ev: PointerEvent) {
       if (ev.pointerId !== pointerId) return
-      if (gesture.pinching) {
-        origin = { x: ev.clientX, y: ev.clientY }
-        if (current && base) {
-          edges = {
-            right: edges.right + (current.width - base.width) * scale.x,
-            bottom: edges.bottom + (current.height - base.height) * scale.y,
-          }
-          base = current
-        }
-        last = null
-        return
-      }
+      if (gesture.pinching) return cancel()
       trackPointer(ev)
       preview()
     }
@@ -293,12 +273,12 @@ export function ElementResizeHandles({
     }
     function onUp(ev: PointerEvent) {
       if (ev.pointerId !== pointerId) return
-      if (ev.type === 'pointercancel') {
+      if (ev.type === 'pointercancel' || gesture.pinching) {
         cancel()
         return
       }
       // Release can carry a position/modifier change newer than the last move.
-      if (!gesture.pinching) trackPointer(ev)
+      trackPointer(ev)
       finish()
       end(moved ? 'commit' : 'cancel')
     }
@@ -387,7 +367,8 @@ export function ElementResizeHandles({
       if (Math.abs(ev.clientX - e.clientX) + Math.abs(ev.clientY - e.clientY) >= MOVE_THRESHOLD_PX) moved = true
     }
     function onMove(ev: PointerEvent) {
-      if (ev.pointerId !== pointerId || gesture.pinching) return
+      if (ev.pointerId !== pointerId) return
+      if (gesture.pinching) return cancel()
       trackPointer(ev)
       preview()
     }
@@ -416,7 +397,7 @@ export function ElementResizeHandles({
     }
     function onUp(ev: PointerEvent) {
       if (ev.pointerId !== pointerId) return
-      if (ev.type === 'pointercancel') {
+      if (ev.type === 'pointercancel' || gesture.pinching) {
         cancel()
         return
       }

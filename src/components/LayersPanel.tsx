@@ -103,7 +103,7 @@ import { Dot } from './ui/dot'
 /* the tree indents 16px per level; frame rows sit at depth 0 */
 const INDENT = 16
 
-const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
+const sectionBtn = 'size-5 phone:size-9 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 const editorChip =
   'inline-flex h-4 flex-none items-center gap-[3px] rounded-full px-1.5 text-micro font-medium leading-none text-white'
 
@@ -291,17 +291,20 @@ export function LayersPanel({
 
   /* the selected frame opens on its own, and a selection made inside a frame
      opens every row above it — derived from the selection during render, not
-     in an effect, so the tree is right on the first paint */
+     in an effect, so the tree is right on the first paint. While Find is
+     stepping through matches, leave the tree alone. Only expand the
+     destination when the list is visible again. */
   const [seenFrame, setSeenFrame] = useState(selectedId)
-  if (seenFrame !== selectedId) {
+  if (!finding && seenFrame !== selectedId) {
     setSeenFrame(selectedId)
     if (selectedId) setExpanded((prev) => new Set(prev).add(selectedId))
   }
-  const [seenElement, setSeenElement] = useState(selectedElement)
-  if (seenElement !== selectedElement) {
-    setSeenElement(selectedElement)
-    if (selectedElement) {
-      const { frameId, selector } = selectedElement
+  const revealElement = finding ? null : selectedElement
+  const [seenElement, setSeenElement] = useState<typeof selectedElement>(null)
+  if (seenElement !== revealElement) {
+    setSeenElement(revealElement)
+    if (revealElement) {
+      const { frameId, selector } = revealElement
       const frame = frames.find((f) => f.id === frameId)
       const above = frame ? (ancestorsOf(layerTreeOf(frame), selector) ?? []) : []
       setExpanded((prev) => {
@@ -697,8 +700,8 @@ export function LayersPanel({
   }
 
   /* ↑↓ walk the visible rows, ⌥↑↓ move the selected layer among its
-     siblings, ←→ close and open rows, ⌫ deletes what is selected, ↵ flies to
-     the frame — the panel is a tree, so it drives like one */
+     siblings, ←→ close and open rows, ⌫ deletes what is selected, ↵ focuses
+     the selected layer — the panel is a tree, so it drives like one */
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if ((e.target as HTMLElement).tagName === 'INPUT') return
     const index = rows.findIndex((r) => r.key === currentKey)
@@ -734,7 +737,11 @@ export function LayersPanel({
         }
         break
       case 'Enter':
-        if (row) useStore.getState().requestFlyTo(row.frame.id)
+        if (row) {
+          useStore.getState().requestFlyTo(row.frame.id, 'result')
+          if (onClose) onClose()
+          else e.currentTarget.blur()
+        }
         break
       case 'Backspace':
       case 'Delete':
@@ -820,7 +827,7 @@ export function LayersPanel({
           <TokensSection />
         </PanelBody>
       )}
-      {tab === 'layers' && finding && canvasId && <FindPanel key={canvasId} canvasId={canvasId} />}
+      {tab === 'layers' && finding && canvasId && <FindPanel key={canvasId} canvasId={canvasId} onReveal={onClose} />}
       {tab === 'layers' && !(finding && canvasId) && (
         <>
           {/* Figma's order: the pages at the top, the frames of the active page
@@ -828,7 +835,12 @@ export function LayersPanel({
           {canvasId && (
             <PagesPanel key={canvasId} canvasId={canvasId} onFind={() => useStore.getState().openFind('find')} />
           )}
-          <div className={cn('mt-1.5 flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
+          <div
+            className={cn(
+              'mt-1.5 flex h-6 phone:h-9 flex-none items-center justify-between pr-2.5 pl-3.5',
+              sectionHeading,
+            )}
+          >
             <span data-slot="frame-section-heading" className={sectionHeading}>
               {t('panels.layersTitle')}
             </span>
@@ -1327,7 +1339,7 @@ function Row({
       role="treeitem"
       aria-selected={selected}
       className={cn(
-        'group relative flex h-7 cursor-default select-none items-center gap-[5px] whitespace-nowrap rounded-row pr-1.5 text-label text-ink-soft hover:bg-sub',
+        'group relative flex h-7 scroll-my-2 cursor-default select-none phone:h-10 items-center gap-[5px] whitespace-nowrap rounded-row pr-1.5 text-label text-ink-soft hover:bg-sub',
         selected && 'bg-paper-deep font-medium text-ink hover:bg-paper-deep [&_[data-icon]]:text-ink',
         /* room under the floating eye and lock, the strip's whole width, so
            neither the name nor a trailing badge runs beneath them: the strip
@@ -1352,7 +1364,10 @@ function Row({
       )}
       <span
         data-icon
-        className={cn('grid size-3 flex-none place-items-center text-ink-faint', onCaret && 'cursor-pointer')}
+        className={cn(
+          'grid size-3 flex-none place-items-center text-ink-faint phone:h-9 phone:w-6',
+          onCaret && 'cursor-pointer',
+        )}
         onDoubleClick={(e) => e.stopPropagation()}
         onClick={(e) => {
           if (!onCaret) return

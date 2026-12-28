@@ -44,6 +44,7 @@ export function usePointerGesture() {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('lostpointercapture', cancel)
       window.removeEventListener('keydown', key)
       handlers.cleanup?.()
     }
@@ -51,6 +52,7 @@ export function usePointerGesture() {
     if (handlers.move) window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', cancel)
+    window.addEventListener('lostpointercapture', cancel)
     if (handlers.escape) window.addEventListener('keydown', key)
     return end
   }

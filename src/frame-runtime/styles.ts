@@ -19,6 +19,7 @@ import { clearTimeout, setTimeout } from './timers'
 import type { StylePatch } from './types'
 import { paintShapes, takeVectorPaint } from './vector'
 import { vectorShapes } from '../lib/vectorShapes'
+import { NUDGE_PAUSE_MS } from '../lib/nudgeTiming'
 
 /* Inline styles the Design panel writes: a typed value or a slider lands at
    once and saves once it settles; a gesture (a drag, a scrub) previews in
@@ -51,6 +52,8 @@ export interface StyleEdit extends TextRunEdit {
 }
 
 let styleTimer: number | null = null
+let nudgeTargets: unknown[] | null = null
+let nudging = false
 export let styleEdit: StyleEdit | null = null
 let panelSelection: string[] | null = null
 let previewOnly = false
@@ -63,10 +66,7 @@ function activeStyleEdits(): StyleEdit[] {
 /* a slider fires many of these a second: one save once it settles */
 function scheduleStyleSave(): void {
   if (styleTimer) clearTimeout(styleTimer)
-  styleTimer = setTimeout(() => {
-    styleTimer = null
-    postEdited()
-  }, 250)
+  styleTimer = setTimeout(flushStyleSave, nudging ? NUDGE_PAUSE_MS : 250)
 }
 
 /** whether a style save is still waiting to go */
@@ -79,7 +79,24 @@ export function flushStyleSave(): void {
   if (!styleTimer) return
   clearTimeout(styleTimer)
   styleTimer = null
-  postEdited()
+  const discrete = nudgeTargets !== null
+  nudgeTargets = null
+  postEdited(discrete)
+}
+
+/** A run of arrows gets one undo step of its own. Save before changing
+ *  targets, while the document still holds only the first adjustment. */
+export function nudgeLayers(selectors: unknown[], move: () => boolean): boolean {
+  if (styleEdit) return false
+  const prior = nudgeTargets
+  if (!prior || prior.length !== selectors.length || prior.some((s, i) => s !== selectors[i])) flushStyleSave()
+  nudging = true
+  try {
+    return move()
+  } finally {
+    nudging = false
+    if (styleTimer) nudgeTargets = selectors
+  }
 }
 
 function previewStyle(edit: StyleEdit, el: HTMLElement, styles: StylePatch): void {
@@ -279,6 +296,7 @@ function finishStyleEdit(edit: StyleEdit, el: HTMLElement | null, cancel: boolea
 /* every style the runtime writes lands at once: a typed value, a slider, a
    rotation or flip (tondo:geometry), a nudge, a gesture's preview */
 export function applyStyle(selector: unknown, styles: StylePatch, uniformText?: boolean): boolean {
+  if (!nudging && nudgeTargets) flushStyleSave()
   holdStill()
   try {
     return applyStyleNow(selector, styles, uniformText)

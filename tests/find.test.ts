@@ -159,6 +159,20 @@ describe('inside the open page', () => {
     expect(find('button', { all }).at(-1)).toMatchObject({ kind: 'layer', name: 'button', context: 'Buy' })
   })
 
+  it('distinguishes repeated names and copy through identical wrappers, including unnamed cards', () => {
+    const cards = ['Oak', 'Ash']
+      .map(
+        (wood) =>
+          `<article><h2>${wood}</h2><div data-tondo-name="Actions"><button data-tondo-name="Order">Buy</button></div></article>`,
+      )
+      .join('')
+    const all = [frame('f', 'Shop', 'p1', cards)]
+    for (const query of ['Buy', 'Order']) {
+      expect(find(query, { all }).slice(1)).toMatchObject([{ context: 'Oak' }, { context: 'Ash' }])
+    }
+    expect(find('Oak', { all }).at(-1)).not.toHaveProperty('context')
+  })
+
   it('says which layer another sits in', () => {
     const nested = [frame('f', 'Landing', 'p1', '<nav id="top"><div class="logo"><i></i></div></nav>')]
     expect(find('logo', { all: nested }).at(-1)).toMatchObject({ name: 'div.logo', context: 'nav#top' })

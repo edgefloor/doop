@@ -164,11 +164,6 @@ export function useFrameDrag({
     const start = { x: e.clientX, y: e.clientY }
     const off = designOffset(e, frame.rotation)
     const orig = { x: frame.x, y: frame.y, width: frame.width, height: frame.height }
-    /* the drag's baseline: finger position and frame rect the deltas are
-       measured from. Starts at pointer-down, and re-anchors while a pinch
-       owns the finger so the drag resumes from where the finger is (and at
-       the zoom it is now) rather than jumping by the pinch's displacement */
-    let base = { x: start.x, y: start.y, rect: orig }
     let moved = false
     /* a pasted image resizes three ways: scaled with its box, cropped with ⌘
        (Ctrl elsewhere), squished with ⌃ on a Mac, decided live from the keys */
@@ -218,18 +213,23 @@ export function useFrameDrag({
     let unsubscribe = () => {}
     /* Escape, a cancelled pointer or a page change puts the element back
        where it was: nothing is saved and nothing enters a frame */
+    const onBlur = () => cancel()
     const cancel = (ev?: PointerEvent) => {
       if (cancelled || (ev && ev.pointerId !== e.pointerId)) return
       cancelled = true
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('blur', onBlur)
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('keyup', onKey, true)
       unsubscribe()
       if (imageAtPress) setImageDrag(null)
       const current = useStore.getState().canvas
-      for (const g of group) {
+      /* A stationary finger never previewed a move. Do not write old
+         coordinates over a peer's change when a pinch takes over. */
+      const restore = e.pointerType === 'touch' && !moved ? [] : group
+      for (const g of restore) {
         if (current?.id !== frame.canvasId || !current.frames.some((f) => f.id === g.id)) continue
         useStore.getState().patchFrameLocal(g.id, g.orig)
         /* peers followed the drag's broadcasts: they follow it back too */
@@ -263,6 +263,7 @@ export function useFrameDrag({
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('keyup', onKey, true)
     window.addEventListener('pointercancel', cancel)
+    if (e.pointerType === 'touch') window.addEventListener('blur', onBlur)
     unsubscribe = useStore.subscribe((state, previous) => {
       if (state.activePageId !== pageId || state.canvas?.id !== frame.canvasId) return cancel()
       if (mode === 'resize' && state.canvas.frames !== previous.canvas?.frames) {
@@ -273,13 +274,9 @@ export function useFrameDrag({
 
     function onMove(ev: PointerEvent) {
       if (cancelled || ev.pointerId !== e.pointerId) return
-      /* a second finger turns the gesture into a pinch: the frame stays put */
-      if (gesture.pinching) {
-        const cur = useStore.getState().canvas?.frames.find((x) => x.id === frame.id)
-        base = { x: ev.clientX, y: ev.clientY, rect: cur ? { ...cur } : base.rect }
-        return
-      }
+      if (gesture.pinching) return cancel()
       if (Math.abs(ev.clientX - start.x) + Math.abs(ev.clientY - start.y) > 4) moved = true
+      if (e.pointerType === 'touch' && !moved) return
       if (standaloneMove && moved) setShapeMoving(true)
       last = { x: ev.clientX, y: ev.clientY }
       if (mode === 'move') {
@@ -287,9 +284,8 @@ export function useFrameDrag({
         copies.sync(altHeld && moved)
       }
       const zoom = useCamera.getState().viewport.zoom
-      const dx = (ev.clientX - base.x) / zoom
-      const dy = (ev.clientY - base.y) / zoom
-      const from = base.rect
+      const dx = (ev.clientX - start.x) / zoom
+      const dy = (ev.clientY - start.y) / zoom
       /* a turned frame's grips pull along its own axes: the travel is turned
          back by its rotation, and the far corner stays where it was */
       const turn = mode === 'resize' ? (frame.rotation ?? 0) : 0
@@ -300,14 +296,14 @@ export function useFrameDrag({
       const keepRatio = ev.shiftKey || (!!imageAtPress && keepsRatio(imageResizeMode(ev)))
       const resized =
         mode === 'resize'
-          ? resizeFrameRect(handle, from, { dx: pull.x, dy: pull.y }, { keepRatio, fromCenter: ev.altKey })
+          ? resizeFrameRect(handle, orig, { dx: pull.x, dy: pull.y }, { keepRatio, fromCenter: ev.altKey })
           : null
       const raw =
         mode === 'move' || !resized
-          ? { ...from, x: Math.round(from.x + dx), y: Math.round(from.y + dy) }
+          ? { ...orig, x: Math.round(orig.x + dx), y: Math.round(orig.y + dy) }
           : ev.altKey
             ? resized
-            : keepAnchorTurned(handle, from, resized, turn)
+            : keepAnchorTurned(handle, orig, resized, turn)
       /* edges pull onto neighbouring frames' edges/centers and the page's
          ruler guides; Ctrl (on a Mac too) held mid-drag drags
          free — ⌥ is the duplicate chord on a move now, so the bypass
@@ -319,7 +315,7 @@ export function useFrameDrag({
       const free = (mode === 'move' ? snapBypassHeld(ev) : ev.altKey || (!imageAtPress && snapBypassHeld(ev))) || !!turn
       let snapped = free ? { ...raw, guides: [] } : snapFrame(mode, raw, others, zoom, visibleGuides(), handle)
       /* with Shift the ratio wins: the snapped axis leads, the other follows */
-      if (mode === 'resize' && keepRatio && !free) snapped = keepRatioAfterSnap(handle, from, raw, snapped)
+      if (mode === 'resize' && keepRatio && !free) snapped = keepRatioAfterSnap(handle, orig, raw, snapped)
       /* the guides and every frame of the group change in one store update: each one
          has every subscriber on the canvas check again */
       if (mode === 'move') {
@@ -362,9 +358,11 @@ export function useFrameDrag({
     }
     function onUp(ev?: PointerEvent) {
       if (cancelled || (ev && ev.pointerId !== e.pointerId)) return
+      if (gesture.pinching) return cancel()
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('blur', onBlur)
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('keyup', onKey, true)
       unsubscribe()

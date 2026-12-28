@@ -153,6 +153,8 @@ export const actions: Catalog['actions'] = {
 
   /* Find, in the Layers tab */
   findLabel: 'Localizar',
+  returnFromFind: 'Voltar à vista anterior à busca',
+  findPage: 'Pesquisar na página · {page}',
   findPlaceholder: 'Localizar…',
   findOptions: 'Opções de busca',
   findAll: 'Tudo',

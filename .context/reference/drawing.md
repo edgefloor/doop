@@ -162,8 +162,7 @@ page: [INDEX.md](INDEX.md).
   undo step, the same properties the Design panel's Size fields write. Pulling a west or north
   side outward still grows the box (flow layout places the element; the drag changes its size,
   never its place). Deltas are measured from the computed size, so a content-box element keeps
-  its padding, divided by the element's render scale, and re-anchored while a pinch owns the
-  finger. Shift keeps the aspect ratio (letting go puts the other axis back); Esc, or the grips
+  its padding, divided by the element's render scale. A pinch cancels the resize. Shift keeps the aspect ratio (letting go puts the other axis back); Esc, or the grips
   leaving mid-drag, cancels. The runtime's hit info carries `sizable` and `locked`, so inline
   text runs, rotated or skewed elements, locked layers, locked frames and the Comment tool get no
   grips. An edit is not an interaction: while the runtime morphs in a new version of the html,

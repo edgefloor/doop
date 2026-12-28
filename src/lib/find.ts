@@ -20,7 +20,7 @@ export interface NameMatch {
   end: number
 }
 
-export type TextRow = { kind: 'text'; key: string; frame: Frame; n: number; match: TextMatch }
+export type TextRow = { kind: 'text'; key: string; frame: Frame; n: number; match: TextMatch; context?: string }
 type LayerRow = {
   kind: 'layer'
   key: string
@@ -142,6 +142,7 @@ export function findInCanvas(request: FindRequest): Found {
     const layers = layerRows(frame, tree, shape, nameOf, matchName)
     const text = textRows(frame, findInRuns(index.runs(frame), query, options))
     const inside = inDocumentOrder(layers.rows, text, layers.order)
+    distinguishRepeats(inside, tree, nameOf)
     const match = matchName(frame.name)
     if (!match && !inside.length) return []
     return [{ kind: 'frame', key: `frame:${frame.id}`, frame, match, ...(shape ? { shape } : {}) }, ...inside]
@@ -240,8 +241,8 @@ function layerRows(
 
 /** Layers and text in one run, each in its own order already. Text the tree has no row for (inside an SVG) stays
  *  with the text before it. */
-function inDocumentOrder(layers: LayerRow[], text: TextRow[], order: Map<string, number>): FindRow[] {
-  const out: FindRow[] = []
+function inDocumentOrder(layers: LayerRow[], text: TextRow[], order: Map<string, number>): (LayerRow | TextRow)[] {
+  const out: (LayerRow | TextRow)[] = []
   let next = 0
   let reached = 0
   for (const row of text) {
@@ -250,4 +251,45 @@ function inDocumentOrder(layers: LayerRow[], text: TextRow[], order: Map<string,
     out.push(row)
   }
   return [...out, ...layers.slice(next)]
+}
+
+/** Repeated buttons and labels often share the same immediate parent ("Actions").
+ * Use the closest distinguishing group name or heading, without parsing the HTML again. */
+function distinguishRepeats(rows: (TextRow | LayerRow)[], tree: LayerNode[], nameOf: (node: LayerNode) => string) {
+  if (rows.length < 2) return
+  const groups = new Map<string, (TextRow | LayerRow)[]>()
+  for (const row of rows) {
+    const key =
+      row.kind === 'layer' ? 'layer:' + row.name : 'text:' + row.match.before + row.match.text + row.match.after
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  const repeats = [...groups.values()].filter((group) => group.length > 1)
+  if (!repeats.length) return
+
+  const selector = (row: TextRow | LayerRow) => (row.kind === 'layer' ? row.node.selector : row.match.selector)
+  const wanted = new Set(repeats.flat().map(selector))
+  const paths = new Map<string, string[]>()
+  function visit(nodes: LayerNode[], path: string[]) {
+    for (const node of nodes) {
+      if (wanted.has(node.selector)) paths.set(node.selector, path)
+      if (!node.children.length) continue
+      const title = node.children.find((child) => /^h[1-6]$/.test(child.tag) && child.kind === 'text')
+      const name = node.named || node.component || node.detail ? nameOf(node) : ''
+      const labels = [name, title?.label ?? ''].filter(Boolean)
+      visit(node.children, labels.length ? [...labels, ...path] : path)
+    }
+  }
+  visit(tree, [])
+  for (const group of repeats) {
+    const counts = new Map<string, number>()
+    for (const row of group) {
+      for (const label of new Set(paths.get(selector(row)))) counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
+    for (const row of group) {
+      const label = paths.get(selector(row))?.find((name) => counts.get(name) === 1)
+      if (label) row.context = label
+    }
+  }
 }

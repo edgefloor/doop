@@ -182,6 +182,8 @@ export interface State {
     mode: 'find' | 'replace'
     /** the panel was collapsed, and is again after */ panelWasShut: boolean
   } | null
+  /** A single way back across all the steps of one Find, kept after the panel closes. */
+  findOrigin: { request: NonNullable<State['find']>; pageId: string; viewport: Viewport } | null
   /** what Find last looked for, so opening it again starts from there */
   findQuery: string
   /** the Edit menu's Find next / previous, until Find takes it */
@@ -213,7 +215,11 @@ export interface State {
   allowanceVersion: number
   /** a request for the Stage to glide the camera to a frame — the prompt bar
    *  raises it so a first deliverable streams in on-screen, never off-canvas */
-  flyTo: { frameId: string; at: number } | { point: { x: number; y: number }; at: number } | null
+  flyTo:
+    | { frameId: string; at: number; focus?: 'result' | 'selection' }
+    | { point: { x: number; y: number }; at: number }
+    | { view: Viewport; pageId: string; at: number }
+    | null
   openCommentThreadId: string | null
   /** a request for a frame to enter image crop mode on one of its layers (from the Image popover) */
   cropRequest: { frameId: string; selector: string; at: number } | null
@@ -344,7 +350,7 @@ export interface State {
   pushNotice(text: string, options?: { busy?: boolean; details?: NoticeDetails }): void
   setLimitWall(v: boolean): void
   allowanceChanged(): void
-  requestFlyTo(frameId: string): void
+  requestFlyTo(frameId: string, focus?: 'result' | 'selection'): void
   /** glide the camera to a world point at the current zoom (a peer's cursor) */
   requestFlyToPoint(x: number, y: number): void
   setOpenCommentThread(id: string | null): void
@@ -404,6 +410,8 @@ export interface State {
   setAgentsOpen(v: boolean): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
   openFind(mode: 'find' | 'replace'): void
+  rememberFindOrigin(): void
+  returnFromFind(): void
   closeFind(): void
   setFindQuery(query: string): void
   requestFindStep(dir: 1 | -1): void
@@ -574,6 +582,7 @@ export const useStore = create<State>((set, get) => ({
   outlines: false,
   layersCollapseAt: 0,
   find: null,
+  findOrigin: null,
   findQuery: '',
   findStep: null,
   connected: false,
@@ -607,11 +616,15 @@ export const useStore = create<State>((set, get) => ({
         ...((canvas?.id !== s.canvas?.id || canvas?.workspaceId !== s.canvas?.workspaceId) && {
           orbitDraft: undefined,
         }),
+        ...(s.findOrigin &&
+          canvas &&
+          !canvasPages(canvas).some((p) => p.id === s.findOrigin?.pageId) && { findOrigin: null }),
         ...(canvas?.id !== s.canvas?.id && {
           commentReplyDrafts: {},
           openCommentThreadId: null,
           flyTo: null,
           find: null,
+          findOrigin: null,
           findQuery: '',
         }),
         stalePages: !canvas
@@ -712,6 +725,7 @@ export const useStore = create<State>((set, get) => ({
         canvas,
         activePageId,
         selectedGuideId,
+        ...(s.findOrigin && !pages.some((p) => p.id === s.findOrigin?.pageId) && { findOrigin: null }),
         ...(activePageId !== s.activePageId
           ? {
               openCommentThreadId: null,
@@ -1036,11 +1050,11 @@ export const useStore = create<State>((set, get) => ({
   },
   setLimitWall: (limitWall) => set({ limitWall }),
   allowanceChanged: () => set((s) => ({ allowanceVersion: s.allowanceVersion + 1 })),
-  requestFlyTo: (frameId) => {
+  requestFlyTo: (frameId, focus) => {
     const s = get()
     const frame = s.canvas?.frames.find((f) => f.id === frameId)
     if (frame && s.canvas) s.setActivePage(framePageId(s.canvas, frame))
-    set({ flyTo: { frameId, at: Date.now() } })
+    set({ flyTo: { frameId, at: Date.now(), focus } })
   },
   requestFlyToPoint: (x, y) => set({ flyTo: { point: { x, y }, at: Date.now() } }),
   setOpenCommentThread: (id) => set({ openCommentThreadId: id }),
@@ -1180,6 +1194,20 @@ export const useStore = create<State>((set, get) => ({
       layersOpen: true,
       layersTab: 'layers',
     })),
+  rememberFindOrigin: () => {
+    const { activePageId, find, findOrigin, following } = get()
+    if (!activePageId || !find || findOrigin?.request === find || following) return
+    set({ findOrigin: { request: find, pageId: activePageId, viewport: useCamera.getState().viewport } })
+  },
+  returnFromFind: () => {
+    const s = get()
+    const origin = s.findOrigin
+    if (!origin || !s.canvas || !canvasPages(s.canvas).some((page) => page.id === origin.pageId)) return
+    s.closeFind()
+    s.select(null)
+    s.setActivePage(origin.pageId)
+    set({ findOrigin: null, flyTo: { pageId: origin.pageId, view: origin.viewport, at: Date.now() } })
+  },
   closeFind: () => set((s) => (s.find ? (s.find.panelWasShut ? LAYERS_CLOSED : { find: null }) : s)),
   setFindQuery: (findQuery) => set({ findQuery }),
   /* Find steps from the Layers tab, so another tab gives way to it */

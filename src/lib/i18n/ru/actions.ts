@@ -134,6 +134,8 @@ export const actions: Catalog['actions'] = {
   shortcutsSearch: 'Поиск сочетаний',
   shortcutsEmpty: 'Нет сочетаний по запросу «{query}»',
   findLabel: 'Поиск',
+  returnFromFind: 'Вернуться к виду до поиска',
+  findPage: 'Поиск на странице · {page}',
   findPlaceholder: 'Найти…',
   findOptions: 'Параметры поиска',
   findAll: 'Все',
