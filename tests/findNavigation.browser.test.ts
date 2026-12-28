@@ -53,7 +53,7 @@ describe.skipIf(!findBrowserPath())('Find on a tall board', () => {
     const start = await corner()
     await find()
     await page.click('[aria-label="Search page · Home"]')
-    await page.waitForSelector('[role="menuitemradio"]')
+    await page.waitForSelector('[role="option"]')
     await page.keyboard.press('End')
     await page.keyboard.press('Enter')
     await page.waitForSelector('[data-find-row="text"]')

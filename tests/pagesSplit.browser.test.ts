@@ -9,7 +9,7 @@ import { canvasFrame, openCanvasPage, showCanvasPage } from './canvasPageFixture
 const PAGES = Array.from({ length: 30 }, (_, i) => ({ id: `p${i + 1}`, name: `Page ${i + 1}` }))
 const FRAMES = [canvasFrame({ id: 'f1', name: 'Home', x: 0, y: 0, width: 100, height: 100 })]
 const FRAME_ROW = '[role="treeitem"][data-row-key="f1"]'
-const MOVE_PICKER = '[data-slot="pages-panel"] [data-slot="select-trigger"]'
+const MOVE_PICKER = '[data-slot="pages-panel"] button[aria-label="Move selection to page"]'
 
 /** the separator reports whole pixels, so it may differ from the laid-out size by one */
 const withinPx = (reported: number, laidOut: number) => expect(Math.abs(reported - laidOut)).toBeLessThanOrEqual(1)

@@ -51,6 +51,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   clearHistory()
   useStore.getState().setCanvas(structuredClone(canvas))
+  useStore.getState().setActivePage('second')
   api.setPages.mockImplementation(async (_id, next) => next)
   api.updateFrame.mockImplementation(async (id, patch) => ({ ...frame, id, ...patch }))
   api.createFrame.mockImplementation(async (canvasId, input) => ({ ...frame, ...input, canvasId, id: 'restored' }))
@@ -88,11 +89,124 @@ it('does not overwrite a newer page broadcast with an older HTTP response', asyn
   expect(useStore.getState().canvas!.pages).toHaveLength(4)
 })
 
+it('selects only the moved frame among namesakes when the room beats the reply', async () => {
+  const state = useStore.getState()
+  state.setCanvas({ ...canvas, frames: [frame, { ...frame, id: 'existing', pageId: 'first' }] })
+  state.select('f')
+  const pending = moveFramesToPage(useStore.getState().canvas!, ['f'], 'first')
+  state.upsertFrame({ ...frame, pageId: 'first', updatedAt: 2, html: 'newer' })
+  expect(useStore.getState().selectedIds).toEqual([])
+  await pending
+  expect(useStore.getState()).toMatchObject({ activePageId: 'first', selectedIds: ['f'], selectedId: 'f' })
+  expect(useStore.getState().canvas!.frames.find((f) => f.id === 'f')?.html).toBe('newer')
+})
+
+it('keeps the move ahead of creation in undo when a peer locks the arrival', async () => {
+  const state = useStore.getState()
+  state.select('f')
+  recordCreate(frame)
+  const pending = moveFramesToPage(canvas, ['f'], 'first')
+  state.upsertFrame({ ...frame, pageId: 'first', updatedAt: 2, locked: true })
+  await pending
+  expect(useStore.getState()).toMatchObject({ activePageId: 'second', selectedIds: [] })
+  state.upsertFrame({ ...frame, pageId: 'first', updatedAt: 3, locked: false })
+  await undo()
+  expect(api.deleteFrame).not.toHaveBeenCalled()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('f', { pageId: 'second' })
+})
+
+it('does not move a selection that reconnected on another page', async () => {
+  const state = useStore.getState()
+  state.select('f')
+  state.setCanvas({
+    ...canvas,
+    pages: [...pages, { id: 'third', name: 'Other' }],
+    frames: [{ ...frame, pageId: 'third' }],
+  })
+  expect(useStore.getState()).toMatchObject({ activePageId: 'second', selectedIds: ['f'] })
+  await moveFramesToPage(useStore.getState().canvas!, ['f'], 'first')
+  expect(api.updateFrame).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['switching pages', () => useStore.getState().setActivePage('third')],
+  ['picking another frame', () => useStore.getState().select('g')],
+  ['clearing the selection', () => useStore.getState().select(null)],
+] as const)('does not follow a pending move after %s', async (_, choose) => {
+  const state = useStore.getState()
+  state.setCanvas({
+    ...canvas,
+    pages: [...pages, { id: 'third', name: 'Other' }],
+    frames: [frame, { ...frame, id: 'g' }],
+  })
+  state.select('f')
+  const pending = moveFramesToPage(useStore.getState().canvas!, ['f'], 'first')
+  choose()
+  const { activePageId, selectedIds } = useStore.getState()
+  await pending
+  expect(useStore.getState()).toMatchObject({ activePageId, selectedIds })
+  expect(useStore.getState().canvas!.frames.find((f) => f.id === 'f')?.pageId).toBe('first')
+})
+
+it('ignores a move reply when the destination page has gone away', async () => {
+  const state = useStore.getState()
+  state.select('f')
+  const pending = moveFramesToPage(canvas, ['f'], 'first')
+  state.setPages([pages[1]!])
+  await pending
+  expect(useStore.getState()).toMatchObject({ activePageId: 'second', selectedIds: ['f'], canvas: { frames: [frame] } })
+})
+
+it('skips locked and stale members while other moves are in flight', async () => {
+  const state = useStore.getState()
+  const frames = [frame, { ...frame, id: 'g' }, { ...frame, id: 'h' }, { ...frame, id: 'i', locked: true }]
+  state.setCanvas({ ...canvas, frames })
+  const ids = frames.map((f) => f.id)
+  state.selectMany(ids)
+  const pending = moveFramesToPage(useStore.getState().canvas!, ids, 'first')
+  state.patchFrameLocal('g', { locked: true })
+  state.upsertFrame({ ...frame, id: 'h', updatedAt: 1 })
+  await pending
+  expect(api.updateFrame.mock.calls).toEqual([['f', { pageId: 'first' }, frame.updatedAt]])
+  expect(useStore.getState().selectedIds).toEqual(['f'])
+  expect(useStore.getState().notice?.text).toBe('Could not move all selected frames to the page')
+})
+
+it('leaves deleted and moved-again frames out of the result and undo', async () => {
+  const state = useStore.getState()
+  const frames = [frame, { ...frame, id: 'g' }, { ...frame, id: 'h' }]
+  state.setCanvas({ ...canvas, frames, pages: [...pages, { id: 'third', name: 'Other' }] })
+  state.selectMany(['f', 'g', 'h'])
+  api.updateFrame.mockImplementation(async (id, patch) => {
+    if (id === 'h') {
+      state.removeFrame('f')
+      state.upsertFrame({ ...frame, id: 'h', pageId: 'third', updatedAt: 2 })
+    }
+    return { ...frame, id, ...patch, updatedAt: 1 }
+  })
+  await moveFramesToPage(useStore.getState().canvas!, ['f', 'g', 'h'], 'first')
+  expect(useStore.getState().selectedIds).toEqual(['g'])
+  expect(useStore.getState().canvas!.frames.find((f) => f.id === 'h')?.pageId).toBe('third')
+  await undo()
+  expect(api.updateFrame.mock.calls.slice(3)).toEqual([['g', { pageId: 'second' }]])
+})
+
+it('does not resurrect a deleted frame or switch to its destination', async () => {
+  const state = useStore.getState()
+  state.select('f')
+  const pending = moveFramesToPage(canvas, ['f'], 'first')
+  state.removeFrame('f')
+  await pending
+  expect(useStore.getState()).toMatchObject({ activePageId: 'second', selectedIds: [], canvas: { frames: [] } })
+})
+
 it('undoes and redoes a page move as one group without deleting the created frame', async () => {
   const second = { ...frame, id: 'g' }
   useStore.getState().setCanvas({ ...canvas, frames: [frame, second] })
   recordCreate(frame)
+  useStore.getState().selectMany(['g', 'f'])
   await moveFramesToPage(useStore.getState().canvas!, ['f', 'g'], 'first')
+  expect(useStore.getState()).toMatchObject({ activePageId: 'first', selectedIds: ['g', 'f'], selectedId: 'f' })
   await undo()
   expect(api.updateFrame.mock.calls.slice(-2)).toEqual([
     ['f', { pageId: 'second' }],
@@ -109,6 +223,7 @@ it('undoes and redoes a page move as one group without deleting the created fram
 
 it('records successful members of a partially failed move for undo', async () => {
   useStore.getState().setCanvas({ ...canvas, frames: [frame, { ...frame, id: 'g' }] })
+  useStore.getState().selectMany(['f', 'g'])
   // Start with one successful save, followed by a failed member.
   api.updateFrame
     .mockReset()
@@ -116,6 +231,7 @@ it('records successful members of a partially failed move for undo', async () =>
     .mockRejectedValueOnce(new Error('network'))
     .mockResolvedValue({ ...frame, pageId: 'second' })
   await expect(moveFramesToPage(useStore.getState().canvas!, ['f', 'g'], 'first')).rejects.toThrow('network')
+  expect(useStore.getState()).toMatchObject({ activePageId: 'second', selectedIds: ['g'], selectedId: 'g' })
   await undo()
   expect(api.updateFrame).toHaveBeenLastCalledWith('f', { pageId: 'second' })
 })

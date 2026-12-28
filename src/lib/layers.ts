@@ -134,6 +134,12 @@ export function layerName(node: LayerNode): string {
   return node.detail ? `${node.tag}${node.detail}` : node.label
 }
 
+/** A card's heading, shared by Find and the collapsed group in Layers.
+ * Only use a direct child so a section never borrows a nested card's title. */
+export function layerHeading(node: LayerNode): string | undefined {
+  return node.children.find((child) => /^h[1-6]$/.test(child.tag) && child.kind === 'text')?.label
+}
+
 /** What a component's main or instance is called in the panel: the component's name, unless the instance has a name
  *  of its own. A name inherited from the main is not its own; `rootKey` is the component's `rootPartKey`. */
 export function componentRowName(node: LayerNode, component: { name: string }, rootKey: string | undefined): string {

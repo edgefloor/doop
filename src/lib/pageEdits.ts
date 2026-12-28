@@ -1,9 +1,11 @@
 import { beginMutation } from './editorMutation'
-import type { ClientCanvas, CanvasPageInfo } from '../../shared/types'
+import type { ClientCanvas, CanvasPageInfo, Frame } from '../../shared/types'
 import { canvasPages, framePageId, samePages } from '../../shared/pages'
 import { stackOf } from '../../shared/frameStack'
 import { api, ApiError } from './api'
-import { useStore } from './store'
+import { canEditOpenCanvas, useStore } from './store'
+import { t } from './i18n'
+import { isStackLocked } from './layerEdits'
 import { upsertRoomFrame } from './ws'
 import { pageBackground } from '../../shared/pageBackground'
 import { guidesLeaving, recordPageBackground, recordPageCopy, recordPages, recordUpdates } from './history'
@@ -72,30 +74,83 @@ export function duplicatePage(canvas: ClientCanvas, pageId: string) {
   return mutation.track(task)
 }
 
+/** A reconnect may retain IDs whose frames a peer moved to another page. */
+export function canMoveFromPage(canvas: ClientCanvas, frame: Frame, source: string | null) {
+  return framePageId(canvas, frame) === source && !isStackLocked(frame)
+}
+
+/* A previous member's save may have given a teammate time to lock, delete
+   or move this one. Check again before applying the reply. */
+function stillAtSource(before: Frame, source: string, destination: string) {
+  const { canvas } = useStore.getState()
+  if (!canvas) return false
+  const pages = canvasPages(canvas)
+  if (!pages.some((p) => p.id === source) || !pages.some((p) => p.id === destination)) return false
+  const local = canvas.frames.find((f) => f.id === before.id)
+  return local && local.updatedAt === before.updatedAt && canMoveFromPage(canvas, local, source)
+}
+
 export function moveFramesToPage(canvas: ClientCanvas, ids: string[], pageId: string) {
   const mutation = beginMutation(canvas.id)
   const task = (async () => {
+    const { selectedIds, activePageId: source } = useStore.getState()
+    if (!source || source === pageId) return
+    let follow = true
+    /* Moving off the page prunes the selection in the same store update as
+       the frame, often via the room before the reply. A separate pick or
+       page switch takes precedence, even if it leaves an empty selection. */
+    const stop = useStore.subscribe((state, prev) => {
+      if (state.activePageId !== prev.activePageId) follow = false
+      if (state.canvas !== prev.canvas) return
+      if (state.selectedIds !== prev.selectedIds || state.selectedElement !== prev.selectedElement) follow = false
+      if (state.selectedGuideId !== prev.selectedGuideId) follow = false
+    })
+    let requested = 0
     const moved: Parameters<typeof recordUpdates>[0] = []
+    const arrived = new Set<string>()
+    let completed = 0
     try {
       for (const id of ids) {
         if (!mutation.current()) return
         const before = canvas.frames.find((f) => f.id === id)
-        if (!before || framePageId(canvas, before) === pageId) continue
-        const frame = await api.updateFrame(id, { pageId })
+        if (!before || !canMoveFromPage(canvas, before, source)) continue
+        requested++
+        if (!canEditOpenCanvas(useStore.getState()) || !stillAtSource(before, source, pageId)) continue
+        const frame = await api.updateFrame(id, { pageId }, before.updatedAt)
         if (!mutation.current()) return
-        useStore.getState().upsertFrame(frame)
+        if (stillAtSource(before, source, pageId)) useStore.getState().upsertFrame(frame)
         /* the server puts it in front on its new page; undo puts it back
            where it was in the old page's stack, not in front there */
         moved.push({
           frameId: id,
-          before: { pageId: framePageId(canvas, before), z: stackOf(before) },
+          before: { pageId: source, z: stackOf(before) },
           after: { pageId, z: stackOf(frame) },
         })
       }
-      if (mutation.current()) useStore.getState().setActivePage(pageId)
     } finally {
-      if (mutation.current()) recordUpdates(moved)
+      stop()
+      const state = useStore.getState()
+      const live = state.canvas
+      if (mutation.current() && live && canvasPages(live).some((page) => page.id === pageId)) {
+        const here = new Map(live.frames.filter((f) => framePageId(live, f) === pageId).map((f) => [f.id, f]))
+        const successful = moved.filter(({ frameId }) => here.has(frameId))
+        completed = successful.length
+        // A lock acquired after arrival prevents selection, but the move still owns its undo step.
+        recordUpdates(successful)
+        for (const { frameId } of successful) if (!isStackLocked(here.get(frameId)!)) arrived.add(frameId)
+      } else follow = false
+      // The room clears the primary as each frame leaves. On partial failure
+      // keep the remaining selection usable without revisiting another page.
+      if (follow && !state.selectedId && state.selectedIds.length && live) {
+        const remaining = new Set(live.frames.filter((f) => framePageId(live, f) === source).map((f) => f.id))
+        state.selectMany(state.selectedIds.filter((id) => remaining.has(id)))
+      }
     }
+    if (mutation.current() && completed < requested) useStore.getState().pushNotice(t('panels.pagesMoveFailed'))
+    if (!follow || !arrived.size) return
+    /* Callers send stack order. Keep the person's primary frame last. */
+    const order = new Set([...selectedIds, ...ids])
+    useStore.getState().selectMany([...order].filter((id) => arrived.has(id)))
   })()
   return mutation.track(task)
 }
