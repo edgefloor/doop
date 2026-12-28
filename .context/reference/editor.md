@@ -227,6 +227,22 @@ page: [INDEX.md](INDEX.md).
   flag for the shared slot: later name clicks and picks leave it shut until the rail's button opens
   it again. A frame or element link still opens the Inspector, as an explicit ask. Phones have no
   rail, so there a tap on the name opens the slot again. Tests: `layersSelection.test.ts`.
+- The element Design tab puts type first on text selections and Fill first on a single image.
+  Leading controls line height, with a bare number as a ratio. Tracking controls letter spacing,
+  with a bare number in px. Both accept CSS units and `normal`. Clear to fall back to the
+  stylesheet. Drag the icon or use the arrow keys to adjust, with Shift for a larger step
+  or Alt for a smaller one. Inline units and token bindings survive inspection. A selection
+  inside text scopes the change to its runs. See `tests/textMetrics.browser.test.ts`.
+- Repeat style (`RepeatStyle.tsx`, `lib/repeatStyle.ts`) reviews up to 100 other layers of the same
+  tag and class set in the frame. The review skips hidden, locked, ambiguous and component
+  targets. Plain text shares type and ink. Other groups cover background color, corner radius,
+  box shadow and opacity. Check the groups and layers to include. Hover or focus a row to
+  locate it. Select together discards the preview and selects the checked layers with the source.
+  Apply writes differing properties and explicit inline variable bindings in one undo step.
+  The sandbox (`frame-runtime/repeatStyle.ts`) previews on a temporary adopted stylesheet,
+  clears it on a render or dismissal and checks the observed targets again before applying.
+  An inline !important that the sheet cannot override leaves Apply available without a preview.
+  Tests in `tests/repeatStyle.browser.test.ts`.
 - The Inspector HTML editor (`src/hooks/use-frame-html-editor.ts`) debounces typing for 700ms.
   Switching frames or closing the panel submits the last edit immediately. Pending and failed
   drafts belong to their frame for this canvas visit. Returning to a frame restores its draft,

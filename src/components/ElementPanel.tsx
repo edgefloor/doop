@@ -31,6 +31,7 @@ import {
 } from '../lib/cssValues'
 import { flexSizeAxis } from '../lib/flexLayout'
 import { cn } from '@/lib/utils'
+import { RepeatStyle } from './RepeatStyle'
 import { LayerKindIcon } from './LayerKindIcon'
 import { FlexLayoutControls, PaddingControls } from './FlexLayoutControls'
 import {
@@ -118,6 +119,7 @@ import {
   StaticField,
 } from './ui/property-field'
 import { useT, type PlainMessageKey } from '../lib/i18n'
+import { TextMetricField } from './TextMetricField'
 import { LayerExportSection } from './LayerExportSection'
 import { BackgroundFill } from './fill/BackgroundFill'
 import { StopOpacity } from './fill/GradientEditor'
@@ -298,7 +300,11 @@ export function ElementPanel({
   }
 
   const name = node ? layerName(node) : selector.split(' > ').at(-1)
-  const parentLabel = parentNode ? `${parentNode.tag}${parentNode.detail}` : 'body'
+  const heading = useMemo(() => {
+    if (node?.tag !== 'img' || node.named) return name
+    return readDocument(frame.html).querySelector(node.selector)?.getAttribute('alt')?.trim() || name
+  }, [node, frame.html, name])
+  const parentLabel = parentNode ? layerName(parentNode) : 'body'
 
   return (
     <Panel
@@ -331,12 +337,15 @@ export function ElementPanel({
           <span className="grid size-5 flex-none place-items-center text-ink-faint">
             <LayerKindIcon kind={node?.kind ?? 'box'} />
           </span>
-          <span className="min-w-0 flex-1 truncate text-body font-medium text-ink">
+          <span
+            className="min-w-0 flex-1 truncate text-body font-medium text-ink"
+            title={multiple ? undefined : heading}
+          >
             {multiple && tab === 'design' && !prototypeMode
               ? t('inspector.selectedLayerCount', { count: picks.length })
-              : name}
+              : heading}
             {(!multiple || tab !== 'design' || prototypeMode) && (
-              <small className="ml-[5px] text-caption font-normal text-ink-faint">
+              <small className="block truncate text-caption font-normal text-ink-soft" title={parentLabel}>
                 {t('inspector.inParent', { parent: parentLabel })}
               </small>
             )}
@@ -359,6 +368,7 @@ export function ElementPanel({
         </div>
         <PanelTabPanel value="design">
           <PanelBody>
+            {!multiple && !component && info && <RepeatStyle key={target} frame={frame} selector={selector} />}
             {!multiple && <ComponentSection frame={frame} context={component} />}
             {linked ? (
               <PickedDesign
@@ -418,15 +428,23 @@ export function ElementPanel({
 }
 
 const LOADING_SECTIONS: { title: PlainMessageKey; rows: PlainMessageKey[] }[] = [
+  {
+    title: 'inspector.sectionText',
+    rows: [
+      'inspector.rowFont',
+      'inspector.rowSize',
+      'inspector.rowWeight',
+      'inspector.rowLeading',
+      'inspector.rowTracking',
+      'inspector.rowColor',
+      'inspector.rowAlign',
+    ],
+  },
   { title: 'inspector.sectionPosition', rows: ['inspector.rowType', 'inspector.rowOrder'] },
   { title: 'inspector.sectionLayout', rows: ['inspector.rowMinWidth', 'inspector.rowDisplay', 'inspector.rowGap'] },
   { title: 'inspector.sectionAppearance', rows: ['inspector.rowOpacity', 'inspector.rowRadius'] },
   { title: 'inspector.sectionFill', rows: ['inspector.rowColor'] },
   { title: 'inspector.sectionStroke', rows: ['inspector.rowColor', 'inspector.rowWidth'] },
-  {
-    title: 'inspector.sectionText',
-    rows: ['inspector.rowFont', 'inspector.rowSize', 'inspector.rowWeight', 'inspector.rowColor', 'inspector.rowAlign'],
-  },
 ]
 
 function Waiting({ hasText }: { hasText: boolean }) {
@@ -1331,7 +1349,11 @@ function DesignTab({
   const selection = picked ?? [info]
   const library = useCanvasFonts((state) => state.fonts)
   const customFamilies = libraryFamilies(library)
-  const { chip, menu } = useTokenFields(frame, selection, apply)
+  const { chip, menu } = useTokenFields(
+    frame,
+    selection.map((el) => (el.metricBindings ? { ...el, inline: { ...el.inline, ...el.metricBindings } } : el)),
+    apply,
+  )
   /* a library family offers only the weights it was uploaded with; picking
      one it lacks would just show the browser's faux bold */
   const weights = familyWeights(library, fontName(info.fontFamily)) ?? WEIGHTS
@@ -1377,8 +1399,113 @@ function DesignTab({
             : 'right'
           : el.textAlign,
     ) ?? ''
+  const imageFirst = !picked && info.image?.kind === 'img'
+  const fillSection =
+    editablePaint && !editablePaint.fill ? (
+      <p className="p-3 text-caption text-ink-soft">{t('components.styleUnavailable')}</p>
+    ) : (
+      <FillSection frame={frame} selector={selector} info={info} selection={picked} apply={apply} applyEach={apply} />
+    )
   return (
     <>
+      {imageFirst && fillSection}
+      {selection.every((el) => el.hasText) && (
+        <PropertySection title={t('inspector.sectionText')}>
+          <PropertyRow label={t('inspector.rowFont')}>
+            <SelectField
+              label={t('inspector.fontFamily')}
+              value={textMixed('fontFamily') ? null : info.fontFamily}
+              placeholder={t('inspector.mixed')}
+              options={fontOptions(
+                info,
+                customFamilies,
+                {
+                  custom: t('inspector.fontGroupCustom'),
+                  frame: t('inspector.fontGroupFrame'),
+                  web: t('inspector.fontGroupWeb'),
+                  device: t('inspector.fontGroupDevice'),
+                },
+                t,
+              )}
+              token={chip('font-family', (el) => el.fontFamily)}
+              trailing={menu('font-family', ['fontFamily'], (el) => el.fontFamily)}
+              onChange={(v) => apply({ 'font-family': v })}
+            />
+          </PropertyRow>
+          <PropertyRow label={t('inspector.rowSize')}>
+            <NumberField
+              label={t('inspector.fontSize')}
+              prefix={<TextSizeIcon size="rail" />}
+              value={textMixed('fontSize') ? null : info.fontSize}
+              placeholder={t('inspector.mixed')}
+              unit="px"
+              token={chip('font-size', sizeLiteral)}
+              trailing={menu('font-size', ['fontSize'], sizeLiteral)}
+              onCommit={(v) => apply({ 'font-size': `${v}px` })}
+            />
+          </PropertyRow>
+          <PropertyRow label={t('inspector.rowWeight')}>
+            <SelectField
+              label={t('inspector.fontWeight')}
+              value={textMixed('fontWeight') ? null : info.fontWeight}
+              placeholder={t('inspector.mixed')}
+              options={[...new Set([...weights, info.fontWeight])]
+                .sort((a, b) => Number(a) - Number(b))
+                .map((w) => ({ value: w, label: w }))}
+              token={chip('font-weight', (el) => el.fontWeight)}
+              trailing={menu('font-weight', ['fontWeight'], (el) => el.fontWeight)}
+              onChange={(v) => apply({ 'font-weight': v })}
+            />
+          </PropertyRow>
+          {(['lineHeight', 'letterSpacing'] as const).map((key) => {
+            const leading = key === 'lineHeight'
+            const property = leading ? 'line-height' : 'letter-spacing'
+            const literal = (el: ElementInfo) => (el.textMixed?.[key] ? null : el[key])
+            return (
+              <PropertyRow key={key} label={leading ? t('inspector.rowLeading') : t('inspector.rowTracking')}>
+                <TextMetricField
+                  property={property}
+                  value={common(literal)}
+                  token={chip(property, literal)}
+                  trailing={menu(property, [key], literal)}
+                  onCommit={(value) => apply({ [property]: value })}
+                />
+              </PropertyRow>
+            )
+          })}
+          <PropertyRow label={t('inspector.rowColor')}>
+            <ColorField
+              value={textMixed('color') ? null : rgbToHex(info.color)}
+              picker={{ commitOnEnd: !!picked }}
+              mixed={multiple && textMixed('color')}
+              placeholder={t('inspector.mixed')}
+              token={chip('color', textLiteral)}
+              trailing={menu('color', ['color'], textLiteral)}
+              onCommit={(v) => apply({ color: v })}
+            />
+          </PropertyRow>
+          <PropertyRow label={t('inspector.rowAlign')}>
+            <Segmented
+              aria-label={t('inspector.textAlignment')}
+              className="w-full gap-1 rounded-none bg-transparent p-0"
+              value={textAlign}
+              onValueChange={(value) => apply({ 'text-align': value })}
+            >
+              {ALIGNS.map(({ value, label, Icon }) => (
+                <SegmentedItem
+                  key={value}
+                  value={value}
+                  aria-label={t(label)}
+                  title={t(label)}
+                  className="grid h-[26px] min-h-0 flex-1 place-items-center rounded-row bg-sub p-0 hover:bg-paper-deep sm:flex-1"
+                >
+                  <Icon size="rail" />
+                </SegmentedItem>
+              ))}
+            </Segmented>
+          </PropertyRow>
+        </PropertySection>
+      )}
       <PropertySection title={t('inspector.sectionAlignment')}>
         <div className="flex gap-1" role="group" aria-label={t('inspector.layerAlignment')}>
           {LAYER_ALIGNS.map(({ axis, edge, label, Icon }) => (
@@ -1626,11 +1753,7 @@ function DesignTab({
           />
         </label>
       </PropertySection>
-      {editablePaint && !editablePaint.fill ? (
-        <p className="p-3 text-caption text-ink-soft">{t('components.styleUnavailable')}</p>
-      ) : (
-        <FillSection frame={frame} selector={selector} info={info} selection={picked} apply={apply} applyEach={apply} />
-      )}
+      {!imageFirst && fillSection}
       {editablePaint?.stroke !== false && (
         <PropertySection title={t('inspector.sectionStroke')}>
           <div className={COLOR_ROW}>
@@ -1681,87 +1804,6 @@ function DesignTab({
               })}
             </p>
           )}
-        </PropertySection>
-      )}
-      {selection.every((el) => el.hasText) && (
-        <PropertySection title={t('inspector.sectionText')}>
-          <PropertyRow label={t('inspector.rowFont')}>
-            <SelectField
-              label={t('inspector.fontFamily')}
-              value={textMixed('fontFamily') ? null : info.fontFamily}
-              placeholder={t('inspector.mixed')}
-              options={fontOptions(
-                info,
-                customFamilies,
-                {
-                  custom: t('inspector.fontGroupCustom'),
-                  frame: t('inspector.fontGroupFrame'),
-                  web: t('inspector.fontGroupWeb'),
-                  device: t('inspector.fontGroupDevice'),
-                },
-                t,
-              )}
-              token={chip('font-family', (el) => el.fontFamily)}
-              trailing={menu('font-family', ['fontFamily'], (el) => el.fontFamily)}
-              onChange={(v) => apply({ 'font-family': v })}
-            />
-          </PropertyRow>
-          <PropertyRow label={t('inspector.rowSize')}>
-            <NumberField
-              label={t('inspector.fontSize')}
-              prefix={<TextSizeIcon size="rail" />}
-              value={textMixed('fontSize') ? null : info.fontSize}
-              placeholder={t('inspector.mixed')}
-              unit="px"
-              token={chip('font-size', sizeLiteral)}
-              trailing={menu('font-size', ['fontSize'], sizeLiteral)}
-              onCommit={(v) => apply({ 'font-size': `${v}px` })}
-            />
-          </PropertyRow>
-          <PropertyRow label={t('inspector.rowWeight')}>
-            <SelectField
-              label={t('inspector.fontWeight')}
-              value={textMixed('fontWeight') ? null : info.fontWeight}
-              placeholder={t('inspector.mixed')}
-              options={[...new Set([...weights, info.fontWeight])]
-                .sort((a, b) => Number(a) - Number(b))
-                .map((w) => ({ value: w, label: w }))}
-              token={chip('font-weight', (el) => el.fontWeight)}
-              trailing={menu('font-weight', ['fontWeight'], (el) => el.fontWeight)}
-              onChange={(v) => apply({ 'font-weight': v })}
-            />
-          </PropertyRow>
-          <PropertyRow label={t('inspector.rowColor')}>
-            <ColorField
-              value={textMixed('color') ? null : rgbToHex(info.color)}
-              picker={{ commitOnEnd: !!picked }}
-              mixed={multiple && textMixed('color')}
-              placeholder={t('inspector.mixed')}
-              token={chip('color', textLiteral)}
-              trailing={menu('color', ['color'], textLiteral)}
-              onCommit={(v) => apply({ color: v })}
-            />
-          </PropertyRow>
-          <PropertyRow label={t('inspector.rowAlign')}>
-            <Segmented
-              aria-label={t('inspector.textAlignment')}
-              className="w-full gap-1 rounded-none bg-transparent p-0"
-              value={textAlign}
-              onValueChange={(value) => apply({ 'text-align': value })}
-            >
-              {ALIGNS.map(({ value, label, Icon }) => (
-                <SegmentedItem
-                  key={value}
-                  value={value}
-                  aria-label={t(label)}
-                  title={t(label)}
-                  className="grid h-[26px] min-h-0 flex-1 place-items-center rounded-row bg-sub p-0 hover:bg-paper-deep sm:flex-1"
-                >
-                  <Icon size="rail" />
-                </SegmentedItem>
-              ))}
-            </Segmented>
-          </PropertyRow>
         </PropertySection>
       )}
     </>

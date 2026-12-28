@@ -33,6 +33,7 @@ import { ColorSwatch } from './ui/property-field'
 import { ListHint } from './ui/list'
 import { Modal, ModalActions, ModalLede, ModalSpacer, ModalTitle } from './ui/modal'
 import { sectionHeading } from './PagesPanel'
+import { TokenReferences, useTokenReferences } from './TokenReferences'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -314,6 +315,7 @@ export function TokensSection() {
       </div>
       {open !== null && (
         <TokenModal
+          key={canvasId}
           canvasId={canvasId}
           name={'name' in open ? open.name : null}
           createType={'create' in open ? open.create : null}
@@ -407,6 +409,7 @@ function TokenModal({
   const tokens = useStore((s) => s.canvas?.tokens ?? NO_TOKENS)
   const themes = useStore((s) => s.canvas?.tokenThemes ?? NO_THEMES)
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const references = useTokenReferences(canvasId, name, tokens, themes)
   const creating = name === null
   /** the token as the modal opened: the draft is diffed against this, not the
    *  live row, so a field a teammate changed meanwhile is not sent back stale */
@@ -419,6 +422,8 @@ function TokenModal({
 
   const typedName = normalizeTokenName(draft.name)
   const validName = isTokenName(typedName)
+  const canDelete = token && !readOnly && !references?.blocker
+  if (confirmDelete && !canDelete) setConfirmDelete(false)
   const canSave = validName && draft.value.trim() !== '' && !busy && !readOnly
 
   async function save() {
@@ -468,7 +473,7 @@ function TokenModal({
   }
 
   async function remove() {
-    if (!token || busy) return
+    if (!canDelete || busy) return
     setBusy(true)
     try {
       await api.deleteToken(canvasId, token.name)
@@ -496,7 +501,9 @@ function TokenModal({
     <Modal size="lg" onClose={() => !busy && onClose()}>
       <div className="flex flex-wrap items-baseline gap-2.5">
         <ModalTitle>
-          {t(creating ? 'panels.tokensNewTitle' : 'panels.tokensEditTitle', { type: t(TOKEN_TYPE_LABEL[draft.type]) })}
+          {t(creating ? 'panels.tokensNewTitle' : readOnly ? 'panels.tokensViewTitle' : 'panels.tokensEditTitle', {
+            type: t(TOKEN_TYPE_LABEL[draft.type]),
+          })}
         </ModalTitle>
       </div>
       <form
@@ -569,19 +576,26 @@ function TokenModal({
         {/* Enter anywhere in the form saves */}
         <Button type="submit" className="hidden" aria-hidden tabIndex={-1} disabled={!canSave} />
       </form>
+      {references && <TokenReferences refs={references} readOnly={readOnly} />}
       {error && <p className="mt-2.5 text-copy text-accent-ink">{error}</p>}
       <ModalActions>
         {token && !readOnly && (
-          <Button variant="ghost" disabled={busy} onClick={() => setConfirmDelete(true)}>
+          <Button variant="ghost" disabled={busy || !canDelete} onClick={() => setConfirmDelete(true)}>
             {t('common.delete')}
           </Button>
         )}
-        {token && (
+        {canDelete && (
           <ConfirmDialog
             open={confirmDelete}
             onOpenChange={setConfirmDelete}
             title={t('panels.tokensDeleteTitle', { name: tokenLabel(token.name) })}
-            description={t('panels.tokensDeleteDescription')}
+            description={
+              <>
+                {t('panels.tokensDeleteDescription')}
+                {references?.counts && <span className="mt-2 block font-medium text-ink">{references.counts}</span>}
+                {references?.coverage && <span className="block text-label">{references.coverage}</span>}
+              </>
+            }
             confirmLabel={t('panels.tokensDeleteConfirm')}
             destructive
             onConfirm={() => void remove()}
@@ -589,7 +603,7 @@ function TokenModal({
         )}
         <ModalSpacer />
         <Button variant="ghost" disabled={busy} onClick={onClose}>
-          {t('common.cancel')}
+          {t(readOnly ? 'common.close' : 'common.cancel')}
         </Button>
         {!readOnly && (
           <Button variant="primary" disabled={!canSave} onClick={() => void save()}>

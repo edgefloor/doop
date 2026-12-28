@@ -1,7 +1,7 @@
 import { bleedSheet } from './bleed'
 import { logicalNames } from './cssValues'
 import { protoSheet } from './proto'
-import { stillSheet, vCursorSheet, vOutlineSheet, vSheet } from './sheets'
+import { repeatSheet, stillSheet, vCursorSheet, vOutlineSheet, vSheet } from './sheets'
 import type { StylePatch } from './types'
 
 /* the longhands a declaration sets: a rule may mark only one side of a
@@ -59,6 +59,7 @@ function ruleOutranksInline(rules: CSSRuleList, el: Element, names: string[]): b
 function isRuntimeSheet(sheet: CSSStyleSheet): boolean {
   const owner = sheet.ownerNode as Element | null
   return (
+    sheet === repeatSheet ||
     sheet === vSheet ||
     sheet === vOutlineSheet ||
     sheet === vCursorSheet ||

@@ -3,7 +3,7 @@ import { restoreCropBgInClone } from './cropVisibility'
 import { isScriptMadeStyle } from './designHead'
 import { replayScript } from './replay'
 import { clearTimeout, setTimeout } from './timers'
-import { stillSheet, vCursorSheet, vOutlineSheet, vSheet } from './sheets'
+import { repeatSheet, stillSheet, vCursorSheet, vOutlineSheet, vSheet } from './sheets'
 import { serializeText } from './paragraphs'
 
 /* The document as the design wrote it: the runtime's own marks, tags and
@@ -79,6 +79,7 @@ function rulesText(sheet: CSSStyleSheet): string | null {
 /* the runtime's own adopted sheets, which an export leaves out */
 function isOwnSheet(sheet: CSSStyleSheet): boolean {
   return (
+    sheet === repeatSheet ||
     sheet === vSheet ||
     sheet === vOutlineSheet ||
     sheet === vCursorSheet ||

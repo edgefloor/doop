@@ -272,8 +272,8 @@ page: [INDEX.md](INDEX.md).
   `/api/canvases/:id/tokens`, `/token-themes` and `/styleguide.md` (tokens + guidelines as one
   markdown); MCP `get_tokens` (json / css / tailwind / markdown), `create_tokens`, `set_tokens`,
   `set_token_themes`, mirrored on the resident agent; the Layers panel's Tokens tab
-  (`TokensPanel.tsx`) and token menus on the Design panel's fields: colors, radius, font family, size and
-  weight, all one system. Gradient stops bind colours individually. Editing the angle, centre or positions keeps
+  (`TokensPanel.tsx`) and token menus on the Design panel's fields: colors, radius, font family, size,
+  weight, line height and letter spacing. Gradient stops bind colours individually. Editing the angle, centre or positions keeps
   inline `var()` bindings. Every token-bindable field, a dropdown included, shows its `{}` menu button inside it
   on hover, at the same place left of its end mark (unit or chevron); tokens are picked there only, never from a
   dropdown's own list. A field bound to a token shows the token's name in a pill where the value's text sits, and
@@ -288,6 +288,13 @@ page: [INDEX.md](INDEX.md).
   The bound field is a `div`, not a `label`, which would hand every click inside it to its first button.
   Tests: `designTokens.fast.test.ts`, `designTokenWrites.test.ts`, `designTokens.server.test.ts`,
   `elementPanel.browser.test.ts`.
+- The References section in the token editor (`TokenReferences.tsx`, `lib/tokenReferences.ts`) lists frames
+  by page and other tokens by alias or expression. It follows references within each theme
+  and scans frame code with its component styles. A mention in the code can be inactive in the
+  current theme. The count excludes streaming and unloaded frames and shows partial coverage.
+  Check all pages loads missing frames for the review without switching pages. A whole-value
+  alias prevents deletion and identifies the token that needs changing. Viewers can inspect
+  references. Tests in `tests/tokenReferences.fast.test.ts` and `tests/tokensPanel.test.tsx`.
 - Color tokens describe screen colors. Set CMYK ink percentages in the print export
   ([import-export.md](import-export.md)).
 - The editor writes inline styles. Frames can also use stylesheet rules. The optional MCP
