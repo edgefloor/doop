@@ -50,6 +50,7 @@ vi.mock('../src/components/ChatPanel', () => ({ ChatPanel: () => null }))
 vi.mock('../src/components/MemoryPanel', () => ({ MemoryPanel: () => null }))
 
 const { useStore } = await import('../src/lib/store')
+const { useRunnerPick } = await import('../src/lib/runnerPick')
 const { ActivityPanel } = await import('../src/components/ActivityPanel')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
 
@@ -115,6 +116,7 @@ async function press(key: string, init: KeyboardEventInit = {}, ta = composer())
 
 beforeEach(() => {
   vi.clearAllMocks()
+  useRunnerPick.setState({ runners: null, stored: null })
   mocks.orbitInstructions.mockResolvedValue({
     project: { text: 'Think mobile first', canEdit: true },
     organization: { text: 'Use our brand', canEdit: false },
@@ -260,6 +262,100 @@ describe('replies in the Agents tab', () => {
     expect(composer().value).toBe('Save for later')
   })
 
+  it('moves an unscoped draft into the last personal thread only on request, and back on Escape', async () => {
+    const frame = frameOn(canvas.id, 'Spring')
+    useStore.setState({
+      canvas: { ...canvas, frames: [frame] },
+      tasks: [
+        { ...task, scope: { frameId: frame.id } },
+        { ...task, id: 'later', queuedByUserId: 'bob', startedAt: 8 },
+      ],
+      feedback: [{ ...feedback, claimedBy: task.agentName, completedAt: 4, reply: 'Changed the color.' }],
+    })
+    await render()
+    await type('Use a darker shade')
+    const shortcut = 'Continue · Spring' + feedback.text
+    await click(shortcut)
+    expect(composer('Reply').value).toBe('Use a darker shade')
+    await type('Keep the light type', composer('Reply'))
+    await press('Escape', {}, composer('Reply'))
+    expect(composer().value).toBe('Keep the light type')
+    expect(mocks.sendTaskFeedback).not.toHaveBeenCalled()
+    await click(shortcut)
+    await click('Send reply')
+    expect(mocks.sendTaskFeedback).toHaveBeenCalledExactlyOnceWith(task.id, 'Keep the light type')
+    expect(mocks.addCard).not.toHaveBeenCalled()
+    expect(composer().value).toBe('')
+    await type('Design a poster')
+    await click('New task')
+    expect(mocks.addCard).toHaveBeenCalledExactlyOnceWith(
+      canvas.id,
+      'Design a poster',
+      ['doop'],
+      [],
+      undefined,
+      undefined,
+      {},
+    )
+  })
+
+  it('never promotes an old conversation over pending or failed work, selection, files or references', async () => {
+    useStore.setState({ feedback: [feedback] })
+    await render()
+    const offered = () => container.textContent?.includes('Continue conversation')
+    expect(offered()).toBe(false)
+    await act(async () => useStore.getState().upsertFeedback({ ...feedback, failedAt: 5 }))
+    expect(offered()).toBe(false)
+    await act(async () => useStore.getState().upsertFeedback({ ...feedback, completedAt: 6 }))
+    expect(offered()).toBe(true)
+    await act(async () =>
+      useStore.setState({
+        canvas: { ...canvas, frames: [frameOn(canvas.id, 'reference')] },
+      }),
+    )
+    await act(async () => useStore.getState().select('reference'))
+    expect(offered()).toBe(false)
+    await click('Remove frame scope')
+    await click('Add context')
+    await choose('reference')
+    await click('Close')
+    expect(offered()).toBe(false)
+    await click('Remove reference')
+    expect(offered()).toBe(true)
+    await pasteImages(10)
+    expect(offered()).toBe(false)
+  })
+
+  it('checks the original connection on replies even when the new-task default is healthy', async () => {
+    mocks.agentRunners.mockResolvedValue({
+      default: 'openai-key',
+      runners: [
+        { provider: 'openai-key', name: 'OpenAI', model: 'gpt-5.4', models: [] },
+        {
+          provider: 'chatgpt',
+          name: 'ChatGPT',
+          email: 'alice@studio.example',
+          model: 'gpt-5.4',
+          models: [],
+          signedOut: true,
+        },
+      ],
+    })
+    useStore.setState({ tasks: [{ ...task, runner: { provider: 'chatgpt', model: 'gpt-5.4-mini' } }] })
+    await render()
+    await click('Reply')
+    await type('Use the short label', composer('Reply'))
+    expect(container.textContent).toContain('alice@studio.example')
+    expect(container.textContent).toContain('gpt-5.4-mini')
+    expect(button('Send reply').disabled).toBe(true)
+    await press('Enter', {}, composer('Reply'))
+    expect(mocks.sendTaskFeedback).not.toHaveBeenCalled()
+    expect(composer('Reply').value).toBe('Use the short label')
+    await click('Cancel reply')
+    await type('A new task')
+    expect(button('New task').disabled).toBe(false)
+  })
+
   it('blocks duplicate sends while pending and keeps a failed reply for retry', async () => {
     let fail!: (error: Error) => void
     mocks.sendTaskFeedback.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
@@ -284,7 +380,28 @@ describe('replies in the Agents tab', () => {
     expect(composer().value).toBe('')
   })
 
+  it('keeps a disconnected thread from falling back to another account, preserving text on cancel', async () => {
+    useStore.setState({ tasks: [{ ...task, runner: { provider: 'chatgpt', model: 'gpt-5.4' } }] })
+    await render()
+    await type('Keep the same illustration')
+    await click('Continue conversation' + task.status)
+    expect(container.textContent).toContain('original connection is unavailable')
+    expect(container.textContent).toContain('ChatGPT · gpt-5.4')
+    await press('Enter', {}, composer('Reply'))
+    expect(mocks.sendTaskFeedback).not.toHaveBeenCalled()
+    await click('Cancel reply')
+    expect(composer().value).toBe('Keep the same illustration')
+    expect(button('New task').disabled).toBe(false)
+  })
+
   it('keeps selection, attachments and the independent send separate from a harness reply', async () => {
+    mocks.agentRunners.mockResolvedValue({
+      default: 'openai-key',
+      runners: [
+        { provider: 'openai-key', name: 'OpenAI', model: 'gpt-5.4', models: [] },
+        { provider: 'claude-local', name: 'Claude Plan', online: true, model: 'sonnet', models: [] },
+      ],
+    })
     useStore.setState({
       tasks: [{ ...task, runner: { provider: 'claude-local' } }],
       canvas: { ...canvas, frames: [frameOn(canvas.id, 'selected')] },
@@ -319,7 +436,7 @@ describe('replies in the Agents tab', () => {
       ['doop'],
       [],
       { frameId: 'selected' },
-      undefined,
+      { provider: 'openai-key', model: 'gpt-5.4' },
       { scope: { frameId: 'selected' } },
     )
   })
@@ -565,6 +682,13 @@ describe('the Agents tab composer', () => {
     )
   })
 
+  it('offers creation prompts on an empty page without sending', async () => {
+    await render()
+    await click('Design a landing page')
+    expect(composer().value).toBe('Design a landing page')
+    expect(mocks.addCard).not.toHaveBeenCalled()
+  })
+
   it('offers editable suggestions for each selection without dispatching', async () => {
     const hero = {
       ...frameOn(canvas.id, 'hero'),
@@ -572,14 +696,16 @@ describe('the Agents tab composer', () => {
     }
     useStore.setState({ canvas: { ...canvas, frames: [hero] } })
     await render()
-    await click('Design a landing page')
-    expect(composer().value).toBe('Design a landing page')
-    await act(async () => useStore.getState().select('hero'))
+    await type('Keep the green background')
+    await click('Edit hero')
+    expect(useStore.getState().selectedId).toBeNull()
+    expect(useStore.getState().orbitDraft?.context.scope).toEqual({ frameId: 'hero' })
+    expect(document.activeElement).toBe(composer())
     expect(button('Adapt for mobile')).toBeTruthy()
     const pick = (...selectors: string[]) => act(async () => useStore.getState().pickElements('hero', selectors))
     await pick('#buy')
     await click('Clarify the button label')
-    expect(composer().value).toBe('Design a landing page\nClarify the button label')
+    expect(composer().value).toBe('Keep the green background\nClarify the button label')
     await pick('#title')
     expect(button('Shorten this text')).toBeTruthy()
     await pick('#photo')
@@ -850,6 +976,50 @@ describe('the Agents tab composer', () => {
     expect(container.textContent).not.toContain('upload failed')
   })
 
+  it.each(['endedAt', 'failedAt'])(
+    'shows an accepted card before the room and releases the camera on %s',
+    async (field) => {
+      const card = {
+        id: 'queued',
+        status: 'Shorten the headline',
+        startedAt: 1,
+        agentName: '',
+        color: '#000',
+        queuedBy: 'Alice',
+        queuedByUserId: 'alice',
+      }
+      mocks.addCard.mockResolvedValueOnce(card)
+      await render()
+      await type(card.status)
+      await press('Enter')
+      expect(container.textContent).toContain('Waiting for an agent')
+      await act(async () => useStore.getState().upsertTask({ ...card, [field]: 2 }))
+      await act(async () => useStore.getState().upsertFrame(frameOn(canvas.id, 'someone-else')))
+      expect(useStore.getState().flyTo).toBeNull()
+    },
+  )
+
+  it('never rolls a finished task back to queued when the room won the race', async () => {
+    const card = {
+      id: 'early',
+      status: 'Remove the footer',
+      startedAt: 1,
+      agentName: 'Doop',
+      color: '#000',
+      queuedBy: 'Alice',
+      queuedByUserId: 'alice',
+    }
+    mocks.addCard.mockImplementationOnce(async () => {
+      useStore.getState().upsertTask({ ...card, endedAt: 2, reply: 'Removed the footer.' })
+      return card
+    })
+    await render()
+    await type(card.status)
+    await press('Enter')
+    expect(container.textContent).toContain('Removed the footer.')
+    expect(useStore.getState().tasks).toHaveLength(1)
+  })
+
   it('flies the camera to the first new frame on this canvas only', async () => {
     await render()
     await type('a hero')
@@ -874,8 +1044,29 @@ describe('the Agents tab composer', () => {
     expect(useStore.getState().flyTo).toMatchObject({ frameId: 'delivered' })
   })
 
-  /* OpenAI ended the ChatGPT sign-in the composer would send to: anything
-     sent there fails, so it says so and points at the way back */
+  it('lets an operator-managed installation recover a failed refresh without a picker', async () => {
+    mocks.agentRunners.mockResolvedValue({ default: 'gemini-cloud', runners: [] })
+    await render()
+    await type('Keep the caption on one line', composer('Ask Gemini CLI'))
+    mocks.agentRunners.mockRejectedValueOnce(new Error('offline'))
+    await act(async () => useStore.getState().allowanceChanged())
+    expect(button('Send').disabled).toBe(true)
+    await click('Check again')
+    expect(button('Send').disabled).toBe(false)
+    expect(composer('Ask Gemini CLI').value).toBe('Keep the caption on one line')
+  })
+
+  it('never sends on the default when loading connections failed', async () => {
+    mocks.agentRunners.mockRejectedValueOnce(new Error('offline'))
+    await render()
+    await type('Try the smaller caption')
+    expect(button('Send').disabled).toBe(true)
+    await press('Enter')
+    expect(mocks.addCard).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Couldn’t load connections')
+    expect(composer().value).toBe('Try the smaller caption')
+  })
+
   it('offers the reconnect when the picked connection is signed out', async () => {
     mocks.agentRunners.mockImplementation(() =>
       Promise.resolve({
@@ -884,6 +1075,13 @@ describe('the Agents tab composer', () => {
       }),
     )
     await render()
+    await type('Keep the header')
+    await pasteImages(20)
+    await press('Enter')
+    expect(mocks.addCard).not.toHaveBeenCalled()
+    expect(mocks.uploadImageFrames).not.toHaveBeenCalled()
+    expect(button('Send').disabled).toBe(true)
+    expect(composer().value).toBe('Keep the header')
     expect(container.textContent).toContain('Your ChatGPT sign-in expired')
     expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Reconnect')).toBe(true)
   })

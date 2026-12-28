@@ -37,13 +37,19 @@ page: [INDEX.md](INDEX.md).
   records OpenAI's code and how long the sign-in sat, and the card fails with "Reconnect ChatGPT in
   Settings → Orbit". A ChatGPT row without a refresh token is signed out (`isSignedOut`): runs
   on it fail at once, the account and runner lists carry `signedOut`, the composer says the sign-in
-  expired with a Reconnect link, and the Settings row reads "Signed out" with a Reconnect button
-  that signs in again onto the same row. A card of yours failing makes the composer re-read its
+  expired and offers Reconnect in place, and the Settings row reads "Signed out" with a Reconnect
+  button that signs in again onto the same row. A card of yours failing makes the composer re-read its
   connections (`CardFailureNotices`). Tests: `chatgptTokenRefresh.test.ts`,
   `chatgptProviderSwitch.test.tsx`, `promptComposer.test.tsx`.
 - Which connection runs a task (`shared/agentRunner.ts`, `server/agentRunners.ts`):
   `GET /api/agent-runners` lists every connection that is on, with its menus, plus `default`.
-  The composer groups connections under Orbit models and External agents. The pick is this browser's
+  The composer groups connections under Orbit models and External agents. The picker shows the
+  account and availability with its models. Setup and sign-in can open over the canvas, keeping
+  the draft intact. The canvas waits for a successful connection list before sending. A failed
+  lookup offers Retry. Expired sign-ins block Send before any attachment upload. An offline desktop
+  can still queue work. Replies show the original card's connection or the default for an unpicked
+  card. If the original connection is gone, the composer offers reconnection or a new task.
+  The pick is this browser's
   (`src/lib/runnerPick.ts`, `tondo:agent-runner`), rides on the card as `runner` (a `RunnerPick`:
   provider, model, effort; `tasks.runner` JSON, migration 0045) and the send button's meter names
   it. `pickRunner(payerId, pick)` in `server/taskRunner.ts` selects an external harness or an Orbit model.

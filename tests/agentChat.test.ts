@@ -190,6 +190,32 @@ describe('chatTurns', () => {
     expect(chatTurns(tasks, feedback, 'u1')).toEqual([])
   })
 
+  it('separates saved text from the current attempt, including failed feedback and handoffs', () => {
+    const earlier = { reply: 'All done!', ranOn: 'Earlier model' }
+    const [queued, running, stopped, parent, failed] = chatTurns(
+      [
+        card({ id: 'queued', ...earlier, stage: 1 }),
+        card({ id: 'running', ...earlier, agentName: 'Copywriter', claimedAt: 2 }),
+        card({ id: 'stopped', ...earlier, failedAt: 4, failureReason: 'Stopped by Kevin.' }),
+        { ...finished, startedAt: 2, ranOn: 'Current model', frameIds: ['hero'] },
+      ],
+      [{ ...followUp, ...earlier, failedAt: 5 }],
+      'u1',
+    )
+    for (const turn of [queued, running, stopped, failed]) {
+      expect(turn?.reply).toBeUndefined()
+      expect(turn?.ranOn).toBeUndefined()
+    }
+    expect(queued?.savedReply).toBeUndefined()
+    expect(running?.savedReply).toBeUndefined()
+    expect(running?.claimedAt).toBe(2)
+    expect(stopped).toMatchObject({ agentName: '', state: 'failed', savedReply: earlier.reply, canReply: false })
+    expect(stopped?.card?.id).toBe('stopped')
+    expect(parent).toMatchObject({ reply: finished.reply, ranOn: 'Current model', card: { frameIds: ['hero'] } })
+    expect(failed).toMatchObject({ savedReply: earlier.reply, canRetry: true, canReply: false })
+    expect(failed?.card).toBeUndefined()
+  })
+
   it('a failed card carries its reason', () => {
     const [turn] = chatTurns([card({ agentName: 'Doop', failedAt: 5, failureReason: 'Ran out of turns' })], [], 'u1')
     expect(turn).toMatchObject({ state: 'failed', failureReason: 'Ran out of turns' })

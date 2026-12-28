@@ -1,6 +1,17 @@
 import type { Catalog } from '..'
 
 export const agents: Catalog['agents'] = {
+  connections: '智能体与模型连接',
+  connectionFailed: '无法加载连接。',
+  checkAgain: '重新检查',
+  reconnect: '重新连接 {name}',
+  signedOut: '已退出登录',
+  offline: '离线',
+  online: '在线',
+  desktopWait: '任务会等到你在电脑上打开 Tondo 后再运行。',
+  catalogFailed: '无法刷新模型，正在显示已保存的列表。',
+  notListed: '不在当前列表中',
+  fallback: '上次使用的连接不可用，现使用 {name}。',
   title: 'Agent 团队',
   descriptionWorkspace: '此工作区所有画布上的 Orbit 团队。',
   descriptionPersonal: '个人空间画布上的 Orbit 团队。',

@@ -1,5 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
-import { useStore, type ComposerSend } from '../lib/store'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react'
+import { canEditOpenCanvas, useStore, type ComposerSend } from '../lib/store'
 import { api, ApiError, type Allowance } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { formatMegabytes } from '../lib/planFeatures'
@@ -12,15 +21,21 @@ import { Input } from './ui/input'
 import { Textarea } from './ui/textarea'
 import { Note } from './ui/note'
 import { Tooltip } from './ui/tooltip'
-import { TondoMark } from './Logo'
+import { ComposerStart, useContinuation } from './ComposerStart'
 import { ArrowUpIcon, AttachmentIcon, BookOpenIcon, CopyIcon, PlusIcon, UploadIcon, XIcon } from './ui/icons'
 import { cancelReply, editReply, sendReply, useReplyDraft } from './chatReply'
 import { focusComposerOnClick } from '../hooks/use-mobile'
-import { ModelPicker } from './ModelPicker'
-import { navigate } from '../lib/navigate'
+import { ConnectionPicker, ConnectionSetup } from './ModelPicker'
 import { useSkillMenu } from './SkillMenu'
-import { currentRunnerPick, useRunnerPick } from '../lib/runnerPick'
-import { resolveRunnerPick, harnessName } from '../../shared/agentRunner'
+import { useAgentRunners, useRunnerPick } from '../lib/runnerPick'
+import {
+  resolveRunnerPick,
+  harnessName,
+  RUNNER_NAMES,
+  type AgentRunner,
+  type RunnerPick,
+} from '../../shared/agentRunner'
+import { isCustomProviderKind } from '../../shared/customProvider'
 import { AGENT_ROLES, DEFAULT_ROLE_ID, mentionedRoles } from '../../shared/agents'
 import { MAX_ORBIT_REFERENCES, type OrbitContext } from '../../shared/orbitContext'
 import { exceedsCardTargetLimit, MAX_CARD_TARGETS, MAX_CARD_CHARS } from '../../shared/cardScope'
@@ -67,13 +82,20 @@ let cancelPendingFlight: (() => void) | null = null
  * keeps waiting past it rather than pulling the person onto the Components
  * page.
  */
-function flyToNextFrame(canvasId: string, extraKnown: string[]) {
+function flyToNextFrame(canvasId: string, taskId: string, extraKnown: string[]) {
   cancelPendingFlight?.()
   const known = new Set([...(useStore.getState().canvas?.frames ?? []).map((f) => f.id), ...extraKnown])
-  const unsubscribe = useStore.subscribe((s) => {
+  const unsubscribe = useStore.subscribe((s, previous) => {
     /* null while a canvas loads — only a different canvas ends the watch */
     if (!s.canvas) return
     if (s.canvas.id !== canvasId) return stop()
+    // An in-place edit or a stopped request has no new frame coming.
+    // Don't fly to the next thing a collaborator happens to draw.
+    if (previous.tasks !== s.tasks) {
+      const current = s.tasks.find((task) => task.id === taskId)
+      if (current?.endedAt || current?.failedAt) return stop()
+    }
+    if (s.canvas.frames === previous.canvas?.frames) return
     const arrived = arrivedDeliverable(s.canvas, known)
     if (!arrived) return
     stop()
@@ -88,7 +110,7 @@ function flyToNextFrame(canvasId: string, extraKnown: string[]) {
   cancelPendingFlight = stop
 }
 
-/** How long the "on it" confirmation stays up after a send. */
+/** How long to keep the send acknowledgement for assistive technology. */
 const SENT_NOTE_MS = 5000
 
 function setSend(send: ComposerSend | null) {
@@ -107,12 +129,18 @@ async function sendPrompt(args: {
   text: string
   files: File[]
   context: OrbitContext
+  runner?: RunnerPick
   allowance: Allowance | null
 }): Promise<void> {
-  const { canvasId, text, files, context, allowance } = args
+  const { canvasId, text, files, context, allowance, runner } = args
   const { scope } = context
   const store = useStore.getState()
-  if (store.composerSend?.status === 'busy') return
+  if (store.composerSend?.status === 'busy' || !canEditOpenCanvas(store) || store.canvas?.id !== canvasId) return
+  const workspaceId = store.canvas.workspaceId
+  function stillHere() {
+    const current = useStore.getState()
+    return current.canvas?.id === canvasId && current.canvas.workspaceId === workspaceId && canEditOpenCanvas(current)
+  }
   /* Check before uploading files when the allowance looks exhausted. Text alone
      can go straight to the server, which can recognise work already in progress
      even when the last free task was just spent. */
@@ -120,7 +148,7 @@ async function sendPrompt(args: {
     setSend({ canvasId, status: 'busy' })
     const fresh = await api.agentAllowance().catch(() => null)
     setSend(null)
-    if (useStore.getState().canvas?.id !== canvasId) return
+    if (!stillHere()) return
     if (fresh && !fresh.byoModel && fresh.used >= fresh.limit) {
       store.setLimitWall(true)
       return
@@ -133,10 +161,8 @@ async function sendPrompt(args: {
        designing. Known-ids include them so the camera saves its flight for
        the agent's deliverable, not the user's own screenshots. */
     const refFrames = await uploadImageFrames(canvasId, files, { fallbackName: 'Attached image' })
-    if (staleContext(useStore.getState().canvas, canvasId, context)) throw new Error(translate('panels.orbitStale'))
-    /* the composer's pick rides on the card, so the task runs on what the
-       picker beside the send button shows */
-    const runner = currentRunnerPick()
+    if (!stillHere() || staleContext(useStore.getState().canvas, canvasId, context))
+      throw new Error(translate('panels.orbitStale'))
     /* "@copy tighten the hero" goes to the Copywriter, "@copy @a11y …" to
        both in that order; no mention is Tondo's */
     const mentioned = mentionedRoles(text, store.canvas?.team ?? AGENT_ROLES).map((role) => role.id)
@@ -149,6 +175,12 @@ async function sendPrompt(args: {
       runner,
       context,
     )
+    // The HTTP response can beat the room, or be the only confirmation
+    // during a reconnect. Never roll back newer progress from the socket.
+    const current = useStore.getState().tasks.find((task) => task.id === card.id)
+    const previous = store.tasks.find((task) => task.id === card.id)
+    const accept = !current || (card.submission === 'retry' && current === previous && current.failedAt)
+    if (stillHere() && card.id && card.queuedBy && accept) store.upsertTask(card)
     if (card.failedAt) throw new Error(card.failureReason || translate('panels.promptSendFailed'))
     if (card.submission === 'existing') {
       setSend(null)
@@ -163,9 +195,11 @@ async function sendPrompt(args: {
       targets: scope ? 1 + (scope.additionalTargets?.length ?? 0) : 0,
       runner: runner?.provider ?? 'default',
     })
-    if (useStore.getState().canvas?.id === canvasId)
+    const latest = accept ? card : current
+    if (stillHere() && !latest?.endedAt && !latest?.failedAt)
       flyToNextFrame(
         canvasId,
+        card.id,
         refFrames.map((f) => f.id),
       )
     store.setComposerDraft(canvasId, '')
@@ -237,10 +271,33 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
   const sendError = send?.status === 'error' ? send.message : null
   const { allowance } = useAllowance()
   /* the meter names the connection the next task goes to: the composer's pick */
-  const runnerStore = useRunnerPick()
-  const picked = resolveRunnerPick(runnerStore.runners, runnerStore.stored)
+  const runnerState = useAgentRunners()
+  const { runners, failed } = runnerState
+  const stored = useRunnerPick((s) => s.stored)
+  const picked = resolveRunnerPick(runners, stored)
+  const [setup, setSetup] = useState<AgentRunner | 'new' | null>(null)
+  const closeSetup = useCallback(() => setSetup(null), [])
+  // Feedback inherits the original card's connection, regardless of the
+  // current picker. An unpicked task uses the Settings default.
+  const taskId = reply?.taskId
+  const original = useStore((s) => (taskId ? s.tasks.find((task) => task.id === taskId) : undefined))
+  const frameId = original?.frameIds?.at(-1) ?? original?.scope?.frameId
+  const frameName = useStore((s) => frameId && s.canvas?.frames.find((frame) => frame.id === frameId)?.name)
+  const replyProvider = original ? (original.runner?.provider ?? runners?.default) : undefined
+  const connection = reply ? runners?.runners.find((runner) => runner.provider === replyProvider) : picked?.runner
+  const missing = !!original?.runner && !!runners && !connection && runners.default !== 'gemini-cloud'
+  const unavailable = !runners || failed || connection?.signedOut || missing
+  const model = original?.runner?.model ?? connection?.model
+  const modelName = connection?.models.find((option) => option.id === model)?.name ?? model
+  const provider = original?.runner?.provider
+  const originalName = provider && !isCustomProviderKind(provider) ? RUNNER_NAMES[provider] : undefined
+  const replyRoute = connection
+    ? [connection.name, modelName].filter(Boolean).join(' · ')
+    : missing
+      ? (original?.ranOn ?? [originalName, model].filter(Boolean).join(' · '))
+      : (harnessName(runners?.default) ?? t('panels.promptDefault'))
   const pickedProvider = picked?.pick.provider
-  const harness = harnessName(pickedProvider ?? runnerStore.runners?.default)
+  const harness = harnessName(pickedProvider ?? runners?.default)
   const ask = harness ? t('panels.askHarness', { name: harness }) : t('panels.promptAria')
   const [attachments, setAttachments] = useState<Attachment[]>([])
   /* attachment slips (too big, too many) — local and brief, unlike a failed
@@ -262,6 +319,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
   const meter = reply ? null : meterText(allowance, t, pickedProvider, picked?.runner.name)
 
   const replying = !!reply
+  const continuation = useContinuation(!replying && !scope && !references.length && !attachments.length)
   useLayoutEffect(() => {
     if (inputRef.current) autosize(inputRef.current)
   }, [text])
@@ -398,7 +456,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
 
   async function submit(prompt: string) {
     const clean = prompt.trim()
-    if (!clean || busy) return
+    if (!clean || busy || unavailable) return
     if (reply) return sendReply(reply)
     if (!valid()) return
     if (clean.length > MAX_CARD_CHARS) {
@@ -406,7 +464,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
       return
     }
     const files = attachments.map((a) => a.file)
-    await sendPrompt({ canvasId, text: clean, files, context, allowance })
+    await sendPrompt({ canvasId, text: clean, files, context, allowance, runner: picked?.pick })
     if (useStore.getState().composerDrafts[canvasId] === '') {
       clearFiles()
       reset()
@@ -470,13 +528,16 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
     >
       {reply ? (
         <div className="flex items-center gap-1">
-          <span
-            id={replyLabel}
-            className="line-clamp-2 min-w-0 flex-1 text-label break-words text-ink-soft"
-            title={reply.prompt}
-          >
-            {t('panels.chatReplyTo', { prompt: reply.prompt })}
-          </span>
+          <div id={replyLabel} className="min-w-0 flex-1 border-l-2 border-brand pl-2">
+            {frameName && (
+              <div className="truncate text-label font-medium text-ink" title={frameName}>
+                {frameName}
+              </div>
+            )}
+            <div className="line-clamp-2 text-label wrap-anywhere text-ink-soft" title={reply.prompt}>
+              {t('panels.chatReplyTo', { prompt: reply.prompt })}
+            </div>
+          </div>
           <Button
             variant="bare"
             size="icon-sm"
@@ -492,7 +553,19 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
       ) : (
         <>
           {(scope || references.length > 0) && <OrbitChips context={context} setContext={setContext} disabled={busy} />}
-          <OrbitSuggestions scope={scope} disabled={busy} onInsert={insert} />
+          {scope ? (
+            <OrbitSuggestions scope={scope} disabled={busy} onInsert={insert} />
+          ) : (
+            <ComposerStart
+              disabled={busy}
+              continuation={continuation}
+              onTarget={(frameId, focus) => {
+                setContext({ ...context, scope: { frameId } })
+                if (focus) inputRef.current?.focus({ preventScroll: true })
+              }}
+              onInsert={insert}
+            />
+          )}
           {picker && (
             <OrbitContextPicker
               canvasId={canvasId}
@@ -571,9 +644,11 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
                 ? !scope.selector
                   ? t('panels.promptPlaceholderFrame')
                   : t('panels.promptPlaceholderElement')
-                : harness
-                  ? t('panels.harnessPlaceholder', { name: harness })
-                  : t('panels.promptPlaceholder')
+                : continuation
+                  ? t('panels.promptNewPlaceholder')
+                  : harness
+                    ? t('panels.harnessPlaceholder', { name: harness })
+                    : t('panels.promptPlaceholder')
           }
           {...skillMenu.inputProps}
           onKeyDown={onKeyDown}
@@ -622,21 +697,35 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
               <BookOpenIcon className="size-3.5" />
             </Button>
             <span className="flex-1" />
-            <ModelPicker disabled={busy} />
+            <Tooltip label={attachments.length ? t('panels.orbitUpload') : t('panels.orbitCopy')}>
+              <Button
+                variant="bare"
+                size="icon-sm"
+                className="rounded-row phone:size-9"
+                aria-label={t('panels.orbitCopy')}
+                disabled={busy || attachments.length > 0}
+                onClick={() => void copy()}
+              >
+                <CopyIcon className="size-3.5" />
+              </Button>
+            </Tooltip>
           </div>
         )}
-        <div className="mt-2 flex items-center justify-end gap-2 border-t border-line-soft pt-2">
-          {!reply && (
-            <Button
-              size="sm"
-              className="min-h-8 min-w-0 flex-1 gap-1 rounded-control px-1.5 phone:min-h-10 sm:flex-initial sm:px-3"
-              disabled={busy || attachments.length > 0}
-              onClick={() => void copy()}
-              title={attachments.length ? t('panels.orbitUpload') : t('panels.orbitCopy')}
-            >
-              <CopyIcon className="size-3.5" />
-              <span className="truncate">{t('panels.orbitCopy')}</span>
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-line-soft pt-2">
+          {/* Operator-managed installations have no picker to retry from. */}
+          {failed && (reply || runners?.default === 'gemini-cloud') ? (
+            <Button variant="link" size="sm" disabled={runnerState.retrying} onClick={runnerState.retry}>
+              {t('agents.checkAgain')}
             </Button>
+          ) : reply ? (
+            <div className="min-w-0 flex-1 text-caption wrap-anywhere text-ink-soft">
+              <div>{!runners ? t('common.loading') : replyRoute}</div>
+              {connection?.email && <div className="ph-no-capture ph-mask">{connection.email}</div>}
+            </div>
+          ) : (
+            <div className="flex min-w-0 flex-1">
+              <ConnectionPicker disabled={busy} state={runnerState} />
+            </div>
           )}
           {/* the meter rides on the send button; a disabled button takes no
               pointer events, so the span under it is what the tooltip hangs on */}
@@ -645,7 +734,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
               className="inline-flex min-w-0 rounded-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-faint"
               /* while the button is disabled the wrapper takes its tab stop,
                  so the meter can be reached and read without a pointer */
-              tabIndex={busy || !text.trim() ? 0 : -1}
+              tabIndex={busy || unavailable || !text.trim() ? 0 : -1}
               aria-label={meter ?? undefined}
             >
               <Button
@@ -657,10 +746,12 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
                 onClick={(event) => {
                   if (event.detail > 1) event.preventDefault()
                 }}
-                aria-label={t(reply ? 'panels.chatSendReply' : 'panels.promptSend')}
-                disabled={busy || !text.trim()}
+                aria-label={t(reply ? 'panels.chatSendReply' : continuation ? 'panels.promptNew' : 'panels.promptSend')}
+                disabled={busy || unavailable || !text.trim()}
               >
-                <span className="truncate">{reply ? t('panels.chatSendReply') : ask}</span>
+                <span className="truncate">
+                  {reply ? t('panels.chatSendReply') : continuation ? t('panels.promptNew') : ask}
+                </span>
                 {reply?.busy || send?.status === 'busy' ? (
                   <span aria-hidden>…</span>
                 ) : (
@@ -671,35 +762,48 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
           </Tooltip>
         </div>
       </form>
-      {/* the picked connection's sign-in lapsed: whatever is sent fails until it is reconnected */}
-      {!reply && picked?.runner.signedOut && (
+      {failed && (
+        <Note role="alert" tone="error" size="sm">
+          {t('agents.connectionFailed')}
+        </Note>
+      )}
+      {!failed && connection?.online === false && (
+        <Note size="sm" className="text-caption text-ink-soft">
+          {t('agents.desktopWait')}
+        </Note>
+      )}
+      {!failed && (connection?.signedOut || missing) && (
         <div className="flex items-center gap-2">
           <Note tone="error" size="sm" className="min-w-0 text-caption">
-            {t('panels.promptSignedOut', { name: picked.runner.name })}
+            {connection ? t('panels.promptSignedOut', { name: connection.name }) : t('panels.promptNoConnection')}
           </Note>
           <Button
             size="inline"
             variant="link"
-            className="ml-auto flex-none"
-            onClick={() => navigate('/settings?pane=agent')}
+            className="ml-auto min-h-8 flex-none px-1 phone:min-h-10"
+            onClick={() => setSetup(connection ?? 'new')}
           >
             {t('panels.promptReconnect')}
           </Button>
         </div>
       )}
-      {(error || sent) && (
-        <div className="text-caption">
-          {error ? (
-            <Note role="alert" tone="error" size="sm" className="text-caption">
-              {error}
-            </Note>
-          ) : (
-            <Note size="sm" className="text-caption text-ink-soft">
-              <TondoMark size={11} /> {t('panels.promptSent')}
-            </Note>
-          )}
-        </div>
+      {setup && (
+        <ConnectionSetup
+          setup={setup}
+          onClose={closeSetup}
+          restoreFocus={() => {
+            if (!window.matchMedia('(pointer: coarse)').matches) inputRef.current?.focus({ preventScroll: true })
+          }}
+        />
       )}
+      {error && (
+        <Note role="alert" tone="error" size="sm" className="text-caption wrap-anywhere">
+          {error}
+        </Note>
+      )}
+      <span className="sr-only" role="status">
+        {sent && t('panels.promptSent')}
+      </span>
     </div>
   )
 }

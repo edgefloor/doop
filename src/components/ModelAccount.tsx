@@ -41,18 +41,20 @@ import { cn } from '@/lib/utils'
 
 function useModelAccounts(): {
   view: ModelAccounts | null
+  failed: boolean
   refresh: () => void
   set: (next: ModelAccounts) => void
 } {
+  const [failed, setFailed] = useState(false)
   const [view, setView] = useState<ModelAccounts | null>(null)
   /* a connection added elsewhere on the page (an image provider from Image
      model) bumps this, so the lists here show it */
   const version = useStore((state) => state.allowanceVersion)
   const refresh = useCallback(() => {
-    api.modelAccounts().then(setView, () => {})
+    api.modelAccounts().then(setView, () => setFailed(true))
   }, [])
   useEffect(refresh, [refresh, version])
-  return { view, refresh, set: setView }
+  return { view, failed, refresh, set: setView }
 }
 
 /**
@@ -61,7 +63,8 @@ function useModelAccounts(): {
  * it arrives and whenever it belongs to another account, so callers fall back
  * to the curated menu.
  */
-export function useAgentModels(kind: ModelAccountKind | undefined, wanted: boolean): AgentModelCatalog | null {
+export function useAgentModels(kind: ModelAccountKind | undefined, wanted: boolean) {
+  const [attempt, setAttempt] = useState(0)
   const generation = useStore((state) => state.allowanceVersion)
   const [loaded, setLoaded] = useState<{ kind: ModelAccountKind; generation: number; catalog: AgentModelCatalog }>()
   useEffect(() => {
@@ -71,13 +74,25 @@ export function useAgentModels(kind: ModelAccountKind | undefined, wanted: boole
       (catalog) => {
         if (!stale) setLoaded({ kind, generation, catalog })
       },
-      () => {},
+      () => {
+        if (!stale)
+          setLoaded({
+            kind,
+            generation,
+            catalog: { models: [], live: false, error: translate('agents.catalogFailed') },
+          })
+      },
     )
     return () => {
       stale = true
     }
-  }, [kind, wanted, generation])
-  return loaded && loaded.kind === kind && loaded.generation === generation ? loaded.catalog : null
+  }, [kind, wanted, generation, attempt])
+  const catalog = loaded && loaded.kind === kind && loaded.generation === generation ? loaded.catalog : null
+  function retryCatalog() {
+    setLoaded(undefined)
+    setAttempt((n) => n + 1)
+  }
+  return { catalog, retryCatalog }
 }
 
 /**
@@ -200,10 +215,10 @@ interface Entry {
   node: ReactNode
 }
 
-export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
+export function ModelAccountPanel({ onChange, reconnect }: { onChange?: () => void; reconnect?: RunnerProvider }) {
   const t = useT()
   const desktop = isDesktopShell()
-  const { view, refresh, set } = useModelAccounts()
+  const { view, failed, refresh, set } = useModelAccounts()
   const localState = useLocalAgent()
   const openCodeConnected = useCliAgentConnected('opencode')
   const [showKey, setShowKey] = useState<false | Exclude<ModelAccountKind, 'chatgpt'>>(false)
@@ -214,7 +229,10 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
   const [errorAt, setErrorAt] = useState<ModelAccountKind | null>(null)
   /* bumped by `settle`, so a rotated key reloads the catalog it unlocks */
   const [catalogGeneration, setCatalogGeneration] = useState(0)
-  const catalogs = useAgentCatalogs(view?.accounts.map((a) => a.kind) ?? [], catalogGeneration)
+  const catalogs = useAgentCatalogs(
+    reconnect ? [] : (view?.accounts.filter((a) => !a.signedOut).map((a) => a.kind) ?? []),
+    catalogGeneration,
+  )
   const [authUrl, setAuthUrl] = useState('')
   /* true while the server is listening on the loopback callback port for us —
      the user approves in the other tab and this one just flips */
@@ -446,7 +464,20 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       () => posthog.capture('agent_default_changed', { provider }),
     )
 
-  if (!view) return null
+  if (!view) {
+    return failed ? (
+      <div role="alert" className="mt-4 flex flex-wrap items-center gap-2 text-body text-ink-soft">
+        {t('agents.connectionFailed')}
+        <Button size="sm" onClick={refresh}>
+          {t('common.retry')}
+        </Button>
+      </div>
+    ) : (
+      <p role="status" className="mt-4 text-body text-ink-soft">
+        {t('common.loading')}
+      </p>
+    )
+  }
 
   /* the failure that belongs to this connection, if any */
   const errorFor = (kind: ModelAccountKind) => (error && errorAt === kind ? error : undefined)
@@ -788,10 +819,12 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
     onChange: refresh,
   }
 
+  /* A composer reconnect uses the same sign-in and polling as Settings.
+     Only show that subscription, even if it ended while the menu was open. */
   const entries: Entry[] = []
-  if (view.chatgptEnabled !== false) {
+  if (view.chatgptEnabled !== false && (!reconnect || reconnect === 'chatgpt')) {
     entries.push(
-      chatgpt
+      chatgpt && !reconnect
         ? {
             connected: true,
             node: (
@@ -800,13 +833,17 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
                 mark={<AppIcon brand="openai" />}
                 name={t('models.chatgptName')}
                 sub={
-                  chatgpt.signedOut ? (
-                    <span className="text-accent-ink">{t('models.chatgptSignedOut')}</span>
-                  ) : chatgpt.plan ? (
-                    `${t('models.chatgptShort')} · ${planName(chatgpt.plan)}`
-                  ) : (
-                    t('models.chatgptShort')
-                  )
+                  <>
+                    {chatgpt.email && <div className="ph-no-capture ph-mask">{chatgpt.email}</div>}
+                    {chatgpt.signedOut ? (
+                      <span className="text-accent-ink">{t('models.chatgptSignedOut')}</span>
+                    ) : (
+                      <>
+                        {t('models.chatgptShort')}
+                        {chatgpt.plan && ` · ${planName(chatgpt.plan)}`}
+                      </>
+                    )}
+                  </>
                 }
                 state={chatgpt.enabled ? 'on' : 'off'}
                 isDefault={view.default === 'chatgpt'}
@@ -843,15 +880,26 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
                 key="chatgpt"
                 mark={<AppIcon brand="openai" />}
                 name={t('models.chatgptName')}
-                sub={t('models.chatgptShort')}
+                sub={
+                  chatgpt?.email ? (
+                    <span className="ph-no-capture ph-mask">{chatgpt.email}</span>
+                  ) : (
+                    t('models.chatgptShort')
+                  )
+                }
                 action={
                   signingIn ? (
                     <Button size="sm" variant="ghost" onClick={cancelSignIn}>
                       {t('common.cancel')}
                     </Button>
                   ) : (
-                    <Button size="sm" onClick={() => void start()} disabled={busy}>
-                      {t('models.connect')}
+                    <Button
+                      size="sm"
+                      variant={reconnect ? 'primary' : 'default'}
+                      onClick={() => void start()}
+                      disabled={busy}
+                    >
+                      {t(reconnect ? 'models.reconnect' : 'models.connect')}
                     </Button>
                   )
                 }
@@ -869,7 +917,7 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
           },
     )
   }
-  if (view.mistralSubEnabled !== false) {
+  if (view.mistralSubEnabled !== false && (!reconnect || reconnect === 'mistral-sub')) {
     const lechat = accountOf('mistral-sub')
     const mSigningIn = mWaiting || !!mAuthUrl
     const cancelMistralSignIn = () => {
@@ -946,7 +994,7 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       </>
     ) : null
     entries.push(
-      lechat
+      lechat && !reconnect
         ? {
             connected: true,
             node: (
@@ -955,13 +1003,14 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
                 mark={<AppIcon brand="mistral" />}
                 name={t('models.mistralSubName')}
                 sub={
-                  lechat.signedOut ? (
-                    <span className="text-accent-ink">{t('models.mistralSubSignedOut')}</span>
-                  ) : lechat.email ? (
-                    `${t('models.mistralSubShort')} · ${lechat.email}`
-                  ) : (
-                    t('models.mistralSubShort')
-                  )
+                  <>
+                    {lechat.email && <div className="ph-no-capture ph-mask">{lechat.email}</div>}
+                    {lechat.signedOut ? (
+                      <span className="text-accent-ink">{t('models.mistralSubSignedOut')}</span>
+                    ) : (
+                      t('models.mistralSubShort')
+                    )}
+                  </>
                 }
                 state={lechat.enabled ? 'on' : 'off'}
                 isDefault={view.default === 'mistral-sub'}
@@ -997,15 +1046,26 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
                 key="mistral-sub"
                 mark={<AppIcon brand="mistral" />}
                 name={t('models.mistralSubName')}
-                sub={t('models.mistralSubShort')}
+                sub={
+                  lechat?.email ? (
+                    <span className="ph-no-capture ph-mask">{lechat.email}</span>
+                  ) : (
+                    t('models.mistralSubShort')
+                  )
+                }
                 action={
                   mSigningIn ? (
                     <Button size="sm" variant="ghost" onClick={cancelMistralSignIn}>
                       {t('common.cancel')}
                     </Button>
                   ) : (
-                    <Button size="sm" onClick={() => void startMistralSub()} disabled={busy}>
-                      {t('models.connect')}
+                    <Button
+                      size="sm"
+                      variant={reconnect ? 'primary' : 'default'}
+                      onClick={() => void startMistralSub()}
+                      disabled={busy}
+                    >
+                      {t(reconnect ? 'models.reconnect' : 'models.connect')}
                     </Button>
                   )
                 }
@@ -1021,6 +1081,17 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
               />
             ),
           },
+    )
+  }
+  if (reconnect) {
+    return entries.length ? (
+      <div role="list" className="mt-4 overflow-hidden rounded-panel shadow-ring">
+        {entries.map((entry) => entry.node)}
+      </div>
+    ) : (
+      <p role="alert" className="mt-4 text-body text-ink-soft">
+        {t('agents.connectionFailed')}
+      </p>
     )
   }
   entries.push(

@@ -65,17 +65,26 @@ page: [INDEX.md](INDEX.md).
   handoff. MCP checks access on each read. Resident runs check the references again at each stage. Shared instructions
   require durable access and explicit writes. Tests cover the composer, Orbit routes, and MCP handoff in
   `promptComposer.test.tsx`, `orbit.server.test.ts`, `orbitContext.test.ts`, and `orbitHandoff.server.test.ts`.
-- Chat in the Agents tab (`src/components/AgentChat.tsx`, `src/lib/agentChat.ts`): under Recent
-  tasks, each composer prompt (a board card without a `kind`) and any feedback left on it is a
-  turn, oldest first, with the agent's answer under it: waiting, working, the run's closing words,
-  or the failure reason. The answer renders as light markdown (`src/lib/markdown.ts`, `Markdown.tsx`: paragraphs,
+- The canvas composer (`PromptBar.tsx`, `ComposerStart.tsx`, `chatReply.ts`) offers a named frame or a
+  keyboard-searchable menu of frames on this page. Choosing one sets this draft's target without
+  changing the canvas selection. Picking a layer on the canvas also sets the target. An empty page
+  has creation suggestions. After a successful personal exchange, Continue moves a plain draft into
+  that conversation. Escape brings the text back. Reply on an individual message keeps a separate
+  draft, leaving the new task, attachments and scope alone. Both send feedback on the original card
+  with its original connection. A new task never implicitly resumes conversation history.
+- Chat in the Agents tab (`src/components/AgentChat.tsx`, `src/lib/agentChat.ts`) shows each composer
+  card and its follow-ups once, oldest first. Recent tasks holds separate status updates and jobs.
+  Editors can stop a queued or working card and retry a failed or stopped one in the conversation.
+  Feedback retry is for the requester. Related frame links jump to surviving targets and frames
+  touched across attempts. On phones the sheet closes to reveal the frame. A failure shows its
+  reason and keeps any saved text under a disclosure, since it can belong to a prior attempt.
+  The answer renders as light markdown (`src/lib/markdown.ts`, `Markdown.tsx`: paragraphs,
   headings, lists, fenced code, bold, italic, inline code, http(s) and mailto: links; bare URLs stay text), built as React elements, never HTML. A finished resident run keeps those words on the cards and feedback it
   handled (`actions.recordWorkReply`, `reply` on `tasks` and `feedback`, migration 0056; a later
   pipeline stage replaces an earlier one's), so the answer survives a reload. The run's model label
   (`TaskRunner.label`, the connection that ran the task) is kept beside it (`ran_on`,
   migration 0078) and shows on hover or focus of the agent's name, which wears a dotted underline when
-  it has one. The line between
-  Recent tasks and the chat drags, ↑/↓ on focus, double-click resets (`src/lib/agentsSplit.ts`,
+  it has one. The line between Recent tasks and the chat drags, ↑/↓ on focus, double-click resets (`src/lib/agentsSplit.ts`,
   per browser under `tondo:agents-split`). Recent tasks scrolls itself, its Show all / Show less
   toggle pinned to its bottom edge in every state, and collapsing scrolls it back to the top.
   Sending the same prompt again on the same canvas retries the sender's failed or stopped card
@@ -85,7 +94,8 @@ page: [INDEX.md](INDEX.md).
   Send or Retry carries a request id. Overlapping copies of the same request share one allowance
   check and result. The server remembers the last 10,000 submissions in memory
   so a repeated HTTP request cannot restart work while its id is remembered.
-  Tests: `agentChat.test.ts`, `recentTasks.browser.test.ts`, `cardPrompt.test.ts`, `cardSubmission.server.test.ts`.
+  Tests: `agentChat.test.ts`, `agentChat.browser.test.ts`, `taskActions.test.tsx`, `recentTasks.browser.test.ts`,
+  `composerScope.browser.test.ts`, `composerSelection.browser.test.ts`, `cardPrompt.test.ts`, `cardSubmission.server.test.ts`.
 
 ## Work and tools
 
@@ -167,8 +177,9 @@ page: [INDEX.md](INDEX.md).
   the prompt filled in (`agentLaunch`: Claude Code `claude-cli://`, Claude Desktop `claude://`, claude.ai and
   ChatGPT `?q=`, Cursor `cursor.com/link/prompt`; Codex a terminal command) and shows the cards' progress. Connecting
   a plan and importing again hands waiting cards to the Orbit. Repo runs narrate presence only
-  (`narrateAgent`), so a failed card never leaves a finished-looking task; a card the person queued that fails while
-  the canvas is open is a toast (`CardFailureNotices`), and repo cards nobody took yet show as waiting in Recent tasks. In a browser, Settings shows a Plan that is
+  (`narrateAgent`), so a failed card never leaves a finished-looking task. When a person's card fails
+  while the canvas is open, `CardFailureNotices` shows a toast unless the failure is already visible
+  in chat. Repo cards nobody took yet show as waiting in Recent tasks. In a browser, Settings shows a Plan that is
   on as connected, with the desktop's online state from `/api/agent-runners`. A repo is connected by its GitHub link
   (`parseRepoRef` in `shared/githubRepo.ts`: browser links, clone URLs or `owner/repo`; a `/tree/` or `/blob/` link's
   branch is the longest prefix of its path the repo has), connecting a repo the canvas already has on that branch

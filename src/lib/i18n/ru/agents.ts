@@ -1,6 +1,17 @@
 import type { Catalog } from '..'
 
 export const agents: Catalog['agents'] = {
+  connections: 'Подключения агентов и моделей',
+  connectionFailed: 'Не удалось загрузить подключения.',
+  checkAgain: 'Проверить снова',
+  reconnect: 'Подключить {name} заново',
+  signedOut: 'Вход истёк',
+  offline: 'Не в сети',
+  online: 'В сети',
+  desktopWait: 'Задачи подождут, пока вы не откроете Tondo на компьютере.',
+  catalogFailed: 'Не удалось обновить модели. Показан сохранённый список.',
+  notListed: 'Нет в текущем списке',
+  fallback: 'Прошлое подключение недоступно. Сейчас используется {name}.',
   title: 'Команда агентов',
   descriptionWorkspace: 'Команда Orbit на всех холстах пространства.',
   descriptionPersonal: 'Команда Orbit на личных холстах.',
