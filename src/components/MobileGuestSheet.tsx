@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { useT } from '../lib/i18n'
+import { GuestInvitation } from './AccessBanner'
 import { AuthPage } from '../pages/AuthPage'
 import { Button } from './ui/button'
 import { Pressable } from './ui/pressable'
@@ -29,8 +30,9 @@ export function MobileGuestSheet({
       className="relative shrink-0 animate-in rounded-t-panel bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop slide-in-from-bottom-full duration-200 motion-reduce:animate-none"
     >
       <Pressable
-        className="grid h-11 touch-none place-items-center rounded-t-panel"
+        className="flex min-h-11 touch-none flex-col items-center justify-center gap-2 rounded-t-panel px-5 py-3"
         aria-label={t('canvas.accountOptions')}
+        aria-describedby={expanded ? 'guest-invitation' : undefined}
         aria-expanded={expanded}
         aria-controls="guest-account-actions"
         onPointerDown={(event) => {
@@ -48,7 +50,12 @@ export function MobileGuestSheet({
           dragged.current = false
         }}
       >
-        <span aria-hidden className="h-1 w-12 rounded-full bg-ink-faint" />
+        <span aria-hidden className="h-1 w-12 rounded-full bg-ink-ghost" />
+        {expanded && (
+          <span id="guest-invitation" className="text-center text-body text-ink">
+            <GuestInvitation />
+          </span>
+        )}
       </Pressable>
       <Sheet>
         <div
@@ -57,11 +64,11 @@ export function MobileGuestSheet({
           className={`grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none ${expanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
         >
           <div className="min-h-0 overflow-hidden">
-            <div className="mx-auto grid max-w-sm gap-2 px-5 pb-4">
-              {(['signup', 'signin'] as const).map((action) => (
+            <div className="mx-auto grid max-w-sm grid-cols-2 gap-2 px-5 pb-4">
+              {(['signin', 'signup'] as const).map((action) => (
                 <SheetTrigger asChild key={action}>
                   <Button
-                    variant={action === 'signup' ? 'primary' : 'default'}
+                    variant={action === 'signin' ? 'primary' : 'default'}
                     disabled={!expanded}
                     size="lg"
                     className="h-11"

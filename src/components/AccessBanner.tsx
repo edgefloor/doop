@@ -4,14 +4,22 @@ import { useT } from '../lib/i18n'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
 import { IconButton } from './ui/icon-button'
-import { EyeIcon, XIcon } from './ui/icons'
+import { CommentIcon, XIcon } from './ui/icons'
+
+/** Only speak about the link. The room still grants a guest view access,
+ *  and never discloses whether a linked conversation actually exists. */
+export function GuestInvitation() {
+  const t = useT()
+  const access = useStore((s) => s.canvas?.linkAccess)
+  if (new URLSearchParams(location.search).get('comment')) return t('canvas.guestThread')
+  if (access === 'comment') return t('canvas.guestComment')
+  if (access === 'edit') return t('canvas.guestEdit')
+  return t('canvas.guestBanner')
+}
 
 const bannerClass =
-  'pointer-events-auto absolute bottom-3.5 left-1/2 z-30 flex max-w-[calc(100%-32px)] -translate-x-1/2 items-center gap-3 rounded-panel bg-surface py-1.5 pr-1.5 pl-3.5 text-body text-ink shadow-pop phone:bottom-[calc(102px+env(safe-area-inset-bottom))] phone:w-max'
+  'pointer-events-auto absolute bottom-3.5 left-1/2 z-30 flex w-max max-w-[calc(100%-32px)] -translate-x-1/2 items-center gap-2 rounded-panel bg-surface p-1.5 text-body text-ink shadow-pop phone:bottom-[calc(70px+env(safe-area-inset-bottom))]'
 
-/** The note at the foot of a canvas someone can only look at, as Figma
- *  shows it: a signed-out guest is asked to sign up, a signed-in viewer or
- *  commenter is told what their link allows and may put it away. */
 export function AccessBanner({
   guest,
   onSignUp,
@@ -25,32 +33,51 @@ export function AccessBanner({
 }) {
   const t = useT()
   const role = useStore(roleOf)
-  const loaded = useStore((s) => !!s.canvas)
+  const reviewing = useStore((s) => !!s.openCommentThreadId || s.tool === 'comment')
   const [dismissed, setDismissed] = useState(false)
-  if (!loaded || role === 'edit' || dismissed) return null
+  if (reviewing && !dismissed) setDismissed(true)
+  if (role === 'edit' || dismissed) return null
 
   if (guest)
     return (
-      <div role="status" className={cn(bannerClass, className)}>
-        <span className="min-w-0">{t('canvas.guestBanner')}</span>
+      <div className={cn(bannerClass, 'pl-3.5', className)}>
+        <CommentIcon size="rail" className="shrink-0 text-ink-soft" />
+        <span className="min-w-0">
+          <GuestInvitation />
+        </span>
         <span className="flex flex-none items-center gap-1.5">
-          <Button size="sm" data-guest-auth="signin" onClick={onSignIn}>
+          <Button size="sm" variant="primary" data-guest-auth="signin" onClick={onSignIn}>
             {t('auth.signIn')}
           </Button>
-          <Button size="sm" variant="primary" data-guest-auth="signup" onClick={onSignUp}>
+          <Button size="sm" variant="bare" data-guest-auth="signup" onClick={onSignUp}>
             {t('auth.signUp')}
           </Button>
         </span>
       </div>
     )
 
+  /* The role badge is always visible. Only offer a shortcut until review begins. */
+  if (role !== 'comment') return null
   return (
-    <div role="status" className={cn(bannerClass, className)}>
-      <EyeIcon size="rail" className="flex-none text-ink-soft" />
-      <span className="min-w-0">
-        {role === 'comment' ? t('canvas.readOnlyCommentBanner') : t('canvas.readOnlyViewBanner')}
-      </span>
-      <IconButton size="sm" aria-label={t('canvas.dismissBanner')} onClick={() => setDismissed(true)}>
+    <div className={cn(bannerClass, className)}>
+      <Button
+        size="sm"
+        variant="bare"
+        className="phone:h-10"
+        onClick={() => {
+          useStore.getState().setTool('comment')
+          setDismissed(true)
+        }}
+      >
+        <CommentIcon size="rail" />
+        {t('canvas.addComment')}
+      </Button>
+      <IconButton
+        size="sm"
+        className="phone:size-10"
+        aria-label={t('canvas.dismissBanner')}
+        onClick={() => setDismissed(true)}
+      >
         <XIcon size="rail" />
       </IconButton>
     </div>

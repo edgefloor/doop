@@ -15,6 +15,8 @@ describe.skipIf(!findBrowserPath())('mobile guest canvas', () => {
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
     const frame = canvasFrame({ id: 'hero', name: 'Hero', x: 0, y: 0, width: 240, height: 360 })
     await openCanvasPage(page, [frame], '?fixtureGuest', { role: 'view' })
+    expect(await page.evaluate(() => document.body.innerText)).toContain('Sign in to see comments.')
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain('1 online')
     const handle = await page.waitForSelector('button[aria-controls="guest-account-actions"]', { visible: true })
     const zoom = await page.waitForSelector('button[aria-label="Zoom in"]')
     const cursor = await page.waitForSelector('button[aria-label="Select"]')
@@ -40,6 +42,8 @@ describe.skipIf(!findBrowserPath())('mobile guest canvas', () => {
 
 describe.skipIf(!findBrowserPath())('shared canvas guest authentication', () => {
   const pages = pagePerTest()
+  // The reviewer signs in. Keep their session out of the signed-out checks.
+  const reviewerPages = pagePerTest()
   let server: Server
   let url: string
   let privateUrl: string
@@ -143,6 +147,81 @@ describe.skipIf(!findBrowserPath())('shared canvas guest authentication', () => 
     await page.waitForSelector('input[autocomplete="email"]', { visible: true })
     expect(await page.$('[data-prototype-player]')).toBeNull()
   }, 30_000)
+  it('follows a comment through phone sign-in, reply, resolution and reopening the same link', async () => {
+    const owner = await new Client(server).signUp('host@example.test', 'Mira')
+    const reviewer = await new Client(server).signUp('reviewer@example.test', 'Sam')
+    await reviewer.put('/api/me/onboarding', { role: null, intent: null })
+    const canvas = await (await owner.post('/api/canvases', { name: 'Summer departures' })).json()
+    await owner.patch(`/api/canvases/${canvas.id}`, { linkAccess: 'comment' })
+    const frame = await (
+      await owner.post(`/api/canvases/${canvas.id}/frames`, {
+        name: 'Trip detail',
+        width: 390,
+        height: 620,
+        html: '<body><p>Alpine crossing</p></body>',
+      })
+    ).json()
+    const root = await (
+      await owner.post(`/api/frames/${frame.id}/comments`, {
+        selector: 'body',
+        snippet: '',
+        text: 'Check the price per person.',
+        x: 340,
+        y: 550,
+      })
+    ).json()
+    const link = `${server.base}/c/${canvas.id}?frame=${frame.id}&comment=${root.id}`
+    const page = await reviewerPages.open()
+    await page.setViewport({ width: 375, height: 667, hasTouch: true, isMobile: true })
+    await page.goto(link)
+    await page.waitForSelector('#guest-account-actions')
+    expect(await page.evaluate(() => document.body.innerText)).toContain('Sign in to read this thread.')
+    expect(await page.$('[data-comment-pin]')).toBeNull()
+    await page.locator('#guest-account-actions button::-p-text(Sign in)').click()
+    await page.locator('[role="dialog"] input[autocomplete="email"]').fill('reviewer@example.test')
+    await page.type('input[type="password"]', 'password12345')
+    await page.locator('form button[type=submit]').click()
+    const thread = '[data-comment-popover]'
+    await page.waitForSelector(`${thread} textarea`, { visible: true })
+    expect(await page.$eval(thread, (el) => el.textContent)).toContain(root.text)
+    await page.tap(`${thread} textarea`)
+    await page.keyboard.type('The price now includes the unit.')
+    // Tap directly. Scrolling the button into view would mask a clipped popover.
+    const action = async (label: string) => {
+      const point = await page.$eval(
+        thread,
+        (el, label) => {
+          const btn = [...el.querySelectorAll('button')].find((button) => button.textContent === label)!
+          const box = btn.getBoundingClientRect()
+          const x = box.left + box.width / 2
+          const y = box.top + box.height / 2
+          return { x, y, reachable: btn.contains(document.elementFromPoint(x, y)) }
+        },
+        label,
+      )
+      expect(point.reachable).toBe(true)
+      await page.touchscreen.tap(point.x, point.y)
+    }
+    await action('Reply')
+    await page.waitForFunction(() =>
+      document.querySelector('[data-comment-popover]')?.textContent?.includes('includes the unit.'),
+    )
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll<HTMLButtonElement>('[data-comment-popover] button')].some(
+        (b) => b.textContent === 'Resolve' && !b.disabled,
+      ),
+    )
+    await action('Resolve')
+    await page.waitForSelector(`${thread} [role="status"]`)
+    await owner.patch(`/api/canvases/${canvas.id}`, { linkAccess: 'view' })
+    await page.goto(link)
+    await page.waitForSelector(`${thread} [role="status"]`)
+    expect(await page.$eval(thread, (el) => el.textContent)).toContain('includes the unit.')
+    expect(await page.$(`${thread} textarea`)).toBeNull()
+    expect(await page.$(`${thread} [aria-label="Copy link to comment"]`)).toBeTruthy()
+    await page.tap('[data-comment-pin] button')
+    await page.waitForSelector('[data-comment-pin]', { hidden: true })
+  }, 45_000)
 
   it('keeps the entered fields and verification result across rotation, canvas shortcuts and a signed-out session check', async () => {
     const page = await pages.open()

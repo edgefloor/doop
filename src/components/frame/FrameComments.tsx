@@ -8,16 +8,15 @@ import {
   elementCommentPosition,
 } from '../../../shared/comments'
 import { elementIdSelector } from '../../../shared/elementId'
-import { api, errorMessage, noticeFailure } from '../../lib/api'
+import { api } from '../../lib/api'
 import { postToFrame } from '../../lib/frameBridge'
 import { useT } from '../../lib/i18n'
 import { posthog } from '../../lib/posthog'
 import type { TextFormatState } from '../../lib/richText'
 import { useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
-import { CommentComposer, CommentPin, CommentThread } from '../CommentPopovers'
+import { CommentComposer, CommentPin, CanvasThread } from '../CommentPopovers'
 import { FramePopoverLayer } from '../FrameLabelLayer'
-import { isResidentLimit } from '../TeamAllowance'
 import { TextFormatToolbar } from '../TextFormatToolbar'
 import { locate, type ProbeHit } from './frameProbe'
 import type { useFrameComments } from './useFrameComments'
@@ -98,7 +97,11 @@ export function FrameComments({
       {comments.map((c) => {
         const pos = isFrameComment(c) ? { x: c.x, y: c.y } : elementCommentPosition(c, pinPos[c.id])
         const open = openThread === c.id
-        if (!pos || (!pinsShown && !open && draggedPin !== c.id)) return null
+        /* A shared link can outlive its element. Show the conversation on
+           the frame only while open, without inventing a permanent anchor. */
+        const detached = !pos && open && (!isElementComment(c) || pinPos[c.id] === null)
+        if ((!pos && !detached) || (!pinsShown && !open && draggedPin !== c.id)) return null
+        const fraction = pos && !frame.rotation ? pos.x / frame.width : 0.5
         const replies = frameComments.filter((r) => r.parentId === c.id).reverse() // store is newest-first
         const thread: [ElementComment, ...ElementComment[]] = [c, ...replies.sort((a, b) => a.at - b.at)]
         return (
@@ -106,37 +109,12 @@ export function FrameComments({
             key={c.id}
             thread={thread}
             open={open}
-            left={pos.x}
-            top={pos.y}
+            align={fraction < 0.25 ? 'left' : fraction > 0.75 ? 'right' : 'center'}
+            left={pos?.x ?? frame.width / 2}
+            top={pos?.y ?? frame.height / 2}
             onToggle={() => useStore.getState().setOpenCommentThread(open ? null : c.id)}
           >
-            <CommentThread
-              thread={thread}
-              onReply={(text, mentions) =>
-                api
-                  .replyComment(c.id, text, mentions)
-                  .then(() => posthog.capture('element_comment_replied'))
-                  .catch((err) => {
-                    /* the wall explains a hit limit; anything else
-                                 surfaces in the thread so the draft survives */
-                    if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-                    throw err
-                  })
-              }
-              onResolve={() => {
-                api
-                  .resolveComment(c.id)
-                  .then(() => posthog.capture('element_comment_resolved'))
-                  .catch(noticeFailure(t('stage.resolveFailed')))
-                useStore.getState().setOpenCommentThread(null)
-              }}
-              onRetry={(id) =>
-                api.retryComment(id).catch((err) => {
-                  if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-                  else console.error(err)
-                })
-              }
-            />
+            <CanvasThread thread={thread} detached={detached} />
           </CommentPin>
         )
       })}
@@ -166,11 +144,12 @@ export function FrameComments({
               </div>
             ) : (
               <CommentComposer
+                key={JSON.stringify([anchor.selector, anchor.point, anchor.rect.x, anchor.rect.y])}
                 placeholder={anchor.selector === FRAME_COMMENT_SELECTOR ? t('stage.commentOnFrame') : undefined}
                 onSubmit={(text, mentions) => {
                   /* Keep the clicked point until the element moves. If the
                              element cannot be found in saved HTML, use a frame pin. */
-                  api
+                  return api
                     .addComment(frame.id, {
                       selector: anchor.selector,
                       ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
@@ -182,13 +161,6 @@ export function FrameComments({
                       elementOrigin: { x: anchor.rect.x, y: anchor.rect.y },
                     })
                     .then(() => posthog.capture('element_comment_created'))
-                    .catch((err) => {
-                      /* an @mention past the free tier raises the wall */
-                      if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-                      else useStore.getState().pushNotice(errorMessage(err, t('stage.commentFailed')))
-                    })
-                  if (editing) setComposing(false)
-                  else closePopovers()
                 }}
                 onCancel={() => (editing ? setComposing(false) : closePopovers())}
               />

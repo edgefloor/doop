@@ -17,6 +17,7 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  useStore.setState({ openCommentThreadId: null, commentReplyDrafts: {} })
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -40,7 +41,12 @@ it.each(['frame', 'canvas'])('reads resolved %s replies in chronological order',
     ...(anchor === 'frame' ? { frameId: 'f' } : { pageId: 'p', x: 10, y: 20 }),
   }
   useStore.setState({
-    canvas: { id: 'c', pages: [{ id: 'p', name: 'Page' }], frames: [{ id: 'f', pageId: 'p', name: 'Hero' }] } as Canvas,
+    canvas: {
+      id: 'c',
+      role: 'view',
+      pages: [{ id: 'p', name: 'Page' }],
+      frames: [{ id: 'f', pageId: 'p', name: 'Hero' }],
+    } as Canvas,
     activePageId: 'p',
     comments: [
       { ...comment, id: 'late', parentId: 'root', from: 'Bob', text: 'Done\nReady to ship', at: 3 },
@@ -64,7 +70,7 @@ it.each(['frame', 'canvas'])('reads resolved %s replies in chronological order',
   ])
   expect(replies[0]?.textContent).toContain('Ada')
   expect(replies[1]?.textContent).toContain('Bob')
-  expect(container.querySelector('input')).toBeNull()
+  expect(container.querySelector('textarea')).toBeNull()
 })
 
 it('picks a person to @mention from the reply field and highlights mentions', async () => {
@@ -86,8 +92,8 @@ it('picks a person to @mention from the reply field and highlights mentions', as
   const mention = [...container.querySelectorAll('span.text-brand')].map((el) => el.textContent)
   expect(mention).toContain('@Ada Lovelace')
 
-  const input = container.querySelector('input')!
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  const input = container.querySelector('textarea')!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
   act(() => {
     input.focus()
     setValue.call(input, 'thanks @ad')
@@ -118,8 +124,8 @@ it('offers a comment-only visitor people, not agents, and closes the list on blu
     comments: [{ id: 'k', canvasId: 'c3', frameId: 'f', from: 'Bob', text: 'Hi', at: 1, snippet: '' }],
   })
   await act(async () => root.render(<CommentsPanel />))
-  const input = container.querySelector('input')!
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  const input = container.querySelector('textarea')!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
   act(() => {
     input.focus()
     setValue.call(input, '@d')
@@ -150,8 +156,8 @@ it('sends only the latest pick of a shared name, and forgets picks once the repl
     comments: [{ id: 'k', canvasId: 'c4', frameId: 'f', from: 'Bob', text: 'Hi', at: 1, snippet: '' }],
   })
   await act(async () => root.render(<CommentsPanel />))
-  const input = container.querySelector('input')!
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  const input = container.querySelector('textarea')!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
   const type = (text: string) =>
     act(() => {
       input.focus()
@@ -346,4 +352,68 @@ it('keeps a failed reply for retry and preserves edits made during the retry', a
   expect(post).toHaveBeenCalledTimes(2)
   act(() => useStore.getState().upsertComment({ ...note, resolvedAt: 2, resolvedBy: 'Ada' }))
   expect(useStore.getState().commentReplyDrafts[note.id]).toBeUndefined()
+})
+
+it('keeps the same draft and mention when moving between the panel and pin, then follows resolution', async () => {
+  const { api } = await import('../src/lib/api')
+  const { CommentThread } = await import('../src/components/CommentPopovers')
+  const comment: ElementComment = {
+    id: 'fare',
+    canvasId: 'trip',
+    frameId: 'card',
+    from: 'Leo',
+    text: 'Price per person?',
+    at: 5,
+    snippet: '',
+  }
+  vi.spyOn(api, 'canvasPeople').mockResolvedValue([{ id: 'sam', name: 'Sam Lee' }])
+  const send = vi.fn().mockResolvedValue(undefined)
+  useStore.setState({
+    canvas: {
+      id: 'trip',
+      role: 'comment',
+      pages: [{ id: 'p', name: 'Page' }],
+      frames: [{ id: 'card', pageId: 'p', name: 'Trip detail' }],
+    } as Canvas,
+    activePageId: 'p',
+    openCommentThreadId: null,
+    comments: [comment],
+    commentReplyDrafts: {},
+  })
+  const review = (note: ElementComment) => (
+    <>
+      <CommentsPanel />
+      <CommentThread thread={[note]} onReply={send} onResolve={() => {}} onRetry={() => {}} />
+    </>
+  )
+  await act(async () => root.render(review(comment)))
+  const input = container.querySelector('textarea')!
+  act(() => {
+    input.focus()
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '@Sa')
+    input.setSelectionRange(3, 3)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  act(() => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  act(() => useStore.getState().setOpenCommentThread(comment.id))
+  expect(container.querySelector('textarea')?.value).toBe('@Sam Lee ')
+  expect(container.querySelectorAll('textarea')).toHaveLength(1)
+  const action = (label: string) => [...container.querySelectorAll('button')].find((el) => el.textContent === label)!
+  expect(action('Resolve').disabled).toBe(true)
+  await act(async () => action('Reply').click())
+  expect(send).toHaveBeenCalledWith('@Sam Lee ', ['sam'])
+  const done = { ...comment, resolvedAt: 6, resolvedBy: 'Sam Lee' }
+  act(() => {
+    useStore.getState().upsertComment(done)
+    root.render(review(done))
+  })
+  expect(useStore.getState().openCommentThreadId).toBe('fare')
+  expect(container.querySelector('[aria-pressed=true]')?.textContent).toContain('Resolved')
+  expect(container.querySelector('[data-comment-popover] [role=status]')?.textContent).toContain('Sam Lee')
+  expect(container.querySelector('textarea,input')).toBeNull()
+  expect(container.querySelector('[aria-label="Copy link to comment"]')).toBeTruthy()
+  act(() => useStore.getState().setComments([]))
+  expect(useStore.getState().openCommentThreadId).toBeNull()
 })

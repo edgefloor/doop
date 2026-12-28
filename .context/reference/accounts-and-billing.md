@@ -32,6 +32,12 @@ offboarding, ownership confirmation and seat retention. The workspace defaults b
   columns it changed (`persist.writeCanvasAccess`, awaited before it answers), never by a content save, so
   neither a frame edit nor another access change puts back a value changed in the database
   (`tests/accessFromDatabase.server.test.ts`).
+- Share from Home or the canvas (`ShareModal.tsx`) shows what the link grants above the people list.
+  Copying keeps permissions unchanged. If the clipboard is unavailable, the dialog selects the canvas URL
+  for manual copying. Only the owner sets link access and lists the design in Community. These controls
+  wait for workspace policy. Owners and workspace admins manage invitations in each person's role menu,
+  where an invitee can also leave. Workspace and folder grants apply separately. Failed reads have their
+  own retry controls and edits appear after a successful save. Tests in `shareModal.browser.test.ts`.
 - Where access is read: every decision reads Postgres (`server/accessReads.ts`), so a change made in
   the database applies without a restart. The person's side is their workspaces and roles, those
   workspaces' folders, and the folder grants that reach them or their groups; the canvas's side is its
@@ -199,7 +205,14 @@ offboarding, ownership confirmation and seat retention. The workspace defaults b
   Tests: `folders.server.test.ts`.
 - Workspace admins can change frame statuses in Settings. Each status belongs to draft, review, approved
   or done (`shared/frameStatuses.ts`). Approved and done sign off the current design. Editing it returns
-  the frame to review. The canvas room sends status list changes to open editors. See `tests/frameStatuses.server.test.ts`.
+  the frame to review. The canvas room sends status list changes to open editors. The Inspector shows
+  the previous approver, agent and time beside a link to version history when an edit reopens a frame.
+  Sign-off waits for edits to finish saving. If a new frame revision arrives while Status is open,
+  review the update and reopen the picker to sign off. Selecting a past version in History lets the
+  reviewer switch between it and the current frame. The saved version may predate the approval because
+  history batches edits. Restore is available to editors only while viewing a saved version.
+  See `tests/frameApprovalControl.test.tsx`, `tests/frameHistoryReview.browser.test.ts`,
+  `tests/frameApproval.browser.test.ts` and `tests/frameStatuses.server.test.ts`.
 - Approvers (`workspaces.approvals`): `approvers` keeps marking frames approved to the workspace's
   owner and admins and folder `approve` grants (`canApproveCanvas`), on REST, MCP and the resident
   tool alike; the canvas carries `approver` to the editor, which disables its approval controls.

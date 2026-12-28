@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { mentionedRole, type AgentRole, type Roster } from '../../shared/agents'
 import {
   AGENT_PICK,
@@ -181,12 +181,44 @@ export function useMentionPicker({
     setCaret(at)
   }
 
+  /* A comment at the foot of the screen can have a keyboard below it.
+     Offer the list on the roomier side and keep the active choice in view. */
+  const menuRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    const field = fieldRef.current
+    if (!open || !menu || !field) return
+    const place = () => {
+      const fieldBox = field.getBoundingClientRect()
+      const viewport = window.visualViewport
+      const top = viewport?.offsetTop ?? 0
+      const bottom = top + (viewport?.height ?? window.innerHeight)
+      const above = fieldBox.top - top
+      const below = bottom - fieldBox.bottom
+      const flip = below < menu.scrollHeight + 12 && above > below
+      menu.style.top = flip ? 'auto' : '100%'
+      menu.style.bottom = flip ? '100%' : 'auto'
+      menu.style.maxHeight = `${Math.max(52, (flip ? above : below) - 12)}px`
+      const selected = menu.querySelector<HTMLElement>('[aria-selected=true]')
+      if (selected) {
+        const rect = selected.getBoundingClientRect()
+        const bounds = menu.getBoundingClientRect()
+        if (rect.top < bounds.top) menu.scrollTop -= bounds.top - rect.top
+        if (rect.bottom > bounds.bottom) menu.scrollTop += rect.bottom - bounds.bottom
+      }
+    }
+    place()
+    window.visualViewport?.addEventListener('resize', place)
+    return () => window.visualViewport?.removeEventListener('resize', place)
+  }, [open, fieldRef, index, options.length])
+
   const list = open ? (
     <div
+      ref={menuRef}
       id={`${id}-list`}
       role="listbox"
       aria-label={t('stage.mentionList')}
-      className="absolute top-full left-0 z-20 mt-1 w-full min-w-[200px] overflow-hidden rounded-control bg-surface p-1 shadow-pop"
+      className="absolute top-full left-0 z-20 my-1 w-full min-w-[200px] overflow-y-auto overscroll-contain rounded-control bg-surface p-1 shadow-pop"
       /* a press on the list must not blur the field */
       onMouseDown={(e) => e.preventDefault()}
     >

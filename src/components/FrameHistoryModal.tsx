@@ -46,6 +46,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
   const [confirmAt, setConfirmAt] = useState<number>()
   const [busy, setBusy] = useState(false)
   const handoff = useRef(false)
+  const opener = useRef<HTMLElement | null>(null)
   const canEdit = useStore(canEditOpenCanvas)
   const sending = useStore((s) => s.composerSend?.status === 'busy')
   const reply = useReplyDraft(frame.canvasId)
@@ -122,8 +123,13 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
         if (!busy && confirmAt === undefined) onClose()
       }}
       showClose={!busy}
+      onEscapeKeyDown={(event) => event.stopPropagation()}
+      onOpenAutoFocus={() => {
+        if (document.activeElement instanceof HTMLElement) opener.current = document.activeElement
+      }}
       onCloseAutoFocus={(event) => {
         if (handoff.current) event.preventDefault()
+        else opener.current?.focus({ preventScroll: true })
       }}
     >
       <ModalTitle className="line-clamp-2 shrink-0 wrap-anywhere" title={frame.name}>

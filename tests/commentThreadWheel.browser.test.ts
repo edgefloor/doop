@@ -36,7 +36,7 @@ const ROOT: ElementComment = {
   at: 0,
 }
 
-/* enough replies that the thread's list is much taller than its 240px */
+/* enough replies that the list exceeds the space available */
 const THREAD: ElementComment[] = [
   ROOT,
   ...Array.from({ length: 12 }, (_, i) => ({

@@ -404,7 +404,7 @@ export interface State {
   openInspector(): void
   setLayersOpen(v: boolean): void
   /** Layers as the window starts with it: closed in a narrow one, else as last chosen in a window with room */
-  resetLayersOpen(): void
+  resetLayersOpen(startCollapsed?: boolean): void
   setAgentsOpen(v: boolean): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
   openFind(mode: 'find' | 'replace'): void
@@ -513,13 +513,13 @@ function asSource<F extends Partial<Pick<Frame, 'html' | 'demo' | 'name' | 'upda
 /** ends a follow: the leader and, for an agent, its last-seen record */
 const UNFOLLOW = { following: null, followedAgent: null }
 
-/* Only a live root can own an open popover or an unsent reply. */
+/* A resolved root can be read from its link, but can no longer own a draft. */
 function withComments(state: State, comments: ElementComment[]) {
   const live = (id: string) => comments.some((c) => c.id === id && !c.parentId && !c.resolvedAt)
   const open = state.openCommentThreadId
   return {
     comments,
-    openCommentThreadId: open && live(open) ? open : null,
+    openCommentThreadId: open && comments.some((c) => c.id === open && !c.parentId) ? open : null,
     commentReplyDrafts: Object.fromEntries(Object.entries(state.commentReplyDrafts).filter(([id]) => live(id))),
   }
 }
@@ -1179,7 +1179,8 @@ export const useStore = create<State>((set, get) => ({
     }
     set(layersOpen ? { ...roomForPanel('layers'), layersOpen } : LAYERS_CLOSED)
   },
-  resetLayersOpen: () => set(layersOpenAtRest() ? { layersOpen: true } : LAYERS_CLOSED),
+  resetLayersOpen: (startCollapsed = false) =>
+    set(!startCollapsed && layersOpenAtRest() ? { layersOpen: true } : LAYERS_CLOSED),
   setAgentsOpen: (agentsOpen) => set({ ...(agentsOpen && roomForPanel('agents')), agentsOpen }),
   setLayersTab: (layersTab) => set({ layersTab }),
   /* Find opens a collapsed panel for as long as it is open: that is not the person's choice of panel, so the saved

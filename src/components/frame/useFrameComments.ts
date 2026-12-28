@@ -19,10 +19,11 @@ export function useFrameComments({ frame, composing, setComposing, selection }: 
   const { setProbe, setProbeState, closeElementPopovers } = selection
   const frameComments = useStore((s) => s.comments).filter((c) => c.frameId === frame.id)
   /* only thread roots get a pin; replies live inside the root's popover */
-  const comments = frameComments.filter((c) => !c.parentId && !c.resolvedAt)
   const openThread = useStore((s) =>
-    s.openCommentThreadId && comments.some((c) => c.id === s.openCommentThreadId) ? s.openCommentThreadId : null,
+    s.openCommentThreadId && frameComments.some((c) => c.id === s.openCommentThreadId) ? s.openCommentThreadId : null,
   )
+
+  const comments = frameComments.filter((c) => !c.parentId && (!c.resolvedAt || c.id === openThread))
 
   function commentOnFrame() {
     closeElementPopovers()

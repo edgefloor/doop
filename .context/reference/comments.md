@@ -7,7 +7,13 @@ page: [INDEX.md](INDEX.md).
 ## Comments
 
 - Only one pin is open at a time. An outside click, Escape or another pin closes it. A pan leaves it open.
-  Unsent replies and picked mentions stay in memory while the canvas is open and the thread is unresolved.
+  The pin and Comments panel share the draft, picked mention IDs, pending send and retry state until
+  resolution or leaving the canvas. While a pin is open its row highlights the conversation and the
+  pin owns the only reply field. A draft blocks Resolve. Failed new posts keep their text in the composer.
+- Stage threads fit between the panels and above the keyboard. They can flip above the pin, with
+  the messages scrolling separately from the reply controls. `commentPlacement.ts` measures on resize
+  and follows camera changes with cached sizes. Tests in `commentThreadStack.browser.test.ts`,
+  `commentThreadWheel.browser.test.ts` and `mobileGuestSheet.browser.test.ts`.
 - Hover or focus a pin to preview its comment. The preview and open thread share an author color adjusted for contrast.
 - Edit your own message in an open pin (`CommentThread`, `PATCH /api/comments/:id`). Save or Ctrl/Cmd+Enter
   corrects it, Escape cancels. The server requires comment access and the author's account. Agent requests and
@@ -40,7 +46,8 @@ page: [INDEX.md](INDEX.md).
   element's `data-tondo-id`) + `snippet`; a frame comment is `frameId` + design-px `x`/`y` and no
   `elementId` (the Comment tool makes one on the frame's background, or from its name, which
   outlines the whole frame on hover and pins the comment just inside its top-left corner); a canvas comment is `pageId` + world `x`/`y`. One whose element is gone keeps the
-  frame and snippet only and is listed without a pin. The browser still sends the runtime's
+  frame and snippet only. Opening it temporarily shows the thread at the centre of its frame with a
+  missing-element note. The browser still sends the runtime's
   positional selector (plus `elementId` when the element already wears one, and always the
   point); the server stamps and stores the id. `frame/FrameComments.tsx` places pins by
   `tondo:locate` on `[data-tondo-id="…"]`. Comments stored before element ids carry their old
@@ -80,9 +87,10 @@ page: [INDEX.md](INDEX.md).
   `commentNotifications.ts` emails each at once (`mentionEmail`) and leaves them out of that
   comment's digest. The author, someone who switched comment emails off, a banned account or
   someone who lost access is not written to. Comment links (`src/lib/commentLink.ts`, the shape
-  of `server/links.ts`'s `commentLink`): "Copy link to comment" on a pin's right-click menu, an
-  open Comments panel row's, and the link button in the thread footer, beside Resolve when available. Opening one,
-  `Stage` follows the root to its current frame, not the one the link names. Tests:
+  of `server/links.ts`'s `commentLink`): use a pin or panel row's context menu or the link in a thread's footer.
+  Guests see a sign-in invitation based on the URL alone. Once signed in, `Stage` follows the root to
+  its current frame or page. A resolved conversation opens read-only, identifies the resolver and loses
+  its pin on close. A signed-in join without that root in the room's history shows an unavailable notice. Tests:
   `personMentions.fast.test.ts`, `linkify.fast.test.ts`, `commentLink.fast.test.ts`, the `@mentions` cases in
   `commentNotifications.test.ts`, the picker cases in `commentsPanel.test.tsx`, the mention and
   `/people` cases in `canvasCommentsRoute.server.test.ts`, the person case in `residentComments.test.ts`.
