@@ -1,25 +1,38 @@
-import { useEffect, useMemo, useState, type ComponentType, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import type { Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
-import { DEFAULT_PROTO_DURATION, targetsFrame, type Interaction } from '../../shared/prototype'
+import { opensOverlay, targetsFrame, type Interaction } from '../../shared/prototype'
+import { NO_INSETS, type StageInsets } from '../lib/viewFit'
 import { screenPx } from '../lib/layoutZoom'
-import { useStore } from '../lib/store'
+import { canEditOpenCanvas, useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { usePageCanvas } from '../lib/pages'
 import { inspectElement, onFrameChange, scanHotspots, type ScannedHotspot } from '../lib/frameBridge'
-import { elementInteractions, saveInteractions } from '../lib/prototype'
+import { clickLink, finishLink, linkDrop } from '../lib/prototypeDrag'
+import { usePrototypeFocus } from '../lib/prototypeFocus'
 import { isLayerLocked } from '../lib/layerEdits'
 import { layoutBadges, placeNode, type BadgeAnchor, type NodeSpot, type Rect } from '../lib/protoLabels'
 import {
+  AlertIcon,
   ArrowDownIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   CloseOverlayIcon,
   ExportIcon,
   FlowStartIcon,
+  LayersIcon,
   type IconProps,
 } from './ui/icons'
-import { t as translate, useT, type PlainMessageKey } from '@/lib/i18n'
+import { useT, type PlainMessageKey, type Translate } from '@/lib/i18n'
 
 /** What a link without a connector says, as Figma's action badges do: a
  *  glyph for the kind of jump, and the place it lands for the tooltip — a
@@ -55,8 +68,8 @@ function connector(from: Rect, to: Rect): { d: string; start: { x: number; y: nu
   return { d: `M ${sx} ${sy} C ${sx + bend} ${sy}, ${tx - bend} ${ty}, ${tx} ${ty}`, start }
 }
 
-/* the short S-bend from a hotspot's node into its badge's left side */
-function badgeLead(from: { x: number; y: number }, to: { x: number; y: number }): string {
+/* the S-bend from a hotspot to its badge or to the pointer */
+function curveTo(from: { x: number; y: number }, to: { x: number; y: number }): string {
   const bend = (to.x - from.x) / 2
   return `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${to.x - bend} ${to.y}, ${to.x} ${to.y}`
 }
@@ -108,21 +121,96 @@ function showsLink(focus: ReadonlySet<string>, sourceId: string, targetId: strin
   return focus.size === 0 || focus.has(sourceId) || (targetId !== undefined && focus.has(targetId))
 }
 
-function contains(f: Frame, x: number, y: number) {
-  return x >= f.x && x <= f.x + f.width && y >= f.y && y <= f.y + f.height
+function actionLabel(action: Interaction['action'], t: Translate) {
+  if (action === 'overlay') return t('inspector.actionOverlay')
+  if (action === 'swap-overlay') return t('inspector.actionSwapOverlay')
+  return t('inspector.actionNavigate')
+}
+
+const CaptionMargins = createContext(NO_INSETS)
+
+/** Caption the selected link by its source, so even an off-screen destination
+ *  is named. The drop candidate has a separate flag next to the pointer.
+ *  Only switching sides at a panel edge needs a render during a pan. */
+function Destination({
+  action,
+  name,
+  missing,
+  x,
+  y,
+  toLeft,
+  frameBottom,
+  preview,
+}: {
+  action: Interaction['action']
+  name: string
+  missing?: boolean
+  x: number
+  y: number
+  toLeft?: boolean
+  frameBottom?: number
+  preview?: boolean
+}) {
+  const t = useT()
+  const Icon = missing ? AlertIcon : opensOverlay(action) ? LayersIcon : ArrowRightIcon
+  const margins = useContext(CaptionMargins)
+  const openWidth = window.innerWidth - margins.left - margins.right
+  const room = Math.min(openWidth / 2, 280)
+  const flip = useCamera(({ viewport }) => {
+    const screenX = x * viewport.zoom + viewport.x - margins.left
+    return screenX > (toLeft ? room : openWidth - room)
+  })
+  // At overview zoom a caption beside the source can cover the next state
+  // or its warning badge. Use the gutter under the row when it is nearby.
+  const underFrame = useCamera(
+    ({ viewport }) =>
+      frameBottom !== undefined &&
+      (frameBottom - y) * viewport.zoom < 110 &&
+      frameBottom * viewport.zoom + viewport.y < window.innerHeight - margins.bottom - 80,
+  )
+  const below = useCamera(({ viewport }) => y * viewport.zoom + viewport.y < margins.top + 40) || underFrame
+  const lift = preview || underFrame ? 10 : 28
+  return (
+    <div
+      className={`pointer-events-none absolute z-[8] flex w-max max-w-[16rem] items-center gap-1.5 rounded-row px-2 py-1 text-label whitespace-nowrap shadow-ring ${preview ? 'bg-brand text-white' : 'bg-surface text-ink'}`}
+      style={{
+        ...(room < 280 && { maxWidth: Math.max(100, room - 20) }),
+        left: x,
+        top: underFrame ? frameBottom : y,
+        transformOrigin: `${flip ? 'right' : 'left'} ${below ? 'top' : 'bottom'}`,
+        transform: `translate(${flip ? '-100%' : '0'}, ${below ? '0' : '-100%'}) scale(calc(1 / var(--zoom, 1))) translate(${flip ? -14 : 14}px, ${below ? lift : -lift}px)`,
+      }}
+      data-proto-destination={preview ? 'drop' : 'current'}
+    >
+      <Icon
+        size="rail"
+        className={preview ? 'shrink-0' : missing ? 'shrink-0 text-accent-ink' : 'shrink-0 text-brand'}
+      />
+      <span className={`max-xs:sr-only ${preview ? '' : 'text-ink-soft'}`}>{actionLabel(action, t)}</span>
+      <bdi className={`truncate font-medium ${missing ? 'text-accent-ink' : ''}`}>
+        {name || t('panels.exportUntitled')}
+      </bdi>
+    </div>
+  )
 }
 
 /** Prototype mode on the stage: every interaction's connector from its
  *  hotspot to the frame it opens, a flag on the page's flow start, and — on
- *  the picked element — a handle to drag onto a frame to wire a navigation. */
-export function PrototypeOverlay() {
+ *  the picked element — a handle to drag onto a frame to set the click destination. */
+export function PrototypeOverlay({ insets, bounds }: { insets: StageInsets; bounds?: StageInsets }) {
   const on = useStore((s) => s.prototypeMode)
   const canvas = usePageCanvas()
   const activePageId = useStore((s) => s.activePageId)
   if (!on || !canvas) return null
   const pageId = activePageId ?? canvasPages(canvas)[0]?.id
   const startFrameId = canvasPages(canvas).find((p) => p.id === pageId)?.startFrameId
-  return <Connectors frames={canvas.frames.filter((f) => !f.hidden)} startFrameId={startFrameId} />
+  // With docked panels the stage origin already excludes the left and top columns.
+  const margins = bounds ? { ...insets, right: bounds.left + bounds.right, bottom: bounds.top + bounds.bottom } : insets
+  return (
+    <CaptionMargins.Provider value={margins}>
+      <Connectors frames={canvas.frames.filter((f) => !f.hidden)} startFrameId={startFrameId} />
+    </CaptionMargins.Provider>
+  )
 }
 
 function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: string }) {
@@ -131,6 +219,9 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
      placeNode), which CSS cannot do from --zoom: prototype mode renders this on a zoom */
   const zoom = useCamera((s) => s.viewport.zoom)
   const picked = useStore((s) => s.selectedElement)
+  const panel = usePrototypeFocus()
+  const preview = panel && panel.frameId === picked?.frameId && panel.selector === picked.selector ? panel : null
+  const canEdit = useStore(canEditOpenCanvas)
   const selectedIds = useStore((s) => s.selectedIds)
   const fullCanvas = useStore((s) => s.canvas)
   const t = useT()
@@ -173,6 +264,9 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
       key: string
       frame: Frame
       box: Rect
+      interaction: Interaction
+      index: number
+      name?: string
       path: ReturnType<typeof connector> | null
       label: LinkLabel | null
       picked: boolean
@@ -182,36 +276,44 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
         const box = worldRect(frame, spot.rect)
         const isPicked = picked?.frameId === frame.id && picked.selector === spot.selector
         for (const [m, interaction] of spot.interactions.entries()) {
-          const key = `${frame.id}:${n}:${m}`
+          const link = { key: `${frame.id}:${n}:${m}`, frame, box, interaction, index: m, picked: isPicked }
           if (!showsLink(focus, frame.id, targetsFrame(interaction) ? interaction.target : undefined)) continue
           if (!targetsFrame(interaction)) {
-            out.push({ key, frame, box, path: null, label: describe(interaction), picked: isPicked })
+            out.push({ ...link, path: null, label: describe(interaction) })
             continue
           }
           const target = onPage.get(interaction.target)
-          if (target) out.push({ key, frame, box, path: connector(box, target), label: null, picked: isPicked })
-          else {
-            const elsewhere = byId.get(interaction.target)
-            const page =
-              elsewhere && fullCanvas
-                ? canvasPages(fullCanvas).find((p) => p.id === framePageId(fullCanvas, elsewhere))
-                : undefined
-            out.push({
-              key,
-              frame,
-              box,
-              path: null,
-              label: elsewhere
-                ? { icon: ArrowRightIcon, text: `${elsewhere.name}${page ? ` (${page.name})` : ''}` }
-                : { icon: ArrowRightIcon, message: 'panels.protoMissingFrame', missing: true },
-              picked: isPicked,
-            })
+          if (target) {
+            out.push({ ...link, path: connector(box, target), label: null, name: target.name })
+            continue
           }
+          const elsewhere = byId.get(interaction.target)
+          const page =
+            elsewhere && fullCanvas
+              ? canvasPages(fullCanvas).find((p) => p.id === framePageId(fullCanvas, elsewhere))
+              : undefined
+          const name = elsewhere
+            ? `${elsewhere.name}${page ? ` (${page.name})` : ''}`
+            : `${t('panels.protoMissingFrame')} (${interaction.target})`
+          const icon = !elsewhere ? AlertIcon : opensOverlay(interaction.action) ? LayersIcon : ArrowRightIcon
+          out.push({
+            ...link,
+            path: null,
+            name,
+            label: { icon, text: `${actionLabel(interaction.action, t)} · ${name}`, missing: !elsewhere },
+          })
         }
       }
     }
     return out
-  }, [frames, scans, onPage, byId, fullCanvas, picked, focus])
+  }, [frames, scans, onPage, byId, fullCanvas, picked, focus, t])
+
+  const selected = links.filter((link) => link.picked)
+  const active = preview
+    ? selected.find((link) => link.index === preview.index && link.interaction.target === preview.targetId)
+    : (selected.find((link) => link.interaction.trigger === 'click') ??
+      selected.find((link) => link.name !== undefined))
+  const destination = preview ? onPage.get(preview.targetId) : undefined
 
   /* every hotspot drawn, once each: badges and nodes keep clear of them */
   const spots = useMemo(() => [...new Set(links.map((link) => link.box))], [links])
@@ -270,9 +372,21 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
           <marker id="proto-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
             <path d="M 0 1 L 9 5 L 0 9 z" fill="currentColor" />
           </marker>
+          <marker
+            id="proto-overlay-end"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto"
+          >
+            <circle cx="5" cy="5" r="3.5" stroke="currentColor" strokeWidth="1.5" fill="var(--surface)" />
+          </marker>
         </defs>
+        {destination && <TargetOutline frame={destination} />}
         {links.map((link) => (
-          <g key={link.key} opacity={link.picked || !picked ? 1 : 0.55}>
+          <g key={link.key} opacity={link === active || !picked ? 1 : preview ? 0.32 : 0.55}>
             <rect
               x={link.box.x}
               y={link.box.y}
@@ -289,8 +403,14 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
                 d={link.path.d}
                 fill="none"
                 stroke="currentColor"
-                strokeWidth={stroke * (link.picked ? 1.6 : 1)}
-                markerEnd="url(#proto-arrow)"
+                strokeWidth={stroke * (link === active ? 1.6 : 1)}
+                strokeDasharray={opensOverlay(link.interaction.action) ? `${6 / zoom} ${4 / zoom}` : undefined}
+                markerEnd={opensOverlay(link.interaction.action) ? 'url(#proto-overlay-end)' : 'url(#proto-arrow)'}
+                role="img"
+                aria-label={`${actionLabel(link.interaction.action, t)} · ${link.name}`}
+                data-proto-action={link.interaction.action}
+                data-proto-target={link.interaction.target}
+                data-proto-active={link === active ? '' : undefined}
                 data-proto-connector=""
               />
             )}
@@ -326,7 +446,7 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
                 return (
                   <path
                     key={a.key}
-                    d={a === lead ? badgeLead(from, entry) : badgeArc(from, { x, y, width: size, height: size }, peak)}
+                    d={a === lead ? curveTo(from, entry) : badgeArc(from, { x, y, width: size, height: size }, peak)}
                     fill="none"
                     stroke="currentColor"
                     strokeWidth={stroke}
@@ -362,12 +482,23 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
           <FlowStartIcon size={12} /> {t('panels.protoStart')}
         </div>
       )}
-      {sourceFrame && picked && !isLayerLocked(sourceFrame, picked.selector) && (
+      {active?.name !== undefined && (
+        <Destination
+          action={active.interaction.action}
+          name={active.name}
+          missing={active.label?.missing}
+          x={active.path?.start.x ?? active.box.x + active.box.width}
+          y={active.box.y + active.box.height / 2}
+          toLeft={active.path?.start.x === active.box.x}
+          frameBottom={active.frame.y + active.frame.height}
+        />
+      )}
+      {canEdit && sourceFrame && picked && !isLayerLocked(sourceFrame, picked.selector) && (
         <ConnectHandle
           key={`${picked.frameId}:${picked.selector}`}
           frame={sourceFrame}
           selector={picked.selector}
-          frames={frames}
+          candidate={active ? undefined : destination}
         />
       )}
     </>
@@ -389,12 +520,62 @@ function describe(i: Interaction): LinkLabel | null {
   }
 }
 
-/** The round handle on the picked element's edge: drag it onto another frame
- *  to add a click → navigate interaction, as one undo step. */
-function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: string; frames: Frame[] }) {
+function TargetOutline({ frame }: { frame: Frame }) {
+  return (
+    <rect
+      x={frame.x}
+      y={frame.y}
+      width={frame.width}
+      height={frame.height}
+      transform={
+        frame.rotation
+          ? `rotate(${frame.rotation} ${frame.x + frame.width / 2} ${frame.y + frame.height / 2})`
+          : undefined
+      }
+      fill="currentColor"
+      fillOpacity={0.06}
+      stroke="currentColor"
+      style={{ strokeWidth: screenPx(2) }}
+      data-proto-highlight={frame.id}
+    />
+  )
+}
+
+type Drag = { pointerId: number; source: Frame; startX: number; startY: number; point: ReturnType<typeof linkDrop> }
+
+/** Dragging the round handle edits the click that playback will use. Keep the
+ *  gesture in a ref so cancellation wins even before React paints again. */
+function ConnectHandle({ frame, selector, candidate }: { frame: Frame; selector: string; candidate?: Frame }) {
   const [rect, setRect] = useState<Rect | null>(null)
-  const [drag, setDrag] = useState<{ x: number; y: number; over: Frame | null } | null>(null)
+  const gesture = useRef<Drag | null>(null)
+  const [drag, setDrag] = useState<Drag | null>(null)
+  const { click, blocked } = useMemo(() => clickLink(frame.html, selector), [frame.html, selector])
   const t = useT()
+
+  useEffect(() => {
+    function cancel() {
+      if (!gesture.current) return
+      gesture.current = null
+      setDrag(null)
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || !gesture.current) return
+      e.preventDefault()
+      e.stopPropagation()
+      cancel()
+    }
+    function onCancel(e: PointerEvent) {
+      if (e.pointerId === gesture.current?.pointerId) cancel()
+    }
+    window.addEventListener('pointercancel', onCancel, true)
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('blur', cancel)
+    return () => {
+      window.removeEventListener('pointercancel', onCancel, true)
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('blur', cancel)
+    }
+  }, [])
 
   useEffect(() => {
     let live = true
@@ -415,77 +596,83 @@ function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: st
   const hx = box.x + box.width
   const hy = box.y + box.height / 2
 
-  function toWorld(clientX: number, clientY: number) {
-    const stage = document.querySelector('.stage')?.getBoundingClientRect()
-    const vp = useCamera.getState().viewport
-    return { x: (clientX - (stage?.left ?? 0) - vp.x) / vp.zoom, y: (clientY - (stage?.top ?? 0) - vp.y) / vp.zoom }
+  function updateDrag(next: Drag | null) {
+    gesture.current = next
+    setDrag(next)
   }
-
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
-    if (e.button !== 0) return
+    if (e.button !== 0 || !e.isPrimary || gesture.current) return
     e.stopPropagation()
     e.preventDefault()
+    if (blocked) return useStore.getState().pushNotice(t(blocked))
+    usePrototypeFocus.setState(null, true)
     e.currentTarget.setPointerCapture(e.pointerId)
-    const p = toWorld(e.clientX, e.clientY)
-    setDrag({ ...p, over: null })
+    gesture.current = {
+      pointerId: e.pointerId,
+      source: frame,
+      startX: e.clientX,
+      startY: e.clientY,
+      point: linkDrop(frame, e.clientX, e.clientY),
+    }
   }
   function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!drag) return
-    const p = toWorld(e.clientX, e.clientY)
-    const over = frames.find((f) => f.id !== frame.id && contains(f, p.x, p.y)) ?? null
-    setDrag({ ...p, over })
+    const current = gesture.current
+    if (current?.pointerId !== e.pointerId) return
+    updateDrag({ ...current, point: linkDrop(frame, e.clientX, e.clientY) })
   }
   function onPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!drag) return
+    const current = gesture.current
+    if (current?.pointerId !== e.pointerId) return
     e.stopPropagation()
-    const target = drag.over
-    setDrag(null)
-    if (!target) return
-    const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id) ?? frame
-    const list = elementInteractions(live.html, selector)
-    if (!list) return useStore.getState().pushNotice(translate('panels.protoScriptElement'))
-    const next: Interaction = {
-      trigger: 'click',
-      action: 'navigate',
-      target: target.id,
-      transition: 'instant',
-      duration: DEFAULT_PROTO_DURATION,
-    }
-    const kept = list.filter((i) => !(i.trigger === 'click' && targetsFrame(i)))
-    if (saveInteractions(live, selector, [...kept, next]))
-      useStore.getState().pushNotice(translate('panels.protoLinked', { name: target.name }))
+    updateDrag(null)
+    // A click in the handle's expanded hit area can be over a neighbouring frame.
+    if (Math.hypot(e.clientX - current.startX, e.clientY - current.startY) < 3) return
+    finishLink(current.source, selector, current.point, e.clientX, e.clientY)
+  }
+  function onPointerCancel(e: ReactPointerEvent<HTMLDivElement>) {
+    if (gesture.current?.pointerId === e.pointerId) updateDrag(null)
   }
 
+  const hint = t(blocked ?? 'panels.protoHandle')
   return (
     <>
-      {drag && (
+      {(drag || candidate) && (
         <svg
           className="pointer-events-none absolute top-0 left-0 z-[8] overflow-visible text-brand"
           width={1}
           height={1}
         >
-          {drag.over && (
-            <rect
-              x={drag.over.x}
-              y={drag.over.y}
-              width={drag.over.width}
-              height={drag.over.height}
-              fill="currentColor"
-              fillOpacity={0.06}
-              stroke="currentColor"
-              style={{ strokeWidth: screenPx(2) }}
-            />
-          )}
+          {drag?.point.over && <TargetOutline frame={drag.point.over} />}
           <path
-            d={connector(box, { x: drag.x, y: drag.y, width: 0, height: 0 }).d}
+            d={drag ? curveTo({ x: hx, y: hy }, drag.point) : connector(box, candidate!).d}
+            data-proto-preview={candidate?.id}
             fill="none"
             stroke="currentColor"
-            style={{ strokeWidth: screenPx(2), strokeDasharray: `${screenPx(6)} ${screenPx(4)}` }}
+            strokeLinecap="round"
+            style={{ strokeWidth: screenPx(2), strokeDasharray: `${screenPx(2)} ${screenPx(5)}` }}
           />
+          {drag && (
+            <circle
+              cx={drag.point.x}
+              cy={drag.point.y}
+              fill="currentColor"
+              stroke="var(--surface)"
+              style={{ r: screenPx(4.5), strokeWidth: screenPx(1.5) }}
+            />
+          )}
         </svg>
       )}
+      {drag?.point.over && (
+        <Destination
+          action={click?.action ?? 'navigate'}
+          name={drag.point.over.name}
+          x={drag.point.x}
+          y={drag.point.y}
+          preview
+        />
+      )}
       <div
-        className="absolute z-[8] cursor-crosshair rounded-full border-2 border-white bg-brand"
+        className={`absolute z-[8] touch-none rounded-full border-2 border-white bg-brand ${blocked ? 'cursor-not-allowed' : 'cursor-crosshair'}`}
         style={{
           left: hx,
           top: hy,
@@ -494,14 +681,16 @@ function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: st
           borderWidth: screenPx(2),
           transform: 'translate(-50%, -50%)',
         }}
-        title={t('panels.protoHandle')}
-        aria-label={t('panels.protoHandle')}
+        title={drag ? undefined : hint}
+        aria-label={hint}
         data-proto-handle=""
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={() => setDrag(null)}
-      />
+        onLostPointerCapture={onPointerCancel}
+      >
+        <span className="absolute rounded-full" style={{ inset: screenPx(-8) }} />
+      </div>
     </>
   )
 }

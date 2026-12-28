@@ -3,6 +3,7 @@ import { partSelection, previewParts } from '../lib/partStyles'
 import { linkedLayers } from '../lib/layerTargets'
 import type { Frame } from '../../shared/types'
 import { pointerAngle, rotatedBy } from '../../shared/frameRotation'
+import { useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { gesture } from '../lib/gesture'
 import { visibleGuides } from '../lib/guides'
@@ -88,6 +89,7 @@ export function ElementResizeHandles({
   selector,
   geometry,
   sizable = true,
+  resizing,
   onGeometry,
   onResizing,
 }: {
@@ -97,6 +99,7 @@ export function ElementResizeHandles({
   geometry: ElementGeometry
   /** whether a width/height applies to the box: the resize grips show only then */
   sizable?: boolean
+  resizing: boolean
   /** the geometry after each applied move, so the outline follows the element */
   onGeometry: (geometry: ElementGeometry) => void
   onResizing: (resizing: boolean) => void
@@ -107,6 +110,8 @@ export function ElementResizeHandles({
   const stop = useRef<(() => void) | null>(null)
   useEffect(() => () => stop.current?.(), [])
   const t = useT()
+  // In Prototype mode the resting size badge can hide the next hotspot.
+  const showSize = useStore((s) => !s.prototypeMode || resizing)
   const furniture = useRef<HTMLDivElement>(null)
   const { rect, rotation, box } = geometry
   /* how the element's axes sit on screen: its own turn plus its frame's */
@@ -498,16 +503,18 @@ export function ElementResizeHandles({
             />
           )
         })}
-      <div
-        data-element-size=""
-        className={BADGE_CLASS}
-        /* under the box, counter-scaled, and turned back upright on a turned element */
-        style={{
-          transform: `translate(-50%, calc(10px / var(--zoom, 1))) scale(calc(1 / var(--zoom, 1))) rotate(${-rotation}deg)`,
-        }}
-      >
-        {sizeLabel(box)}
-      </div>
+      {showSize && (
+        <div
+          data-element-size=""
+          className={BADGE_CLASS}
+          /* under the box, counter-scaled, and turned back upright on a turned element */
+          style={{
+            transform: `translate(-50%, calc(10px / var(--zoom, 1))) scale(calc(1 / var(--zoom, 1))) rotate(${-rotation}deg)`,
+          }}
+        >
+          {sizeLabel(box)}
+        </div>
+      )}
     </div>
   )
 }

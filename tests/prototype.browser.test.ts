@@ -594,6 +594,169 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await shown(2, 2)
   })
 
+  describe('stage links', () => {
+    const saves: string[] = []
+    const handle = '[data-proto-handle]'
+    const drop = '[data-proto-destination="drop"]'
+    const currentLink = '[data-proto-destination="current"]'
+
+    async function mount(attributes: string) {
+      page.setDefaultTimeout(6000)
+      saves.length = 0
+      const home = frame('home', `<button id="go" ${attributes}>Open</button>`)
+      await page.setRequestInterception(true)
+      page.on('request', async (request) => {
+        if (new URL(request.url()).pathname === '/api/frames/home' && request.method() === 'PATCH') {
+          const { html } = JSON.parse(request.postData()!) as { html: string }
+          saves.push(html)
+          await request.respond({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ ...home, html }),
+          })
+        } else await request.continue()
+      })
+      await page.evaluate(
+        (canvas) => {
+          const w = window as unknown as Fixture
+          w.seed(canvas)
+          w.mountStage(true)
+        },
+        { ...CANVAS, frames: [home, ...CANVAS.frames.slice(1)] },
+      )
+      await page.waitForSelector('iframe[title="HOME"]')
+      await page.evaluate(() => {
+        const w = window as unknown as Fixture
+        w.setViewport({ x: 60, y: 120, zoom: 0.6 })
+        w.pickElement({ frameId: 'home', selector: '#go' })
+      })
+      await page.waitForSelector(handle, { visible: true })
+      await nextFrames(page)
+    }
+
+    async function drag() {
+      const start = (await (await page.$(handle))!.boundingBox())!
+      const end = (await (await page.$('iframe[title="DETAIL"]'))!.boundingBox())!
+      await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 4 })
+    }
+
+    it('retargets only the first click and shows both overlay names during a drag', async () => {
+      const interactions = [
+        { on: 'hover', action: 'navigate:detail', transition: 'dissolve', duration: 100 },
+        {
+          on: 'click',
+          action: 'overlay:menu',
+          transition: 'slide-up',
+          duration: 415,
+          position: 'anchor',
+          offset: '20,75',
+          closeOutside: false,
+          backdrop: true,
+        },
+        { on: 'click', action: 'swap-overlay:menu', position: 'top-right' },
+        { on: 'key:Escape', action: 'back' },
+      ]
+      await mount(`data-tondo-interactions='${JSON.stringify(interactions)}'`)
+      await page.waitForSelector('[data-proto-active][data-proto-action="overlay"][stroke-dasharray]')
+      expect(await page.$('[data-proto-action="navigate"][stroke-dasharray]')).toBeNull()
+      await drag()
+      await page.waitForSelector(drop)
+      expect(await page.$eval(currentLink, (el) => el.textContent)).toContain('MENU')
+      expect(await page.$eval(drop, (el) => el.textContent)).toContain('DETAIL')
+      await page.mouse.up()
+      await expect.poll(() => saves.length).toBe(1)
+      const actions = await page.evaluate((html) => {
+        const doc = new DOMParser().parseFromString(html, 'text/html')
+        return JSON.parse(doc.querySelector('#go')!.getAttribute('data-tondo-interactions')!)
+      }, saves[0]!)
+      expect(actions).toEqual(
+        interactions.map((entry, i) => (i === 1 ? { ...entry, action: 'overlay:detail' } : entry)),
+      )
+    })
+
+    it('adds one click after other triggers, and leaves a repeat drop untouched', async () => {
+      await mount('data-tondo-on="hover" data-tondo-action="overlay:menu"')
+      await drag()
+      await page.mouse.up()
+      await expect.poll(() => saves.length).toBe(1)
+      await page.waitForSelector('[data-proto-active][data-proto-action="navigate"][data-proto-target="detail"]')
+      expect(saves[0]).toContain('overlay:menu')
+      await drag()
+      await page.mouse.up()
+      await nextFrames(page)
+      expect(saves).toHaveLength(1)
+    })
+
+    it('shows a missing destination and preserves navigation motion when repairing it', async () => {
+      await mount(
+        'data-tondo-on="click" data-tondo-action="navigate:gone" data-tondo-transition="push-right" data-tondo-duration="135"',
+      )
+      await page.waitForSelector(currentLink)
+      expect(await page.$eval(currentLink, (el) => el.textContent)).toContain('missing frame (gone)')
+      await drag()
+      await page.mouse.up()
+      await expect.poll(() => saves.length).toBe(1)
+      expect(saves[0]).toContain('data-tondo-action="navigate:detail"')
+      expect(saves[0]).toContain('data-tondo-transition="push-right"')
+      expect(saves[0]).toContain('data-tondo-duration="135"')
+    })
+
+    it('leaves a non-frame click and its later actions alone and explains where to edit', async () => {
+      await mount(`data-tondo-interactions='[{"on":"click","action":"back"},{"on":"click","action":"overlay:menu"}]'`)
+      expect(await page.$eval(handle, (el) => el.getAttribute('title'))).toContain('Change it in Interactions')
+      await drag()
+      await page.mouse.up()
+      await nextFrames(page)
+      expect(await page.$(drop)).toBeNull()
+      expect(saves).toEqual([])
+    })
+
+    it.each(['Escape', 'pointercancel', 'release over empty canvas'])(
+      'discards the pending link on %s',
+      async (reason) => {
+        await mount('')
+        await drag()
+        await page.waitForSelector(drop)
+        if (reason === 'Escape') await page.keyboard.press('Escape')
+        else if (reason === 'pointercancel') {
+          await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 })))
+        } else {
+          // The last pointermove still points at DETAIL. The pointerup itself is off the frame.
+          await page.$eval(handle, (el) =>
+            el.dispatchEvent(
+              new PointerEvent('pointerup', {
+                pointerId: 1,
+                clientX: 500,
+                clientY: 620,
+                bubbles: true,
+              }),
+            ),
+          )
+        }
+        await page.waitForSelector(drop, { hidden: true })
+        await page.mouse.up()
+        await nextFrames(page)
+        expect(await page.$(handle)).not.toBeNull()
+        expect(saves).toEqual([])
+      },
+    )
+
+    it('refuses a stale drop after a live edit to the source', async () => {
+      await mount('')
+      await drag()
+      await page.waitForSelector(drop)
+      await page.evaluate(
+        (html) => (window as unknown as Fixture).editFrame('home', html),
+        doc('<button id="go" data-tondo-on="click" data-tondo-action="swap-overlay:menu">Changed</button>'),
+      )
+      await page.mouse.up()
+      await page.waitForSelector('[data-proto-active][data-proto-target="menu"]')
+      expect(saves).toEqual([])
+    })
+  })
+
   it('lets a click on a badge reach the design beneath it', async () => {
     await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
     await page.evaluate(() => (window as unknown as Fixture).mountStage(true))

@@ -58,6 +58,7 @@ describe.skipIf(!findBrowserPath())('interactions panel', { timeout: 30_000 }, (
     const tab = await page.waitForSelector('[role="tab"]::-p-text(Prototype)')
     await tab!.click()
     await page.locator('button[aria-label="Add interaction"]').click()
+    await page.locator('[data-slot="popover-content"] button::-p-text(Add interaction)').click()
     await page.waitForFunction(() => !!document.querySelector('select[aria-label="Trigger 1"]'))
     await vi.waitFor(() => expect(saved.html).toContain('data-tondo-on="click"'))
     await vi.waitFor(() => expect(saved.html).toContain('data-tondo-action="back"'))
@@ -74,6 +75,99 @@ describe.skipIf(!findBrowserPath())('interactions panel', { timeout: 30_000 }, (
     await page.waitForFunction(() => !document.querySelector('select[aria-label="Trigger 1"]'))
     await vi.waitFor(() => expect(saved.html).not.toContain('data-tondo-'))
   })
+
+  it('previews namesakes, cancels and then saves exactly the chosen destination by keyboard', async () => {
+    const one = { ...saved, id: 'one', name: 'Checkout', x: 620 }
+    const two = { ...one, id: 'two', x: 1200 }
+    // Storage order deliberately differs from the order on the board.
+    await page.evaluate((frames) => (window as unknown as Harness).elementPanelHarness.seed(frames), [saved, two, one])
+    await page.evaluate(() => (window as unknown as Harness).elementPanelHarness.select('#cta'))
+    await page.locator('[role="tab"]::-p-text(Prototype)').click()
+    const add = 'button[aria-label="Add interaction"]'
+    const target = 'button[aria-label="Target frame 1"]'
+    await page.focus(add)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[role="combobox"]:focus')
+    expect(await page.$$eval('[role="option"]', (els) => els.map((el) => el.getAttribute('data-value')))).toEqual([
+      'one',
+      'two',
+    ])
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(add + ':focus')
+    expect(await page.$('[data-interactions]')).toBeNull()
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[role="combobox"]:focus')
+    await page.keyboard.type('Checkout')
+    await page.waitForSelector('[data-value="one"][aria-selected="true"]')
+    await page.keyboard.press('ArrowDown')
+    await page.waitForSelector('[data-value="two"][aria-selected="true"]')
+    await page.keyboard.press('Enter')
+    await vi.waitFor(() => expect(saved.html).toContain('navigate:two'))
+    expect(await page.$eval(target, (el) => el.textContent)).toContain('Page 1 · 3')
+    await page.evaluate(() => (window as unknown as Harness).elementPanelHarness.undo())
+    await vi.waitFor(() => expect(saved.html).not.toContain('data-tondo-'))
+  })
+
+  it('keeps Back intact until a replacement is picked and prevents a second click action', async () => {
+    saved = {
+      ...saved,
+      html: saved.html.replace('id="cta"', 'id="cta" data-tondo-on="click" data-tondo-action="back"'),
+    }
+    const target = { ...saved, id: 'details', name: 'Details', x: 620 }
+    await page.evaluate((frames) => (window as unknown as Harness).elementPanelHarness.seed(frames), [saved, target])
+    await page.evaluate(() => (window as unknown as Harness).elementPanelHarness.select('#cta'))
+    await page.locator('[role="tab"]::-p-text(Prototype)').click()
+    const field = 'select[aria-label="Action 1"]'
+    await page.waitForSelector(field)
+    await page.select(field, 'overlay')
+    await page.waitForSelector('[role="combobox"]:focus')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(field + ':focus')
+    expect(await page.$eval(field, (el) => (el as HTMLSelectElement).value)).toBe('back')
+    expect(saved.html).toContain('data-tondo-action="back"')
+
+    await page.locator('[aria-label="Add interaction"]').click()
+    const popover = '[data-slot="popover-content"]'
+    await page.waitForSelector(popover + ' select[aria-label="Trigger"]')
+    expect(await page.$(popover + ' [role="option"]')).toBeNull()
+    await page.select(popover + ' select[aria-label="Trigger"]', 'key')
+    await page.select(popover + ' select[aria-label="Action"]', 'overlay')
+    await page.locator(popover + ' [role="option"][data-value="details"]').click()
+    await vi.waitFor(() => expect(saved.html).toContain('overlay:details'))
+    expect(saved.html).toContain('key:ArrowRight')
+    expect(saved.html).toContain('back')
+  })
+
+  it('repairs a missing destination without losing overlay settings, sibling actions or undo', async () => {
+    const broken = saved.html.replace(
+      'id="cta"',
+      `id="cta" data-tondo-interactions='[{"on":"click","action":"overlay:gone","transition":"dissolve","duration":250,"closeOutside":false},{"on":"key:r","action":"back"}]'`,
+    )
+    saved = { ...saved, html: broken }
+    const target = { ...saved, id: 'details', name: 'Order details', x: 620, html: '<body>Order</body>' }
+    await page.evaluate((frames) => (window as unknown as Harness).elementPanelHarness.seed(frames), [saved, target])
+    await page.evaluate(() => (window as unknown as Harness).elementPanelHarness.select('#cta'))
+    await page.locator('[role="tab"]::-p-text(Prototype)').click()
+    const button = 'button[aria-label="Target frame 1"]'
+    await page.waitForSelector(button)
+    expect(await page.$eval(button, (el) => el.textContent)).toContain('Missing frame (gone)')
+    await page.click(button)
+    await page.waitForSelector('[role="combobox"]:focus')
+    await page.keyboard.type('Order')
+    await page.keyboard.press('Enter')
+    await vi.waitFor(() => expect(saved.html).toContain('overlay:details'))
+    const actions = await page.evaluate((html) => {
+      const doc = new DOMParser().parseFromString(html, 'text/html')
+      return JSON.parse(doc.querySelector('#cta')!.getAttribute('data-tondo-interactions')!)
+    }, saved.html)
+    expect(actions).toMatchObject([
+      { on: 'click', action: 'overlay:details', transition: 'dissolve', duration: 250, closeOutside: false },
+      { on: 'key:r', action: 'back' },
+    ])
+    await page.evaluate(() => (window as unknown as Harness).elementPanelHarness.undo())
+    await vi.waitFor(() => expect(saved.html).toContain('overlay:gone'))
+  })
+
   /* the canvas draws nothing for a hidden element's hotspot, so the panel is
      where its interactions are seen and edited, as in Figma */
   it('shows and edits the interactions of a hidden element', async () => {
@@ -112,6 +206,7 @@ describe.skipIf(!findBrowserPath())('interactions panel', { timeout: 30_000 }, (
     const tab = await page.waitForSelector('[role="tab"]::-p-text(Prototype)')
     await tab!.click()
     await page.locator('button[aria-label="Add interaction"]').click()
+    await page.locator('[role="option"][data-value="menu"]').click()
     await vi.waitFor(() => expect(saved.html).toContain('data-tondo-action="navigate:menu"'))
 
     await page.select('select[aria-label="Action 1"]', 'overlay')

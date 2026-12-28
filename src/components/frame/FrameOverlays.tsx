@@ -234,6 +234,7 @@ export function FrameOverlays({
               multi-element pick, where a drag would size only one */}
         {showElementHandles && probe && (
           <ElementResizeHandles
+            resizing={resizing}
             frame={frame}
             selector={probe.selector}
             geometry={{ rect: probe.rect, rotation: probe.rotation ?? 0, box: probe.box ?? probe.rect }}
