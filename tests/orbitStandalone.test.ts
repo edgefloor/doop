@@ -112,3 +112,42 @@ it('retains the routing key on resumed turns without sending it to arbitrary cha
   expect(usage[1]).toEqual({ inputTokens: 8000, cachedInputTokens: 7200, outputTokens: 10 })
   expect(JSON.stringify(history.messages)).not.toContain('cachedInputTokens')
 })
+
+it.for(['deadline', 'caller'])(
+  'interrupts a pending chat request on %s and resumes with the same key',
+  async (cause, { onTestFinished }) => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const controller = new AbortController()
+    const send = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async (_url, init) => {
+        const signal = init!.signal!
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+      })
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'Done' } }] }))
+    onTestFinished(() => send.mockRestore())
+    const agent = new Orbit({ url: 'http://localhost/model', model: 'local', promptCache: 'key', codeMode: false })
+    const run = agent.run('Continue', controller.signal, Date.now() + 500)
+    const signal = send.mock.calls[0]![1]!.signal!
+    expect(signal.aborted).toBe(false)
+    const reason = new Error('caller stopped')
+    if (cause === 'caller') controller.abort(reason)
+    else await vi.advanceTimersByTimeAsync(500)
+    expect(signal.aborted).toBe(true)
+    if (cause === 'caller') expect(signal.reason).toBe(reason)
+    else expect(controller.signal.aborted).toBe(false)
+    expect(await run).toMatchObject({ stop: cause === 'caller' ? 'aborted' : 'limit', turns: 0, text: '' })
+    expect(vi.getTimerCount()).toBe(0)
+    expect(agent.history.messages).toEqual([{ role: 'user', content: 'Continue' }])
+    expect(await agent.run()).toMatchObject({ stop: 'complete', text: 'Done' })
+    expect(send.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).prompt_cache_key)).toEqual([
+      agent.history.cacheKey,
+      agent.history.cacheKey,
+    ])
+  },
+)
