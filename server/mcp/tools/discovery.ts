@@ -12,6 +12,7 @@ import {
 } from '../../inspiration.ts'
 import * as imageSearch from '../../imageSearch.ts'
 import { extensions } from '../../extensions.ts'
+import { frameListParameters, frameListDescription, listResidentFrames } from '../../residentFrames.ts'
 import { text, err } from '../responses.ts'
 import { searches } from '../rateLimits.ts'
 import { agentName, type ToolContext } from '../context.ts'
@@ -22,7 +23,7 @@ function extensionGuideLines(): string[] {
 }
 
 export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): void {
-  const { ownerId, actorFrom, roleOn, withFeedbackNotice } = ctx
+  const { ownerId, actorFrom, roleOn, canvasFor, noCanvas, withFeedbackNotice } = ctx
 
   server.registerTool(
     'get_guide',
@@ -43,6 +44,21 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
         file ? [`format "${file.format}": ${file.description}`] : [],
       )
       return text([guide, ...downloads].join('\n'))
+    },
+  )
+
+  server.registerTool(
+    'list_frames',
+    {
+      title: 'List frames',
+      description: frameListDescription,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: { canvas_id: z.string(), ...frameListParameters.shape },
+    },
+    async ({ canvas_id, ...input }) => {
+      const canvas = await canvasFor(canvas_id, 'view')
+      if (!canvas) return noCanvas(canvas_id)
+      return text(await listResidentFrames(canvas, input))
     },
   )
 

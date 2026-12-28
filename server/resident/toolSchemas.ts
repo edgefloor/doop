@@ -6,7 +6,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import { FIT_ON } from '../frameFit.ts'
 import { CHUNK_HINT, DOCUMENT_HINT, LARGE_FRAME_HINT } from './frameHtml.ts'
 import * as imageGen from '../imageGen.ts'
-import { frameListParameters } from '../residentFrames.ts'
+import { frameListDescription, frameListParameters } from '../residentFrames.ts'
 import { INSPIRATION_DESCRIPTION } from '../guide.ts'
 import { frameScreenshotParameters, TOOL_SHAPES, type SharedToolName, type ToolShape } from '../agentToolShapes.ts'
 import { z } from 'zod'
@@ -217,8 +217,7 @@ const TOOLS: Anthropic.Tool[] = [
   { name: 'read_file', description: READ_FILE_DESCRIPTION, input_schema: jsonSchemaOf(SHARED_PARAMETERS.read_file) },
   {
     name: 'list_frames',
-    description:
-      'Find frames on this canvas by name or page. Returns numbered IDs, names and page IDs in canvas order. Pass next_offset as offset for the next page of matches.',
+    description: frameListDescription,
     input_schema: jsonSchemaOf(frameListParameters),
   },
   {

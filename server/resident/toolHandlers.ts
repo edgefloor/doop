@@ -117,7 +117,7 @@ export async function runResidentTool(
       case 'list_frames': {
         const canvas = store.getCanvas(canvasId)
         if (!canvas) return fail('canvas not found')
-        return ok(JSON.stringify(listResidentFrames(canvas, block.input as z.infer<typeof frameListParameters>)))
+        return ok(JSON.stringify(await listResidentFrames(canvas, block.input as z.infer<typeof frameListParameters>)))
       }
       case 'get_frame_images': {
         const frame = readableFrame(input.frame_id)
