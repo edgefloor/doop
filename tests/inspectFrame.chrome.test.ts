@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { describe, expect, it, vi } from 'vitest'
-import { findBrowserPath, inspectFrame } from '../server/screenshot.ts'
+import { findBrowserPath, inspectFrame, type FrameInspection } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
 import type { Frame } from '../shared/types.ts'
 
@@ -18,7 +18,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveComponent: () => {},
 }))
 
-/** inspect_frame: the rendered frame as data, with the layout faults a reviewer would flag. */
+/** inspect_frame: the rendered frame as data, with the visible faults a reviewer would flag. */
 
 /* the frames' canvas in memory, as the entry point that renders them opens it */
 store.init([{ id: 'inspect-canvas', name: 'Inspect', createdAt: 0, updatedAt: 0, frames: [] }])
@@ -36,23 +36,34 @@ const frame = (body: string, size = { width: 400, height: 300 }): Frame => ({
   updatedBy: 'alice',
 })
 
-const FAULTY = frame(`
+const FAULTY_LAYOUT = `
   <p class="wide" style="position:absolute;left:300px;top:10px;width:200px;margin:0">Runs off the side</p>
   <div class="pill" style="position:absolute;left:10px;top:60px;width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">A label far too long for its pill</div>
   <h2 class="title" style="position:absolute;left:10px;top:120px;margin:0;font-size:24px">Arrivals</h2>
   <span class="badge" style="position:absolute;left:30px;top:125px">12:40</span>
-`)
+`
+
+const COVER = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100" fill="teal"/></svg>',
+)}`
+const FAILED = 'data:image/png,private-image-token'
 
 const CLEAN = frame(`
   <div class="card" style="position:absolute;left:20px;top:20px;width:200px;height:160px;border-radius:16px;overflow:hidden">
-    <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="display:block;width:300px;height:220px;background:#ccc">
+    <img src="${COVER}" style="display:block;width:300px;height:220px;object-fit:cover">
   </div>
   <p class="caption" style="position:absolute;left:20px;top:200px;margin:0">One clean line</p>
 `)
 
+const BROKEN = frame(`
+  <img data-tondo-id="hero01" alt="Lookbook" src="${FAILED}" style="position:absolute;left:20px;top:10px;width:340px;height:140px">
+  <img id="empty" src="" style="position:absolute;left:20px;top:170px;width:160px;height:120px">
+  <img id="missing" style="position:absolute;left:200px;top:170px;width:160px;height:120px">
+`)
+
 describe.skipIf(!findBrowserPath())('inspectFrame', () => {
   it('reports text past the edge, cut off by its box, and overlapping', async () => {
-    const { problems, problemCount } = await inspectFrame(FAULTY)
+    const { problems, problemCount } = await inspectFrame(frame(FAULTY_LAYOUT))
     const byType = (type: string) => problems.filter((p) => p.type === type)
     expect(byType('off-frame')).toEqual([
       expect.objectContaining({ text: 'Runs off the side', detail: expect.stringContaining('past the right edge') }),
@@ -70,8 +81,96 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
     expect((await inspectFrame(CLEAN)).problems).toEqual([])
   }, 30_000)
 
+  it('locates failed, empty and missing images without exposing their sources', async () => {
+    const inspection = await inspectFrame(BROKEN)
+    expect(inspection.problemCount).toBe(3)
+    expect(inspection.problems).toMatchObject([
+      { type: 'broken-image', selector: '[data-tondo-id="hero01"]', detail: expect.stringContaining('failed to load') },
+      { type: 'broken-image', selector: '#empty', detail: expect.stringContaining('Set src') },
+      { type: 'broken-image', selector: '#missing', detail: expect.stringContaining('Set src') },
+    ])
+    expect(JSON.stringify(inspection)).not.toContain('private-image-token')
+    const hero = inspection.problems[0]!
+    expect(hero.rect).toEqual({ x: 20, y: 10, width: 340, height: 140 })
+    const { elements } = await inspectFrame(BROKEN, { selectors: [hero.selector] })
+    expect(elements).toMatchObject([{ matched: hero.selector, tag: 'img', text: 'Lookbook', rect: hero.rect }])
+  }, 30_000)
+
+  it('skips hidden, tiny, offscreen, fully clipped and deferred images', async () => {
+    const images = frame(`
+      <style>img { display:block; width:160px; height:120px }</style>
+      <img src="${FAILED}" style="display:none">
+      <img src="${FAILED}" style="visibility:hidden">
+      <div style="opacity:0"><img src="${FAILED}"></div>
+      <div style="content-visibility:hidden"><img src="${FAILED}"></div>
+      <img src="${FAILED}" style="width:4px;height:4px">
+      <img src="${FAILED}" style="position:absolute;left:420px;top:0">
+      <img src="${FAILED}" style="position:absolute;left:396px;top:0">
+      <div style="position:absolute;left:180px;top:0;width:20px;height:100px;overflow:hidden">
+        <img src="${FAILED}" style="margin-left:30px">
+      </div>
+      <img data-src="${COVER}" style="position:absolute;left:180px;top:140px">
+    `)
+    const { problems } = await inspectFrame(images)
+    expect(problems.filter((p) => p.type === 'broken-image')).toEqual([])
+  }, 30_000)
+
+  it('uses the rendered source and leaves pending lazy images alone in tall frames', async () => {
+    const images = frame(
+      `
+      <style>img { display:block; width:160px; height:120px }</style>
+      <img srcset="${COVER} 1x">
+      <img style="content:url('${COVER}')">
+      <img style="background-image:url('${COVER}')">
+      <img src="${FAILED}" onerror="this.onerror=null;this.src='${COVER}'">
+      <picture><source media="(min-width:800px)" srcset="${COVER}"><img></picture>
+      <picture><source srcset="${COVER}"><img src="${FAILED}"></picture>
+      <picture><source srcset="${FAILED}"><img id="chosen" src="${COVER}"></picture>
+      <img id="deferred" loading="lazy" src="data:image/png,offscreen" style="position:absolute;top:8000px">
+    `,
+      { width: 400, height: 8400 },
+    )
+    const { problems } = await inspectFrame(images)
+    expect(problems).toMatchObject([{ type: 'broken-image', selector: '#chosen' }])
+  }, 30_000)
+
+  it('identifies the failed copy in a nested card and reports only its visible area', async () => {
+    const images = frame(`
+      ${'<div>'.repeat(8)}
+      <div id="gallery" style="width:150px;height:100px;overflow:hidden">
+        <img id="copy" src="${COVER}" style="display:none">
+        <img id="copy" src="${FAILED}" alt="Portrait" style="display:block;width:300px;height:200px">
+      </div>
+      ${'</div>'.repeat(8)}
+    `)
+    const { problems } = await inspectFrame(images)
+    expect(problems).toMatchObject([
+      {
+        type: 'broken-image',
+        selector: '#gallery > img:nth-of-type(2)',
+        rect: { x: 0, y: 0, width: 150, height: 100 },
+      },
+    ])
+    const { elements } = await inspectFrame(images, { selectors: [problems[0]!.selector] })
+    expect(elements).toMatchObject([{ tag: 'img', text: 'Portrait' }])
+  }, 30_000)
+
+  it('counts failures beyond the problem limit in document order, independent of the outline', async () => {
+    const images = frame(
+      Array.from(
+        { length: 34 },
+        (_, i) => `<img id="photo-${i}" width="40" height="40" src="${FAILED}" style="display:block">`,
+      ).join(''),
+      { width: 100, height: 1400 },
+    )
+    const { problemCount, problems, elements } = await inspectFrame(images, { selectors: ['#photo-33'] })
+    expect(elements).toMatchObject([{ selector: '#photo-33' }])
+    expect(problemCount).toBe(34)
+    expect(problems.map((p) => p.selector)).toEqual(Array.from({ length: 30 }, (_, i) => `#photo-${i}`))
+  }, 30_000)
+
   it('reports on the asked-for selectors in place of the outline', async () => {
-    const result = await inspectFrame(FAULTY, { selectors: ['.badge', '.missing', 'p[', 'h2, .pill'] })
+    const result = await inspectFrame(frame(FAULTY_LAYOUT), { selectors: ['.badge', '.missing', 'p[', 'h2, .pill'] })
     expect(result.elements.map((e) => [e.matched, e.text])).toEqual([
       ['.badge', '12:40'],
       ['h2, .pill', 'A label far too long for its pill'],
@@ -111,7 +210,10 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
     const { buildMcpServer } = await import('../server/mcp.ts')
     const canvas = store.createCanvas('inspect', 'owner')
     const owner = actions.resolveActor({ name: 'Owner', kind: 'user' })
-    const made = actions.createFrame(canvas.id, { name: 'Screen', html: FAULTY.html, width: 400, height: 300 }, owner)!
+    const { html } = frame(
+      `${FAULTY_LAYOUT}<img src="${FAILED}" style="position:absolute;top:170px;width:200px;height:100px">`,
+    )
+    const made = actions.createFrame(canvas.id, { name: 'Screen', html, width: 400, height: 300 }, owner)!
     const client = new Client({ name: 'inspect-test', version: '1.0.0' })
     const [a, b] = InMemoryTransport.createLinkedPair()
     await buildMcpServer('Owner', 'owner').connect(b)
@@ -122,8 +224,10 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
     })) as { isError?: boolean; content: { text: string }[] }
     await client.close()
     expect(result.isError).toBeFalsy()
-    const body = JSON.parse(result.content[0]!.text) as { problemCount: number; elements: { text: string }[] }
-    expect(body.problemCount).toBe(3)
+    const body = JSON.parse(result.content[0]!.text) as FrameInspection
+    expect(body.problemCount).toBe(4)
+    expect(body.problems.map((p) => p.type)).toEqual(['off-frame', 'broken-image', 'clipped', 'overlap'])
     expect(body.elements.map((e) => e.text)).toEqual(['12:40'])
+    expect(result.content[0]!.text).not.toContain('private-image-token')
   }, 30_000)
 })
