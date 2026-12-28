@@ -6,6 +6,10 @@ import { HomeHero } from '../src/components/HomeHero'
 import { GeneralSettings } from '../src/components/GeneralSettings'
 import { PROMPT_BOX_STORAGE_KEY, setPromptBoxHidden } from '../src/lib/homePreferences'
 
+vi.mock('../src/components/TeamAllowance', () => ({
+  useAllowance: () => ({ allowance: { used: 0, limit: 1, byoModel: false } }),
+}))
+
 vi.mock('../src/components/ModelPicker', () => ({ ModelPicker: () => null }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -16,8 +20,6 @@ const actions = {
   onPrompt: vi.fn(),
   onImport: vi.fn(),
   onConnectAgents: vi.fn(),
-  onAutomations: vi.fn(),
-  onIntegrations: vi.fn(),
   onTemplates: vi.fn(),
 }
 
@@ -34,9 +36,9 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function render(busy = false) {
+async function render(busy = false, draftKey?: string) {
   await act(async () =>
-    root.render(<HomeHero busy={busy} actions={actions} focusAt={0} skillScope={{ personal: true }} />),
+    root.render(<HomeHero busy={busy} draftKey={draftKey} actions={actions} skillScope={{ personal: true }} />),
   )
 }
 
@@ -105,4 +107,28 @@ it('opens Templates from the dashboard shortcut', async () => {
   )
   await act(async () => shortcut!.click())
   expect(actions.onTemplates).toHaveBeenCalledOnce()
+})
+
+it('keeps unsent briefs separate and clears only a successful handoff', async () => {
+  const personal = 'personal'
+  const studio = 'studio'
+  const field = () => container.querySelector('textarea')!.value
+  await render(false, personal)
+  const prompt = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Draft a landing page',
+  )!
+  await act(async () => prompt.click())
+  const draft = field()
+  expect(draft.trim()).toBe('Draft a landing page for')
+  actions.onPrompt.mockResolvedValueOnce(false)
+  await click('[aria-label="Send"]', container)
+  await render(false, studio)
+  expect(field()).toBe('')
+  await render(false, personal)
+  expect(field()).toBe(draft)
+  actions.onPrompt.mockResolvedValueOnce(true)
+  await click('[aria-label="Send"]', container)
+  await render(false, studio)
+  await render(false, personal)
+  expect(field()).toBe('')
 })

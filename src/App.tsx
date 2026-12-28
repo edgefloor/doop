@@ -38,6 +38,7 @@ import { Workspace } from './pages/Workspace'
 import { UpgradeHost } from './components/UpgradeHost'
 import { FeedbackHost } from './components/FeedbackModal'
 import { authClient } from './lib/auth'
+import { rememberOpenedCanvas } from './lib/canvasPreferences'
 import { useStore } from './lib/store'
 import { setName } from './lib/identity'
 import { posthog, setSupportWidgetVisible, syncReplayForUser, suspendAnalyticsWhileImpersonating } from './lib/posthog'
@@ -102,6 +103,12 @@ export function App() {
   const canvasId = path.match(/^\/c\/([^/]+)/)?.[1]
   /* /c/<id>/proto: the prototype player, full page */
   const prototypeOf = path.match(/^\/c\/([^/]+)\/proto\/?$/)?.[1]
+  // Record only a canvas that actually opened, including deep links and desktop tabs.
+  const opened = useStore((state) => !!canvasId && state.canvas?.id === canvasId)
+  useEffect(() => {
+    if (opened && canvasId && me && !me.impersonating) rememberOpenedCanvas(me.id, canvasId)
+  }, [opened, canvasId, me])
+
   /* the support chat bubble stays off the editor, where it would cover the
      zoom bar; every other page keeps it */
   useEffect(() => setSupportWidgetVisible(!canvasId), [canvasId])

@@ -86,7 +86,10 @@ page: [INDEX.md](INDEX.md).
   a move settles, before switching pages or following someone, and when hidden or closed. Reopening
   keeps the same world point centred at the saved zoom, even in a resized window. Frame and comment
   links focus their targets first. A page without a saved camera gets its usual initial fit.
-  Tests include `canvasViews.test.ts`, `pageWaits.test.ts` and `pageControls.browser.test.ts`.
+  On self-hosted signup, `server/demo.ts` streams an editable invitation into the first canvas.
+  Getting started opens folded. `Onboarding.tsx` fits the new demo once if the page was empty,
+  the demo is still its only frame, the camera is untouched and nobody is being followed.
+  Tests include `onboarding.browser.test.ts`, `canvasViews.test.ts`, `pageWaits.test.ts` and `pageControls.browser.test.ts`.
 - During a pan, box selection or box zoom, dragging across a panel leaves its text unselected.
   `useStageGestures.ts` cancels `selectstart` until the drag ends, so the browser can still move
   focus out of an edit and a long press can open the canvas menu. The panels keep their selection

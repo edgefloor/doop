@@ -64,17 +64,22 @@ page: [INDEX.md](INDEX.md).
   stored shows its most recently edited frame; one worked out with nothing to show (every frame hidden or a
   standalone shape) is stored as '' and shows no preview. The web app shows no frame count; `/api/canvases` keeps `frameCount` for the shipped iOS and Android apps, MCP `list_canvases` dropped it. Tests: `canvasPreview.fast.test.ts`,
   `canvasThumbnail.server.test.ts`, `canvasThumbnailMcp.test.ts`.
-- Home (`src/pages/Home.tsx`, `src/components/HomeHero.tsx`): a 12.5px rail (canvases, workspaces,
-  explore, resources, agents, an Ask Tondo pill bound to ⌘/), Import + New canvas in the top bar, and
-  a hero over the brand's gradient wave: the hopping Disc-D, a greeting, a strip of suggestion chips
-  (the "on" chip wears the drifting color beam from `src/styles.css`) and a composer. A prompt makes
-  a canvas named after it (`src/lib/homePrompt.ts`), queues it as the first board card asking for N
-  drafts, and opens the canvas; a card that cannot queue rides along as the canvas composer's draft.
-  The hero's top-right close button asks to "Hide Prompt Box" before hiding the whole prompt area.
-  `src/lib/homePreferences.ts` remembers the choice in this browser under `tondo.home.prompt-box-hidden`;
-  Settings → General → Show Prompt Box restores it. The preference also updates other open tabs.
-  Import makes a canvas and opens it with `?import=1`, which `CanvasPage` turns into the import
-  picker. `GET /api/canvases` lists the canvases a person has for good, newest change first, from Postgres
+- Home (`src/pages/Home.tsx`) offers a blank canvas, Import and Start with a design. The gallery
+  (`StarterGallery.tsx`, `src/lib/starterDesigns.ts`) also appears inline on All canvases with
+  zero or one visible canvas and in empty writable personal or workspace locations. Each example
+  creates a normal editable frame in the selected destination without needing an agent. If the
+  frame request fails, Retry checks the same canvas and only writes if it is still empty. Import
+  opens the chosen source on a new canvas via `?import=<source>`.
+  Ask Orbit or ⌘/ reveals `HomeHero.tsx`. The open preference syncs across tabs under
+  `tondo.home.prompt-box-hidden` and in Settings → General. Unsent briefs stay in session storage
+  per account and scope. With no available allowance or model the composer offers connection setup.
+  Sending creates a canvas named from the brief (`src/lib/homePrompt.ts`), queues the requested
+  number of drafts on its first board card and opens it. A brief that fails to queue goes to the
+  canvas composer as a draft.
+  Recent shows up to eight canvases in the current listing from the last 32 canvas IDs opened
+  on this browser per account. Back uses the originating history entry to restore the sort, scroll
+  position and focus on the opened tile or row. Tests include `homeJourney.browser.test.ts`.
+  `GET /api/canvases` lists the canvases a person has for good, newest change first, from Postgres
   (`listedCanvasesFor`; how in accounts-and-billing.md, "Where access is read"), its name, last change, frame
   count and preview from the server's copy, and adds `people` (owner, then members) for the tiles' avatar stacks
   and the agents and open tasks of each (`agentWorkOf`, agents.md). The other counts and lists of canvases read
@@ -90,7 +95,11 @@ page: [INDEX.md](INDEX.md).
   Workspace alike (a page's own group goes in as children; Settings and Admin draw their own rails from
   the same `ui/dash.tsx` parts); it owns
   the ⌘K search palette (`CanvasSearchModal.tsx`), the connect-an-agent modal and the collapsed
-  narrow state (remembered in `localStorage` under `tondo-rail`). Every full-width rail, Settings and
+  narrow state (remembered in `localStorage` under `tondo-rail`). Search ranks title matches first,
+  then matches across title, workspace and owner, preserving edit order within each rank. Pasted
+  canvas links resolve only against the accessible list outside local Trash. Arrows, Page Up/Down
+  and scrolling reveal more than the first 24 results. Tests include `canvasSearch.fast.test.ts`
+  and `canvasSearch.browser.test.ts`. Every full-width rail, Settings and
   Admin included, ends on `RailFooter`: the desktop-app card, Feedback, Upgrade to Pro and the account
   row, face, name and an up/down chevron, all one trigger for the account menu (`AccountMenu named`; the
   narrow rail keeps the face alone).

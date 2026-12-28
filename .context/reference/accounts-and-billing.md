@@ -256,11 +256,12 @@ offboarding, ownership confirmation and seat retention. The workspace defaults b
   Tests: `avatar.server.test.ts`, `avatarFace.test.tsx`.
 - Onboarding questionnaire (`shared/onboarding.ts`, `server/onboarding.ts`,
   `src/components/OnboardingSurvey.tsx`, `src/hooks/use-onboarding.ts`): two skippable questions
-  an account is asked once, in a modal over whichever page it lands on first (sign-up opens the
-  first canvas, so `CanvasPage` mounts the hook as well as `Home`): who they are (`ONBOARDING_ROLES`: designer, engineer, vibe coder,
-  founder or PM, marketer, exploring) and what they came to make first (`ONBOARDING_INTENTS`). Answers live in `onboarding_profiles` (one row per account, a skipped
-  question null, migration `0045`) behind `GET` / `PUT /api/me/onboarding`; no row means Home
-  asks, and closing the modal saves what is answered so nobody is asked twice. The server
+  about role (`ONBOARDING_ROLES`) and first project (`ONBOARDING_INTENTS`). Hosted accounts
+  see the modal on Home or Canvas when no profile exists. Closing that first prompt saves any
+  answers. Self-hosted accounts can opt in from Settings without a prompt or profile request
+  on arrival. Closing an edit in Settings discards unsaved choices. Answers live in
+  `onboarding_profiles` (one row per account, a skipped question null, migration `0045`)
+  behind `GET` / `PUT /api/me/onboarding`. The server
   captures `onboarding_completed` (`role`, `intent`, `skipped_steps`, `updated`) with the same
   answers as `$set` person properties (`onboarding_role`, `onboarding_intent`), so cohorts are
   one PostHog filter. The answers change nothing else on Home: `src/lib/onboardingOptions.ts`

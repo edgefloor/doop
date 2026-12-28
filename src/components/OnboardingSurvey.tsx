@@ -33,15 +33,9 @@ import {
   VectorIcon,
 } from './ui/icons'
 
-/**
- * The onboarding questionnaire: two questions, one screen each, both
- * skippable. Home shows it once to an account with no answers; Settings
- * reopens it with the current ones. `onDone` receives the answers (a skipped
- * question is null) and saves them; a rejection keeps the modal open with the
- * error under the actions. Closing the modal (Esc, the backdrop) hands over
- * what is answered so far. While a save is pending or after it fails,
- * closing dismisses the survey for this visit without another write.
- */
+/** The two optional profile questions. Settings only writes on submission.
+ *  The hosted first-run prompt also saves partial answers on close. A pending
+ *  or failed request never prevents dismissal or triggers a second write. */
 
 const glyph = { size: 17 } as const
 
@@ -67,10 +61,12 @@ const TOTAL = ONBOARDING_STEPS.length
 
 export function OnboardingSurvey({
   initial = EMPTY_ONBOARDING_ANSWERS,
+  saveOnClose = false,
   onDone,
   onDismiss,
 }: {
   initial?: OnboardingAnswers
+  saveOnClose?: boolean
   onDone: (answers: OnboardingAnswers) => Promise<void>
   onDismiss: () => void
 }) {
@@ -79,7 +75,6 @@ export function OnboardingSurvey({
   const [answers, setAnswers] = useState<OnboardingAnswers>(initial)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
-  const canDismiss = saving || failed
 
   const current: OnboardingStep = ONBOARDING_STEPS[step] ?? 'role'
   const last = step === TOTAL - 1
@@ -121,16 +116,15 @@ export function OnboardingSurvey({
   return (
     <Modal
       size="lg"
-      showClose={canDismiss}
       className="flex flex-col p-0 sm:p-0"
-      onClose={canDismiss ? onDismiss : () => void finish(answers)}
+      onClose={saveOnClose && !saving && !failed ? () => void finish(answers) : onDismiss}
       onKeyDown={keepKeys}
       onKeyUp={keepKeys}
       data-testid="onboarding-survey"
     >
       <div className="flex items-center justify-between px-5 pt-5 sm:px-8 sm:pt-7">
         <Wordmark size="sm" />
-        <div className={cn('flex items-center gap-1.5', canDismiss && 'mr-6')} aria-label={stepLabel}>
+        <div className="mr-6 flex items-center gap-1.5" aria-label={stepLabel}>
           {ONBOARDING_STEPS.map((id, i) => (
             <span
               key={id}
@@ -174,6 +168,11 @@ export function OnboardingSurvey({
         )}
       </div>
 
+      {failed && (
+        <Note role="alert" className="px-5 pt-4 sm:px-8" tone="error">
+          {t('onboarding.saveFailed')}
+        </Note>
+      )}
       <div className="flex flex-wrap items-center gap-2.5 px-5 py-5 sm:px-8 sm:pb-7 sm:pt-7">
         {step === 0 ? (
           <span className="text-body text-ink-faint max-sm:hidden">{t('onboarding.hint')}</span>
@@ -184,13 +183,12 @@ export function OnboardingSurvey({
           </Button>
         )}
         <span className="flex-1" />
-        {failed && <Note tone="error">{t('onboarding.saveFailed')}</Note>}
         <Button variant="bare" disabled={saving} onClick={skip}>
           {t('onboarding.skipButton')}
         </Button>
         <Button variant="primary" disabled={!answered || saving} onClick={() => advance(answers)}>
           {last ? t('onboarding.finishButton') : t('onboarding.continueButton')}
-          <ArrowRightIcon size="rail" />
+          {!last && <ArrowRightIcon size="rail" />}
         </Button>
       </div>
     </Modal>
@@ -216,9 +214,14 @@ function Question({ title, lede, children }: { title: string; lede: string; chil
 
   return (
     <>
-      <ModalTitle className="text-title font-semibold">{title}</ModalTitle>
-      <ModalLede className="mt-1.5 text-lead">{lede}</ModalLede>
-      <div className="mt-6 grid gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label={title} onKeyDown={moveSelection}>
+      <ModalTitle className="text-heading font-semibold sm:text-title">{title}</ModalTitle>
+      <ModalLede className="mt-1.5 sm:text-lead">{lede}</ModalLede>
+      <div
+        className="mt-4 grid gap-2 sm:mt-6 sm:grid-cols-2 sm:gap-2.5"
+        role="radiogroup"
+        aria-label={title}
+        onKeyDown={moveSelection}
+      >
         {children}
       </div>
     </>
@@ -252,7 +255,7 @@ function OptionTile<Id extends string>({
       focus="ring"
       onClick={onClick}
       className={cn(
-        'relative flex items-start gap-3 rounded-card py-3.5 pl-3 pr-9 transition-shadow',
+        'relative flex items-center gap-3 rounded-card py-2 pl-3 pr-9 transition-shadow sm:items-start sm:py-3.5',
         selected
           ? 'bg-brand/[0.06] shadow-[0_0_0_1.5px_var(--brand)]'
           : 'bg-surface shadow-ring hover:shadow-ring-hover',
@@ -268,7 +271,7 @@ function OptionTile<Id extends string>({
       </span>
       <span className="block min-w-0">
         <span className="block text-copy font-medium">{t(option.label)}</span>
-        <span className="mt-0.5 block text-body text-ink-soft">{t(option.blurb)}</span>
+        <span className="mt-0.5 hidden text-body text-ink-soft sm:block">{t(option.blurb)}</span>
       </span>
       <span
         aria-hidden
