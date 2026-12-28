@@ -109,7 +109,9 @@ import {
   Puzzle,
   RadioTower,
   RefreshCw,
+  Redo2,
   RotateCcw,
+  Undo2,
   Route,
   Scaling,
   Search,
@@ -410,6 +412,8 @@ export const CirclePlusIcon = icon(CirclePlus)
 export const UploadIcon = icon(Upload)
 export const CalendarIcon = icon(Calendar)
 /** what changed: the clock turned back */
+export const UndoIcon = icon(Undo2)
+export const RedoIcon = icon(Redo2)
 export const HistoryIcon = icon(RotateCcw)
 /* prototypes: the editor's Prototype mode, a flow's start, the player's hotspot hint */
 export const PrototypeIcon = icon(MousePointerClick)

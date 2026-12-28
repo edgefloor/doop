@@ -29,10 +29,11 @@ import { standaloneSelector } from '../../lib/layerEdits'
 import { framePageId } from '../../../shared/pages'
 import { currentPageCanvas } from '../../lib/pages'
 import { snapFrame } from '../../lib/snap'
-import { useStore } from '../../lib/store'
+import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { throttle } from '../../lib/throttle'
 import { sendWs } from '../../lib/ws'
 import { designOffset } from './coordinates'
+import { TOUCH_DRAG_DISTANCE } from './framePress'
 import { createDragCopies } from './frameDuplicate'
 import { useDupModifier } from './frameModifiers'
 import { startFrameRotation } from './frameRotation'
@@ -48,7 +49,7 @@ interface FrameDragOptions {
   clearHover: () => void
   closePopovers: () => void
   closeElementPopovers: () => void
-  probeAt: (x: number, y: number, intent: 'toggle' | 'pick') => void
+  probeAt: (x: number, y: number, intent: 'toggle' | 'pick' | 'tap') => void
 }
 
 export function useFrameDrag({
@@ -111,6 +112,7 @@ export function useFrameDrag({
 
   function beginDrag(e: React.PointerEvent<HTMLDivElement>, origin: DragTarget) {
     const s = useStore.getState()
+    const touch = e.pointerType === 'touch'
     const probeOnClick = origin === 'surface'
     const panelOnClick = origin === 'title'
     const mode = probeOnClick || panelOnClick ? 'move' : 'resize'
@@ -228,7 +230,7 @@ export function useFrameDrag({
       const current = useStore.getState().canvas
       /* A stationary finger never previewed a move. Do not write old
          coordinates over a peer's change when a pinch takes over. */
-      const restore = e.pointerType === 'touch' && !moved ? [] : group
+      const restore = touch && !moved ? [] : group
       for (const g of restore) {
         if (current?.id !== frame.canvasId || !current.frames.some((f) => f.id === g.id)) continue
         useStore.getState().patchFrameLocal(g.id, g.orig)
@@ -263,9 +265,10 @@ export function useFrameDrag({
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('keyup', onKey, true)
     window.addEventListener('pointercancel', cancel)
-    if (e.pointerType === 'touch') window.addEventListener('blur', onBlur)
+    if (touch) window.addEventListener('blur', onBlur)
     unsubscribe = useStore.subscribe((state, previous) => {
       if (state.activePageId !== pageId || state.canvas?.id !== frame.canvasId) return cancel()
+      if (touch && (!canEditOpenCanvas(state) || state.pendingFrames[frame.id])) return cancel()
       if (mode === 'resize' && state.canvas.frames !== previous.canvas?.frames) {
         const live = state.canvas.frames.find((f) => f.id === frame.id)
         if (!live || framePageId(state.canvas, live) !== framePage) cancel()
@@ -275,8 +278,12 @@ export function useFrameDrag({
     function onMove(ev: PointerEvent) {
       if (cancelled || ev.pointerId !== e.pointerId) return
       if (gesture.pinching) return cancel()
-      if (Math.abs(ev.clientX - start.x) + Math.abs(ev.clientY - start.y) > 4) moved = true
-      if (e.pointerType === 'touch' && !moved) return
+      if (!moved) {
+        const dx = ev.clientX - start.x
+        const dy = ev.clientY - start.y
+        moved = touch ? Math.hypot(dx, dy) >= TOUCH_DRAG_DISTANCE : Math.abs(dx) + Math.abs(dy) > 4
+        if (touch && !moved) return
+      }
       if (standaloneMove && moved) setShapeMoving(true)
       last = { x: ev.clientX, y: ev.clientY }
       if (mode === 'move') {
@@ -455,7 +462,7 @@ export function useFrameDrag({
          the pressed frame, and only if the selection hasn't moved on. */
       if (!moved && probeOnClick && useStore.getState().selectedIds === selectedIds) {
         if (selectedIds.length > 1 && !e.shiftKey && !e.altKey) s.select(frame.id)
-        probeAt(off.x, off.y, togglesElement ? 'toggle' : 'pick')
+        probeAt(off.x, off.y, togglesElement ? 'toggle' : touch ? 'tap' : 'pick')
       }
       /* a moved frame carries its picked element along, so the pick (and
          the panel showing it) stays; a press on a layer that cannot move

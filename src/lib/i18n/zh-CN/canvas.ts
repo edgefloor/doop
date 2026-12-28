@@ -93,6 +93,11 @@ export const canvas: Catalog['canvas'] = {
   /* side rail */
   canvasPanels: '画布面板',
   inspectFrame: '检查画框',
+  editLayer: '编辑',
+  chooseLayer: '选择图层',
+  textColor: '文字颜色',
+  editText: '编辑文字',
+  textChanged: '文字已更改。请检查图层，然后重试。',
   inspectElement: '元素属性',
   pageSettings: '页面设置',
   help: '帮助',

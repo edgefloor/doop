@@ -92,6 +92,11 @@ export const canvas: Catalog['canvas'] = {
 
   canvasPanels: 'Painéis do canvas',
   inspectFrame: 'Inspecionar frame',
+  editLayer: 'Editar',
+  chooseLayer: 'Escolher camada',
+  textColor: 'Cor do texto',
+  editText: 'Editar texto',
+  textChanged: 'O texto mudou. Confira a camada e tente de novo.',
   inspectElement: 'Propriedades do elemento',
   pageSettings: 'Configurações da página',
   help: 'Ajuda',

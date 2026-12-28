@@ -92,6 +92,11 @@ export const canvas = {
   /* side rail */
   canvasPanels: 'Canvas panels',
   inspectFrame: 'Inspect frame',
+  editLayer: 'Edit',
+  chooseLayer: 'Choose layer',
+  textColor: 'Text color',
+  editText: 'Edit text',
+  textChanged: 'The text changed. Check the layer and try again.',
   inspectElement: 'Element properties',
   pageSettings: 'Page settings',
   help: 'Help',

@@ -47,7 +47,8 @@ import {
   type WorldRect,
 } from '../lib/layerEdits'
 import { currentPageCanvas } from '../lib/pages'
-import { pickedSelectors, useStore } from '../lib/store'
+import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import { TOUCH_DRAG_DISTANCE } from './frame/framePress'
 import { useCamera } from '../lib/camera'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
@@ -189,6 +190,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     activePress.current?.cancel()
     const pageId = s.activePageId
     const owner = {}
+    const touch = e.pointerType === 'touch'
     const pointerId = e.pointerId
     const startX = e.clientX
     const startY = e.clientY
@@ -379,6 +381,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
         next.canvas?.id === frame.canvasId &&
         next.activePageId === pageId &&
         next.tool === 'select' &&
+        (!touch || (canEditOpenCanvas(next) && !next.pendingFrames[frame.id])) &&
         !next.panMode &&
         !!live &&
         !live.locked &&
@@ -595,7 +598,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       if (released && ev !== released) return
       lastMove = ev
       if (gesture.pinching) return cancel()
-      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < (touch ? TOUCH_DRAG_DISTANCE : 4)) return
       moved = true
       if (!bounds) return
       pickHit()
@@ -988,7 +991,9 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
           if (linkedLayers(frame, [pressed, ...followers]) === 'internal') return selectionOnly()
           bounds = { ...layer.rect, x: frame.x + layer.rect.x, y: frame.y + layer.rect.y }
           snapTargets = toSnapTargets(layer.snapRects)
-          if (!press.shiftKey) pickHit()
+          // Inline text can move only with its parent. A tap must keep the
+          // precise pick until the probe answers. A drag picks in onMove.
+          if (!press.shiftKey && (!touch || leaving)) pickHit()
           readFollowerOrigins()
           syncDupOverlay()
           if (lastMove) onMove(lastMove)

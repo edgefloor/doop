@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FRAME_COMMENT_SELECTOR } from '../../../shared/comments'
 import type { Frame } from '../../../shared/types'
-import type { FrameRequests } from '../../frame-runtime/protocol'
-import { askFrameWindow, measureElement, onFrameChange } from '../../lib/frameBridge'
+import { askFrameWindow, frameShows, measureElement, onFrameChange } from '../../lib/frameBridge'
 import { t as translate } from '../../lib/i18n'
 import { isLayerLocked, standaloneSelector } from '../../lib/layerEdits'
-import { pickedSelectors, useStore } from '../../lib/store'
+import { canEditOpenCanvas, pickedSelectors, useStore } from '../../lib/store'
 import { frameCommentHit, locate, pickedHere, type ProbeHit } from './frameProbe'
 
-/* what a surface click's probe is for; see `probeIntent` */
-type ProbeIntent = 'pick' | 'comment' | 'toggle'
+type ProbeIntent = 'pick' | 'tap' | 'comment' | 'toggle'
 
 interface SelectionOptions {
   frame: Frame
@@ -42,12 +40,6 @@ export function useFrameSelection({
   }, [])
   const probeReq = useRef(0)
   const probeTimer = useRef<number | null>(null)
-  /* what the pending probe is for: picking the element, (Comment tool) a
-     composer opened straight away on the hit, or (⇧-click) adding the hit
-     to the picked set or dropping it */
-  const probeIntent = useRef<ProbeIntent>('pick')
-  /* the design-space point the pending probe asks about */
-  const probePoint = useRef({ x: 0, y: 0 })
   const cancelProbe = useCallback(() => {
     probeReq.current += 1
     if (probeTimer.current !== null) {
@@ -67,9 +59,8 @@ export function useFrameSelection({
     setProbe(null)
   }, [closeElementPopovers, setProbe])
 
-  /* delayed slightly so the second click of a double-click (→ edit mode)
-     cancels it instead of flashing the pick; a comment click has no
-     double-click to wait out, so it probes at once */
+  /* A mouse click waits out a double-click into edit mode. A tap can
+     pick straight away, whether the press came through pan or drag. */
   function probeAt(x: number, y: number, intent: ProbeIntent = 'pick') {
     if (!frame.html || editing) return
     /* A click that selected several frames is already done. Picking a
@@ -80,50 +71,56 @@ export function useFrameSelection({
        close the element panel and reopen it a beat later on the next
        element. A probe that hits nothing clears it then. */
     closeElementPopovers()
-    probeIntent.current = intent
-    probePoint.current = { x, y }
+    const sendProbe = () => void askProbe({ x, y }, intent, selectedIds)
+    if (intent === 'tap') return sendProbe()
     probeTimer.current = window.setTimeout(
       () => {
         probeTimer.current = null
-        /* a click picks a group as a whole; the Comment tool pins to what is under it */
-        askProbe({ x, y, grouped: intent !== 'comment', selected: pickedHere(frame.id) }, selectedIds)
+        sendProbe()
       },
       intent === 'pick' ? 250 : 0,
     )
   }
 
-  /** Hit-test the document for the probe; only the latest probe's answer
-   *  lands (cancelProbe drops the one in flight). */
-  function askProbe(at: FrameRequests['tondo:probe']['send'], selectedIds = useStore.getState().selectedIds) {
+  /** Only the latest probe's answer lands (cancelProbe drops the one in flight). */
+  async function askProbe(
+    point: { x: number; y: number },
+    intent: ProbeIntent,
+    selectedIds = useStore.getState().selectedIds,
+  ) {
     const request = ++probeReq.current
     const win = iframeRef.current?.contentWindow
     if (!win) return
-    void askFrameWindow(win, 'tondo:probe', at).then((reply) => {
-      /* A click in another frame can change the selection while this
-         frame's timer or request is pending, without cancelling its probe. */
-      if (!reply || request !== probeReq.current || selectedIds !== useStore.getState().selectedIds) return
-      const probed = reply.hit
-      /* the Comment tool on the frame's own background comments on the frame */
-      const point = probePoint.current
-      const hit = probed
-        ? { ...probed, point }
-        : probeIntent.current === 'comment'
-          ? frameCommentHit(point.x, point.y)
-          : null
-      if (probeIntent.current === 'toggle') {
-        /* the store moves the primary; the frame resolves it like a Layers pick */
-        if (hit) useStore.getState().toggleElement({ frameId: frame.id, selector: hit.selector })
-        return
-      }
-      /* a plain click on one of several picked elements leaves it alone picked */
-      if (hit && probeIntent.current === 'pick')
-        useStore.getState().pickElement({ frameId: frame.id, selector: hit.selector }, true)
-      setProbe(hit)
-      /* the Comment tool opens the composer on the hit */
-      if (hit && probeIntent.current === 'comment') {
-        setComposing(true)
-      }
+    const { selectedElement } = useStore.getState()
+    // The iframe may still show the document before undo.
+    if (intent === 'tap' && (!(await frameShows(frame.id, frame.html)) || request !== probeReq.current)) return
+    const reply = await askFrameWindow(win, 'tondo:probe', {
+      ...point,
+      grouped: intent !== 'comment',
+      selected: pickedHere(frame.id),
     })
+    const live = useStore.getState()
+    if (!reply || request !== probeReq.current || selectedIds !== live.selectedIds) return
+    // An undo, another layer pick or a change of access can leave the
+    // same frame selected while the tap's answer is on its way.
+    if (
+      intent === 'tap' &&
+      (live.selectedElement !== selectedElement ||
+        live.tool !== 'select' ||
+        !canEditOpenCanvas(live) ||
+        live.pendingFrames[frame.id] ||
+        !live.canvas?.frames.includes(frame))
+    )
+      return
+    const hit = reply.hit ? { ...reply.hit, point } : intent === 'comment' ? frameCommentHit(point.x, point.y) : null
+    if (intent === 'toggle') {
+      if (hit) live.toggleElement({ frameId: frame.id, selector: hit.selector })
+      return
+    }
+    /* A plain click on one of several picked elements leaves it alone picked. */
+    if (hit && intent !== 'comment') live.pickElement({ frameId: frame.id, selector: hit.selector }, true)
+    setProbe(hit)
+    if (hit && intent === 'comment') setComposing(true)
   }
 
   /* the selection outline follows its element across html updates (streams,
@@ -311,9 +308,7 @@ export function useFrameSelection({
   }, [runtimeReady, wantedSel, probeSel, frame.id, html, frame.html, iframeRef, cancelProbe, closePopovers, setProbe])
 
   function probeForEdit(at: { x: number; y: number }) {
-    probePoint.current = at
-    probeIntent.current = 'pick'
-    askProbe({ x: at.x, y: at.y, grouped: true, selected: pickedHere(frame.id) })
+    void askProbe(at, 'pick')
   }
   return {
     probe,

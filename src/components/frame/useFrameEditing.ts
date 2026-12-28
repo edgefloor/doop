@@ -59,6 +59,9 @@ export function useFrameEditing({
   const select = useStore((s) => s.select)
   const [pathEdit, setPathEdit] = useState<PathEditSource | null>(null)
   const [cropEdit, setCropEdit] = useState<ImageCropSource | null>(null)
+  // A browser dblclick carries no pointer type. On a phone, repeated
+  // taps can enter a group, but the Text tool owns typing and the keyboard.
+  const phoneTouch = useRef(false)
   const editRequest = useRef(0)
   const closePathEdit = useCallback(() => {
     editRequest.current++
@@ -176,6 +179,7 @@ export function useFrameEditing({
     )
       return
     const request = ++editRequest.current
+    const editText = canEdit && !phoneTouch.current
     const press = elementMove.press()
     /* a double-click on a picked group goes into it, as in a design tool */
     if ('x' in where && (await enterGroup(where))) return
@@ -226,7 +230,7 @@ export function useFrameEditing({
       closePopovers()
       clearHover()
       setCropEdit(crop)
-    } else if (canEdit) enterEdit('x' in where ? where : undefined)
+    } else if (editText) enterEdit('x' in where ? where : undefined)
   }
 
   const textTool = tool === 'text'
@@ -360,6 +364,7 @@ export function useFrameEditing({
     closeCropEdit,
     activeHit,
     textFormat,
+    phoneTouch,
     enterGroup,
     enterElementEdit,
     exitEdit,
