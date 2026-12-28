@@ -171,7 +171,7 @@ const SHARED_PARAMETERS = {
 /* screenshot_component is the Orbit's preview of get_component_preview, which has no shared shape */
 const SCREENSHOT_COMPONENT_PARAMETERS = residentParameters({ component: z.string(), props: previewProps })
 const NO_CHANGE_PARAMETERS = z.object({
-  reason: z.enum(['question', 'review', 'discussion', 'stop', 'no_edits']),
+  reason: z.enum(['question', 'review', 'discussion', 'stop', 'no_edits', 'clarification']),
   answer: z.string().trim().min(1).max(4000).describe('Your full reply to the person. Tondo shows this in chat.'),
 })
 
@@ -304,7 +304,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'commit_frame_rewrite',
     description:
-      'Validate and atomically apply the accumulated rewrite draft to the live frame. Fails without changing the frame if the draft is empty or not a complete HTML document.',
+      'Validate and atomically apply the accumulated rewrite draft to the live frame. Fails without changing the frame if it changed since the draft began or the document is incomplete.',
     input_schema: {
       type: 'object',
       properties: { frame_id: { type: 'string' } },
@@ -401,7 +401,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'finish_without_changes',
     description:
-      'Call last with your answer when the person wants only information, review, discussion or a pause. Never use for a requested edit, even if it failed or seems unnecessary.',
+      'Call last with your answer when the person wants only information, review, discussion or a pause. Use reason "clarification" to ask about genuinely ambiguous targets before editing. Never use to excuse a failed or skipped edit.',
     input_schema: jsonSchemaOf(NO_CHANGE_PARAMETERS),
   },
   {

@@ -159,15 +159,24 @@ type RunOutcome = 'ran' | 'idle' | 'no-model'
 /** A card records the frames it touched. Recheck them on this canvas before
  * mentioning them as leads, without reinstating a selection or its references. */
 function followUpFrames(canvasId: string, task: AgentTask | undefined): string {
-  if (!task?.frameIds) return ''
+  const viewed = task?.context?.viewingPageId
+  const page = viewed ? `\nPage in view for the original request (context only): page_id="${viewed}".` : ''
+  if (!task?.frameIds) return page
   const frames = task.frameIds.flatMap((id) => {
     const frame = store.getFrame(id)
     if (frame?.canvasId !== canvasId || frame.demo || task.attachments?.includes(id)) return []
-    return [`${id} (${JSON.stringify(frame.name.slice(0, 100))})`]
+    return [
+      {
+        id,
+        name: frame.name.slice(0, 100),
+        updatedAt: new Date(frame.updatedAt).toISOString(),
+        updatedBy: frame.updatedBy.slice(0, 100),
+      },
+    ]
   })
-  return frames.length
-    ? `\nFrames touched by the original task: ${frames.join(', ')}. Inspect the relevant ones before editing.`
-    : ''
+  if (!frames.length) return page
+  const ended = task.endedAt ? ` (ended ${new Date(task.endedAt).toISOString()})` : ''
+  return `${page}\nFrames touched by the original task${ended}, as of this follow-up:\n${JSON.stringify(frames)}\nInspect the relevant ones before editing.`
 }
 
 /**
@@ -416,7 +425,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       (websiteContext ? `\n\nThe request references ${urls.join(', ')}. ${websiteContext}` : '') +
       `\n\nAddress everything above now.` +
       (allowNoChange
-        ? ' For questions about the design or a review, inspect the relevant frames first. If the person only wants a review, an answer, a discussion or a pause, you MUST call finish_without_changes last with your full reply (up to 4000 characters). Text alone leaves the task failed. Never use it for a requested edit.'
+        ? ' For questions about the design or a review, inspect the relevant frames first. If the person only wants a review, an answer, a discussion or a pause, you MUST call finish_without_changes last with your full reply (up to 4000 characters). If the intended target remains ambiguous, use it with reason "clarification" to ask which design they mean before editing. Text alone leaves the task failed.'
         : '') +
       (comments.length > 0
         ? ` For element comments, find the element by its data-tondo-id attribute in the frame's HTML (get_frame_html); the HTML excerpt shows it as it was when the comment was left. Keep every data-tondo-* attribute on the elements you rewrite — comments and links point at them. A canvas comment is about the frames around its point, not about one element.`
@@ -427,6 +436,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
     )
     let closingText = ''
     const runState = newRunState({
+      signal: abort.signal,
       noChange: allowNoChange ? {} : undefined,
       vision: target.vision !== false,
       ...(target.userId ? { payerId: target.userId } : {}),

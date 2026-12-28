@@ -1,4 +1,5 @@
 import { and, eq, inArray } from 'drizzle-orm'
+import { canvasPages } from '../../shared/pages.ts'
 import { scopeFromTargets, scopeTargets } from '../../shared/cardScope.ts'
 import { elementIdSelector, newElementId } from '../../shared/elementId.ts'
 import type { OrbitContext, OrbitReference } from '../../shared/orbitContext.ts'
@@ -74,8 +75,16 @@ async function referencePrompt(canvasId: string, userId: string, references: Orb
 /** Stamping is reserved for an explicit handoff or submission. A retry or a resident
  * run can only verify an existing id, never retarget a stale positional selector. */
 export async function resolveOrbitContext(canvasId: string, userId: string, context: OrbitContext, stampBy?: string) {
-  const prompt = await referencePrompt(canvasId, userId, context.references ?? [])
-  if (prompt === undefined) return
+  const { viewingPageId } = context
+  if (viewingPageId) {
+    const canvas = store.getCanvas(canvasId)
+    if (!canvas || !canvasPages(canvas).some((page) => page.id === viewingPageId)) return
+  }
+  const references = await referencePrompt(canvasId, userId, context.references ?? [])
+  if (references === undefined) return
+  const prompt = viewingPageId
+    ? `\n  Page in view when requested: page_id="${viewingPageId}" (context only, no selection).${references}`
+    : references
   if (!context.scope) return { context, prompt }
 
   const targets = scopeTargets(context.scope)

@@ -85,13 +85,14 @@ export function mountCardRoutes(app: express.Express): void {
       if (!legacy?.scope || (context.scope && JSON.stringify(context.scope) !== JSON.stringify(legacy.scope)))
         return res.status(400).json({ error: 'Invalid or conflicting targets.' })
       context.scope = legacy.scope
+      delete context.viewingPageId
     }
     return submit(req, res, req.params.id, {
       title,
       agents: req.body?.agents,
       attachments: req.body?.attachments,
       userId: req.user!.id,
-      context: context.scope || context.references?.length ? context : undefined,
+      context: context.viewingPageId || context.scope || context.references?.length ? context : undefined,
       runner: req.body?.runner,
     })
   })

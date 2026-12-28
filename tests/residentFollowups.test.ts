@@ -20,6 +20,7 @@ const actions = await import('../server/actions.ts')
 const { _internal: chat } = await import('../server/chatCompletionsAgent.ts')
 const { _internal: responses } = await import('../server/openaiAgent.ts')
 const { store } = await import('../server/store.ts')
+const { runCanvasWrite } = await import('../server/canvasWrites.ts')
 const { settleWrites } = await import('../server/db/persist.ts')
 await import('../server/resident.ts')
 store.keepPerCanvas(actions.logsKeeper)
@@ -63,15 +64,18 @@ async function review() {
   expect(JSON.stringify(run.mock.calls[0]![0].messages)).toContain(attachment)
   expect(JSON.stringify(run.mock.calls[1]![0].messages.at(-1))).toContain(html)
 
-  async function follow(text: string, reply: string, userId = 'ann') {
+  return { id, card, follow: followCard(id, card.id) }
+}
+
+function followCard(id: string, taskId: string) {
+  return async (text: string, reply: string, userId = 'ann') => {
     run.mockClear().mockResolvedValueOnce(end(reply))
-    const item = (await actions.addTaskFeedback(id, card.id, userId, text, userId))!
+    const item = (await actions.addTaskFeedback(id, taskId, userId, text, userId))!
     await vi.waitFor(() => expect(item.completedAt ?? item.failedAt).toBeDefined(), { timeout: 5000 })
     expect(item.failureReason).toBeUndefined()
     expect(run).toHaveBeenCalledTimes(1)
     return run.mock.calls[0]![0]
   }
-  return { id, card, follow }
 }
 
 async function removeSnapshot(taskId: string) {
@@ -137,6 +141,72 @@ it('keeps accepted exchanges ahead of fresh context across a reload and a missin
   const fallback = await follow(third, 'Present the lighter pair.')
   expectThread(fallback, history, third)
   expect(fallback.messages.at(-1)?.content).not.toContain(DECISION_CAPTURE_OFF)
+})
+
+it('refreshes only the original card’s frame metadata after a human edit and reload', async ({ onTestFinished }) => {
+  const { id } = store.createCanvas('Directions', 'ann')
+  const screens = ['Welcome', 'Details'].map((name) =>
+    store.createFrame(id, { name, html: '<main><h1 style="font-weight:700">Hello</h1></main>' }, 'Ann')!,
+  )
+  const other = store.createFrame(id, { name: 'Unrelated', html: '<p>Draft</p>' }, 'Ann')!
+  await settle()
+  const render = vi
+    .spyOn(await import('../server/previews.ts'), 'frameScreenshot')
+    .mockResolvedValue(Buffer.from('image'))
+  onTestFinished(() => render.mockRestore())
+  const prompt = 'Keep the illustration and use the quieter type on both screens.'
+  const reply = 'I lightened both headings.'
+  run
+    .mockReset()
+    .mockResolvedValueOnce({
+      stop_reason: 'tool_use',
+      content: screens.flatMap(({ id: frame_id }) => [
+        {
+          type: 'tool_use' as const,
+          id: 'edit-' + frame_id,
+          name: 'edit_frame_html',
+          input: { frame_id, old_str: 'font-weight:700', new_str: 'font-weight:400' },
+        },
+        { type: 'tool_use' as const, id: 'shot-' + frame_id, name: 'screenshot_frame', input: { frame_id } },
+      ]),
+    })
+    .mockResolvedValueOnce(end(reply))
+  const card = (await actions.addQueuedCard(id, prompt, 'Ann', undefined, undefined, 'ann'))!
+  await vi.waitFor(() => expect(card.endedAt ?? card.failedAt).toBeDefined(), { timeout: 5000 })
+  expect(card.failureReason).toBeUndefined()
+  const follow = followCard(id, card.id)
+  const first = { prompt: 'What did you keep?', reply: 'The illustration.' }
+  const initial = await follow(first.prompt, first.reply)
+  const frame = screens[0]!
+  const original = frame.updatedAt
+  expect(initial.messages.at(-1)?.content).toContain(new Date(original).toISOString())
+
+  await runCanvasWrite(id, {
+    type: 'write-frame',
+    browser: true,
+    frameId: frame.id,
+    actor: actions.resolveActor({ name: 'Dana', kind: 'user' }),
+    patch: { html: '<main><h1 style="font-weight:500">Updated by hand</h1></main>' },
+  })
+  expect(frame.updatedAt).toBeGreaterThan(original)
+  await settle()
+  store.evictIdle(0)
+  expect(store.canvasIfLoaded(id)).toBeUndefined()
+  const second = { prompt: 'How does the weight look now?', reply: 'It looks balanced.' }
+  const resumed = await follow(second.prompt, second.reply)
+  const history = [{ prompt, reply }, first]
+  expectThread(resumed, history, second.prompt)
+  expect(resumed.system).toEqual(initial.system)
+  expect(resumed.cacheKey).toBe(initial.cacheKey)
+  const current = resumed.messages.at(-1)?.content
+  expect(frame.updatedBy).toBe('Dana')
+  for (const { id, name, updatedAt, updatedBy } of screens) {
+    expect(current).toContain(JSON.stringify({ id, name, updatedAt: new Date(updatedAt).toISOString(), updatedBy }))
+  }
+  expect(current).toContain(new Date(card.endedAt!).toISOString())
+  expect(current).not.toContain('Updated by hand')
+  expect(current).not.toContain(other.id)
+  expect(await removeSnapshot(card.id)).toEqual([...history, second])
 })
 
 it('gives another editor the task topic without resuming or replacing the requester’s session', async () => {

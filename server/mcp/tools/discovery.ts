@@ -55,10 +55,18 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: { canvas_id: z.string(), ...frameListParameters.shape },
     },
-    async ({ canvas_id, ...input }) => {
+    async ({ canvas_id, ...input }, { signal }) => {
       const canvas = await canvasFor(canvas_id, 'view')
       if (!canvas) return noCanvas(canvas_id)
-      return text(await listResidentFrames(canvas, input))
+      const { image, ...listing } = await listResidentFrames(canvas, input, signal)
+      const result = text(listing)
+      if (!image) return result
+      return {
+        content: [
+          ...result.content,
+          { type: 'image' as const, data: image.toString('base64'), mimeType: 'image/jpeg' },
+        ],
+      }
     },
   )
 

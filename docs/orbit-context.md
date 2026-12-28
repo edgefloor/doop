@@ -9,6 +9,14 @@ Open a canvas and select a heading. Choose **Ask Orbit** from its context menu, 
 
 Orbit works with the brand already applied to the canvas. To compare it with another version or switch kits, use [Brand kits](../.context/reference/brands.md) or your signed-in MCP client. Review the proposed changes before applying them.
 
+## Working across screens
+
+You can leave everything deselected and describe the designs you see. For example, “Keep the moth on the cream homepage, take the quieter type from the second direction, and carry that feeling across the other screens on this page. Leave the second direction intact.”
+
+On a multi-page canvas, the composer includes the open page ID when you send or copy an unselected request. The page helps locate the work. Your brief determines what changes. Orbit and connected agents can compare current previews with `list_frames` and `previews: true`. If Orbit needs to distinguish two designs, use **Reply** to answer in the same conversation.
+
+After a manual change, **Continue** or **Reply** keeps the original conversation. Orbit can see the latest editor and save time for frames the original task touched. A new task starts a separate conversation.
+
 ## Shared instructions
 
 Use **Add context → Instructions for this task** for a note in the editable draft. A submitted note stays in that task’s history. To reuse guidance, choose **Edit** beside project or organization instructions, then **Save for everyone**. To delete it, choose **Clear text** and **Remove for everyone**. Check the guidance you want to include in a task.

@@ -149,13 +149,14 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
         agent_name: agentName,
       },
     },
-    async ({ frame_id, html, fit_to_content, agent_name }) => {
+    async ({ frame_id, html, fit_to_content, agent_name, if_updated_at }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
       /* refused there if it adds inline data: every form the agent may have read the frame in
          counts as what it already held, so a rewrite of the full form carries over what the
          canvas supplies to it (server/canvasWrites.ts) */
       const saved = await saveDocument(current, {
+        ifUpdatedAt: if_updated_at ? Date.parse(if_updated_at) : undefined,
         html,
         actor: actorFrom(agent_name),
         surface: 'mcp',

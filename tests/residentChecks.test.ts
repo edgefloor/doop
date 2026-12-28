@@ -779,6 +779,24 @@ describe('finishing a card', () => {
     expect((await onApi([], review, true)).prompt).not.toContain('finish_without_changes')
   })
 
+  it('can clarify a request with duplicate targets before editing, in Orbit and a desktop harness', async () => {
+    const canvas = store.getCanvas(canvasId)!
+    const viewingPageId = canvas.pages![0]!.id
+    const answer = 'Do you mean the cream version or the one on pink?'
+    const request = { status: 'Move the date on one of the moth designs.', context: { viewingPageId } }
+    const ask = call('finish_without_changes', { reason: 'clarification', answer })
+    const before = JSON.stringify(canvas.frames)
+    for (const result of [await onApi([[call('list_frames', {})], [ask]], request), await onPlan([ask], request)]) {
+      expect(result.prompt).toContain(`page_id="${viewingPageId}"`)
+      expect(result.prompt).toContain('clarification')
+      expect(result.card.reply).toBe(answer)
+      expect(result.card.failedAt).toBeUndefined()
+      expect(result.card.context).toEqual({ viewingPageId })
+      expect(result.card.scope).toBeUndefined()
+    }
+    expect(JSON.stringify(canvas.frames)).toBe(before)
+  })
+
   it('can report a problem to Tondo during a review without losing the answer', async () => {
     const { card, results } = await onPlan(
       [
@@ -1260,4 +1278,55 @@ it('does not open personal files using a billing account or an automation owner'
       expect(text(result)).toContain('signed-in requester')
     }
   }
+})
+
+it('checks the revision on both direct and staged replacements after a human save', async () => {
+  const state = runState()
+  const frame = store.getFrame(notesId)!
+  const if_updated_at = new Date(frame.updatedAt).toISOString()
+  const draft = page('<h1>New title for this creative direction</h1>')
+  expect(await exec(state, 'get_frame_html', { frame_id: notesId })).toContain(if_updated_at)
+  await exec(state, 'begin_frame_rewrite', { frame_id: notesId })
+  await exec(state, 'append_frame_rewrite', { frame_id: notesId, chunk: draft })
+  const current = page('<h1>Hand edit</h1>')
+  actions.updateFrame(notesId, { html: current }, actions.resolveActor({ name: 'Ann', kind: 'user' }))
+  for (const block of [
+    call('set_frame_html', { frame_id: notesId, html: draft, if_updated_at }),
+    call('commit_frame_rewrite', { frame_id: notesId }),
+  ]) {
+    const result = await resident.execTool(block, canvasId, actor(), state)
+    expect(result.is_error).toBe(true)
+    expect(text(result)).toContain('changed')
+    expect(frame.html).toBe(current)
+  }
+  expect(state.mutatedFrames.size).toBe(0)
+  expect(state.rewriteDrafts.get(notesId)?.html).toBe(draft)
+  await exec(state, 'set_frame_html', {
+    frame_id: notesId,
+    html: draft,
+    if_updated_at: new Date(frame.updatedAt).toISOString(),
+  })
+  expect(frame.html).toBe(draft)
+})
+
+it('discovery previews are direct reads, never a substitute for checking a changed design', async () => {
+  const state = runState()
+  await exec(state, 'edit_frame_html', { frame_id: notesId, old_str: 'Lanes', new_str: 'Pools' })
+  const args = { query: 'Notes', previews: true }
+  const { default: sharp } = await import('sharp')
+  const render = vi.spyOn(await import('../server/thumbs.ts'), 'render').mockImplementation(() =>
+    sharp({ create: { width: 160, height: 80, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer(),
+  )
+  const blind = await resident.execTool(call('list_frames', args), canvasId, actor(), runState(false))
+  expect(blind.is_error).toBe(true)
+  expect(render).not.toHaveBeenCalled()
+  const result = await resident.execTool(call('list_frames', args), canvasId, actor(), state)
+  expect(result.content).toMatchObject([
+    { type: 'text', text: expect.stringContaining(notesId) },
+    { type: 'image', source: { media_type: 'image/jpeg' } },
+  ])
+  expect(render).toHaveBeenCalledTimes(1)
+  expect(pending(state)).toHaveLength(1)
 })

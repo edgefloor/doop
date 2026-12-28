@@ -77,3 +77,23 @@ it('passes only pointers to Codex and rechecks authorization when an MCP client 
   }
   expect((await (await owner.get(root)).json()).frames[0].html).toContain('Apply')
 })
+
+it('protects the current design after a human save between MCP reads and replacement', async () => {
+  const { id, updatedAt } = await (
+    await owner.post('/api/canvases/' + canvasId + '/frames', { name: 'Tickets', html: '<main>£14</main>' })
+  ).json()
+  const current = '<main>£12</main>'
+  const revised = await (await owner.patch('/api/frames/' + id, { html: current })).json()
+  const replace = (secret: string, version: number) =>
+    read(secret, 'set_frame_html', {
+      agent_name: 'Studio',
+      frame_id: id,
+      html: '<main><b>£12</b></main>',
+      if_updated_at: new Date(version).toISOString(),
+    })
+  expect(await replace(ownerKey, updatedAt)).toMatchObject({ error: true, text: expect.stringContaining('changed') })
+  expect((await replace(visitorKey, revised.updatedAt)).error).toBe(true)
+  expect((await read(ownerKey, 'get_frame', { frame_id: id })).text).toContain(current)
+  expect((await replace(ownerKey, revised.updatedAt)).error).toBe(false)
+  expect((await read(ownerKey, 'get_frame', { frame_id: id })).text).toContain('<b>£12</b>')
+})

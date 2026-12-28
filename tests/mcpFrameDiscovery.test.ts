@@ -1,3 +1,5 @@
+import sharp from 'sharp'
+import * as thumbs from '../server/thumbs.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -85,7 +87,10 @@ it('denies access to a private canvas before reading frame content', async ({ on
   const load = vi.spyOn(store, 'loadPages')
   onTestFinished(() => load.mockRestore())
   delete store.getCanvas('canvas')!.linkAccess
-  const result = await client.callTool({ name: 'list_frames', arguments: { canvas_id: 'canvas', text: 'trial' } })
+  const result = await client.callTool({
+    name: 'list_frames',
+    arguments: { canvas_id: 'canvas', text: 'trial', previews: true },
+  })
   expect(result).toMatchObject({
     isError: true,
     content: [{ type: 'text', text: expect.stringContaining('no canvas with id canvas accessible') }],
@@ -227,4 +232,79 @@ it('reports pending component work even when its last frame is already in flight
     settling: true,
     incomplete: true,
   })
+})
+
+const swatch = (background: string) =>
+  sharp({ create: { width: 120, height: 80, channels: 3, background } })
+    .png()
+    .toBuffer()
+
+it('maps filtered live previews to their canvas numbers and never uses the dashboard thumbnail', async ({
+  onTestFinished,
+}) => {
+  const render = vi.spyOn(thumbs, 'render').mockImplementation((frame) => swatch(frame.id === 'home' ? 'red' : 'blue'))
+  onTestFinished(() => render.mockRestore())
+  const result = await client.callTool({
+    name: 'list_frames',
+    arguments: { canvas_id: 'canvas', page_id: 'mobile', text: 'trial', previews: true },
+  })
+  expect(result.isError).toBeFalsy()
+  expect(render.mock.calls.map(([frame, , purpose]) => [frame.id, purpose])).toEqual([
+    ['home', 'export'],
+    ['pro', 'export'],
+  ])
+  const [listing, sheet] = result.content as [{ text: string }, { type: string; mimeType: string; data: string }]
+  expect(JSON.parse(listing.text)).toMatchObject({
+    next_offset: null,
+    incomplete: false,
+    frames: [
+      {
+        number: 2,
+        id: 'home',
+        pageName: 'Mobile',
+        x: 0,
+        y: 0,
+        width: 640,
+        height: 480,
+        updatedAt: new Date(0).toISOString(),
+      },
+      { number: 4, id: 'pro', matches: [{ elementId: 'trial1' }] },
+    ],
+  })
+  expect(sheet).toMatchObject({ type: 'image', mimeType: 'image/jpeg' })
+  const { data, info } = await sharp(Buffer.from(sheet.data, 'base64')).raw().toBuffer({ resolveWithObject: true })
+  const pixel = (x: number) => (Math.floor(info.height / 2) * info.width + Math.floor(x)) * info.channels
+  expect(data[pixel(info.width / 4)]).toBeGreaterThan(240)
+  expect(data[pixel((3 * info.width) / 4) + 2]).toBeGreaterThan(240)
+})
+
+it('bounds preview work, resumes by offset and drops a sheet if any frame changed', async ({ onTestFinished }) => {
+  const canvas = store.getCanvas('canvas')!
+  canvas.frames[0]!.html = ''
+  for (let i = 0; i < 5; i++) canvas.frames.push({ ...canvas.frames[0]!, id: 'extra' + i, name: 'Extra', html: '' })
+  const render = vi.spyOn(thumbs, 'render').mockImplementation(() => swatch('red'))
+  onTestFinished(() => render.mockRestore())
+  const first = await listResidentFrames(canvas, { previews: true, limit: 50 })
+  expect(first.next_offset).toBe(6)
+  expect(render).toHaveBeenCalledTimes(6)
+  const next = await listResidentFrames(canvas, { previews: true, offset: first.next_offset! })
+  expect(next.frames.map((f) => f.number)).toEqual([7, 8, 9, 10])
+  render.mockImplementationOnce(async (frame) => {
+    frame.updatedAt++
+    return swatch('blue')
+  })
+  await expect(listResidentFrames(canvas, { previews: true, limit: 1 })).rejects.toThrow('Restart the search')
+})
+
+it('stops previewing further frames after cancellation', async ({ onTestFinished }) => {
+  const abort = new AbortController()
+  const render = vi.spyOn(thumbs, 'render').mockImplementation(() => {
+    abort.abort()
+    return swatch('red')
+  })
+  onTestFinished(() => render.mockRestore())
+  await expect(listResidentFrames(store.getCanvas('canvas')!, { previews: true }, abort.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  })
+  expect(render).toHaveBeenCalledTimes(1)
 })

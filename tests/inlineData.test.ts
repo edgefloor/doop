@@ -780,7 +780,7 @@ describe('the resident agent', () => {
       state,
     )
     expect(chunk.is_error).toBe(true)
-    expect(state.rewriteDrafts.get(frameId)).toBe('')
+    expect(state.rewriteDrafts.get(frameId)?.html).toBe('')
 
     /* split across two chunks: the second completes it */
     const cut = faceCss.indexOf(';base') + 5

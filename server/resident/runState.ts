@@ -10,10 +10,11 @@ import type { ToolFailures } from '../glassray.ts'
  *  before finishing is the CheckState (server/changeChecks.ts); with `vision`
  *  false screenshots are skipped and nothing has to be looked at. */
 export interface RunState extends CheckState {
+  signal?: AbortSignal
   /** One standalone prompt can ask for an answer alone. A write attempt removes that option. */
   noChange?: { answer?: string }
   sourceFrames: Set<string>
-  rewriteDrafts: Map<string, string>
+  rewriteDrafts: Map<string, { html: string; updatedAt: number }>
   /** the websites the run could not reach, by URL, each with why and the run's work then
    *  (`workKey`): work delivered after it, or that website reached on a later call, gets past it */
   blockedWebsites: Map<string, { reason: string; workThen: string }>

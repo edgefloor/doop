@@ -39,6 +39,9 @@ describe.skipIf(!findBrowserPath())('composer scope chip', () => {
     page.setDefaultTimeout(10_000)
     await page.setViewport({ width: 1600, height: 1000 })
     await openCanvasPage(page, [FRAME])
+    // The title and composer can mount before the design is ready for picking.
+    const hero = (await (await page.waitForSelector('iframe[title="Hero"]'))!.contentFrame())!
+    await hero.waitForSelector('h1', { visible: true })
     await page.waitForSelector(FIELD)
   })
 
