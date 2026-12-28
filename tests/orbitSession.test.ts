@@ -1,4 +1,4 @@
-import { afterAll, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { drizzle } from 'drizzle-orm/pglite'
 import { eq } from 'drizzle-orm'
 import { migratedPglite } from './support/pgliteSnapshot.ts'
@@ -8,15 +8,22 @@ import type { AgentTask, TaskFeedback } from '../shared/types.ts'
 
 const pg = await migratedPglite()
 const db = drizzle(pg)
-const feedback = vi.fn(async () => [])
+const feedback = vi.fn(async (): Promise<TaskFeedback[]> => [])
+const getCanvas = vi.fn(() => ({ workspaceId: 'organization' }))
 vi.mock('../server/db/index.ts', () => ({ db }))
 vi.mock('../server/actions.ts', () => ({ feedback }))
-vi.mock('../server/store.ts', () => ({ store: { getCanvas: () => ({ workspaceId: 'organization' }) } }))
+vi.mock('../server/store.ts', () => ({ store: { getCanvas } }))
 const { conversation } = await import('../server/resident/conversation.ts')
+afterEach(async () => {
+  feedback.mockReset()
+  getCanvas.mockReset()
+  await db.delete(canvases)
+})
 afterAll(() => pg.close())
 
 it('adds a routing key to older snapshots without losing the conversation', async () => {
-  const legacy = { version: 1, exchanges: [{ prompt: 'Color?', reply: 'Blue.' }] }
+  const exchange = { prompt: 'Color?', reply: 'Blue.' }
+  const legacy = { version: 1, exchanges: [{ ...exchange, attachments: ['private'] }] }
   const save = vi.fn()
   const result = await runSession({
     session: { prompt: 'Why?', store: { load: async () => JSON.stringify(legacy), save } },
@@ -29,15 +36,14 @@ it('adds a routing key to older snapshots without losing the conversation', asyn
   expect(JSON.parse(save.mock.calls[0]![0])).toEqual({
     version: 1,
     cacheKey: result.history.cacheKey,
-    exchanges: [...legacy.exchanges, { prompt: 'Why?', reply: 'Contrast.' }],
+    exchanges: [exchange, { prompt: 'Why?', reply: 'Contrast.' }],
   })
 })
 
-it('resumes an accepted exchange from the database, independent of the task log', async () => {
-  const canvasId = 'one'
+async function fixture(canvasId: string) {
   await db.insert(canvases).values({ id: canvasId, name: 'Canvas', createdAt: 1, updatedAt: 1 })
   const card: AgentTask = {
-    id: 'task',
+    id: 'task-' + canvasId,
     agentName: 'Orbit',
     status: 'Which color?',
     queuedByUserId: 'alice',
@@ -54,20 +60,6 @@ it('resumes an accepted exchange from the database, independent of the task log'
     tasks: [],
     commentCount: 0,
   }
-  const first = await runSession({
-    session: conversation(thread),
-    prompt: 'Which color? Private context',
-    tools: [{ name: 'read_file', input_schema: { type: 'object' } }],
-    execute: async () => ({ content: 'private contents' }),
-    model: async ({ turn }) =>
-      turn === 1
-        ? { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'file', name: 'read_file', input: {} }] }
-        : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'unaccepted draft' }] },
-  })
-  expect(await db.select().from(orbitSessions)).toEqual([])
-  await first.commit('Blue.')
-  const [saved] = await db.select().from(orbitSessions)
-  expect(saved?.snapshot).not.toMatch(/private|draft|read_file/i)
   const reply: TaskFeedback = {
     id: 'follow',
     taskId: card.id,
@@ -82,20 +74,45 @@ it('resumes an accepted exchange from the database, independent of the task log'
     ...thread,
     cards: [],
     claimed: [reply],
-    tasks: [{ ...card, status: 'Rewritten log', endedAt: 5, reply: 'Wrong' }],
+    tasks: [{ ...card, endedAt: 5, reply: 'Blue.' }],
   }
-  const resume = async (session: ReturnType<typeof conversation>) =>
-    runSession({
-      session,
-      prompt: reply.text,
-      model: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Contrast.' }] }),
-    })
+  return { card, thread, reply, follow }
+}
+
+function resume(session: ReturnType<typeof conversation>) {
+  return runSession({
+    session,
+    prompt: 'About the original task: Why?',
+    promptWithHistory: 'Why?',
+    model: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Contrast.' }] }),
+  })
+}
+
+it('resumes an accepted exchange from the database, independent of the task log', async () => {
+  const canvasId = 'one'
+  const { card, thread, follow } = await fixture(canvasId)
+  follow.tasks = [{ ...card, status: 'Rewritten log', endedAt: 5, reply: 'Wrong' }]
+  const first = await runSession({
+    session: conversation(thread),
+    prompt: 'Which color? Private context',
+    tools: [{ name: 'read_file', input_schema: { type: 'object' } }],
+    execute: async () => ({ content: 'private contents' }),
+    model: async ({ turn }) =>
+      turn === 1
+        ? { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'file', name: 'read_file', input: {} }] }
+        : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'unaccepted draft' }] },
+  })
+  expect(await db.select().from(orbitSessions)).toEqual([])
+  await first.commit('Blue.')
+  const [saved] = await db.select().from(orbitSessions)
+  expect(saved?.snapshot).not.toMatch(/private|draft|read_file/i)
   const next = await resume(conversation(follow))
   expect(first.history.cacheKey).toBeTruthy()
   expect(next.history.cacheKey).toBe(first.history.cacheKey)
-  expect(next.history.messages.slice(0, 2)).toEqual([
+  expect(next.history.messages.slice(0, 3)).toEqual([
     { role: 'user', content: 'Which color?' },
     { role: 'assistant', content: [{ type: 'text', text: 'Blue.' }] },
+    { role: 'user', content: 'Why?' },
   ])
   await next.commit(next.text)
   expect((await resume(conversation({ ...follow, tasks: [] }))).history.messages).toHaveLength(6)
@@ -106,13 +123,83 @@ it('resumes an accepted exchange from the database, independent of the task log'
     { canvasId: 'other' },
     { requesterId: 'bob' },
     { commentCount: 1 },
+    { cards: [card] },
+    { tasks: [{ ...card, queuedBy: 'Automation · Nightly', endedAt: 5, reply: 'Skip' }] },
   ]) {
     const isolated = await resume(conversation({ ...follow, ...scope }))
     expect(isolated.history.messages).toHaveLength(2)
+    expect(isolated.history.messages[0]?.content).toBe('About the original task: Why?')
+    await isolated.commit(isolated.text)
     expect(isolated.history.cacheKey).not.toBe(first.history.cacheKey)
   }
+  getCanvas.mockReturnValueOnce({ workspaceId: 'other' })
+  const moved = await resume(conversation(follow))
+  expect(moved.history.messages).toHaveLength(2)
   expect(feedback).not.toHaveBeenCalled()
+  expect((await resume(conversation(follow))).history.cacheKey).toBe(first.history.cacheKey)
   await db.delete(canvases).where(eq(canvases.id, canvasId))
+  expect(await db.select().from(orbitSessions)).toEqual([])
+})
+
+it('imports only eligible public replies in order and resumes them without the task log', async () => {
+  const { follow, reply } = await fixture('legacy')
+  const earlier = { ...reply, id: 'one', at: 6, text: 'Where?', reply: 'In the header.', completedAt: 7 }
+  feedback.mockResolvedValueOnce([
+    reply,
+    { ...earlier, id: 'two', at: 8, text: 'Which part?', reply: 'The title.', completedAt: 9 },
+    { ...earlier, claimedBy: 'Reviewer' },
+    { ...earlier, claimedByResident: false },
+    { ...earlier, runner: { provider: 'anthropic-key' } },
+    { ...earlier, agentName: 'Copywriter' },
+    { ...earlier, canvasId: 'other' },
+    { ...earlier, fromUserId: 'bob' },
+    { ...earlier, at: 20 },
+    { ...earlier, completedAt: undefined },
+    { ...earlier, failedAt: 8 },
+    earlier,
+  ])
+  const seeded = await resume(conversation(follow))
+  expect(seeded.history.messages.map((m) => m.content)).toEqual([
+    'Which color?',
+    [{ type: 'text', text: 'Blue.' }],
+    'Where?',
+    [{ type: 'text', text: 'In the header.' }],
+    'Which part?',
+    [{ type: 'text', text: 'The title.' }],
+    'Why?',
+    [{ type: 'text', text: 'Contrast.' }],
+  ])
+  await seeded.commit(seeded.text)
+  const next = await resume(conversation({ ...follow, tasks: [] }))
+  expect(next.history.messages.slice(0, -2)).toEqual(seeded.history.messages)
+  expect(next.history.cacheKey).toBe(seeded.history.cacheKey)
+  expect(feedback).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the task fallback until an accepted opening exchange is available', async () => {
+  const { card, follow } = await fixture('fallback')
+  for (const tasks of [
+    [],
+    [{ ...card, endedAt: 5 }],
+    [{ ...card, endedAt: 5, reply: 'Blue.', runner: { provider: 'anthropic-key' as const } }],
+  ]) {
+    const result = await resume(conversation({ ...follow, tasks }))
+    expect(result.history.messages[0]?.content).toBe('About the original task: Why?')
+    await result.commit(result.text)
+    expect(await db.select().from(orbitSessions)).toEqual([])
+  }
+  const empty = await resume({
+    prompt: 'Why?',
+    store: { load: async () => JSON.stringify({ version: 1, exchanges: [] }), save: vi.fn() },
+  })
+  expect(empty.history.messages[0]?.content).toBe('About the original task: Why?')
+})
+
+it('does not save if the canvas changes workspace before commit', async () => {
+  const { thread } = await fixture('moved')
+  const result = await resume(conversation(thread))
+  getCanvas.mockReturnValueOnce({ workspaceId: 'elsewhere' })
+  await result.commit(result.text)
   expect(await db.select().from(orbitSessions)).toEqual([])
 })
 

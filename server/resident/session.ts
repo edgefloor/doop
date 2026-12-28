@@ -109,6 +109,7 @@ interface OrbitTask {
   system: AgentTurnRequest['system']
   runTools: Anthropic.Tool[]
   kickoff: string
+  kickoffWithHistory?: string
   runState: RunState
   allowed(): Promise<boolean>
   canceled(): boolean
@@ -179,6 +180,7 @@ export async function runOrbitTask(task: OrbitTask) {
     })
   return runSession<Anthropic.ToolResultBlockParam['content']>({
     prompt: kickoff,
+    promptWithHistory: task.kickoffWithHistory,
     session: runState.automated
       ? undefined
       : conversation({ ...task, requesterId: runState.requesterId, agent: actor.name, provider: target.provider }),
