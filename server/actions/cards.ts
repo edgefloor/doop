@@ -62,6 +62,7 @@ function planQueuedCardNow(
       pipelineOf(t).join(',') === pipeline.join(',') &&
       (t.attachments ?? []).join(',') === refs.join(',') &&
       JSON.stringify(t.scope ?? null) === JSON.stringify(target ?? null) &&
+      t.context?.viewingPageId === context?.viewingPageId &&
       JSON.stringify(t.context?.references ?? []) === JSON.stringify(context?.references ?? []) &&
       runnerKey(t.runner) === runnerKey(pick),
   )
@@ -367,8 +368,10 @@ function completeCardNow(canvasId: string, cardId: string): AgentTask | undefine
   const card = tasksNow(canvasId).find((t) => t.id === cardId && t.queuedBy)
   if (!card || card.endedAt) return card
   edit(card).endedAt = Date.now()
-  // Keep the historical scope, but references are temporary and no longer needed for retries.
-  delete card.context
+  // A clarification may have no touched frames. Keep the original page for
+  // replies, dropping the one-task references and the duplicate scope.
+  if (card.context?.viewingPageId) card.context = { viewingPageId: card.context.viewingPageId }
+  else delete card.context
   stored.saveTask(canvasId, card)
   broadcast(canvasId, { type: 'task', task: card })
   emitEvent(canvasId, { type: 'task.completed', task: card })

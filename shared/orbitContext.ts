@@ -20,7 +20,11 @@ const reference = z.discriminatedUnion('kind', [
 ])
 
 export type OrbitReference = z.infer<typeof reference>
+// Only safe pointers may appear in clipboard prose, including the default <canvas>:page1.
+export const orbitPageId = z.string().regex(/^[A-Za-z0-9_:-]{1,100}$/)
 export interface OrbitContext {
+  /** Where an unselected request was made. Never an edit scope. */
+  viewingPageId?: string
   scope?: CardScope
   references?: OrbitReference[]
 }
@@ -37,6 +41,7 @@ export interface OrbitInstructions {
 
 export const MAX_ORBIT_REFERENCES = 32
 const contextSchema = z.strictObject({
+  viewingPageId: orbitPageId.optional(),
   scope: target
     .extend({
       additionalTargets: z
@@ -52,8 +57,9 @@ const contextSchema = z.strictObject({
 export function parseOrbitContext(value: unknown): OrbitContext | undefined {
   const result = contextSchema.safeParse(value)
   if (!result.success) return undefined
-  const { scope, references } = result.data
+  const { viewingPageId, scope, references } = result.data
   return {
+    ...(viewingPageId && !scope && { viewingPageId }),
     ...(scope && { scope: parseCardScope(scope) }),
     ...(references && { references: [...new Map(references.map((ref) => [JSON.stringify(ref), ref])).values()] }),
   }

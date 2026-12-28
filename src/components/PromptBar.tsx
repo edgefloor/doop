@@ -37,7 +37,7 @@ import {
 } from '../../shared/agentRunner'
 import { isCustomProviderKind } from '../../shared/customProvider'
 import { AGENT_ROLES, DEFAULT_ROLE_ID, mentionedRoles } from '../../shared/agents'
-import { MAX_ORBIT_REFERENCES, type OrbitContext } from '../../shared/orbitContext'
+import { MAX_ORBIT_REFERENCES, orbitPageId, type OrbitContext } from '../../shared/orbitContext'
 import { exceedsCardTargetLimit, MAX_CARD_TARGETS, MAX_CARD_CHARS } from '../../shared/cardScope'
 import { useOrbitDraft } from '@/lib/orbitContext'
 import { copyCanvasPrompt } from '@/lib/canvasPrompt'
@@ -444,11 +444,20 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
     }
   }
 
+  // Capture the page when the person sends or copies, before any upload.
+  // Switching pages while drafting must not pin an earlier location.
+  function requestContext(): OrbitContext {
+    const { canvas, activePageId } = useStore.getState()
+    if (scope || canvas?.id !== canvasId || (canvas.pages?.length ?? 0) < 2) return context
+    const page = orbitPageId.safeParse(activePageId)
+    return page.success ? { ...context, viewingPageId: page.data } : context
+  }
+
   async function copy() {
     if (busy || attachments.length || !valid()) return
     setCopying(true)
     try {
-      await copyCanvasPrompt(canvasId, [], useStore.getState().pushNotice, { ...context, task: text })
+      await copyCanvasPrompt(canvasId, [], useStore.getState().pushNotice, { ...requestContext(), task: text })
     } finally {
       setCopying(false)
     }
@@ -464,7 +473,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
       return
     }
     const files = attachments.map((a) => a.file)
-    await sendPrompt({ canvasId, text: clean, files, context, allowance, runner: picked?.pick })
+    await sendPrompt({ canvasId, text: clean, files, context: requestContext(), allowance, runner: picked?.pick })
     if (useStore.getState().composerDrafts[canvasId] === '') {
       clearFiles()
       reset()

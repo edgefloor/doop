@@ -41,12 +41,21 @@ function sensitive(text: string) {
 export function canvasPrompt(canvasId: string, frameIds: readonly string[] = [], context?: CanvasPromptContext) {
   const task = context?.task?.trim()
   if (!identifier.test(canvasId) || frameIds.some((id) => !identifier.test(id)) || (task && sensitive(task))) return ''
-  const parsed = parseOrbitContext({ scope: context?.scope, references: context?.references })
+  const parsed = parseOrbitContext({
+    viewingPageId: context?.viewingPageId,
+    scope: context?.scope,
+    references: context?.references,
+  })
   if (!parsed) return ''
   const targets = parsed.scope ? scopeTargets(parsed.scope) : []
   if (targets.some((item) => item.selector && !item.elementId)) return ''
   const frames = [...new Set([...frameIds, ...targets.map((item) => item.frameId)])]
   const parts = [`Work on Tondo canvas ${canvasId}. Read the canvas with get_canvas.`]
+  if (!frames.length && parsed.viewingPageId) {
+    parts.push(
+      `I was looking at page_id="${parsed.viewingPageId}". This is context only. If the target is unclear, ask before editing.`,
+    )
+  }
   if (frames.length) {
     const action = parsed.references?.length ? 'inspect the edit targets' : 'inspect only the frames'
     parts.push(`Use get_frame to ${action} with IDs ${frames.join(', ')}. Keep edits within that selection.`)
@@ -82,8 +91,12 @@ export async function copyCanvasPrompt(
 ) {
   if (context?.task && sensitive(context.task)) return notify(t('connect.privateTask'))
   let resolved = context
-  if (context?.scope || context?.references?.length) {
-    const input = parseOrbitContext({ scope: context.scope, references: context.references })
+  if (context?.viewingPageId || context?.scope || context?.references?.length) {
+    const input = parseOrbitContext({
+      viewingPageId: context.viewingPageId,
+      scope: context.scope,
+      references: context.references,
+    })
     if (!input || !identifier.test(canvasId)) return notify(t('connect.contextUnavailable'))
     const before = useStore.getState()
     try {
@@ -91,7 +104,8 @@ export async function copyCanvasPrompt(
       // selectors, stamping a new element id only on this explicit action.
       const response = await api.resolveOrbitContext(canvasId, input)
       const canonical = parseOrbitContext(response.context)
-      if (!canonical || (input.scope && !canonical.scope)) return notify(t('connect.contextUnavailable'))
+      if (!canonical || (input.scope && !canonical.scope) || input.viewingPageId !== canonical.viewingPageId)
+        return notify(t('connect.contextUnavailable'))
       const now = useStore.getState()
       if (
         before.canvas?.id === canvasId &&

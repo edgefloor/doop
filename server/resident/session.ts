@@ -61,6 +61,8 @@ export function canvasCodeMode(
       if (!granted.some((tool) => tool.name === name)) throw new Error('Tool unavailable in Code Mode.')
       if (!input || typeof input !== 'object' || Array.isArray(input))
         throw new Error('Expected tool arguments as an object.')
+      if (name === 'list_frames' && 'previews' in input && input.previews)
+        throw new Error('Use list_frames directly for visual previews.')
       signal.throwIfAborted()
       const result = await execute({ type: 'tool_use', id: randomUUID(), name, input })
       const content = result.content
@@ -259,7 +261,7 @@ export async function runOrbitTask(task: OrbitTask) {
         mutationNudgeSent = true
         return (
           (runState.noChange
-            ? 'If the person only wants an answer or a pause, call finish_without_changes with your reply. '
+            ? 'For an answer, a pause or a necessary clarification before editing, call finish_without_changes with your reply. '
             : '') +
           'If an edit was requested, it has not been delivered yet. Imported source frames do not count. Make only the requested change, then verify it with screenshot_frame.'
         )

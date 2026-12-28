@@ -71,7 +71,7 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
       const follow = transcript.includes(button)
       const frameId =
         /frame ([\w-]+) \("Spring issue"\)/.exec(String(message))?.[1] ??
-        /Frames touched by the original task: ([\w-]+)/.exec(transcript)?.[1]
+        /Frames touched by the original task[^\n]*\n\[\{"id":"([\w-]+)"/.exec(String(messages?.[2]?.content))?.[1]
       if (frameId && !transcript.includes('tool_result')) {
         if (follow) editContext = transcript
         answer(
@@ -134,6 +134,12 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
     const owner = await new Client(server).signUp('reply@test.dev', 'Reply Tester')
     await owner.put('/api/me/onboarding', { role: null, intent: null })
     const canvas = await (await owner.post('/api/canvases', { name: 'Poster' })).json()
+    const pageId = canvas.pages[0].id
+    const savedPages = await owner.put(`/api/canvases/${canvas.id}/pages`, {
+      pages: [...canvas.pages, { id: 'archive', name: 'Archive' }],
+      expectedPages: canvas.pages,
+    })
+    expect(savedPages.ok).toBe(true)
     const page = await pages.open()
     await page.setViewport({ width: 1500, height: 900 })
     await page
@@ -146,6 +152,8 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
     const saved = page.waitForResponse((response) => response.url().endsWith(`/canvases/${canvas.id}/cards`))
     await page.keyboard.press('Enter')
     const card = await (await saved).json()
+    expect(card.context).toEqual({ viewingPageId: pageId })
+    expect(card.scope).toBeUndefined()
     const chat = 'section[aria-label="Chat with the agents"]'
     const reply = async (text: string) => {
       await page.type('textarea[aria-label="Reply"]', text)
@@ -164,6 +172,7 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
     await replies[1]!.click()
     await reply('What did we change?')
     await expect.poll(() => conversation, { timeout: 15_000 }).toContain('What did we change?')
+    expect(conversation).toContain(pageId)
     for (const turn of [brief, firstAnswer, followUp, secondAnswer]) expect(conversation).toContain(turn)
   }, 60_000)
 
@@ -212,6 +221,11 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
     const resume = 'button::-p-text(Continue · Spring issue)'
     await page.waitForSelector(resume, { visible: true, timeout: 25_000 })
     expect(await page.$('[aria-label="Remove frame scope"]')).toBeNull()
+    const human = await (
+      await owner.patch(`/api/frames/${frame.id}`, {
+        html: '<h1>After the thaw · March</h1><button>Explore the issue</button>',
+      })
+    ).json()
     await page.type(composer, button)
     await page.click(resume)
     const reply = 'textarea[aria-label="Reply"]'
@@ -223,12 +237,13 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
     await page.waitForSelector('section[aria-label="Chat with the agents"] ::-p-text(Updated the button.)')
     expect(editContext).toContain('Updated the headline.')
     expect(editContext).toContain(frame.id)
+    expect(editContext).toContain(new Date(human.updatedAt).toISOString())
     expect(editContext).not.toContain(other.id)
     const stored = await (await owner.get(`/api/canvases/${canvas.id}`)).json()
     expect(stored.frames).toHaveLength(2)
     expect(stored.frames).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: frame.id, html: expect.stringMatching(/After the thaw.*Read it/s) }),
+        expect.objectContaining({ id: frame.id, html: expect.stringMatching(/After the thaw · March.*Read it/s) }),
         expect.objectContaining({ id: other.id, html: other.html }),
       ]),
     )

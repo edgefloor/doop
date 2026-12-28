@@ -156,3 +156,25 @@ it('validates every target, version and reference before allowance, and persists
   await server.settleWrites()
   expect(await server.sql(`select orbit_context from tasks where id='${card.id}'`)).toEqual([{ orbit_context: null }])
 })
+
+it('keeps otherwise identical unselected requests distinct by the page in view', async () => {
+  const board = await canvas()
+  const { pages } = await (await owner.get(board)).json()
+  const original = pages[0].id
+  const another = { id: 'next', name: 'Private name' }
+  expect((await owner.put(board + '/pages', { pages: [...pages, another], expectedPages: pages })).ok).toBe(true)
+  const submit = (viewingPageId: string) =>
+    owner.post(board + '/cards', { title: 'Refine this page', context: { viewingPageId } })
+  expect((await submit('unknown')).status).toBe(409)
+  const first = await (await submit(original)).json()
+  const second = await (await submit(another.id)).json()
+  expect(first.submission).toBe('queue')
+  expect(second.submission).toBe('queue')
+  expect(first.id).not.toBe(second.id)
+  expect(first.scope).toBeUndefined()
+  expect(first.context).toEqual({ viewingPageId: original })
+  expect(second.context).toEqual({ viewingPageId: another.id })
+  expect((await (await submit(original)).json()).submission).toBe('existing')
+  expect((await owner.put(board + '/pages', { pages, expectedPages: [...pages, another] })).ok).toBe(true)
+  expect((await owner.post(board + '/orbit-context', { context: second.context })).status).toBe(409)
+})

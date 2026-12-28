@@ -159,7 +159,7 @@ state, **X** reaches outside Tondo (a third-party service, the person's connecte
 | `set_page_background`  | Sets or clears a page's paper colour                                           | W    |
 | `set_canvas_thumbnail` | Picks the frame that previews the canvas                                       | W    |
 
-### Frames (12)
+### Frames (13)
 
 Frames are HTML documents. A new design is created empty and streamed in a section per call; small changes are
 find-and-replace edits. Agents see a component instance as a short `<tondo-use>` tag.
@@ -168,8 +168,9 @@ find-and-replace edits. Agents see a component instance as a short `<tondo-use>`
 | ----------------------- | ---------------------------------------------------------------------- | ---- |
 | `create_frame`          | Makes a frame, usually empty to stream into                            | W    |
 | `append_frame_html`     | Streams a frame a section at a time while viewers watch it build       | W    |
+| `list_frames`           | Search by page, name or copy, with optional numbered design previews   | R    |
 | `get_frame`             | A frame's summary and HTML                                             | R    |
-| `set_frame_html`        | Replaces the whole document                                            | W    |
+| `set_frame_html`        | Replaces the document, optionally guarded by `if_updated_at`           | W    |
 | `edit_frame_html`       | Exact find-and-replace that must match once                            | W    |
 | `update_frame`          | Renames, moves, resizes, rotates, locks, or moves it to another page   | W    |
 | `set_frame_approval`    | Marks a frame ready for dev, or back to draft                          | W    |

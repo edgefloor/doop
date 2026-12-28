@@ -125,6 +125,7 @@ beforeEach(() => {
   useStore.setState({
     canvas,
     panelTab: 'tasks',
+    activePageId: null,
     tasks: [],
     feedback: [],
     composerFocusAt: 0,
@@ -718,6 +719,28 @@ describe('the Agents tab composer', () => {
     await type('Make it shorter')
     expect(mocks.addCard).not.toHaveBeenCalled()
     expect(mocks.copyCanvasPrompt).not.toHaveBeenCalled()
+  })
+
+  it('orients an unselected brief on the page in view when copied or submitted', async () => {
+    const pages = [
+      { id: 'c1:page1', name: 'Current' },
+      { id: 'other', name: 'Alternative' },
+    ]
+    useStore.setState({ canvas: { ...canvas, pages }, activePageId: 'other' })
+    const task = 'Keep the illustration on this page'
+    await render()
+    await type(task)
+    await click('Copy for Codex')
+    expect(mocks.copyCanvasPrompt).toHaveBeenCalledExactlyOnceWith(canvas.id, [], expect.any(Function), {
+      task,
+      viewingPageId: 'other',
+    })
+    act(() => useStore.setState({ activePageId: 'c1:page1' }))
+    await press('Enter')
+    expect(mocks.addCard).toHaveBeenCalledExactlyOnceWith(canvas.id, task, ['doop'], [], undefined, undefined, {
+      viewingPageId: 'c1:page1',
+    })
+    expect(useStore.getState().selectedIds).toEqual([])
   })
 
   it('copies and sends the same explicitly selected context while preserving the original canvas selection', async () => {

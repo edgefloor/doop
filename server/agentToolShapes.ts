@@ -295,6 +295,10 @@ export const TOOL_SHAPES = {
   },
   set_frame_html: {
     frame_id: z.string(),
+    if_updated_at: z.iso
+      .datetime({ precision: 3 })
+      .optional()
+      .describe('Pass the exact updatedAt from the frame you read to refuse replacement if anyone changed it since.'),
     html: z.string(),
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.set),
   },

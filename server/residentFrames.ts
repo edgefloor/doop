@@ -2,12 +2,13 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { z } from 'zod'
 import { canvasPages, framePageId } from '../shared/pages.ts'
 import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
-import type { Canvas, Frame } from '../shared/types.ts'
+import { PREVIEW_MAX_HEIGHT, type Canvas, type Frame } from '../shared/types.ts'
 import { isFrameMidStream } from './actions/playback.ts'
 import { readActorStreams } from './actorFrames.ts'
 import { appliedRevision } from './actorWriters.ts'
 import { htmlLoaded, loadedHtmlLength } from './frameHtml.ts'
 import { MAX_PARSE_HERE } from './frameMaps.ts'
+import { frameContactSheet, MAX_PREVIEWS } from './frameContactSheet.ts'
 import { searchFrameText } from './frameTextSearch.ts'
 import { isPending, pendingFrames } from './propagation.ts'
 import { RetryLaterError } from './retryLater.ts'
@@ -17,9 +18,15 @@ import { filedOutline } from './storedText.ts'
 const SEARCH_FRAMES = 12
 const SEARCH_CHARS = 512 * 1024
 
-export const frameListDescription = `Find frames by name, page or design text. Returns IDs and canvas-wide numbers in order. With text, scan up to ${SEARCH_FRAMES} candidates for static copy and show up to three excerpts per frame with existing element IDs. Pass next_offset as offset even after an empty page. Incomplete results can have more pages, skipped frames, pending updates or truncated matches. Use inspect_frame to confirm visibility, position and the intended match before editing.`
+export const frameListDescription = `Find frames by name, page or design text. Returns IDs and canvas-wide numbers in order. With previews, compare up to ${MAX_PREVIEWS} designs in a numbered contact sheet. Use x/y for spatial order on the page. With text, scan up to ${SEARCH_FRAMES} candidates for static copy and show up to three excerpts per frame with existing element IDs. Pass next_offset as offset even after an empty page. Incomplete results can have more pages, skipped frames, pending updates or truncated matches. Use inspect_frame to confirm visibility, position and the intended match before editing.`
 
 export const frameListParameters = z.object({
+  previews: z
+    .boolean()
+    .optional()
+    .describe(
+      'Include current visual previews, page names, positions, sizes and revisions. Use the direct tool for images.',
+    ),
   query: z.string().optional().describe('Case-insensitive substring of the frame name'),
   text: z
     .string()
@@ -47,9 +54,9 @@ export const frameListParameters = z.object({
 type FrameListInput = z.infer<typeof frameListParameters>
 
 /** Frame numbers follow the canvas order, including when a search skips other frames. */
-function candidates(canvas: Canvas, { query, page_id, offset = 0, limit = 20, text }: FrameListInput) {
+function candidates(canvas: Canvas, { query, page_id, offset = 0, limit = 20, text, previews }: FrameListInput) {
   const needle = query?.trim().toLowerCase()
-  const size = text ? Math.min(limit, SEARCH_FRAMES) : limit
+  const size = previews ? Math.min(limit, MAX_PREVIEWS) : text ? Math.min(limit, SEARCH_FRAMES) : limit
   const frames = []
   let number = 0
   let matches = 0
@@ -73,9 +80,7 @@ function candidates(canvas: Canvas, { query, page_id, offset = 0, limit = 20, te
 
 /** Outlines contain lengths, not prose. Use one already available, without waking every
  *  frame missing an outline. Reserve room for a full document before an unknown cold read. */
-async function searchSource(canvasId: string, frame: Frame, remaining: number, streaming: boolean) {
-  if (frame.canvasId !== canvasId) return { reason: 'unavailable' }
-  if (streaming) return { reason: 'streaming' }
+async function searchSource(canvasId: string, frame: Frame, remaining: number) {
   const cold = !htmlLoaded(frame)
   if (cold) {
     const length = filedOutline(frame)?.length
@@ -105,15 +110,31 @@ function stillUpdating(canvas: Canvas) {
   )
 }
 
-/** Both callers hold the canvas index and have checked access. Only a text search needs documents.
+function previewInfo(frame: Frame) {
+  const { x, y, width, height, updatedAt, hidden, locked, rotation } = frame
+  return {
+    x,
+    y,
+    width,
+    height,
+    updatedAt: new Date(updatedAt).toISOString(),
+    ...(hidden && { hidden }),
+    ...(locked && { locked }),
+    ...(rotation && { rotation }),
+    ...(height > PREVIEW_MAX_HEIGHT && { previewHeight: PREVIEW_MAX_HEIGHT }),
+  }
+}
+
+/** Both callers hold the canvas index and have checked access. Name searches alone need no documents.
  *  Advance past examined candidates, including misses, so a sparse search never rereads a prefix. */
-export async function listResidentFrames(canvas: Canvas, input: FrameListInput) {
+export async function listResidentFrames(canvas: Canvas, input: FrameListInput, signal?: AbortSignal) {
   // A cold actor's current membership can differ from its saved rows.
   if (canvas.frameStore === 'actor' && (await store.loadPages(canvas.id, [])) !== canvas)
     throw new RetryLaterError('The canvas changed. Restart the search.')
   const page = candidates(canvas, input)
-  const { text } = input
-  if (!text) return { frames: page.frames.map(({ summary }) => summary), next_offset: page.next_offset }
+  const { text, previews } = input
+  if (!text && !previews)
+    return { image: undefined, frames: page.frames.map(({ summary }) => summary), next_offset: page.next_offset }
 
   const ids = page.frames.map(({ summary }) => summary.id)
   const release = store.hold(canvas.id, { pages: [], frames: ids })
@@ -122,6 +143,7 @@ export async function listResidentFrames(canvas: Canvas, input: FrameListInput) 
     const pages = new Map(canvasPages(canvas).map(({ id, name }) => [id, name]))
     const frames = []
     const skipped = []
+    const tiles = []
     let examined = 0
     let remaining = SEARCH_CHARS
     let started = performance.now()
@@ -131,26 +153,34 @@ export async function listResidentFrames(canvas: Canvas, input: FrameListInput) 
         started = performance.now()
       }
       const { id, pageId } = summary
-      const source = await searchSource(
-        canvas.id,
-        frame,
-        remaining,
-        isFrameMidStream(id) || !!streams?.streaming.includes(id),
-      )
+      signal?.throwIfAborted()
+      const streaming = isFrameMidStream(id) || !!streams?.streaming.includes(id)
+      if (streaming || frame.canvasId !== canvas.id) {
+        skipped.push({ id, reason: streaming ? 'streaming' : 'unavailable' })
+        examined++
+        continue
+      }
+      const source = text ? await searchSource(canvas.id, frame, remaining) : { html: '', stop: false }
       if (!source) break
+      examined++
       if (source.html === undefined) {
         skipped.push({ id, reason: source.reason })
-      } else if (source.html) {
+      } else {
         remaining -= source.html.length
-        const evidence = searchFrameText(source.html, text)
-        if (evidence.matches.length) frames.push({ ...summary, pageName: pages.get(pageId), ...evidence })
+        const evidence = text ? searchFrameText(source.html, text) : undefined
+        if (!evidence || evidence.matches.length) {
+          if (previews) tiles.push({ frame, number: summary.number })
+          frames.push({ ...summary, pageName: pages.get(pageId), ...evidence, ...(previews && previewInfo(frame)) })
+        }
       }
-      examined++
       if (source.stop || !remaining) break
     }
+    const image = tiles.length ? await frameContactSheet(tiles, signal) : undefined
+    signal?.throwIfAborted()
 
     // A move, removal or change in membership during a load must not silently shift the cursor.
     const current = candidates(canvas, input)
+    const currentPages = new Map(canvasPages(canvas).map(({ id, name }) => [id, name]))
     if (
       store.getCanvas(canvas.id) !== canvas ||
       (streams && streams.revision !== appliedRevision(canvas.id)) ||
@@ -164,7 +194,8 @@ export async function listResidentFrames(canvas: Canvas, input: FrameListInput) 
           before.rendered !== frame.rendered ||
           before.summary.name !== summary.name ||
           before.summary.number !== summary.number ||
-          before.summary.pageId !== summary.pageId
+          before.summary.pageId !== summary.pageId ||
+          pages.get(summary.pageId) !== currentPages.get(summary.pageId)
         )
       })
     )
@@ -174,6 +205,7 @@ export async function listResidentFrames(canvas: Canvas, input: FrameListInput) 
     const settling = stillUpdating(canvas)
     const incomplete = next_offset !== null || skipped.length > 0 || settling || frames.some((frame) => frame.truncated)
     return {
+      image,
       frames,
       next_offset,
       scanned: examined - skipped.length,

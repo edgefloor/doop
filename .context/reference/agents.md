@@ -62,7 +62,9 @@ page: [INDEX.md](INDEX.md).
 - [Orbit and Codex context](../../docs/orbit-context.md) uses `shared/orbitContext.ts` for selections and references.
   The editor keeps references for the open canvas. Explicit copy and submit resolve them in `server/orbit/context.ts`,
   stamping unstamped elements against the selected frame revision. Only the task and identifiers go into the Codex
-  handoff. MCP checks access on each read. Resident runs check the references again at each stage. Shared instructions
+  handoff. Without a selection on a multi-page canvas, the composer includes the page ID in view
+  at copy or send time. It is orientation only. The server validates it before queuing and keeps it
+  for same-thread replies while dropping task-only references. MCP checks access on each read. Resident runs check the references again at each stage. Shared instructions
   require durable access and explicit writes. Tests cover the composer, Orbit routes, and MCP handoff in
   `promptComposer.test.tsx`, `orbit.server.test.ts`, `orbitContext.test.ts`, and `orbitHandoff.server.test.ts`.
 - The canvas composer (`PromptBar.tsx`, `ComposerStart.tsx`, `chatReply.ts`) offers a named frame or a
@@ -108,6 +110,9 @@ page: [INDEX.md](INDEX.md).
   exchange and up to four accepted follow-ups through `server/resident/conversation.ts` in `orbit_sessions`.
   Only the same requester, workspace, canvas, task, agent and provider can resume it. A legacy thread without
   a snapshot can import its public replies. Mixed runs, automations, comments and tool results stay out.
+  On a resumed turn, current metadata for surviving frames touched by the original card follows the
+  accepted exchanges. This context stays out of stored history and includes the current editor and
+  frame timestamp so changes made since the original task ended are visible.
   `TONDO_ORBIT_CODE_MODE=true` lets Orbit use a local `code_mode` tool for canvas reads, file access and edits through the same dispatcher.
   `list_files` and `read_file` default to the current canvas. `server/canvasFiles.ts` filters account uploads by
   authenticated requester and workspace files by the destination workspace. `fileSourceCanvases` in
@@ -187,7 +192,7 @@ page: [INDEX.md](INDEX.md).
   `repoCards.test.ts`, `agentLaunch.fast.test.ts`, `githubRepo.fast.test.ts`, the connect-by-link cases in `github.server.test.ts`.
 - Checked work (`server/changeChecks.ts`, its header has the rules): a resident run on a card must have
   looked at what it changed before it finishes. For a single standalone prompt asking only for an answer,
-  review or pause, a non-reviewer can call `finish_without_changes` with its reply after reads, status updates or
+  review or pause, or when the intended target remains ambiguous, a non-reviewer can call `finish_without_changes` with its reply after reads, status updates or
   reports to Tondo. An attempted edit rules this out, even if it failed. Typing “stop” queues a
   prompt like any other. The Stop button stops the actual card. Tests: `residentChecks.test.ts`, `stopCard.test.ts`.
 - Shared tool shapes (`server/agentToolShapes.ts`): every tool both MCP agents and the resident call takes its
@@ -231,6 +236,9 @@ page: [INDEX.md](INDEX.md).
   trimming (`server/resident/frameHtml.ts`). For a larger new design it first creates a small, visible version.
   With the returned ID or an existing frame's ID, `begin_frame_rewrite` starts a draft, `append_frame_rewrite`
   adds up to 12,000 characters per call (100,000 total), and only `commit_frame_rewrite` replaces the live design.
+  The commit is refused if the live frame changed after the draft began. On both surfaces
+  `set_frame_html` accepts the exact ISO `updatedAt` from a frame read as `if_updated_at` to
+  protect concurrent changes. Exact edits continue to match against the latest document.
   External MCP agents can stream with `append_frame_html`. Tests: `agentToolParity.test.ts`, `residentPageTools.chrome.test.ts`.
 - Other canvases (`server/resident/toolAccess.ts`, `READS_ELSEWHERE`): a Orbit run writes only to its own canvas, but
   its reads can look at another one. `get_canvas` and `get_tokens` take an optional `canvas_id`
@@ -240,6 +248,13 @@ page: [INDEX.md](INDEX.md).
   cannot view (`canReadCanvas`, the canvas's sharing and workspace rules) is refused, and a frame on one answers as
   a missing frame does. The other canvas is loaded and held for the one call that reads it (`withCanvasHeld`, as
   MCP's `withArgsCanvases`); a write handed a `canvas_id` ignores it. Tests: `residentCanvasReads.test.ts`.
+- Frame discovery (`server/residentFrames.ts`, `server/frameContactSheet.ts`): Orbit and MCP
+  `list_frames` can filter by page, name and literal design text. `previews: true` returns a numbered
+  contact sheet of up to six current matches, with positions, dimensions and revisions in the listing.
+  Canvas numbers stay stable across filters. Coordinates give page order. Tall frames show the top
+  1200 px and report the crop. These previews use the delivery renderer and do not count as verification
+  of an edit. Text-only and code mode calls use the ordinary listing. Tests in `mcpFrameDiscovery.test.ts`
+  and `residentChecks.test.ts` cover limits, stale results and cancellation.
 - Pages over MCP (`server/mcp/tools/`): `get_canvas` lists `pages` (id, name, `startFrameId`) and
   every frame's `pageId`, and narrows to one page with `page_id`. On both agent surfaces, `query` filters
   frame names by case-insensitive substring. The default `full` view includes the design system. For large canvases,
