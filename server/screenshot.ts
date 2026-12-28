@@ -335,7 +335,7 @@ export interface FrameInspection {
   }>
   /** asked-for selectors that matched nothing visible, or are not valid CSS */
   unmatched?: Array<{ selector: string; reason: 'no visible match' | 'invalid selector' }>
-  /** layout faults a reviewer would flag, at most MAX_PROBLEMS of them */
+  /** visible faults a reviewer would flag, at most MAX_PROBLEMS of them */
   problems: InspectionProblem[]
   problemCount: number
 }
@@ -343,8 +343,8 @@ export interface FrameInspection {
 export interface InspectionProblem {
   /** off-frame: past the frame's edge, where the canvas cuts it off; clipped: content cut
    *  off by its own box (overflow hidden, an ellipsis); overlap: two pieces of text or
-   *  controls on top of each other */
-  type: 'off-frame' | 'clipped' | 'overlap'
+   *  controls on top of each other; broken-image: a visible image failed or lacks a source */
+  type: 'off-frame' | 'clipped' | 'overlap' | 'broken-image'
   selector: string
   /** the other element of an overlap */
   other?: string
@@ -413,13 +413,20 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
           )
         }
 
+        /* Repeated cards can copy ids too. Anchor at a unique id or use a
+           positional path, including hidden siblings in the numbering. */
+        const ids = new Map<string, Element | null>()
+        const remember = (key: string, el: Element) => ids.set(key, ids.has(key) ? null : el)
         function selectorFor(el: Element): string {
           const tondoId = el.getAttribute('data-tondo-id')
-          if (tondoId) return `[data-tondo-id="${tondoId}"]`
-          if (el.id && el.id.length < 80) return `#${CSS.escape(el.id)}`
+          if (tondoId && /^[\w-]{1,80}$/.test(tondoId) && ids.get(tondoId) === el) return `[data-tondo-id="${tondoId}"]`
           const parts: string[] = []
           let node: Element | null = el
-          while (node && node !== document.body && parts.length < 7) {
+          while (node && node !== document.body && parts.length < 16) {
+            if (node.id && node.id.length < 80 && !/[/?#]/.test(node.id) && ids.get('#' + node.id) === node) {
+              parts.unshift(`#${CSS.escape(node.id)}`)
+              break
+            }
             const tag = node.tagName.toLowerCase()
             const parent: Element | null = node.parentElement
             if (!parent) {
@@ -431,7 +438,8 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
             parts.unshift(tag + suffix)
             node = parent
           }
-          return `body > ${parts.join(' > ')}`
+          if (node === document.body) parts.unshift('body')
+          return parts.join(' > ')
         }
 
         function cleanText(value: string | null | undefined, max = 180): string | undefined {
@@ -457,7 +465,13 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
           if (value) map.set(value, (map.get(value) || 0) + 1)
         }
 
-        const all = Array.from(document.body.querySelectorAll('*')).filter(visible)
+        const all: HTMLElement[] = []
+        for (const el of document.body.querySelectorAll('*')) {
+          if (el.id) remember('#' + el.id, el)
+          const tondoId = el.getAttribute('data-tondo-id')
+          if (tondoId) remember(tondoId, el)
+          if (visible(el)) all.push(el)
+        }
         for (const el of all.slice(0, MAX_STYLE_SAMPLES)) {
           const style = getComputedStyle(el)
           bump(counts.colors, normalizedColor(style.color))
@@ -525,21 +539,12 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
           height: Math.round(rect.height),
         })
 
-        /* Layout faults. Text and controls are what a reader notices, so overlaps are
-         checked between them only: an element with text of its own, an image or a
-         control, never one inside the other. */
-        const problems: Array<{
-          type: 'off-frame' | 'clipped' | 'overlap'
-          selector: string
-          other?: string
-          text?: string
-          rect: { x: number; y: number; width: number; height: number }
-          detail: string
-        }> = []
+        const problems: InspectionProblem[] = []
         let problemCount = 0
-        const report = (problem: (typeof problems)[number]) => {
+        /* Count every fault, but only build selectors for the ones we send. */
+        const report = (problem: () => InspectionProblem) => {
           problemCount++
-          if (problems.length < maxProblems) problems.push(problem)
+          if (problems.length < maxProblems) problems.push(problem())
         }
         const ownText = (el: Element) =>
           Array.from(el.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && !!node.textContent?.trim())
@@ -558,6 +563,40 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
           }
           return new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top))
         }
+
+        /* load can time out, and lazy images need not have started. Only a settled
+           image with no intrinsic size is evidence. currentSrc includes the browser's
+           choice from picture/srcset and may carry credentials: never return it. */
+        function inspectImage(img: HTMLImageElement, box: InspectionProblem['rect']) {
+          if (!img.complete || img.naturalWidth || img.naturalHeight) return
+          const x = Math.max(0, box.x)
+          const y = Math.max(0, box.y)
+          const width = Math.min(frameWidth, box.x + box.width) - x
+          const height = Math.min(frameHeight, box.y + box.height) - y
+          /* Ignore small icons, trackers and slivers left after cropping. */
+          if (width < 24 || height < 24) return
+          if (!img.checkVisibility?.({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }))
+            return
+          const hasSource = img.currentSrc || img.getAttribute('src')?.trim() || img.srcset.trim()
+          const style = getComputedStyle(img)
+          if (style.content !== 'normal') return
+          if (!hasSource) {
+            /* CSS artwork, deferred placeholders and picture variants with no
+               matching media query can deliberately leave src empty. */
+            if (style.backgroundImage !== 'none' || img.loading === 'lazy') return
+            if (img.matches('[data-src], [data-srcset], [data-lazy-src], [data-original]')) return
+            if (img.parentElement instanceof HTMLPictureElement && img.parentElement.querySelector('source')) return
+          }
+          report(() => ({
+            type: 'broken-image',
+            selector: selectorFor(img),
+            rect: { x, y, width, height },
+            detail: hasSource
+              ? 'Image failed to load or decode. Check src/srcset or replace the asset.'
+              : 'Image has no source. Set src or srcset.',
+          }))
+        }
+
         const leaves = all.filter(
           (el) =>
             ownText(el) ||
@@ -572,18 +611,19 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
         for (const el of leaves) {
           const box = boxOf(shownRect(el))
           if (!box.width || !box.height) continue
+          if (el instanceof HTMLImageElement) inspectImage(el, box)
           const sides = [
             box.x < -1 && `${-box.x}px past the left edge`,
             box.x + box.width > frameWidth + 1 && `${box.x + box.width - frameWidth}px past the right edge`,
           ].filter(Boolean)
           if (sides.length)
-            report({
+            report(() => ({
               type: 'off-frame',
               selector: selectorFor(el),
               text: cleanText(el.innerText, 80),
               rect: box,
               detail: sides.join(', '),
-            })
+            }))
           if (box.y + box.height > frameHeight + 1) {
             belowCount++
             lowest = Math.max(lowest, box.y + box.height)
@@ -591,7 +631,7 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
           }
         }
         if (below)
-          report({
+          report(() => ({
             type: 'off-frame',
             selector: selectorFor(below.el),
             text: cleanText(below.el.innerText, 80),
@@ -599,7 +639,7 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
             detail: `content runs ${lowest - frameHeight}px below the frame's ${frameHeight}px height (${belowCount} element${
               belowCount === 1 ? '' : 's'
             }, from this one down): raise the frame's height or shorten the content`,
-          })
+          }))
         /* text its own box cuts off; an image a rounded card crops is meant to be */
         const texts = leaves.filter(ownText)
         for (const el of all) {
@@ -618,7 +658,7 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
             )
           })
           if (!cut) continue
-          report({
+          report(() => ({
             type: 'clipped',
             selector: selectorFor(el),
             text: cleanText(cut.innerText, 80),
@@ -627,7 +667,7 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
               style.textOverflow === 'ellipsis'
                 ? 'text cut off with an ellipsis'
                 : 'text cut off by the box (overflow)',
-          })
+          }))
         }
         /* each line box of wrapped inline text, not the box around all its lines, which
            covers whatever sits beside the first and last line */
@@ -661,7 +701,7 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
             if (a.el.contains(b.el) || b.el.contains(a.el)) continue
             const hit = overlapOf(a.lines, b.lines)
             if (!hit) continue
-            report({
+            report(() => ({
               type: 'overlap',
               selector: selectorFor(a.el),
               other: selectorFor(b.el),
@@ -670,7 +710,7 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
               detail: `overlaps ${b.el.tagName.toLowerCase()}${
                 cleanText(b.el.innerText, 40) ? ` "${cleanText(b.el.innerText, 40)}"` : ''
               } by ${Math.round(hit.w)}×${Math.round(hit.h)}px`,
-            })
+            }))
           }
         }
 
