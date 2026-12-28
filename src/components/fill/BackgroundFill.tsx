@@ -335,6 +335,7 @@ function FillRow({
           <div className="flex min-w-0 flex-1">{fields(trigger)}</div>
         </PopoverAnchor>
         <PopoverContent
+          className="has-[[data-browsing-images]]:invisible"
           side="left"
           align="start"
           sideOffset={multiple ? 40 : 24}
@@ -384,6 +385,7 @@ function FillRow({
           {type === 'image' ? (
             <ImageSettings
               canvasId={frame.canvasId}
+              close={() => setOpen(false)}
               src={image?.src ?? ''}
               onPick={async (resolve) => {
                 const ticket = ++pending.current

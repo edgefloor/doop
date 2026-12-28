@@ -1,3 +1,5 @@
+import type { ImageScope } from '../shared/imagePicker.ts'
+import { CanvasFileError } from './canvasFileError.ts'
 import { env } from './env.ts'
 import { scopedTo } from './tondo/membership.ts'
 import { isWidePreview } from '../shared/canvasPreview.ts'
@@ -381,7 +383,7 @@ async function heldRows(userId: string) {
 export async function fileSourceCanvases(
   userId: string,
   canvasId: string,
-  scope: 'account' | 'workspace',
+  scope: ImageScope,
   sourceId?: string | null,
 ) {
   const [people, rows] = await Promise.all([
@@ -391,11 +393,13 @@ export async function fileSourceCanvases(
   const person = people.get(userId)
   const destination = rows.get(canvasId)
   if (!person || !destination || !roleAllows(roleFrom(person, destination), 'edit'))
-    throw new Error('Canvas editor access required.')
+    throw new CanvasFileError(403, 'Canvas editor access required.')
+  // On the destination itself, ordinary edit access (including an edit link) suffices.
+  if (scope === 'canvas') return new Set([canvasId])
   const workspaceId = destination.workspaceId
   const withinWorkspace = scope === 'workspace' || env.TONDO_HOSTED
   if (withinWorkspace && (!workspaceId || !person.workspaces.has(workspaceId) || !scopedTo(userId, workspaceId)))
-    throw new Error('Workspace file access requires membership in the current canvas workspace.')
+    throw new CanvasFileError(403, 'Workspace file access requires membership in the current canvas workspace.')
   const candidates =
     sourceId === undefined ? (await readCanvasesReaching(person)).map(({ access }) => access) : rows.values()
   const ids = new Set<string>()
