@@ -36,9 +36,22 @@ export const CANVAS_MOD_CHORDS = [
   'shift+8',
 ]
 
-/** Canvas shortcuts must leave native fields and rich-text editors alone. */
+/** A widget already handled the key, or it belongs to the IME. Safari can
+ *  end composition before the final keydown, leaving only keyCode 229. */
+export function isHandledKey(e: KeyboardEvent): boolean {
+  return e.defaultPrevented || e.isComposing || e.keyCode === 229
+}
+
+/** A closed Radix select takes typeahead on its combobox trigger, just
+ *  like a native select. Only global shortcuts act in these fields. */
 export function isTypingTarget(target: EventTarget | null): target is HTMLElement {
-  return target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      target.matches(
+        'input, textarea, select, [role="combobox"], [role="textbox"], [role="searchbox"], [role="spinbutton"]',
+      ))
+  )
 }
 
 /** Focus is in an open menu (a context or dropdown menu). As in Figma, the
@@ -51,14 +64,13 @@ export function isMenuTarget(target: EventTarget | null): boolean {
 
 /* The phone's Layers and Agents sheets are dialogs too, and still work on
    the selection. Only a modal, a confirmation or a portalled picker owns
-   the keyboard. Disabling a focused control can leave focus on the body. */
+   the keyboard. While Radix locks the page, focus can be in another
+   portal or fall back to the body when the focused control is disabled. */
 const MODAL = '[data-slot="modal"], [data-slot="confirm-dialog"], [data-slot="select-content"]'
 
 export function isModalTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false
-  if (target === document.body && document.body.style.pointerEvents === 'none')
-    return !!document.querySelector(`:is(${MODAL})[data-state="open"]`)
-  return !!target.closest(MODAL)
+  if (target instanceof Element && target.closest(MODAL)) return true
+  return document.body.style.pointerEvents === 'none' && !!document.querySelector(`:is(${MODAL})[data-state="open"]`)
 }
 
 /** ⌘. (Ctrl+. elsewhere): Figma's "hide UI" — only the bare chord, so

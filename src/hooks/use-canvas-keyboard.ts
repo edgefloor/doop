@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { canEditOpenCanvas, useStore } from '../lib/store'
-import { isControlTarget, isMenuTarget, isModalTarget, isTypingTarget, pressedKey } from '../lib/keys'
+import { isControlTarget, isHandledKey, isMenuTarget, isModalTarget, isTypingTarget, pressedKey } from '../lib/keys'
 import { enterSelection, exitSelection, selectSibling } from '../lib/selectionKeys'
 import { dispatchActionKey, isCanvasChord } from '../lib/actions/registry'
 import { deleteSelection, nudgeSelection } from '../lib/layerEdits'
@@ -51,6 +51,7 @@ export function useCanvasKeyboard(presenting: boolean) {
     }
 
     function onKey(e: KeyboardEvent) {
+      if (isHandledKey(e)) return
       const bare = !e.metaKey && !e.ctrlKey && !e.altKey
       const nudge = ARROW_NUDGE[e.key]
       if (e.key !== 'Shift' && (!nudge || !bare)) flush()
@@ -80,7 +81,8 @@ export function useCanvasKeyboard(presenting: boolean) {
       const canEdit = canEditOpenCanvas(useStore.getState())
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()
-        if (canEdit && !e.repeat) remove()
+        // An unavailable ⌘⌫ (Ungroup) must never fall through to Delete.
+        if (bare && canEdit && !e.repeat) remove()
       }
       /* Figma's walk of the selection: ↩ into it, ⇧↩ out to the parent, Tab
          and ⇧Tab along the siblings. Only the bare keys, and only when no
@@ -95,15 +97,7 @@ export function useCanvasKeyboard(presenting: boolean) {
           return
         }
       }
-      if (
-        canEdit &&
-        bare &&
-        !presenting &&
-        nudge &&
-        !e.defaultPrevented &&
-        !e.isComposing &&
-        !isControlTarget(e.target)
-      ) {
+      if (canEdit && bare && !presenting && nudge && !isControlTarget(e.target)) {
         const step = e.shiftKey ? 10 : 1
         const dx = nudge[0] * step
         const dy = nudge[1] * step
@@ -113,7 +107,7 @@ export function useCanvasKeyboard(presenting: boolean) {
         } else if (frames.move(dx, dy)) e.preventDefault()
         return
       }
-      if (e.key === 'Escape' && !e.defaultPrevented) {
+      if (e.key === 'Escape') {
         useStore.getState().select(null)
         useStore.getState().setFollowing(null)
       }

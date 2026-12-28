@@ -141,8 +141,9 @@ export interface CanvasAction {
    *  the canvas page claims with rules of their own) */
   hintOnly?: boolean
   enabled?: () => boolean
-  /** left out of the canvas menu while it is not enabled, instead of greyed
-   *  (the palette always leaves out what is not enabled) */
+  /** How to make this command available when its own test fails. */
+  disabledHint?: PlainMessageKey
+  /** Hidden even in search when unavailable. */
   hideWhenDisabled?: boolean
   /** a toggle's state, for the check a menu row wears */
   checked?: () => boolean
@@ -156,6 +157,12 @@ const hasSelection = () => store().selectedIds.length > 0 || !!store().selectedE
 const picked = () => !!pickedLayers()
 const editing = () => canEdit()
 const pasteable = () => hasFrameClip() || hasElementClip()
+
+const selectionRequired = { enabled: hasSelection, disabledHint: 'actions.needsSelection' } as const
+const layerRequired = { enabled: picked, disabledHint: 'actions.needsLayer' } as const
+const innerLayerRequired = { enabled: hasInnerPick, disabledHint: 'actions.needsLayer' } as const
+const pairRequired = { enabled: () => arrangeCount() >= 2, disabledHint: 'actions.needsTwo' } as const
+const threeRequired = { enabled: () => arrangeCount() >= 3, disabledHint: 'actions.needsThree' } as const
 
 /* Match Export's defaults. Hidden drafts need an explicit selection. */
 function pdfFrames() {
@@ -307,6 +314,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'file',
     section: 2,
     enabled: () => store().selectedIds.length === 1,
+    disabledHint: 'actions.needsOneFrame',
     run: () => h()?.openVersionHistory(),
   },
   {
@@ -348,6 +356,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [mod('v', { shift: true })],
     edit: true,
     enabled: () => pasteable() && hasSelection(),
+    disabledHint: 'actions.needsCopy',
     run: pasteOver,
   },
   {
@@ -358,6 +367,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [mod('r', { shift: true })],
     edit: true,
     enabled: () => pasteable() && hasSelection(),
+    disabledHint: 'actions.needsCopy',
     run: pasteReplace,
   },
   {
@@ -367,6 +377,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 1,
     keys: [mod('l')],
     enabled: () => !!pickedLayers() || selectedFrames().length === 1,
+    disabledHint: 'actions.needsOneTarget',
     run: copyLink,
   },
   {
@@ -376,6 +387,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 1,
     keys: [mod('c', { shift: true })],
     enabled: () => !!pickedLayers() || selectedFrames().length === 1,
+    disabledHint: 'actions.needsOneTarget',
     run: copyAsPng,
   },
   {
@@ -385,7 +397,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 1,
     keys: [mod('d')],
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: duplicate,
   },
   {
@@ -396,7 +408,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [{ key: 'Backspace' }, { key: 'Delete' }],
     hintOnly: true,
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => deleteSelection(),
   },
   { id: 'find', label: 'actions.find', menu: 'edit', section: 2, keys: [mod('f')], run: () => h()?.openFind('find') },
@@ -417,7 +429,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'edit',
     section: 3,
     keys: [mod('c', { alt: true, code: 'KeyC' })],
-    enabled: picked,
+    ...layerRequired,
     run: () => void copyProperties(),
   },
   {
@@ -428,6 +440,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [mod('v', { alt: true, code: 'KeyV' })],
     edit: true,
     enabled: () => picked() && hasStyleClip(),
+    disabledHint: 'actions.needsProperties',
     run: pasteProperties,
   },
   {
@@ -456,7 +469,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 5,
     keys: [{ key: 'Escape' }],
     hintOnly: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => {
       store().select(null)
     },
@@ -470,7 +483,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 5,
     keys: [{ key: 'Enter' }],
     hintOnly: true,
-    enabled: hasSelection,
+    enabled: () => picked() || store().selectedIds.length === 1,
+    disabledHint: 'actions.needsOneTarget',
     run: enterSelection,
   },
   {
@@ -481,6 +495,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [{ key: 'Enter', shift: true }],
     hintOnly: true,
     enabled: () => !!pickedLayers(),
+    disabledHint: 'actions.needsLayer',
     run: exitSelection,
   },
   {
@@ -497,7 +512,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'edit',
     section: 5,
     keys: [mod('a', { alt: true, code: 'KeyA' })],
-    enabled: hasInnerPick,
+    ...innerLayerRequired,
     run: selectMatching,
   },
 
@@ -620,7 +635,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'view',
     section: 2,
     keys: [code('Digit2', { shift: true })],
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => runViewCommand('zoom-selection'),
   },
   {
@@ -708,7 +723,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 0,
     keys: [mod('g', { alt: true, code: 'KeyG' })],
     edit: true,
-    enabled: hasInnerPick,
+    ...innerLayerRequired,
     run: () => groupSelection('frame'),
   },
   {
@@ -719,7 +734,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 0,
     keys: [code('KeyK', { mod: true, alt: true })],
     edit: true,
-    enabled: hasInnerPick,
+    ...innerLayerRequired,
     run: () => {
       const p = pickedLayers()
       const selector = p?.selectors[p.selectors.length - 1]
@@ -735,6 +750,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [mod('g')],
     edit: true,
     enabled: canGroup,
+    disabledHint: 'actions.needsGroupable',
     run: () => groupSelection('group'),
   },
   {
@@ -745,6 +761,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [mod('g', { shift: true }), mod('Backspace')],
     edit: true,
     enabled: canUngroup,
+    disabledHint: 'actions.needsGroup',
     run: ungroupSelection,
   },
   {
@@ -754,7 +771,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 1,
     keys: [{ key: 'a', shift: true }],
     edit: true,
-    enabled: hasInnerPick,
+    ...innerLayerRequired,
     run: () => void addAutoLayout(),
   },
   {
@@ -764,7 +781,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 1,
     keys: [{ code: 'KeyA', alt: true, shift: true }],
     edit: true,
-    enabled: hasInnerPick,
+    ...innerLayerRequired,
     run: removeAutoLayout,
   },
   {
@@ -774,7 +791,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 2,
     keys: [code('BracketRight'), mod(']', { alt: true, code: 'BracketRight' })],
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => reorderSelection('front'),
   },
   {
@@ -784,7 +801,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 2,
     keys: [mod(']', { code: 'BracketRight' })],
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => reorderSelection('forward'),
   },
   {
@@ -794,7 +811,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 2,
     keys: [mod('[', { code: 'BracketLeft' })],
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => reorderSelection('backward'),
   },
   {
@@ -804,7 +821,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 2,
     keys: [code('BracketLeft'), mod('[', { alt: true, code: 'BracketLeft' })],
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => reorderSelection('back'),
   },
   {
@@ -814,7 +831,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 3,
     keys: [{ key: 'h', shift: true }],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => flip('x'),
   },
   {
@@ -824,7 +841,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 3,
     keys: [{ key: 'v', shift: true }],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => flip('y'),
   },
   {
@@ -833,7 +850,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'object',
     section: 3,
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => rotateBy(180),
   },
   {
@@ -842,7 +859,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'object',
     section: 3,
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => rotateBy(-90),
   },
   {
@@ -851,7 +868,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'object',
     section: 3,
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => rotateBy(90),
   },
   {
@@ -861,7 +878,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 4,
     keys: [mod('h', { shift: true })],
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => toggleSelectionHidden(),
   },
   {
@@ -871,7 +888,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 4,
     keys: [mod('l', { shift: true })],
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: () => toggleLockSelection(),
   },
   {
@@ -880,7 +897,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'object',
     section: 4,
     edit: true,
-    enabled: hasSelection,
+    ...selectionRequired,
     run: hideOthers,
   },
   {
@@ -898,7 +915,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 5,
     keys: [{ code: 'Slash', alt: true }],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: removeFill,
   },
 
@@ -910,7 +927,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 0,
     keys: [mod('b')],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => formatSelectionText('bold'),
   },
   {
@@ -920,7 +937,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 0,
     keys: [mod('i')],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => formatSelectionText('italic'),
   },
   {
@@ -930,7 +947,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 0,
     keys: [mod('u')],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => formatSelectionText('underline'),
   },
   {
@@ -940,7 +957,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 0,
     keys: [mod('x', { shift: true })],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => formatSelectionText('strikeThrough'),
   },
   {
@@ -950,7 +967,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 0,
     keys: [mod('u', { shift: true })],
     edit: true,
-    enabled: hasInnerPick,
+    ...innerLayerRequired,
     run: () => h()?.openLink(),
   },
   {
@@ -960,7 +977,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 1,
     keys: [mod('8', { shift: true, code: 'Digit8' })],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => formatSelectionText('insertUnorderedList'),
   },
   {
@@ -970,7 +987,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 1,
     keys: [mod('7', { shift: true, code: 'Digit7' })],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => formatSelectionText('insertOrderedList'),
   },
   {
@@ -980,7 +997,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 2,
     keys: [mod('l', { alt: true, code: 'KeyL' })],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => textAlign('left'),
   },
   {
@@ -990,7 +1007,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 2,
     keys: [mod('t', { alt: true, code: 'KeyT' })],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => textAlign('center'),
   },
   {
@@ -1000,7 +1017,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 2,
     keys: [mod('r', { alt: true, code: 'KeyR' })],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => textAlign('right'),
   },
   {
@@ -1010,7 +1027,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 2,
     keys: [mod('j', { alt: true, code: 'KeyJ' })],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => textAlign('justify'),
   },
   {
@@ -1020,7 +1037,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 3,
     keys: [mod('>', { shift: true, code: 'Period' })],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => fontSizeBy(1),
   },
   {
@@ -1030,7 +1047,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 3,
     keys: [mod('<', { shift: true, code: 'Comma' })],
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => fontSizeBy(-1),
   },
   {
@@ -1039,7 +1056,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'text',
     section: 4,
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => textCase('uppercase'),
   },
   {
@@ -1048,7 +1065,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'text',
     section: 4,
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => textCase('lowercase'),
   },
   {
@@ -1057,7 +1074,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'text',
     section: 4,
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => textCase('capitalize'),
   },
   {
@@ -1066,7 +1083,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'text',
     section: 4,
     edit: true,
-    enabled: picked,
+    ...layerRequired,
     run: () => textCase('none'),
   },
 
@@ -1077,7 +1094,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'arrange',
     section: 0,
     edit: true,
-    enabled: () => selectedFrames().length > 0,
+    enabled: () => selectedFrames().some((frame) => !frame.locked),
+    disabledHint: 'actions.needsFrame',
     run: roundFramesToPixel,
   },
   ...(
@@ -1097,7 +1115,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [{ code: key, alt: true }],
     edit: true,
     /* one layer aligns in its parent; frames need a second to align to */
-    enabled: () => (hasInnerPick() ? true : arrangeCount() >= 2),
+    enabled: () => arrangeCount() >= (hasInnerPick() ? 1 : 2),
+    disabledHint: 'actions.needsAlignment',
     run: () => align(edge),
   })),
   {
@@ -1107,7 +1126,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 2,
     keys: [{ code: 'KeyT', alt: true, ctrl: true, macOnly: true }],
     edit: true,
-    enabled: () => arrangeCount() >= 2,
+    ...pairRequired,
     run: tidy,
   },
   {
@@ -1116,7 +1135,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'arrange',
     section: 3,
     edit: true,
-    enabled: () => arrangeCount() >= 2,
+    ...pairRequired,
     run: () => pack('x'),
   },
   {
@@ -1125,7 +1144,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'arrange',
     section: 3,
     edit: true,
-    enabled: () => arrangeCount() >= 2,
+    ...pairRequired,
     run: () => pack('y'),
   },
   {
@@ -1135,7 +1154,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 4,
     keys: [{ code: 'KeyH', alt: true, ctrl: true, macOnly: true }],
     edit: true,
-    enabled: () => arrangeCount() >= 3,
+    ...threeRequired,
     run: () => distributeSpacingOf('x'),
   },
   {
@@ -1145,7 +1164,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 4,
     keys: [{ code: 'KeyV', alt: true, ctrl: true, macOnly: true }],
     edit: true,
-    enabled: () => arrangeCount() >= 3,
+    ...threeRequired,
     run: () => distributeSpacingOf('y'),
   },
   ...(
@@ -1163,7 +1182,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'arrange',
     section: 5,
     edit: true,
-    enabled: () => arrangeCount() >= 3,
+    ...threeRequired,
     run: () => distributeEdgesOf(axis, edge),
   })),
 
@@ -1257,9 +1276,16 @@ function blockedLayerEdit(action: CanvasAction) {
 /** Whether the action can run now: the canvas is open and editable when it
  *  needs to be, and its own test passes. */
 export function isEnabled(action: CanvasAction): boolean {
-  if (!host) return false
-  if (action.edit && (!canEdit() || blockedLayerEdit(action))) return false
-  return action.enabled ? action.enabled() : true
+  return disabledReason(action) === null
+}
+
+/** The palette and shortcut sheet explain the same decision that gates execution. */
+export function disabledReason(action: CanvasAction): PlainMessageKey | null {
+  if (!host) return 'actions.unavailable'
+  if (action.edit && !canEdit()) return 'actions.needsEdit'
+  if (blockedLayerEdit(action)) return 'actions.componentRestricted'
+  if (action.enabled && !action.enabled()) return action.disabledHint ?? 'actions.unavailable'
+  return null
 }
 
 /** Run the action from a menu or the palette. */
