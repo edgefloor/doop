@@ -354,6 +354,7 @@ export function useFrameEditing({
 
   return {
     canEdit,
+    enterEdit,
     pathEdit,
     cropEdit,
     closePathEdit,

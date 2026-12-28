@@ -54,8 +54,14 @@ export const home: Catalog['home'] = {
   listView: '列表视图',
 
   /* list body */
+  editHeading: '编辑标题',
+  moreDesigns: '更多设计',
   starters: '从设计开始',
-  starterHint: '选择一个示例，打开可编辑的副本。无需连接 AI。',
+  original: '原色',
+  lagoon: '潟湖',
+  dusk: '暮色',
+  palette: '{name} 配色',
+  starterHint: '试试不同的配色，再打开设计进行编辑。无需连接 AI。',
   eventSite: '音乐节网站',
   analytics: '数据分析面板',
   journal: '旅行日记',

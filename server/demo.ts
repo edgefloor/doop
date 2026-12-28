@@ -1,3 +1,5 @@
+import { TONDO_MARK } from '../shared/tondoMark.ts'
+import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import { DEFAULT_ROLE_NAME } from '../shared/agents.ts'
 import * as actions from './actions.ts'
 import { runCanvasWrite } from './canvasWrites.ts'
@@ -6,7 +8,7 @@ import { runOperation } from './workBudget.ts'
 /**
  * The "Orbit" demo agent: a scripted replay that streams a pre-authored
  * welcome frame through the SAME machinery real agents use (status → task,
- * presence, typewriter reveal, activity feed). No LLM involved — it's the
+ * presence, streamed artwork, activity feed). No LLM involved — it's the
  * product demoing itself on a new user's first canvas.
  *
  * Trigger: markPending() at signup-canvas creation; maybePlay() on the
@@ -24,29 +26,35 @@ export function maybePlay(canvasId: string) {
   play(canvasId).catch((err) => console.error('[demo] failed', err))
 }
 
-// A sample invitation, built from editable type and shapes. Keep everything
-// local so the first frame works on an installation without internet access.
-const WELCOME_HTML = `<!doctype html>
+// The same die as the compact Tondo mark. Each impression is a separate,
+// recolourable path. Send complete shapes, not fragments of a path.
+const impressions = ['#fd492b', '#ff91bf', '#ffbd12', '#2838e7'].map(
+  (fill, index) =>
+    `<svg viewBox="0 0 120 120" ${TONDO_ATTR.name}="Dough ${index + 1}" xmlns="http://www.w3.org/2000/svg"
+       style="left:${57.7 + index * 3.33}vw;top:${23.8 - index * 3.55}vw">
+       <path fill="${fill}" fill-rule="evenodd" transform="rotate(${index * 22 - 60} 60 60)" d="${TONDO_MARK}"/>
+     </svg>`,
+)
+const invitation = [
+  `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><style>
 * { box-sizing:border-box; margin:0 }
-body { padding:38px; overflow:hidden; background:#fff1d3; color:#231a38; font:21px Arial,sans-serif }
+body { padding:4vw; overflow:hidden; background:#ffebac; color:#191817; font:2.1vw/1.1 Arial,sans-serif; letter-spacing:-.07vw }
 header, footer { display:flex; align-items:center; justify-content:space-between }
-header { padding-bottom:16px; border-bottom:2px solid }
-h1 { margin:59px 0 0 -7px; font-size:115px; letter-spacing:-9px; line-height:.99 }
-b { font-size:27px; letter-spacing:-1.6px }
-footer { position:absolute; bottom:37px; width:684px; padding-top:16px; border-top:2px solid }
-figure { position:absolute; top:131px; left:389px; width:330px; height:305px; transform:translateX(-11px) rotate(-25deg) scale(.92) }
-i { position:absolute; width:173px; height:273px; border-radius:50%; background:linear-gradient(100deg,#331b64,#6355fb 44%,#ff755f 82%,#ffbc63); border:2px solid #231a38 }
+header { padding-bottom:1.75vw; border-bottom:.2vw solid }
+b { font-size:3.3vw; letter-spacing:-.2vw }
+h1 { margin:6.8vw 0 0 -.7vw; width:47vw; font-size:15.4vw; letter-spacing:-1.05vw; line-height:.98 }
+svg { position:absolute; width:26.67vw; overflow:visible; pointer-events:none }
+path { pointer-events:visiblePainted }
+footer { position:absolute; bottom:4vw; width:92vw; padding-top:2vw; border-top:.2vw solid }
 </style></head>
 <body>
-<header><b>tondo</b><span>Design Week &nbsp; / &nbsp; 01</span></header>
-<h1>Open<br>Studio</h1>
-<figure>${Array.from({ length: 10 }, (_, n) => `<i style="left:${n * 17}px;transform:rotate(${n * 13}deg)"></i>`).join('')}</figure>
-<footer><span>Lisboa &nbsp; / &nbsp; Atelier 04</span><strong>14.09 &nbsp; 16:00–21:00</strong></footer>
-</body></html>`
-
-const CHUNK_SIZE = 350
-const CHUNK_MS = 450
+<header><b>tondo</b><span>Design Week &nbsp; / &nbsp; Lisboa</span></header>
+<h1>Open Studio</h1>`,
+  `<footer><strong>14 Sep &nbsp; 16:00–21:00</strong><span>Atelier 04 &nbsp; · &nbsp; Marvila</span></footer>`,
+  ...impressions,
+  '</body></html>',
+]
 
 async function play(canvasId: string) {
   const actor = actions.resolveActor({ name: DEFAULT_ROLE_NAME, kind: 'agent' })
@@ -61,30 +69,28 @@ async function play(canvasId: string) {
   const frame = await runOperation('demo frame', canvasId, () =>
     runCanvasWrite(canvasId, {
       type: 'create-frame',
-      input: { name: 'Welcome to Tondo', x: 120, y: 120, width: 760, height: 560, html: '', demo: true },
+      input: { name: 'Welcome to Tondo', x: 120, y: 120, width: 896, height: 560, html: '', demo: true },
       actor,
     }),
   )
   if (!frame) return
 
-  for (let i = 0; i < WELCOME_HTML.length; i += CHUNK_SIZE) {
-    const done = i + CHUNK_SIZE >= WELCOME_HTML.length
+  for (const [i, chunk] of invitation.entries()) {
+    const done = i === invitation.length - 1
     await runOperation('demo chunk', canvasId, () =>
       runCanvasWrite(canvasId, {
         type: 'append-frame-html',
         frameId: frame.id,
-        chunk: WELCOME_HTML.slice(i, i + CHUNK_SIZE),
+        chunk,
         actor,
         start: i === 0,
         done,
       }),
     )
-    await sleep(CHUNK_MS)
+    if (!done) await sleep(280)
   }
 
-  /* wait for the reveal to catch up (~500 chars/s) before signing off */
-  await sleep(Math.min(20_000, WELCOME_HTML.length * 2 + 3000))
   await actions.setAgentStatus(canvasId, actor, 'Open Studio is ready to edit')
-  await sleep(6000)
+  await sleep(900)
   await actions.setAgentStatus(canvasId, actor, '') // clear: completes the task, presence expires on its own
 }

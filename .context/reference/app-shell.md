@@ -66,8 +66,10 @@ page: [INDEX.md](INDEX.md).
   `canvasThumbnail.server.test.ts`, `canvasThumbnailMcp.test.ts`.
 - Home (`src/pages/Home.tsx`) offers a blank canvas, Import and Start with a design. The gallery
   (`StarterGallery.tsx`, `src/lib/starterDesigns.ts`) also appears inline on All canvases with
-  zero or one visible canvas and in empty writable personal or workspace locations. Each example
-  creates a normal editable frame in the selected destination without needing an agent. If the
+  zero or one visible canvas and in empty writable personal or workspace locations. Arriving
+  from the first invitation via `?start=design` puts it above the list for that visit. Palette
+  choices recolour the local HTML and SVG before creation. Opening a design saves that preview
+  as a normal editable frame in the selected destination without needing an agent. If the
   frame request fails, Retry checks the same canvas and only writes if it is still empty. Import
   opens the chosen source on a new canvas via `?import=<source>`.
   Ask Orbit or ⌘/ reveals `HomeHero.tsx`. The open preference syncs across tabs under

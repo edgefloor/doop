@@ -90,7 +90,8 @@ page: [INDEX.md](INDEX.md).
 - Web and desktop keep the last page and up to 64 page cameras per canvas and account in local
   storage (`src/lib/canvasViews.ts`). Guests keep them in memory for the visit. Stage saves after
   a move settles, before switching pages or following someone, and when hidden or closed. Reopening
-  keeps the same world point centred at the saved zoom, even in a resized window. Frame and comment
+  keeps the same world point centred at the saved zoom, even in a resized window. A single
+  compact frame left fitted to the page refits around the current panels on return. Frame and comment
   links focus their targets first. A page without a saved camera gets its usual initial fit.
   A live window width change keeps that centre at a manually chosen zoom too. An automatic whole-page
   fit tracks available width. Height-only keyboard changes leave the camera alone.
@@ -103,7 +104,12 @@ page: [INDEX.md](INDEX.md).
 - On self-hosted signup, `server/demo.ts` streams an editable invitation into the first canvas.
   Getting started opens folded. `Onboarding.tsx` fits the new demo once if the page was empty,
   the demo is still its only frame, the camera is untouched and nobody is being followed.
-  See `onboarding.browser.test.ts`.
+  This first view and freshly created Home designs open with Agents folded. At widths where
+  Agents and Properties share a column, Layers folds for this visit too. `firstDesign.ts`
+  tracks the canvas and frame only in that tab. `FirstEdit.tsx` uses the real heading's bounds to
+  start normal text editing, and the invitation links to Home's gallery. Selection, a tool or
+  page change or leaving the canvas ends the offer. See `onboarding.browser.test.ts` and
+  `homeJourney.browser.test.ts`.
 - With Select on a touchscreen, swipe over unselected artwork or a frame name to pan. Tap to select,
   then drag the selection to edit. Swiping elsewhere keeps the pick. Viewers can pan over a selected
   frame too. Pinch around the moving midpoint, then continue panning with either remaining finger.

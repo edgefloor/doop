@@ -44,6 +44,12 @@ describe.skipIf(!findBrowserPath())('Home creation and return', () => {
     const card = 'button:has(iframe[title="Forma"])'
     await page.waitForSelector(card)
     expect(await page.$eval('[data-slot=dash-content]', (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const lagoon = '[aria-label="Forma palette"] [aria-label="Lagoon"]'
+    const original = await page.$eval('iframe[title="Forma"]', (el) => (el as HTMLIFrameElement).srcdoc)
+    await page.tap(lagoon)
+    await page.waitForSelector(lagoon + '[data-state="on"]')
+    const preview = await page.$eval('iframe[title="Forma"]', (el) => (el as HTMLIFrameElement).srcdoc)
+    expect(preview).not.toEqual(original)
     await page.tap(card)
     await page.waitForSelector('iframe[title="Festival site"]')
     const [canvas] = await canvases(user)
@@ -51,10 +57,59 @@ describe.skipIf(!findBrowserPath())('Home creation and return', () => {
     const path = '/api/canvases/' + canvas!.id
     const frame = (await (await user.get(path)).json()).frames[0]
     expect(frame.html).toContain('<h1>Forma</h1>')
-    expect((await user.patch('/api/frames/' + frame.id, { html: frame.html.replace('Forma', 'Eclipse') })).ok).toBe(
-      true,
+    expect(frame.html).toBe(preview)
+    const edit = '::-p-aria(Edit headline[role="button"])'
+    await page.waitForSelector(edit)
+    await page.tap(edit)
+    const documentFrame = await (await page.waitForSelector('iframe[title="Festival site"]'))!.contentFrame()
+    await documentFrame!.waitForFunction(() => getSelection()?.toString() === 'Forma')
+    await page.keyboard.type('Lumen')
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await (await user.get(path)).json()).frames[0].html).toContain('Lumen')
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.reload()
+    await page.waitForSelector('iframe[title="Festival site"]')
+    await page.waitForFunction(() => document.querySelector('iframe')!.getBoundingClientRect().width > 400)
+    expect(await page.$(edit)).toBeNull()
+  })
+
+  it('takes the invitation to the gallery, keeping a keyboard choice through creation', async () => {
+    const user = await new Client(server).signUp('invite@journey.test', 'Cami')
+    const [welcome] = await canvases(user)
+    const page = await enter(user)
+    await page.setViewport({ width: 720, height: 360, isMobile: true, hasTouch: true })
+    await page.goto(web.origin + '/c/' + welcome!.id)
+    const more = await page.waitForSelector('::-p-aria(More designs[role="button"])')
+    // Even in landscape both actions must be reachable past the bottom toolbar.
+    const reachable = await page.$$eval('[data-frame-box] button', (buttons) =>
+      buttons.map((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      }),
     )
-    expect((await (await user.get(path)).json()).frames[0].html).toContain('Eclipse')
+    expect(reachable).toEqual([true, true])
+    await more!.focus()
+    await page.keyboard.press('Enter')
+    const original = '[aria-label="Fieldwork palette"] [aria-label="Original"]'
+    await page.waitForSelector(original)
+    await page.focus(original)
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForSelector('[aria-label="Fieldwork palette"] [aria-label="Dusk"]:focus')
+    await page.keyboard.press('Space')
+    await page.waitForSelector('[aria-label="Fieldwork palette"] [aria-label="Dusk"][data-state="on"]')
+    const journal = 'iframe[title="Fieldwork"]'
+    const preview = await page.$eval(journal, (el) => (el as HTMLIFrameElement).srcdoc)
+    await page.focus('button:has(' + journal + ')')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('iframe[title="Travel journal"]')
+    const listing = await canvases(user)
+    expect(listing).toHaveLength(2)
+    const id = listing.find((canvas) => canvas.name === 'Fieldwork')!.id
+    const saved = await (await user.get('/api/canvases/' + id)).json()
+    expect(saved.frames[0].html).toBe(preview)
+    expect(saved.frames[0].demo).toBeFalsy()
+    await page.waitForSelector('::-p-aria(Edit headline[role="button"])')
+    expect(await page.$('[aria-label="Resize Agents panel"]')).toBeNull()
   })
 
   it('keeps an unconnected brief through setup without making an empty canvas', async () => {

@@ -3,7 +3,7 @@ import { MAX_ZOOM, MIN_ZOOM } from './layoutZoom'
 
 const MAX_PAGE_CAMERAS = 64
 type StageSize = { width: number; height: number }
-type PageCamera = Viewport & StageSize & { pageId: string }
+type PageCamera = Viewport & StageSize & { pageId: string; fittedFrameId?: string }
 
 function valid(camera: PageCamera): boolean {
   return (
@@ -37,9 +37,11 @@ export class CanvasViews {
     return this.cameras[0]?.pageId
   }
 
-  get(pageId: string, size: StageSize): Viewport | undefined {
+  /** A solo design that still had its automatic fit when we left may now have
+   * different panels around it. A manual pan or zoom always saves coordinates. */
+  get(pageId: string, size: StageSize, singleFrameId?: string): Viewport | undefined {
     const saved = this.cameras.find((view) => view.pageId === pageId)
-    if (!saved) return
+    if (!saved || (singleFrameId && saved.fittedFrameId === singleFrameId)) return
     /* Keep the same world point at the centre after a window resize. */
     return {
       x: saved.x + (size.width - saved.width) / 2,
@@ -48,8 +50,8 @@ export class CanvasViews {
     }
   }
 
-  save(pageId: string, viewport: Viewport, size: StageSize) {
-    const camera = { pageId, ...viewport, ...size }
+  save(pageId: string, viewport: Viewport, size: StageSize, fittedFrameId?: string) {
+    const camera = { pageId, ...viewport, ...size, fittedFrameId }
     if (!valid(camera)) return
     this.cameras = [camera, ...this.cameras.filter((view) => view.pageId !== pageId)].slice(0, MAX_PAGE_CAMERAS)
     if (!this.key) return
