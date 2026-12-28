@@ -17,6 +17,7 @@ export const TEXT_STYLE_PROPERTIES = [
   'font-family',
   'font-size',
   'font-weight',
+  'font-style',
   'line-height',
   'letter-spacing',
   'color',

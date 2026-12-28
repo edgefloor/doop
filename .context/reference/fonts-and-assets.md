@@ -46,6 +46,15 @@ page: [INDEX.md](INDEX.md).
   Self-hosted instances without outbound internet render roster fonts as their generic in
   exports. Tests: `webFonts.fast.test.ts`, the hosted case in `fontFrameWrites.test.ts`, the font pick in
   `elementPanel.browser.test.ts`.
+- Desktop and phone text controls share the family menu, weight choices and italic switch
+  (`FontControls.tsx`). A family change keeps named fallback families. The selected style's
+  actual frame declarations take precedence over library metadata and hosted axes. Off-scale
+  weights survive inspection, with an explicit, undoable suggestion for an unavailable variant.
+  `fontInspection.ts` reads the frame's FontFaceSet without loading additional files. For a uniform
+  selection it reports load failures and letters outside explicit Unicode ranges, sampling up
+  to 128 distinct letters or digits from the first 2048 UTF-16 units. Declared ranges cannot
+  guarantee individual glyphs. Tests include `elementPanel.browser.test.ts`,
+  `mobileElementPanel.browser.test.ts` and `richText.browser.test.ts`.
 - Fonts from this computer (`src/lib/localFonts.ts`, `desktop/src-tauri/src/fonts.rs`): in the
   desktop shell the font library card has "Add from this computer" (shells advertise it with
   `__TONDO_LOCAL_FONTS__`). `fonts_choose_local` opens the native file panel in the platform's

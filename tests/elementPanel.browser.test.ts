@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { Page } from 'puppeteer-core'
@@ -79,6 +79,8 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
         })
         return
       }
+      // No live Google dependency. The unavailable stylesheet is itself a test case.
+      if (new URL(request.url()).hostname === 'fonts.googleapis.com') return request.abort()
       // The delayed-font test releases this stylesheet after the panel's first read.
       if (new URL(request.url()).pathname === '/tests/fixtures/late-font.css') return
       if (new URL(request.url()).pathname === '/api/canvases/c/tokens' && request.method() === 'POST') {
@@ -173,6 +175,10 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     /* a hosted font rides along as its stylesheet link */
     await expect.poll(() => saved.html).toContain('data-tondo-webfonts')
     expect(saved.html).toContain('family=Lora:')
+    await page.waitForSelector('::-p-text(No Lora face)')
+    expect(
+      await page.$$eval('select[aria-label="Font weight"] option', (all) => all.map((o) => o.textContent)),
+    ).toEqual(['400', '500', '600', '700'])
     await page.evaluate(() => window.elementPanelHarness.undo())
     await page.waitForFunction(
       (value) => document.querySelector<HTMLSelectElement>('select[aria-label="Font family"]')?.value === value,
@@ -213,6 +219,73 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     await frame.waitForFunction(() => getComputedStyle(document.querySelector('#rtl-end')!).textAlign === 'center')
     expect(await frame.$eval('#text', (el) => getComputedStyle(el).textAlign)).toBe('justify')
   }, 30_000)
+
+  it('keeps the requested variant until a correction, with a separate script warning through undo and return', async () => {
+    const bytes = readFileSync(new URL('./fixtures/fonts/nunito-sans-bold-italic.woff2', import.meta.url))
+    const text = 'Árvíz · مرحبا · Буквы'
+    const frame = await seedPanel(
+      `<html><head><style>
+        @font-face { font-family: "Nunito Sans"; src: url(data:font/woff2;base64,${bytes.toString('base64')});
+          font-weight:700; font-style:italic; unicode-range:U+0000-024F }
+      </style></head><body>
+        <p id="sample" style="width:120px;font-family:'Nunito Sans', Georgia, serif;font-weight:900">${text}</p>
+      </body></html>`,
+      '#sample',
+    )
+    const status = () => page.$eval('[role="status"]', (el) => el.textContent)
+    const weights = () => page.$$eval('select[aria-label="Font weight"] option', (all) => all.map((o) => o.textContent))
+    await page.waitForSelector('button::-p-text(Use 700 Italic)')
+    expect(await status()).toContain('Arabic and Cyrillic')
+    expect(await weights()).toEqual(['900'])
+    expect(framePatches).toEqual([])
+    await page.click('button::-p-text(Use 700 Italic)')
+    await expect.poll(() => saved.html).toContain('font-style: italic')
+    expect(saved.html).toContain('font-weight: 700')
+    expect(saved.html).toContain(text)
+    expect(await frame.$eval('#sample', (el) => getComputedStyle(el).fontFamily)).toBe('"Nunito Sans", Georgia, serif')
+    await expect.poll(weights).toEqual(['700'])
+    expect(await status()).toContain('Arabic and Cyrillic')
+    expect(await status()).not.toContain('isn’t available')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await page.waitForSelector('button::-p-text(Use 700 Italic)')
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(weights).toEqual(['700'])
+    await expect.poll(() => saved.html).toContain('font-style: italic')
+    await page.reload()
+    await page.waitForFunction(() => !!window.elementPanelHarness)
+    await page.evaluate((frame) => window.elementPanelHarness.seed(frame), saved)
+    const returned = (await (await page.waitForSelector('iframe'))!.contentFrame())!
+    await returned.waitForSelector('#sample')
+    await selectLayer('#sample')
+    await page.waitForSelector('[aria-label="Italic"][aria-pressed="true"]')
+    expect(await status()).toContain('Arabic and Cyrillic')
+    expect(
+      await returned.evaluate(async () => {
+        await document.fonts.ready
+        return [...document.fonts].map((face) => face.status)
+      }),
+    ).toEqual(['loaded'])
+  }, 30_000)
+
+  it('reports a broken face, ignores an unused subset, and respects a frame’s own narrower variable range', async () => {
+    const bytes = readFileSync(new URL('./fixtures/fonts/nunito-sans-bold-italic.woff2', import.meta.url))
+    await seedPanel(
+      `<html><head><style>
+      @font-face { font-family:Lora; src:url(data:font/woff2;base64,AAAA); font-weight:350 675; unicode-range:U+00?? }
+      @font-face { font-family:Lora; src:local("Missing"); font-weight:350 675; unicode-range:U+04?? }
+      @font-face { font-family:Lora; src:url(data:font/woff2;base64,${bytes.toString('base64')}); font-weight:800; font-style:italic }
+      </style></head><body><p id="broken" style="width:120px;font:475 18px Lora,serif">École</p></body></html>`,
+      '#broken',
+    )
+    await page.waitForSelector('::-p-text(Couldn’t load Lora)')
+    expect(
+      await page.$$eval('select[aria-label="Font weight"] option', (all) => all.map((o) => o.textContent)),
+    ).toEqual(['350', '400', '475', '500', '600', '675'])
+    await page.click('[aria-label="Italic"]')
+    await page.waitForSelector('button::-p-text(Use 800 Italic)')
+    await page.select('select[aria-label="Font family"]', 'system-ui, sans-serif')
+    await page.waitForSelector('button::-p-text(Use 800 Italic)', { hidden: true })
+  })
 
   it('offers unused fonts when a linked stylesheet arrives after inspection', async () => {
     const stylesheetRequest = page.waitForRequest(

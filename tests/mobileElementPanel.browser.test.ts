@@ -92,6 +92,20 @@ describe.skipIf(!findBrowserPath())('phone element editing', () => {
     expect(await value(size)).toBe('21')
   })
 
+  it('carries a family and italic choice from the narrow phone panel to the desktop', async () => {
+    const family = 'select[aria-label="Font family"]'
+    const italic = '[aria-label="Italic"]'
+    await page.select(panel + ' ' + family, 'ui-monospace, monospace')
+    await expect.poll(() => writes.at(-1)).toContain('ui-monospace, monospace')
+    await page.tap(panel + ' ' + italic)
+    await expect.poll(() => writes.at(-1)).toContain('font-style: italic')
+    expect(await page.$eval(panel, (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.setViewport({ width: 1280, height: 800, isMobile: true, hasTouch: true })
+    await page.waitForSelector('[data-slot="panel"] ' + family)
+    expect(await value(family)).toBe('ui-monospace, monospace')
+    expect(await page.$eval(italic, (el) => el.getAttribute('aria-pressed'))).toBe('true')
+  })
+
   it('keeps a burst of size taps in order through save and undo', async () => {
     const plus = '[aria-label="Increase font size"]'
     for (let count = 0; count < 4; count++) await page.tap(plus)
