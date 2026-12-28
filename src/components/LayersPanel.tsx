@@ -24,6 +24,8 @@ import {
   componentRowName,
   holdingLayerTrees,
   holdsChildren,
+  layerHeading,
+  layerName,
   layerTreeOf,
   outermostSelectors,
   releaseLayerTrees,
@@ -121,6 +123,7 @@ type VisibleRow =
       key: string
       frame: Frame
       node: LayerNode
+      heading?: string
       depth: number
       open: boolean
       parentKey: string
@@ -186,10 +189,21 @@ function visibleRows(frames: Frame[], expanded: Set<string>): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
     const walk = (list: LayerNode[], depth: number, parentKey: string, dim: boolean) => {
+      // Repeated rows such as article.card can be told apart without opening
+      // each subtree. The hint is never part of a rename or a selector.
+      const names = new Set<string>()
+      const repeated = new Set<string>()
+      for (const node of list) {
+        if (!node.children.length) continue
+        const name = layerName(node)
+        if (names.has(name)) repeated.add(name)
+        names.add(name)
+      }
       for (const node of list) {
         const key = rowKey(frame.id, node.selector)
         const nodeOpen = node.children.length > 0 && expanded.has(key)
-        rows.push({ kind: 'node', key, frame, node, depth, open: nodeOpen, parentKey, dim })
+        const heading = repeated.has(layerName(node)) ? layerHeading(node) : undefined
+        rows.push({ kind: 'node', key, frame, node, depth, open: nodeOpen, parentKey, dim, heading })
         if (nodeOpen) walk(node.children, depth + 1, key, dim || node.hidden)
       }
     }
@@ -1208,7 +1222,18 @@ function NodeRow({
       caret={<Caret open={row.open} present={hasChildren} />}
       onCaret={hasChildren ? onToggle : undefined}
       icon={<LayerIcon node={node} />}
-      label={label}
+      label={
+        typeof label === 'string' && row.heading && row.heading !== label ? (
+          <span title={row.heading}>
+            {label}{' '}
+            <span className="text-caption font-normal text-ink-soft">
+              · <bdi>{row.heading}</bdi>
+            </span>
+          </span>
+        ) : (
+          label
+        )
+      }
       detail={standalone || componentName ? undefined : node.detail}
       selected={selected}
       reveal={reveal}

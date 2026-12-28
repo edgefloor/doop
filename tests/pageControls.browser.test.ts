@@ -283,14 +283,15 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     await page.click('[aria-label="Move selection to page"]')
     await page.waitForSelector('[role="option"]')
     expect(await page.$$('[role="option"]')).toHaveLength(1)
-    expect(await page.$eval('[role="option"]', (option) => option.textContent)).toBe(destination)
+    expect(await page.$eval('[role="option"] bdi', (option) => option.textContent)).toBe(destination)
     /* keys in the open list stay with it: ⌫ must not delete the frame being
        moved, nor a letter switch the canvas tool */
     await page.keyboard.press('Backspace')
     await page.keyboard.press('r')
     expect(await page.$$('iframe[data-tondo-frame]')).toHaveLength(1)
     expect(await page.$eval('button[aria-label="Rectangle"]', (b) => b.getAttribute('aria-pressed'))).toBe('false')
-    expect(await page.$('[role="option"]')).not.toBeNull()
+    await page.keyboard.press('Backspace')
+    await page.waitForSelector('[role="option"]')
     await page.screenshot({ path: screenshotPath('tondo-page-move.png') })
     await page.click('[role="option"]')
     await page.waitForFunction(
@@ -313,6 +314,52 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
       destination,
     )
     await page.waitForSelector('iframe[data-tondo-frame]')
+  }, 20_000)
+
+  it('moves to a namesake page by frame name and keeps only the arriving frame selected', async () => {
+    const source = await page.evaluate(async () => {
+      const url = '/api/canvases/' + location.pathname.split('/')[2]
+      const { pages } = await (await fetch(url)).json()
+      const headers = { 'Content-Type': 'application/json' }
+      const updated = await fetch(url + '/pages', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          expectedPages: pages,
+          pages: [...pages, { id: 'web', name: 'Checkout' }, { id: 'mobile', name: 'Checkout' }],
+        }),
+      })
+      if (!updated.ok) throw new Error(await updated.text())
+      async function add(pageId: string, name: string, x: number) {
+        const response = await fetch(url + '/frames', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ pageId, name, x, y: 0, width: 280, height: 360, html: '<h1>' + name + '</h1>' }),
+        })
+        if (!response.ok) throw new Error(await response.text())
+        return (await response.json()).id as string
+      }
+      await add('web', 'Desktop', 0)
+      await add('mobile', 'Phone', 0)
+      await add('mobile', 'Receipt', 320)
+      return add(pages[0].id, 'Receipt', 640)
+    })
+    const row = `[role="treeitem"][data-row-key="${source}"]`
+    await page.waitForSelector(row)
+    await page.click(row)
+    await page.click('button[aria-label="Move selection to page"]')
+    await page.waitForSelector('[role="combobox"]')
+    await page.keyboard.type('checkout phone')
+    expect(await page.$$('[role="option"]')).toHaveLength(1)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-page-id="mobile"] [aria-current]')
+    await page.waitForSelector(row + '[aria-selected="true"]')
+    expect(await page.$$('[role="treeitem"][aria-selected="true"]')).toHaveLength(1)
+    await page.waitForFunction(() => document.querySelectorAll('iframe[data-tondo-frame]').length === 3)
+    await page.screenshot({ path: screenshotPath('moved-selection.png') })
+    await page.reload()
+    await page.waitForSelector('[data-page-id="mobile"] [aria-current]')
+    await page.waitForSelector(row)
   }, 20_000)
 
   it('claims Backspace on the canvas: deletes the selection, never leaves the page', async () => {

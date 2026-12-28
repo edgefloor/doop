@@ -8,7 +8,7 @@ import { canvasPages, framePageId } from '../../shared/pages'
 import type { Canvas, CanvasPageInfo, Frame } from '../../shared/types'
 import { findInRuns, queryPattern, textRuns, type FindOptions, type TextMatch, type TextRun } from './actions/findText'
 import { standaloneSelector } from './layerTargets'
-import { componentRowName, layerTreeOf, rootPartKey, type LayerNode } from './layers'
+import { componentRowName, layerHeading, layerTreeOf, rootPartKey, type LayerNode } from './layers'
 
 /** The kinds of thing the results can be narrowed to. */
 export const FIND_TYPES = ['text', 'frame', 'component', 'instance', 'image', 'shape'] as const
@@ -275,9 +275,8 @@ function distinguishRepeats(rows: (TextRow | LayerRow)[], tree: LayerNode[], nam
     for (const node of nodes) {
       if (wanted.has(node.selector)) paths.set(node.selector, path)
       if (!node.children.length) continue
-      const title = node.children.find((child) => /^h[1-6]$/.test(child.tag) && child.kind === 'text')
       const name = node.named || node.component || node.detail ? nameOf(node) : ''
-      const labels = [name, title?.label ?? ''].filter(Boolean)
+      const labels = [name, layerHeading(node) ?? ''].filter(Boolean)
       visit(node.children, labels.length ? [...labels, ...path] : path)
     }
   }

@@ -66,12 +66,22 @@ page: [INDEX.md](INDEX.md).
   (`PagesPanel.tsx`, viewers too; the link always names its page). Agents get the form in the MCP
   instructions, the guide's Pages bullet and the resident kickoff. Tests: `pageLink.fast.test.ts`, the
   "pages in the URL" cases in `tests/pageCanvas.browser.test.ts`.
+- The Pages heading opens a page picker when the canvas has more than one page. It shows
+  the current position in page order, and the list follows the active page on navigation.
+  The same picker switches pages inside Find without losing the layer query and moves
+  selected frames from the rail. Search by page name or combine words from the page and
+  one of its frames. Page numbers stay in canvas order and the preview favours matching
+  or distinctive frame names, using only metadata (`pageDestinations.ts`). A move skips
+  locked frames and selects the moved frames on arrival unless the person has already
+  navigated or changed selection. In Layers, repeated sibling groups show their own
+  heading when available, without changing their saved names. Tests include
+  `pageDestinations.browser.test.ts`, `pageControls.browser.test.ts` and `pageEdits.test.ts`.
 - Find (⌘F, ⌥⌘F with the replace fields, or the magnifier in the Pages heading; viewers too, without replace) is the
   canvas's one search. `FindPanel.tsx` takes the place of the page list and the layer tree in the Layers tab, as
   Figma's Find does. `findInCanvas` (`src/lib/find.ts`, pure) reads the open page's frame names, layer names (what the
   tree's row shows, or `div.hero` for an unnamed layer; an unnamed text layer goes by its tag, its words are the text
   search's) and text (`findText.ts`), in document order under each frame. Other pages are searched by page and frame
-  name only, since a page not opened yet has no HTML here, and are listed apart. The page menu switches
+  name only, since a page not opened yet has no HTML here, and are listed apart. The page picker switches
   the active page and keeps the query and filters. Repeated matches within a frame show a distinguishing
   ancestor or heading when available. ↩ / ⇧↩, ↓ / ↑ and the Edit menu's
   Find next / previous step through the open page's results, each picked and centred at reading size; ↩ goes to another page only when

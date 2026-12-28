@@ -146,10 +146,8 @@ describe('Find in the Layers tab', () => {
     })
     type(field(), 'plan')
     choose('Text')
-    press(button('Search page · Marketing'), 'Enter')
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-      (item) => item.textContent === 'Plans',
-    )!
+    act(() => button('Search page · Marketing').click())
+    const item = document.querySelector<HTMLElement>('[role="option"][data-value="p2"]')!
     act(() => item.click())
     expect(store().activePageId).toBe('p2')
     expect(field().value).toBe('plan')

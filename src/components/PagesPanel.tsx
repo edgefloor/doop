@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { nanoid } from 'nanoid'
 import { canvasPages } from '../../shared/pages'
 import type { CanvasPageInfo } from '../../shared/types'
@@ -25,7 +25,8 @@ import {
   usePagesPct,
 } from '../lib/pagesSplit'
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from './ui/context-menu'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
+import { MenuButton } from './ui/menu-button'
+import { PagePicker } from './PagePicker'
 import { useT } from '@/lib/i18n'
 
 /** The small grey sub-heading over a section of the Layers panel, shared with
@@ -43,7 +44,16 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
   const storedPages = useStore((s) => s.canvas?.pages)
   const activePageId = useStore((s) => s.activePageId)
   const selectedIds = useStore((s) => s.selectedIds)
-  const canMove = useStore((s) => !!s.canvas?.frames.some((f) => s.selectedIds.includes(f.id) && !f.locked))
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds])
+  const moveCount = useStore((s) => {
+    if (!selected.size || !s.canvas) return 0
+    let count = 0
+    for (const frame of s.canvas.frames) {
+      if (!frame.locked && selected.has(frame.id)) count++
+      if (count === selected.size) break
+    }
+    return count
+  })
   /* view and comment links switch pages; they add, rename and move none */
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   const [busy, setBusy] = useState(false)
@@ -60,17 +70,25 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
   const stopDrag = useRef<(() => void) | null>(null)
   useEffect(() => () => stopDrag.current?.(), [])
   const t = useT()
-  if (!loaded) return null
   const pages = canvasPages({ id: canvasId, pages: storedPages })
   /* the picker is there to move the selection somewhere else, so it needs a second page */
   const showMovePicker = !readOnly && selectedIds.length > 0 && pages.length > 1
+  const moveLabel = moveCount ? t('panels.pagesMoveFrames', { count: moveCount }) : t('stage.moveToPage')
+  const activeRow = useRef<HTMLDivElement>(null)
+  const position = pages.findIndex((page) => page.id === activePageId)
+  // Deep links, Find, undo and collaborators can all change which row belongs in view.
+  useLayoutEffect(() => {
+    activeRow.current?.scrollIntoView({ block: 'nearest' })
+  }, [loaded, activePageId, position, showMovePicker])
+  if (!loaded) return null
   const minPx = pagesMinPx(showMovePicker)
   const findHint = firstChord(actionById('find').keys)
 
   async function moveSelection(pageId: string) {
-    const { canvas } = useStore.getState()
-    if (canvas?.id !== canvasId || busy) return
-    const movableIds = canvas.frames.filter((f) => selectedIds.includes(f.id) && !f.locked).map((f) => f.id)
+    const state = useStore.getState()
+    const { canvas } = state
+    if (canvas?.id !== canvasId || busy || !canEditOpenCanvas(state) || state.selectedIds !== selectedIds) return
+    const movableIds = canvas.frames.filter((f) => selected.has(f.id) && !f.locked).map((f) => f.id)
     if (!movableIds.length) return
     const { current: isCurrent } = beginMutation(canvasId)
     setBusy(true)
@@ -227,15 +245,22 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
     </Button>
   )
 
+  const names = new Set<string>()
+  const repeated = new Set<string>()
+  for (const { name } of pages) {
+    if (names.has(name)) repeated.add(name)
+    names.add(name)
+  }
   const list = (
     <>
-      {pages.map((page) => (
+      {pages.map((page, index) => (
         <ContextMenu key={page.id}>
           <ContextMenuTrigger asChild>
             <div
+              ref={page.id === activePageId ? activeRow : undefined}
               data-page-id={page.id}
               className={cn(
-                'group relative flex h-[27px] items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
+                'group relative flex h-[27px] scroll-my-1 items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
                 page.id === activePageId && 'bg-paper-deep text-ink hover:bg-paper-deep',
                 drag?.id === page.id && 'opacity-40',
               )}
@@ -288,6 +313,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
                     drag ? 'cursor-grabbing' : 'cursor-grab',
                     page.id === activePageId && 'font-medium',
                   )}
+                  title={page.name}
                   aria-current={page.id === activePageId ? 'page' : undefined}
                   onPointerDown={(e) => {
                     didDrag.current = false
@@ -305,7 +331,14 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
                     startRename(page)
                   }}
                 >
-                  {page.name}
+                  {repeated.has(page.name) ? (
+                    <span className="flex items-center gap-2">
+                      <bdi className="min-w-0 flex-1 truncate">{page.name}</bdi>
+                      <span className="text-caption font-normal text-ink-soft tabular-nums">{index + 1}</span>
+                    </span>
+                  ) : (
+                    page.name
+                  )}
                 </Pressable>
               )}
             </div>
@@ -360,9 +393,30 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
       <div
         className={cn('mt-1.5 flex h-6 phone:h-9 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}
       >
-        <span data-slot="page-section-heading" className={sectionHeading}>
-          {t('panels.pagesTitle')}
-        </span>
+        {pages.length > 1 ? (
+          <PagePicker
+            pages={pages}
+            current={activePageId}
+            label={t('panels.pagesSwitch')}
+            onPick={(id) => {
+              if (id === activePageId) activeRow.current?.scrollIntoView({ block: 'nearest' })
+              else useStore.getState().setActivePage(id)
+            }}
+          >
+            <MenuButton variant="quiet" className="-ml-1.5 h-full gap-1" aria-label={t('panels.pagesSwitch')}>
+              <span data-slot="page-section-heading" className={sectionHeading}>
+                {t('panels.pagesTitle')}
+              </span>
+              <span className="text-caption text-ink-faint tabular-nums">
+                {position + 1}/{pages.length}
+              </span>
+            </MenuButton>
+          </PagePicker>
+        ) : (
+          <span data-slot="page-section-heading" className={sectionHeading}>
+            {t('panels.pagesTitle')}
+          </span>
+        )}
         <span className="flex gap-1">
           <Tooltip
             label={findHint ? `${t('actions.findLabel')} ${chordHint(findHint)}` : t('actions.findLabel')}
@@ -383,25 +437,23 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
       </div>
       <div className={cn('min-h-0 overflow-y-auto px-2 pb-1', pagesPct === null && 'max-h-[30vh]')}>{list}</div>
       {showMovePicker && (
-        /* the canvas shortcuts listen on window: ⌫ would delete the frames
-           being moved and typed letters would switch tools, so the picker's
-           keys stop here; React bubbles the portalled list's keys through this
-           div too, before the native event reaches window */
-        <div className="flex-none px-2 pb-2" onKeyDown={(e) => e.stopPropagation()}>
-          <Select value="" disabled={busy || !canMove} onValueChange={(id) => void moveSelection(id)}>
-            <SelectTrigger size="sm" className="w-full" aria-label={t('panels.pagesMoveSelection')}>
-              <SelectValue placeholder={t('panels.pagesMoveSelectionPlaceholder')} />
-            </SelectTrigger>
-            <SelectContent>
-              {pages
-                .filter((page) => page.id !== activePageId)
-                .map((page) => (
-                  <SelectItem key={page.id} value={page.id}>
-                    {page.name}
-                  </SelectItem>
-                ))}
-            </SelectContent>
-          </Select>
+        <div className="flex-none px-2 pb-2">
+          <PagePicker
+            pages={pages}
+            current={activePageId}
+            label={t('panels.pagesMoveSelection')}
+            move
+            onPick={(id) => void moveSelection(id)}
+          >
+            <MenuButton
+              className="h-8 w-full justify-between"
+              disabled={busy || !moveCount}
+              aria-label={t('panels.pagesMoveSelection')}
+              aria-description={moveCount ? moveLabel : t('stage.lockedTip')}
+            >
+              <span className="truncate">{moveLabel}</span>
+            </MenuButton>
+          </PagePicker>
         </div>
       )}
       <PagesSplitHandle minPx={minPx} onChange={setPagesPct} />

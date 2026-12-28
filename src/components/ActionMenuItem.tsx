@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { Frame } from '../../shared/types'
+import type { CanvasPageInfo, Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { chordHint, firstChord } from '../lib/actions/chords'
 import { actionById, isEnabled, runAction } from '../lib/actions/registry'
@@ -7,7 +7,9 @@ import { useT } from '../lib/i18n'
 import { moveFramesToPage } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
 import { canEditOpenCanvas, useStore } from '../lib/store'
+import { pageDestinations } from '../lib/pageDestinations'
 import { ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from './ui/context-menu'
+import { PageOption } from './PagePicker'
 import { MenuHint } from './ui/menu'
 
 /** The chord a registry command is bound to, as a menu row's trailing hint. */
@@ -52,8 +54,8 @@ export function MoveToPageMenu({ frames }: { frames: readonly Frame[] }) {
   if (!canvas || !editable) return null
   const movable = frames.filter((f) => !f.locked)
   const here = new Set(frames.map((f) => framePageId(canvas, f)))
-  const pages = canvasPages(canvas).filter((page) => !(here.size === 1 && here.has(page.id)))
-  if (canvasPages(canvas).length < 2 || !pages.length) return null
+  const pages = canvasPages(canvas)
+  if (pages.length < 2) return null
   const move = (pageId: string) => {
     const { current: isCurrent } = beginMutation(canvas.id)
     moveFramesToPage(
@@ -67,13 +69,32 @@ export function MoveToPageMenu({ frames }: { frames: readonly Frame[] }) {
   return (
     <ContextMenuSub>
       <ContextMenuSubTrigger disabled={!movable.length}>{t('stage.moveToPage')}</ContextMenuSubTrigger>
-      <ContextMenuSubContent>
-        {pages.map((page) => (
-          <ContextMenuItem key={page.id} onSelect={() => move(page.id)}>
-            <span className="min-w-0 flex-1 truncate">{page.name}</span>
-          </ContextMenuItem>
-        ))}
+      <ContextMenuSubContent className="max-h-(--radix-context-menu-content-available-height) w-[min(300px,calc(100vw-16px))] overflow-y-auto overscroll-contain">
+        <MoveDestinations pages={pages} frames={canvas.frames} here={here} move={move} />
       </ContextMenuSubContent>
     </ContextMenuSub>
   )
+}
+
+/** A frame menu does not need to examine the other pages until its submenu opens. */
+function MoveDestinations({
+  pages,
+  frames,
+  here,
+  move,
+}: {
+  pages: CanvasPageInfo[]
+  frames: Frame[]
+  here: Set<string>
+  move: (pageId: string) => void
+}) {
+  return pageDestinations(pages, frames, '').map((destination) => {
+    const { id } = destination.page
+    if (here.size === 1 && here.has(id)) return null
+    return (
+      <ContextMenuItem key={id} textValue={destination.page.name} onSelect={() => move(id)}>
+        <PageOption destination={destination} />
+      </ContextMenuItem>
+    )
+  })
 }

@@ -22,6 +22,7 @@ import { canEditOpenCanvas, useStore } from '../lib/store'
 import { useT, type PlainMessageKey } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { ActionHint } from './ActionMenuItem'
+import { PagePicker } from './PagePicker'
 import { LayerIcon } from './LayerKindIcon'
 import { Button } from './ui/button'
 import {
@@ -336,45 +337,28 @@ export function FindPanel({ canvasId, onReveal }: { canvasId: string; onReveal?:
       </div>
       {(page || results.length > 0) && (
         <div className="flex h-9 flex-none items-center gap-1 px-2 text-caption text-ink-soft phone:h-11">
-          {page && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <MenuButton
-                  variant="quiet"
-                  className="min-w-0 shrink phone:h-10"
-                  icon={<PageIcon size="rail" className="shrink-0" />}
-                  aria-label={t('actions.findPage', { page: page.name })}
-                >
-                  <span className="truncate">{page.name}</span>
-                </MenuButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                width="md"
-                align="start"
-                onCloseAutoFocus={(event) => {
-                  event.preventDefault()
-                  input.current?.focus()
-                }}
+          {page && pages && (
+            <PagePicker
+              pages={pages}
+              current={page.id}
+              label={t('actions.findPage', { page: page.name })}
+              onClose={() => input.current?.focus()}
+              onPick={(id) => {
+                if (id === page.id) return
+                startOver()
+                useStore.getState().rememberFindOrigin()
+                useStore.getState().setActivePage(id)
+              }}
+            >
+              <MenuButton
+                variant="quiet"
+                className="min-w-0 shrink phone:h-10"
+                icon={<PageIcon size="rail" className="shrink-0" />}
+                aria-label={t('actions.findPage', { page: page.name })}
               >
-                <DropdownMenuRadioGroup
-                  value={page.id}
-                  onValueChange={(id) => {
-                    if (id === page.id) return
-                    startOver()
-                    useStore.getState().rememberFindOrigin()
-                    useStore.getState().setActivePage(id)
-                  }}
-                >
-                  {pages?.map((item) => (
-                    <DropdownMenuRadioItem key={item.id} check="start" value={item.id} className="phone:min-h-11">
-                      <span className="line-clamp-2 wrap-anywhere" title={item.name}>
-                        {item.name}
-                      </span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                <span className="truncate">{page.name}</span>
+              </MenuButton>
+            </PagePicker>
           )}
           {results.length > 0 && (
             <>
