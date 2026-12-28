@@ -5,6 +5,12 @@ import type { AgentTask, TaskFeedback } from '../../shared/types'
 /** One exchange in the chat: what a person asked and how the agent answered. */
 export interface ChatTurn {
   id: string
+  /** The original composer card, also for follow-ups. */
+  taskId: string
+  taskText: string
+  canRetry?: boolean
+  /** This account can continue the exchange if it can edit the canvas. */
+  canReply: boolean
   at: number
   /** who asked, and whether it was this account */
   from: string
@@ -34,30 +40,42 @@ export function isChatCard(task: AgentTask): boolean {
  *  status tasks have no prompt, so neither is here. */
 export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: string | undefined): ChatTurn[] {
   const turns: ChatTurn[] = []
-  const cards = new Set<string>()
+  const cards = new Map<string, ChatTurn>()
   for (const task of tasks) {
     if (!isChatCard(task)) continue
-    cards.add(task.id)
-    turns.push({
+    const mine = !!userId && task.queuedByUserId === userId
+    const canReply = mine && !!task.endedAt && !task.failedAt
+    const card: ChatTurn = {
       id: task.id,
+      taskId: task.id,
+      taskText: task.status,
+      canReply,
       at: task.startedAt,
       from: task.queuedBy ?? '',
-      mine: !!userId && task.queuedByUserId === userId,
+      mine,
       text: task.status,
       agentName: speaker(task.agentName, task.runner),
       ...(task.reply ? { reply: task.reply } : {}),
       ...(task.ranOn ? { ranOn: task.ranOn } : {}),
       state: task.failedAt ? 'failed' : task.endedAt ? 'done' : task.agentName ? 'working' : 'queued',
       ...(task.failureReason ? { failureReason: task.failureReason } : {}),
-    })
+    }
+    cards.set(task.id, card)
+    turns.push(card)
   }
   for (const fb of feedback) {
-    if (!cards.has(fb.taskId)) continue
+    const card = cards.get(fb.taskId)
+    if (!card) continue
+    const mine = !!userId && fb.fromUserId === userId
     turns.push({
       id: fb.id,
+      taskId: fb.taskId,
+      taskText: card.text,
+      canRetry: card.canReply && mine && !!fb.failedAt,
+      canReply: card.canReply && mine && !!fb.completedAt && !fb.failedAt,
       at: fb.at,
       from: fb.from,
-      mine: !!userId && fb.fromUserId === userId,
+      mine,
       text: fb.text,
       agentName: speaker(fb.claimedBy ?? '', fb.runner),
       ...(fb.reply ? { reply: fb.reply } : {}),

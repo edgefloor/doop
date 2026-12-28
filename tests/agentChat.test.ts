@@ -141,6 +141,42 @@ describe('chatTurns', () => {
       ['Hers', 'queued', false],
     ])
     expect(turns[0]?.reply).toBe('Done it.')
+    expect(turns.map((t) => t.canReply)).toEqual([true, false, false, false])
+  })
+
+  const finished = card({ agentName: 'Doop', endedAt: 2, reply: 'Done.' })
+  const followUp: TaskFeedback = {
+    id: 'f',
+    taskId: finished.id,
+    canvasId: 'x',
+    agentName: 'Doop',
+    from: 'Kevin',
+    fromUserId: 'u1',
+    text: 'More',
+    at: 3,
+    completedAt: 4,
+    reply: 'Updated.',
+  }
+
+  it('links completed feedback back to the original card from reloaded history', () => {
+    const turns = chatTurns([card({ id: 'newer', startedAt: 5 }), finished], [followUp], 'u1')
+    expect(turns.map((t) => [t.id, t.taskId, t.canReply])).toEqual([
+      ['c', 'c', true],
+      ['f', 'c', true],
+      ['newer', 'newer', false],
+    ])
+  })
+
+  it('allows replies only to successful turns on the same requester’s successful card', () => {
+    const eligibility = (parent: AgentTask, feedback: TaskFeedback, userId?: string) =>
+      chatTurns([parent], [feedback], userId).map((t) => t.canReply)
+    expect(eligibility({ ...finished, queuedByUserId: 'u2' }, followUp, 'u1')).toEqual([false, false])
+    expect(eligibility({ ...finished, endedAt: undefined }, followUp, 'u1')).toEqual([false, false])
+    expect(eligibility({ ...finished, failedAt: 2 }, followUp, 'u1')).toEqual([false, false])
+    expect(eligibility(finished, { ...followUp, fromUserId: 'u2' }, 'u1')).toEqual([true, false])
+    expect(eligibility(finished, { ...followUp, failedAt: 4 }, 'u1')).toEqual([true, false])
+    const anonymous = { ...finished, queuedByUserId: undefined }
+    expect(eligibility(anonymous, { ...followUp, fromUserId: undefined })).toEqual([false, false])
   })
 
   it('leaves out status tasks, structured cards and feedback on them', () => {

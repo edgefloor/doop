@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import { useStore, type ComposerSend } from '../lib/store'
 import { api, ApiError, type Allowance } from '../lib/api'
 import { posthog } from '../lib/posthog'
@@ -14,6 +14,8 @@ import { Note } from './ui/note'
 import { Tooltip } from './ui/tooltip'
 import { TondoMark } from './Logo'
 import { ArrowUpIcon, AttachmentIcon, BookOpenIcon, CopyIcon, PlusIcon, UploadIcon, XIcon } from './ui/icons'
+import { cancelReply, editReply, sendReply, useReplyDraft } from './chatReply'
+import { focusComposerOnClick } from '../hooks/use-mobile'
 import { ModelPicker } from './ModelPicker'
 import { navigate } from '../lib/navigate'
 import { useSkillMenu } from './SkillMenu'
@@ -223,12 +225,15 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
   const [uploading, setUploading] = useState(false)
   const [copying, setCopying] = useState(false)
   const focusAt = useStore((s) => s.composerFocusAt)
-  const text = useStore((s) => s.composerDrafts[canvasId] ?? '')
+  const reply = useReplyDraft(canvasId)
+  const replyLabel = useId()
+  const draft = useStore((s) => s.composerDrafts[canvasId] ?? '')
+  const text = reply?.text ?? draft
   const setDraft = useStore((s) => s.setComposerDraft)
   /* this canvas's send only: another canvas's outcome is not ours to show */
   const send = useStore((s) => (s.composerSend?.canvasId === canvasId ? s.composerSend : null))
-  const busy = send?.status === 'busy' || uploading || copying
-  const sent = send?.status === 'sent'
+  const busy = reply?.busy || send?.status === 'busy' || uploading || copying
+  const sent = !reply && send?.status === 'sent'
   const sendError = send?.status === 'error' ? send.message : null
   const { allowance } = useAllowance()
   /* the meter names the connection the next task goes to: the composer's pick */
@@ -243,22 +248,39 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
   const [attachError, setAttachError] = useState<string | null>(null)
   /* an image file is being dragged over the composer */
   const [dropping, setDropping] = useState(false)
-  const error = attachError ?? sendError
+  const error = reply ? reply.error : (attachError ?? sendError)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const skillMenu = useSkillMenu({
     from: { canvasId },
     text,
-    setText: (value) => setDraft(canvasId, value),
+    setText: (value) => (reply ? editReply(reply, value) : setDraft(canvasId, value)),
     inputRef,
     /* the store keeps the draft per canvas, so leaving to add a skill loses nothing */
-    offerNew: true,
+    offerNew: !reply,
   })
-  const meter = meterText(allowance, t, pickedProvider, picked?.runner.name)
+  const meter = reply ? null : meterText(allowance, t, pickedProvider, picked?.runner.name)
 
+  const replying = !!reply
   useLayoutEffect(() => {
     if (inputRef.current) autosize(inputRef.current)
   }, [text])
+
+  /* On phones the sheet listens on document capture. Reserve Escape for
+     the field (or its skill menu) before the sheet dismisses itself. */
+  useEffect(() => {
+    if (!replying) return
+    function reserveEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape' && event.target === inputRef.current && !event.isComposing) event.preventDefault()
+    }
+    window.addEventListener('keydown', reserveEscape, true)
+    return () => window.removeEventListener('keydown', reserveEscape, true)
+  }, [replying])
+
+  const focusReply = reply?.focus
+  useLayoutEffect(() => {
+    if (focusReply) inputRef.current?.focus({ preventScroll: true })
+  }, [focusReply])
 
   /* ⌘/: the page has opened the panel on this tab — take the keyboard. The
      request is a timestamp so a composer mounted later (a tab switch some
@@ -376,7 +398,9 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
 
   async function submit(prompt: string) {
     const clean = prompt.trim()
-    if (!clean || busy || !valid()) return
+    if (!clean || busy) return
+    if (reply) return sendReply(reply)
+    if (!valid()) return
     if (clean.length > MAX_CARD_CHARS) {
       showError(t('panels.orbitTaskLength', { count: MAX_CARD_CHARS }))
       return
@@ -390,7 +414,13 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (skillMenu.onKeyDown(e)) return
+    if (e.nativeEvent.isComposing || skillMenu.onKeyDown(e)) return
+    if (e.key === 'Escape' && reply) {
+      e.preventDefault()
+      e.stopPropagation()
+      cancelReply(reply, true)
+      return
+    }
     if (e.key === 'Escape' && scope && !busy) {
       e.preventDefault()
       setContext({ ...context, scope: undefined })
@@ -398,9 +428,9 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
     }
     /* Enter sends, ⇧Enter breaks the line; an Enter that commits an IME
        composition is neither */
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      void submit(text)
+      if (!e.repeat) void submit(text)
     }
   }
 
@@ -409,7 +439,8 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
   function onDragOver(e: DragEvent<HTMLDivElement>) {
     if (!e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
-    e.dataTransfer.dropEffect = busy ? 'none' : 'copy'
+    e.dataTransfer.dropEffect = busy || reply ? 'none' : 'copy'
+    if (reply) return
     setDropping(!busy)
   }
 
@@ -421,7 +452,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
     if (!e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
     setDropping(false)
-    if (!busy) addFiles(e.dataTransfer.files)
+    if (!busy && !reply) addFiles(e.dataTransfer.files)
   }
 
   return (
@@ -437,44 +468,69 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {(scope || references.length > 0) && <OrbitChips context={context} setContext={setContext} disabled={busy} />}
-      <OrbitSuggestions scope={scope} disabled={busy} onInsert={insert} />
-      {picker && (
-        <OrbitContextPicker
-          canvasId={canvasId}
-          references={references}
-          onChange={(next) => setContext({ ...context, references: next })}
-          onClose={() => setPicker(false)}
-          onInsert={insert}
-        />
-      )}
-      {attachments.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {attachments.map((a) => (
-            <div key={a.preview} className="relative h-11 w-11 overflow-hidden rounded-row bg-paper shadow-ring">
-              <img src={a.preview} alt={a.file.name} className="block h-full w-full object-cover" />
-              <Button
-                variant="bare"
-                className="absolute right-0.5 top-0.5 size-4 justify-center rounded-full bg-black/55 p-0 text-label leading-none text-white hover:bg-black/70 hover:text-white phone:size-6"
-                aria-label={t('panels.promptRemoveAttachment', { name: a.file.name })}
-                disabled={busy}
-                onClick={() => removeAttachment(a.preview)}
-              >
-                <XIcon size={10} />
-              </Button>
-            </div>
-          ))}
-          <Button
-            size="sm"
-            variant="bare"
-            className="max-w-full whitespace-normal text-left"
-            disabled={busy}
-            onClick={() => void upload()}
+      {reply ? (
+        <div className="flex items-center gap-1">
+          <span
+            id={replyLabel}
+            className="line-clamp-2 min-w-0 flex-1 text-label break-words text-ink-soft"
+            title={reply.prompt}
           >
-            <UploadIcon />
-            {t('panels.orbitUpload')}
+            {t('panels.chatReplyTo', { prompt: reply.prompt })}
+          </span>
+          <Button
+            variant="bare"
+            size="icon-sm"
+            className="phone:size-9"
+            aria-label={t('panels.chatCancelReply')}
+            title={t('panels.chatCancelReply')}
+            disabled={reply.busy}
+            onClick={(event) => cancelReply(reply, focusComposerOnClick(event))}
+          >
+            <XIcon />
           </Button>
         </div>
+      ) : (
+        <>
+          {(scope || references.length > 0) && <OrbitChips context={context} setContext={setContext} disabled={busy} />}
+          <OrbitSuggestions scope={scope} disabled={busy} onInsert={insert} />
+          {picker && (
+            <OrbitContextPicker
+              canvasId={canvasId}
+              references={references}
+              onChange={(next) => setContext({ ...context, references: next })}
+              onClose={() => setPicker(false)}
+              onInsert={insert}
+            />
+          )}
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {attachments.map((a) => (
+                <div key={a.preview} className="relative h-11 w-11 overflow-hidden rounded-row bg-paper shadow-ring">
+                  <img src={a.preview} alt={a.file.name} className="block h-full w-full object-cover" />
+                  <Button
+                    variant="bare"
+                    className="absolute right-0.5 top-0.5 size-4 justify-center rounded-full bg-black/55 p-0 text-label leading-none text-white hover:bg-black/70 hover:text-white phone:size-6"
+                    aria-label={t('panels.promptRemoveAttachment', { name: a.file.name })}
+                    disabled={busy}
+                    onClick={() => removeAttachment(a.preview)}
+                  >
+                    <XIcon size={10} />
+                  </Button>
+                </div>
+              ))}
+              <Button
+                size="sm"
+                variant="bare"
+                className="max-w-full whitespace-normal text-left"
+                disabled={busy}
+                onClick={() => void upload()}
+              >
+                <UploadIcon />
+                {t('panels.orbitUpload')}
+              </Button>
+            </div>
+          )}
+        </>
       )}
       <form
         className="relative rounded-pill"
@@ -483,36 +539,41 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
           void submit(text)
         }}
       >
-        <Input
-          ref={fileRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-          multiple
-          hidden
-          className="hidden"
-          aria-label={t('panels.promptAttach')}
-          onChange={(e) => {
-            addFiles(e.target.files ?? [])
-            e.target.value = '' // same file can be re-picked after removal
-          }}
-        />
+        {!reply && (
+          <Input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+            multiple
+            hidden
+            className="hidden"
+            aria-label={t('panels.promptAttach')}
+            onChange={(e) => {
+              addFiles(e.target.files ?? [])
+              e.target.value = '' // same file can be re-picked after removal
+            }}
+          />
+        )}
         {skillMenu.menu}
         <Textarea
           ref={inputRef}
           variant="bare"
           rows={1}
-          aria-label={ask}
+          aria-label={reply ? t('panels.chatReply') : ask}
+          aria-describedby={reply ? replyLabel : undefined}
           className="block overflow-y-auto phone:max-h-[max(3rem,calc(var(--app-height)*0.15))] px-0.5 placeholder:text-ink-faint desktop:text-copy/5"
           value={text}
           disabled={busy}
           placeholder={
-            scope
-              ? !scope.selector
-                ? t('panels.promptPlaceholderFrame')
-                : t('panels.promptPlaceholderElement')
-              : harness
-                ? t('panels.harnessPlaceholder', { name: harness })
-                : t('panels.promptPlaceholder')
+            reply
+              ? t('panels.chatReplyPlaceholder')
+              : scope
+                ? !scope.selector
+                  ? t('panels.promptPlaceholderFrame')
+                  : t('panels.promptPlaceholderElement')
+                : harness
+                  ? t('panels.harnessPlaceholder', { name: harness })
+                  : t('panels.promptPlaceholder')
           }
           {...skillMenu.inputProps}
           onKeyDown={onKeyDown}
@@ -520,59 +581,63 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
             const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
             if (images.length) {
               e.preventDefault()
-              addFiles(images)
+              if (!reply) addFiles(images)
             }
           }}
         />
-        <div className="mt-2 flex items-center gap-1">
-          <Button
-            size="sm"
-            variant="bare"
-            className="min-w-0 shrink gap-1 px-1.5 phone:min-h-9"
-            disabled={busy}
-            onClick={() => setPicker(true)}
-          >
-            <PlusIcon className="size-3.5" />
-            <span className="truncate">{t('panels.orbitContext')}</span>
-          </Button>
-          <Button
-            variant="bare"
-            size="icon-sm"
-            className="size-7 rounded-row text-ink-soft phone:size-9"
-            aria-label={t('panels.promptAttach')}
-            title={t('panels.promptAttachTitle')}
-            disabled={busy}
-            onClick={() => fileRef.current?.click()}
-          >
-            <AttachmentIcon className="size-3.5" />
-          </Button>
-          <Button
-            variant="bare"
-            size="icon-sm"
-            className="size-7 rounded-row text-ink-soft phone:size-9"
-            aria-label={t('skills.menuLabel')}
-            title={t('skills.menuButton')}
-            disabled={busy}
-            /* keep the field's caret: the / goes where the person was typing */
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={skillMenu.openMenu}
-          >
-            <BookOpenIcon className="size-3.5" />
-          </Button>
-          <span className="flex-1" />
-          <ModelPicker disabled={busy} />
-        </div>
+        {!reply && (
+          <div className="mt-2 flex items-center gap-1">
+            <Button
+              size="sm"
+              variant="bare"
+              className="min-w-0 shrink gap-1 px-1.5 phone:min-h-9"
+              disabled={busy}
+              onClick={() => setPicker(true)}
+            >
+              <PlusIcon className="size-3.5" />
+              <span className="truncate">{t('panels.orbitContext')}</span>
+            </Button>
+            <Button
+              variant="bare"
+              size="icon-sm"
+              className="size-7 rounded-row text-ink-soft phone:size-9"
+              aria-label={t('panels.promptAttach')}
+              title={t('panels.promptAttachTitle')}
+              disabled={busy}
+              onClick={() => fileRef.current?.click()}
+            >
+              <AttachmentIcon className="size-3.5" />
+            </Button>
+            <Button
+              variant="bare"
+              size="icon-sm"
+              className="size-7 rounded-row text-ink-soft phone:size-9"
+              aria-label={t('skills.menuLabel')}
+              title={t('skills.menuButton')}
+              disabled={busy}
+              /* keep the field's caret: the / goes where the person was typing */
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={skillMenu.openMenu}
+            >
+              <BookOpenIcon className="size-3.5" />
+            </Button>
+            <span className="flex-1" />
+            <ModelPicker disabled={busy} />
+          </div>
+        )}
         <div className="mt-2 flex items-center justify-end gap-2 border-t border-line-soft pt-2">
-          <Button
-            size="sm"
-            className="min-h-8 min-w-0 flex-1 gap-1 rounded-control px-1.5 phone:min-h-10 sm:flex-initial sm:px-3"
-            disabled={busy || attachments.length > 0}
-            onClick={() => void copy()}
-            title={attachments.length ? t('panels.orbitUpload') : t('panels.orbitCopy')}
-          >
-            <CopyIcon className="size-3.5" />
-            <span className="truncate">{t('panels.orbitCopy')}</span>
-          </Button>
+          {!reply && (
+            <Button
+              size="sm"
+              className="min-h-8 min-w-0 flex-1 gap-1 rounded-control px-1.5 phone:min-h-10 sm:flex-initial sm:px-3"
+              disabled={busy || attachments.length > 0}
+              onClick={() => void copy()}
+              title={attachments.length ? t('panels.orbitUpload') : t('panels.orbitCopy')}
+            >
+              <CopyIcon className="size-3.5" />
+              <span className="truncate">{t('panels.orbitCopy')}</span>
+            </Button>
+          )}
           {/* the meter rides on the send button; a disabled button takes no
               pointer events, so the span under it is what the tooltip hangs on */}
           <Tooltip label={meter ?? t('panels.promptSendTooltip')} side="top" align="end">
@@ -588,11 +653,15 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
                 size="sm"
                 className="min-h-8 min-w-0 rounded-control px-2 phone:min-h-10"
                 type="submit"
-                aria-label={t('panels.promptSend')}
+                // A fast reply can restore a nonempty ordinary draft between clicks.
+                onClick={(event) => {
+                  if (event.detail > 1) event.preventDefault()
+                }}
+                aria-label={t(reply ? 'panels.chatSendReply' : 'panels.promptSend')}
                 disabled={busy || !text.trim()}
               >
-                <span className="truncate">{ask}</span>
-                {send?.status === 'busy' ? (
+                <span className="truncate">{reply ? t('panels.chatSendReply') : ask}</span>
+                {reply?.busy || send?.status === 'busy' ? (
                   <span aria-hidden>…</span>
                 ) : (
                   <ArrowUpIcon className="size-3.5" strokeWidth={1.6} />
@@ -603,7 +672,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
         </div>
       </form>
       {/* the picked connection's sign-in lapsed: whatever is sent fails until it is reconnected */}
-      {picked?.runner.signedOut && (
+      {!reply && picked?.runner.signedOut && (
         <div className="flex items-center gap-2">
           <Note tone="error" size="sm" className="min-w-0 text-caption">
             {t('panels.promptSignedOut', { name: picked.runner.name })}
@@ -621,7 +690,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
       {(error || sent) && (
         <div className="text-caption">
           {error ? (
-            <Note tone="error" size="sm" className="text-caption">
+            <Note role="alert" tone="error" size="sm" className="text-caption">
               {error}
             </Note>
           ) : (

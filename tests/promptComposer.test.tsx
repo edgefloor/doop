@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Canvas } from '../shared/types'
+import type { AgentTask, Canvas, TaskFeedback } from '../shared/types'
 
 /**
  * The prompt composer lives at the bottom of the Agents tab: Enter
@@ -12,6 +12,8 @@ import type { Canvas } from '../shared/types'
 
 const mocks = vi.hoisted(() => ({
   addCard: vi.fn(() => Promise.resolve({})),
+  retryTaskFeedback: vi.fn<typeof import('../src/lib/api').api.retryTaskFeedback>(),
+  sendTaskFeedback: vi.fn<typeof import('../src/lib/api').api.sendTaskFeedback>().mockResolvedValue({}),
   copyCanvasPrompt: vi.fn(() => Promise.resolve()),
   orbitInstructions: vi.fn<typeof import('../src/lib/api').api.orbitInstructions>(),
   saveOrbitInstructions: vi.fn<typeof import('../src/lib/api').api.saveOrbitInstructions>(),
@@ -24,6 +26,8 @@ vi.mock('../src/lib/canvasPrompt', () => ({ copyCanvasPrompt: mocks.copyCanvasPr
 vi.mock('../src/lib/api', () => ({
   api: {
     addCard: mocks.addCard,
+    sendTaskFeedback: mocks.sendTaskFeedback,
+    retryTaskFeedback: mocks.retryTaskFeedback,
     orbitInstructions: mocks.orbitInstructions,
     saveOrbitInstructions: mocks.saveOrbitInstructions,
     frameVersions: mocks.frameVersions,
@@ -69,9 +73,9 @@ async function render() {
   )
 }
 
-function composer(): HTMLTextAreaElement {
-  const ta = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask Orbit"]')
-  if (!ta) throw new Error('composer not rendered')
+function composer(label = 'Ask Orbit'): HTMLTextAreaElement {
+  const ta = container.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)
+  if (!ta) throw new Error(`${label} composer not rendered`)
   return ta
 }
 
@@ -103,9 +107,9 @@ async function type(text: string, ta = composer()) {
   })
 }
 
-async function press(key: string, init: KeyboardEventInit = {}) {
+async function press(key: string, init: KeyboardEventInit = {}, ta = composer()) {
   await act(async () => {
-    composer().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
   })
 }
 
@@ -119,7 +123,10 @@ beforeEach(() => {
   useStore.setState({
     canvas,
     panelTab: 'tasks',
+    tasks: [],
+    feedback: [],
     composerFocusAt: 0,
+    limitWall: false,
     composerDrafts: {},
     orbitDraft: undefined,
     composerSend: null,
@@ -137,6 +144,232 @@ const frameOn = (canvasId: string, id: string) =>
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+})
+
+async function pasteImages(...sizes: number[]) {
+  const clipboard = new DataTransfer()
+  for (const [i, size] of sizes.entries()) {
+    const file = new File([], `page-${i}.png`, { type: 'image/png' })
+    Object.defineProperty(file, 'size', { value: size })
+    clipboard.items.add(file)
+  }
+  await act(async () => {
+    composer().dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true }))
+  })
+}
+
+describe('replies in the Agents tab', () => {
+  const task: AgentTask = {
+    id: 'hero',
+    queuedBy: 'Alice',
+    queuedByUserId: 'alice',
+    agentName: 'Doop',
+    color: '#000',
+    status: 'Design a hero',
+    startedAt: 1,
+    endedAt: 2,
+    reply: 'Added a headline.',
+  }
+  const feedback: TaskFeedback = {
+    id: 'follow-up',
+    taskId: task.id,
+    canvasId: canvas.id,
+    agentName: 'Doop',
+    from: 'Alice',
+    fromUserId: 'alice',
+    text: 'Make it blue',
+    at: 3,
+  }
+  function replyButtons() {
+    const buttons = container.querySelectorAll<HTMLButtonElement>('section[aria-label="Chat with the agents"] button')
+    return Array.from(buttons).filter((b) => b.textContent === 'Reply' || b.getAttribute('aria-label') === 'Reply')
+  }
+
+  beforeEach(() => {
+    useStore.setState({ tasks: [task] })
+  })
+
+  it('only offers Reply on completed exchanges belonging to this account', async () => {
+    useStore.setState({
+      tasks: [
+        task,
+        { ...task, id: 'other', queuedByUserId: 'bob', status: 'Another hero' },
+        { ...task, id: 'working', endedAt: undefined, status: 'Still working' },
+        { ...task, id: 'failed', failedAt: 2, status: 'Failed task' },
+      ],
+    })
+    await render()
+    expect(replyButtons()).toHaveLength(1)
+    await click('Reply')
+    await type('Try again', composer('Reply'))
+    await click('Send reply')
+    expect(mocks.sendTaskFeedback).toHaveBeenCalledWith(task.id, 'Try again')
+  })
+
+  it('keeps task replies out of a read-only canvas', async () => {
+    useStore.setState({ canvas: { ...canvas, role: 'view' } })
+    await render()
+    expect(replyButtons()).toHaveLength(0)
+    expect(container.querySelector('textarea[aria-label="Reply"]')).toBeNull()
+  })
+
+  it.each(['Escape', 'Cancel reply'])('focuses a separate field and restores the draft on %s', async (cancel) => {
+    await render()
+    await type('An unrelated draft')
+    const trigger = button('Reply')
+    await act(async () => {
+      trigger.focus()
+      trigger.click()
+    })
+    const field = composer('Reply')
+    expect(document.activeElement).toBe(field)
+    expect(field.value).toBe('')
+    expect(container.querySelector('textarea[aria-label="Ask Orbit"], button[aria-label="Send"]')).toBeNull()
+    expect(container.querySelector('button[aria-label="Attach images"]')).toBeNull()
+    await type('Leave this unsent', field)
+    expect(useStore.getState().composerDrafts.c1).toBe('An unrelated draft')
+    if (cancel === 'Escape') await press('Escape', {}, field)
+    else await click('Cancel reply')
+    expect(container.querySelector('textarea[aria-label="Reply"]')).toBeNull()
+    expect(composer().value).toBe('An unrelated draft')
+    expect(mocks.sendTaskFeedback).not.toHaveBeenCalled()
+    expect(mocks.addCard).not.toHaveBeenCalled()
+  })
+
+  it('continues saved feedback on the original task without a selection, sending only on plain Enter', async () => {
+    useStore.setState({
+      tasks: [{ ...task, id: 'later', status: 'Design a footer', startedAt: 5, endedAt: 6 }, task],
+      feedback: [{ ...feedback, claimedBy: 'Doop', completedAt: 4, reply: 'Changed the color.' }],
+    })
+    await render()
+    await type('Save for later')
+    const replies = replyButtons()
+    expect(replies).toHaveLength(3)
+    await act(async () => replies[1]!.click())
+    const field = composer('Reply')
+    const label = document.getElementById(field.getAttribute('aria-describedby')!)
+    expect(label?.textContent).toContain(task.status)
+    await type('  Darker blue  ', field)
+    await press('Enter', { shiftKey: true }, field)
+    await press('Enter', { isComposing: true }, field)
+    await press('Enter', { repeat: true }, field)
+    expect(mocks.sendTaskFeedback).not.toHaveBeenCalled()
+    await press('Enter', {}, field)
+    expect(mocks.sendTaskFeedback).toHaveBeenCalledExactlyOnceWith(task.id, 'Darker blue')
+    expect(mocks.addCard).not.toHaveBeenCalled()
+    expect(composer().value).toBe('Save for later')
+  })
+
+  it('blocks duplicate sends while pending and keeps a failed reply for retry', async () => {
+    let fail!: (error: Error) => void
+    mocks.sendTaskFeedback.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+    await render()
+    await click('Reply')
+    await type('  Tighten the spacing  ', composer('Reply'))
+    const send = button('Send reply')
+    await act(async () => send.click())
+    await act(async () => send.click())
+    await press('Enter', {}, composer('Reply'))
+    expect(mocks.sendTaskFeedback).toHaveBeenCalledExactlyOnceWith(task.id, 'Tighten the spacing')
+    expect(button('Cancel reply').disabled).toBe(true)
+    await switchTab('activity')
+    await act(async () => fail(new Error('Could not send feedback')))
+    await switchTab('tasks')
+    expect(container.querySelector('[role=alert]')?.textContent).toContain('try again')
+    expect(composer('Reply').value.trim()).toBe('Tighten the spacing')
+    await click('Send reply')
+    expect(mocks.sendTaskFeedback).toHaveBeenCalledTimes(2)
+    expect(mocks.sendTaskFeedback).toHaveBeenLastCalledWith(task.id, 'Tighten the spacing')
+    expect(mocks.addCard).not.toHaveBeenCalled()
+    expect(composer().value).toBe('')
+  })
+
+  it('keeps selection, attachments and the independent send separate from a harness reply', async () => {
+    useStore.setState({
+      tasks: [{ ...task, runner: { provider: 'claude-local' } }],
+      canvas: { ...canvas, frames: [frameOn(canvas.id, 'selected')] },
+    })
+    useStore.getState().select('selected')
+    await render()
+    await type('A new card')
+    await pasteImages(10)
+    await click('Reply')
+    expect(container.querySelector('img[alt="page-0.png"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Remove frame scope"]')).toBeNull()
+    await type('Keep the illustration, just calm the typography', composer('Reply'))
+    mocks.sendTaskFeedback.mockResolvedValueOnce(feedback)
+    await click('Send reply')
+    expect(mocks.sendTaskFeedback).toHaveBeenCalledExactlyOnceWith(
+      task.id,
+      'Keep the illustration, just calm the typography',
+    )
+    expect(mocks.uploadImageFrames).not.toHaveBeenCalled()
+    expect(useStore.getState().feedback).toEqual([feedback])
+    expect(container.querySelector('img[alt="page-0.png"]')).toBeTruthy()
+    expect(composer().value).toBe('A new card')
+    // A second click at the same position now lands on the restored Send button.
+    await act(async () => {
+      button('Send').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }))
+    })
+    expect(mocks.addCard).not.toHaveBeenCalled()
+    await press('Enter')
+    expect(mocks.addCard).toHaveBeenCalledExactlyOnceWith(
+      canvas.id,
+      'A new card',
+      ['doop'],
+      [],
+      { frameId: 'selected' },
+      undefined,
+      { scope: { frameId: 'selected' } },
+    )
+  })
+
+  it('does not turn a reply into a new card if its target disappears', async () => {
+    await render()
+    await click('Reply')
+    await type('Try again', composer('Reply'))
+    await act(async () => useStore.getState().setTasks([]))
+    await click('Send reply')
+    expect(composer('Reply').value).toBe('Try again')
+    expect(container.querySelector('[role=alert]')?.textContent).toContain('no longer available')
+    expect(mocks.sendTaskFeedback).not.toHaveBeenCalled()
+    expect(mocks.addCard).not.toHaveBeenCalled()
+    await click('Cancel reply')
+  })
+
+  it('keeps the reply for the requester when the task allowance is exhausted', async () => {
+    const { ApiError } = await import('../src/lib/api')
+    const limit = Object.assign(new ApiError(403, ''), { status: 403, body: { error: 'resident_limit' } })
+    mocks.sendTaskFeedback.mockRejectedValueOnce(limit)
+    await render()
+    await click('Reply')
+    await type('Try again', composer('Reply'))
+    const version = useStore.getState().allowanceVersion
+    await click('Send reply')
+    expect(useStore.getState().limitWall).toBe(true)
+    expect(useStore.getState().allowanceVersion).toBeGreaterThan(version)
+    expect(composer('Reply').value).toBe('Try again')
+    await click('Cancel reply')
+  })
+
+  it('retries failed feedback once by its own id and keeps a newer answer from the room', async () => {
+    const failed = { ...feedback, claimedBy: 'Doop', failedAt: 4, failureReason: 'Interrupted' }
+    useStore.setState({ feedback: [failed, { ...failed, id: 'other', fromUserId: 'bob' }] })
+    let finish!: (value: TaskFeedback) => void
+    mocks.retryTaskFeedback.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    await render()
+    const actions = container.querySelectorAll('section[aria-label="Chat with the agents"] button')
+    expect(Array.from(actions, (action) => action.textContent)).toEqual(['Reply', 'Retry'])
+    await click('Retry')
+    await click('Retry')
+    expect(mocks.retryTaskFeedback).toHaveBeenCalledExactlyOnceWith(feedback.id)
+    expect(mocks.sendTaskFeedback).not.toHaveBeenCalled()
+    await act(async () => {
+      useStore.getState().upsertFeedback({ ...feedback, completedAt: 6, claimedBy: 'Doop', reply: 'Revised.' })
+      finish(feedback)
+    })
+    expect(container.textContent).toContain('Revised.')
+  })
 })
 
 describe('the Agents tab composer', () => {
@@ -254,18 +487,6 @@ describe('the Agents tab composer', () => {
       },
     )
   })
-
-  async function pasteImages(...sizes: number[]) {
-    const clipboard = new DataTransfer()
-    for (const [i, size] of sizes.entries()) {
-      const file = new File([], `page-${i}.png`, { type: 'image/png' })
-      Object.defineProperty(file, 'size', { value: size })
-      clipboard.items.add(file)
-    }
-    await act(async () => {
-      composer().dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true }))
-    })
-  }
 
   it.each([
     { scope: 'a personal canvas', workspaceId: undefined },

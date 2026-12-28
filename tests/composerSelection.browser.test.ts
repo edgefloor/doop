@@ -5,16 +5,50 @@ import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest, serveBuilt, type BuiltServer } from './browser'
 import { Client, freePort, startServer, type Server } from './harness'
 
-describe.skipIf(!findBrowserPath())('prompting with a frame selection', () => {
+describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
   const pages = pagePerTest()
   let web: BuiltServer
   let server: Server
   let instructions = ''
   let attempts = 0
+  // A reviewer can finish the initial conversation with a text-only answer.
+  const brief = '@polish Review the night market poster'
+  const firstAnswer = 'The poster has an indigo illustration.'
+  const followUp = 'Keep the illustration, just calm the typography'
+  const secondAnswer = 'The poster now uses a lighter weight.'
+  let conversation = ''
   const model = createServer(async (request, response) => {
     let body = ''
     for await (const chunk of request) body += chunk
-    const message = body && JSON.parse(body).messages?.[0]?.content
+    const messages = body && JSON.parse(body).messages
+    const message = messages?.[0]?.content
+    // The memory distiller also sees completed feedback but has no chat history.
+    if (body.includes(brief) || (messages?.length > 1 && body.includes(followUp))) {
+      conversation = JSON.stringify(messages)
+      const text = body.includes(followUp) ? secondAnswer : firstAnswer
+      const events = [
+        {
+          type: 'message_start',
+          message: {
+            id: 'm',
+            type: 'message',
+            role: 'assistant',
+            model: 'fake',
+            content: [],
+            usage: { input_tokens: 1, output_tokens: 0 },
+          },
+        },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+        { type: 'message_stop' },
+      ]
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      for (const event of events) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+      response.end()
+      return
+    }
     if (typeof message === 'string' && message.includes('Redesign these screens')) {
       instructions = message
       attempts++
@@ -46,6 +80,43 @@ describe.skipIf(!findBrowserPath())('prompting with a frame selection', () => {
     await web?.close()
     await new Promise<void>((resolve) => model.close(() => resolve()))
   })
+
+  it('resumes the original conversation from a saved follow-up after reload', async () => {
+    const owner = await new Client(server).signUp('reply@test.dev', 'Reply Tester')
+    await owner.put('/api/me/onboarding', { role: null, intent: null })
+    const canvas = await (await owner.post('/api/canvases', { name: 'Poster' })).json()
+    const page = await pages.open()
+    await page.setViewport({ width: 1500, height: 900 })
+    await page
+      .browserContext()
+      .setCookie(...Array.from(owner.cookies, ([name, value]) => ({ name, value, domain: 'localhost' })))
+    await page.goto(`${web.origin}/c/${canvas.id}`)
+    const composer = 'textarea[aria-label="Ask Orbit"]'
+    await page.waitForSelector(composer, { visible: true })
+    await page.type(composer, brief)
+    const saved = page.waitForResponse((response) => response.url().endsWith(`/canvases/${canvas.id}/cards`))
+    await page.keyboard.press('Enter')
+    const card = await (await saved).json()
+    const chat = 'section[aria-label="Chat with the agents"]'
+    const reply = async (text: string) => {
+      await page.type('textarea[aria-label="Reply"]', text)
+      const sent = page.waitForResponse((response) => response.url().endsWith('/feedback'))
+      await page.keyboard.press('Enter')
+      expect(await (await sent).json()).toMatchObject({ taskId: card.id, text })
+    }
+    await page.waitForSelector(chat + ' button::-p-text(Reply)')
+    await page.click(chat + ' button::-p-text(Reply)')
+    await reply(followUp)
+    await page.waitForSelector(chat + ' ::-p-text(' + secondAnswer + ')')
+    await page.reload()
+    await page.waitForSelector(chat + ' ::-p-text(' + secondAnswer + ')')
+    const replies = await page.$$(chat + ' button::-p-text(Reply)')
+    expect(replies).toHaveLength(2)
+    await replies[1]!.click()
+    await reply('What did we change?')
+    await expect.poll(() => conversation, { timeout: 15_000 }).toContain('What did we change?')
+    for (const turn of [brief, firstAnswer, followUp, secondAnswer]) expect(conversation).toContain(turn)
+  }, 60_000)
 
   it('sends the three selected frames and retries the same failed card on a second Send', async () => {
     /* straight to the server, not through the web server: that listens on `localhost`, which is
