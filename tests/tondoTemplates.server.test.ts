@@ -39,10 +39,11 @@ it('restores a pinned selection after edits and deletion, with independent files
   const next = await ok(owner.post(url + '/frames', { name: 'Next' }))
   const other = await ok(owner.post(url + '/frames', { name: 'Draft' }))
   await ok(owner.put(url + '/pages/' + main.pageId + '/flow-start', { frameId: main.id }))
+  await ok(owner.post(url + '/components', { name: 'Icon', html: '<span>+</span>', autoProps: false }))
   const { component } = await ok(
     owner.post(url + '/components', {
       name: 'Badge',
-      html: '<div data-figma-component="import-key">Save</div>',
+      html: '<div data-figma-component="import-key"><tondo-use component="Icon"></tondo-use>Save</div>',
       autoProps: false,
     }),
   )
@@ -76,7 +77,13 @@ it('restores a pinned selection after edits and deletion, with independent files
   await ok(owner.put(url + '/guidelines/brand', { markdown: 'Use navy.' }))
   await ok(owner.post(url + '/tokens', { name: '--color-ink', type: 'color', value: '#111' }))
   const choices = await ok(owner.get(root + '/source/' + source.id))
-  expect(choices.frames).toContainEqual({ name: 'Main', id: main.id, pageId: main.pageId })
+  expect(choices.frames).toContainEqual({
+    name: 'Main',
+    id: main.id,
+    pageId: main.pageId,
+    width: main.width,
+    height: main.height,
+  })
   expect(JSON.stringify(choices)).not.toContain('html')
   const body = {
     ...publish,
@@ -124,11 +131,120 @@ it('restores a pinned selection after edits and deletion, with independent files
   const copiedImage = await owner.get(new URL(copiedCSS.match(/url\(([^)]+)\)/)![1]!).pathname)
   expect(Buffer.from(await copiedImage.arrayBuffer()).toString('base64')).toBe(png)
   expect((await student.get('/api/canvases/' + first.canvasId)).status).toBe(403)
+  const review = await ok(owner.get(`${root}/${v1.id}/1/preview`))
+  const copyFrame = async (index: number) => {
+    const selection = { pageIds: [review.pages[0].id], frameIds: [review.frames[index].id] }
+    const result = await ok(owner.post(launch, { ...input, requestId: 'frame-' + index, selection }))
+    return ok(owner.get('/api/canvases/' + result.canvasId))
+  }
+  const mainOnly = await copyFrame(0)
+  expect(mainOnly.frames).toMatchObject([{ name: 'Main' }])
+  expect(mainOnly.components.map((def: { name: string }) => def.name).sort()).toEqual(['Badge', 'Icon'])
+  for (const def of mainOnly.components) expect(mainOnly.frames[0].html).toContain(def.id)
+  expect(mainOnly.frames[0].html).not.toContain('navigate:')
+  expect(mainOnly.components[0].id).not.toBe(copy.components[0].id)
+  expect(await server.sql(`SELECT ext FROM assets WHERE canvas_id = '${mainOnly.id}' ORDER BY ext`)).toEqual([
+    { ext: 'css' },
+    { ext: 'png' },
+  ])
+  const nextOnly = await copyFrame(1)
+  expect(nextOnly.frames).toMatchObject([{ name: 'Next' }])
+  expect(nextOnly.pages[0].startFrameId).toBeUndefined()
+  expect(nextOnly.components ?? []).toEqual([])
+  expect(await server.sql(`SELECT ext FROM assets WHERE canvas_id = '${nextOnly.id}'`)).toEqual([])
+
   const second = await ok(owner.post(launch, { ...input, template: { id: v1.id, version: 2 }, requestId: 'new' }))
   expect(JSON.stringify(await ok(owner.get('/api/canvases/' + second.canvasId)))).toContain('Version two')
   expect((await student.post(launch, input)).status).toBe(404)
   expect((await owner.post(launch, { ...input, brand })).status).toBe(403)
   expect((await owner.post(launch, { ...input, template: { id: v1.id, version: 3 } })).status).toBe(404)
+})
+
+it('previews only published metadata and copies reviewed pages and frames from that exact version', async () => {
+  const source = await ok(owner.post('/api/canvases', { name: 'Review' }))
+  const url = '/api/canvases/' + source.id
+  const other = { id: 'alternate', name: 'Alternate' }
+  await ok(owner.put(url + '/pages', { expectedPages: source.pages, pages: [...source.pages, other] }))
+  const start = await ok(owner.post(url + '/frames', { name: 'Start', width: 640, height: 480 }))
+  const end = await ok(owner.post(url + '/frames', { name: 'End', hidden: true, locked: true }))
+  const omit = await ok(owner.post(url + '/frames', { name: 'Omit', pageId: other.id }))
+  await ok(
+    owner.patch('/api/frames/' + start.id, {
+      html: `<button data-tondo-action="navigate:${end.id}">Go</button><div data-tondo-action="overlay:${omit.id}"></div>`,
+    }),
+  )
+  for (const pageId of [start.pageId, other.id]) {
+    const id = pageId === other.id ? 'removed' : 'kept'
+    await ok(owner.put(url + '/guides/' + id, { id, pageId, axis: 'v', at: 10 }))
+  }
+  const body = { ...publish, canvasId: source.id }
+  const { id } = await ok(owner.post(root, body))
+  await ok(owner.patch('/api/frames/' + start.id, { name: 'Revised' }))
+  await ok(owner.post(root, { ...body, id }))
+  const preview = (version: string) => `${root}/${id}/${version}/preview`
+  expect((await new Client(server).get(preview('1'))).status).toBe(401)
+  expect((await student.get(preview('1'))).status).toBe(404)
+  expect((await owner.get(preview('3'))).status).toBe(404)
+  for (const invalid of ['0', '1.2', '1junk', '2147483648'])
+    expect((await owner.get(preview(invalid))).status).toBe(400)
+
+  const response = await owner.get(preview('1'))
+  expect(response.status).toBe(200)
+  expect(response.headers.get('cache-control')).toContain('no-store')
+  const review = await response.json()
+  const [page, alternate] = review.pages
+  const [first, last, excluded] = review.frames
+  expect(review).toEqual({
+    canCopy: true,
+    pages: [
+      { id: expect.any(String), name: source.pages[0].name },
+      { id: expect.any(String), name: other.name },
+    ],
+    frames: [
+      { id: expect.any(String), pageId: page.id, name: 'Start', width: 640, height: 480 },
+      {
+        id: expect.any(String),
+        pageId: page.id,
+        name: 'End',
+        width: end.width,
+        height: end.height,
+        hidden: true,
+        locked: true,
+      },
+      { id: expect.any(String), pageId: alternate.id, name: 'Omit', width: omit.width, height: omit.height },
+    ],
+  })
+  for (const raw of [source.id, start.pageId, other.id, start.id, end.id, omit.id])
+    expect(JSON.stringify(review)).not.toContain(raw)
+  const revised = await ok(owner.get(preview('2')))
+  expect(revised.frames[0].name).toBe('Revised')
+  const input = { template: { id, version: 1 }, requestId: 'review', name: 'Reviewed' }
+  const launch = root + '/instantiate'
+  const selection = { pageIds: [page.id], frameIds: [first.id, last.id] }
+  for (const invalid of [
+    { ...selection, pageIds: [] },
+    { ...selection, frameIds: [] },
+    { ...selection, pageIds: [page.id, 'foreign'] },
+    { ...selection, frameIds: [first.id, first.id] },
+    { ...selection, frameIds: [excluded.id] },
+    { ...selection, frameIds: [start.id] },
+    { ...selection, frameIds: [revised.frames[0].id] },
+    { ...selection, html: '<div></div>' },
+  ])
+    expect((await owner.post(launch, { ...input, selection: invalid })).status).toBe(400)
+  const request = { ...input, selection }
+  const result = await ok(owner.post(launch, request))
+  expect(await ok(owner.post(launch, request))).toEqual(result)
+  expect((await owner.post(launch, input)).status).toBe(409)
+  const copy = await ok(owner.get('/api/canvases/' + result.canvasId))
+  expect(copy.pages).toMatchObject([{ name: page.name }])
+  expect(copy.guides).toMatchObject([{ pageId: copy.pages[0].id }])
+  expect(copy.frames).toMatchObject([{ name: 'Start' }, { name: 'End', hidden: true, locked: true }])
+  expect(copy.frames[0].html).toContain('navigate:' + copy.frames[1].id)
+  expect(copy.frames[0].html).not.toContain('overlay:')
+  for (const published of [page, alternate, first, last, excluded])
+    expect(JSON.stringify(copy)).not.toContain(published.id)
+  expect(await ok(owner.get(preview('1')))).toEqual(review)
 })
 
 it('validates source ownership, selection, metadata, assets and pinned dependencies', async () => {
@@ -189,6 +305,9 @@ it('scopes organization versions to active members and keeps independent copies 
   expect((await owner.post(root, body)).status).toBe(403)
   const published = await ok(owner.post(root + query, body))
   const version = { id: published.id, version: 1 }
+  const preview = `${root}/${published.id}/1/preview`
+  expect((await student.get(preview)).status).toBe(404)
+  expect((await ok(student.get(preview + query))).canCopy).toBe(true)
   const catalog = await ok(student.get(root + query))
   expect(catalog.scopes).toEqual(['personal'])
   expect(catalog.items).toMatchObject([{ ...version, canPublish: false }])
@@ -203,8 +322,13 @@ it('scopes organization versions to active members and keeps independent copies 
   const request = { template: version, requestId: 'lesson', name: 'Exercise' }
   const copy = await ok(student.post(root + '/instantiate' + query, request))
   expect((await owner.get('/api/canvases/' + copy.canvasId)).status).toBe(403)
+  await ok(owner.patch(workspace, { personalCanvases: 'off' }))
+  expect((await ok(student.get(preview + query))).canCopy).toBe(false)
+  expect((await student.post(root + '/instantiate' + query, { ...request, requestId: 'blocked' })).status).toBe(403)
+  await ok(owner.patch(workspace, { personalCanvases: 'allowed' }))
   const me = await ok(student.get('/api/me'))
   await ok(owner.delete(workspace + '/members/' + me.id))
+  expect((await student.get(preview + query)).status).toBe(403)
   expect((await student.post(root + '/instantiate' + query, request)).status).toBe(403)
 })
 

@@ -23,14 +23,26 @@ export type TemplateSummary = ResourceChoice &
     canPublish: boolean
   }
 
+export type TemplateSource = {
+  pages: { id: string; name: string }[]
+  frames: {
+    id: string
+    pageId: string
+    name: string
+    width: number
+    height: number
+    hidden?: boolean
+    locked?: boolean
+  }[]
+}
+
+/** Only identifiers from the published version can be used to select a copy. */
+export type TemplatePreview = TemplateSource & { canCopy: boolean }
+
 export type TemplateInstance = {
   template: ResourceVersion
+  selection?: TemplatePublish['selection']
   name: string
   requestId: string
   brand?: BrandApplication
-}
-
-export type TemplateSource = {
-  pages: { id: string; name: string }[]
-  frames: { id: string; pageId: string; name: string }[]
 }

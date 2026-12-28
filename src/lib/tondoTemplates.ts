@@ -1,5 +1,11 @@
 import { resourceChoices, type ResourceChoices, type ResourceVisibility } from '../../shared/tondoResources'
-import type { TemplateInstance, TemplatePublish, TemplateSource, TemplateSummary } from '../../shared/tondoTemplates'
+import type {
+  TemplateInstance,
+  TemplatePreview,
+  TemplatePublish,
+  TemplateSource,
+  TemplateSummary,
+} from '../../shared/tondoTemplates'
 import { ApiError, req } from './api'
 
 function scoped(path: string, workspaceId?: string | null) {
@@ -26,6 +32,11 @@ function submit<T>(path: string, workspaceId: string | null, input: TemplatePubl
 
 export function publishTemplate(workspaceId: string | null, input: TemplatePublish) {
   return submit<TemplateSummary>(root, workspaceId, input)
+}
+
+export function previewTemplate(workspaceId: string | null, item: TemplateSummary, signal: AbortSignal) {
+  const path = root + '/' + encodeURIComponent(item.id) + '/' + item.version + '/preview'
+  return req<TemplatePreview>(scoped(path, workspaceId), { signal })
 }
 
 export function instantiateTemplate(workspaceId: string | null, input: TemplateInstance) {

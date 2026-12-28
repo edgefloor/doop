@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { TemplateSummary } from '../../shared/tondoTemplates'
 import { AppRail, railLayout } from '@/components/AppRail'
 import { TemplateCover } from '@/components/templates/TemplateCover'
@@ -10,11 +10,12 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DashContent, DashHeader, DashLayout, DashMain, DashSubtitle, DashTitle } from '@/components/ui/dash'
 import { EmptyState } from '@/components/ui/empty-state'
-import { ArrowRightIcon, GridIcon, LayoutTemplateIcon, SearchIcon } from '@/components/ui/icons'
+import { ArrowRightIcon, FrameIcon, GridIcon, LayoutTemplateIcon, PageIcon, SearchIcon } from '@/components/ui/icons'
 import { Pressable } from '@/components/ui/pressable'
 import { SearchField } from '@/components/ui/search-field'
 import { Skeleton } from '@/components/ui/skeleton'
 import { MetaLine, Tile, TileBody } from '@/components/ui/tile'
+import { authClient } from '@/lib/auth'
 import { useT } from '@/lib/i18n'
 import { navigate } from '@/lib/navigate'
 
@@ -23,7 +24,11 @@ const grid = 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,248px),1fr))] gap
 export function Templates({ workspaceId }: { workspaceId: string | null }) {
   const t = useT()
   const { catalog, error, retry } = useTemplateCatalog(workspaceId)
-  const [detail, setDetail] = useState<{ versions: TemplateSummary[]; selected: TemplateSummary } | null>(null)
+  const [detail, setDetail] = useState<{
+    versions: TemplateSummary[]
+    selected: TemplateSummary
+    initialSearch?: string
+  } | null>(null)
 
   function pickCanvas() {
     navigate(workspaceId ? '/?scope=' + encodeURIComponent('ws:' + workspaceId) : '/?scope=mine')
@@ -94,7 +99,10 @@ export function Templates({ workspaceId }: { workspaceId: string | null }) {
                 }
               />
             ) : (
-              <Gallery groups={catalog.groups} onOpen={(versions, selected) => setDetail({ versions, selected })} />
+              <Gallery
+                groups={catalog.groups}
+                onOpen={(versions, selected, initialSearch) => setDetail({ versions, selected, initialSearch })}
+              />
             )}
           </div>
         </DashContent>
@@ -109,14 +117,28 @@ function Gallery({
   onOpen,
 }: {
   groups: TemplateSummary[][]
-  onOpen: (versions: TemplateSummary[], selected: TemplateSummary) => void
+  onOpen: (versions: TemplateSummary[], selected: TemplateSummary, initialSearch?: string) => void
 }) {
   const t = useT()
   const searchInput = useRef<HTMLInputElement>(null)
-  const [query, setQuery] = useState('')
-  const [scope, setScope] = useState('')
-  const [category, setCategory] = useState('')
-  const [tag, setTag] = useState('')
+  const { data: session } = authClient.useSession()
+  // Keep the search on this history entry so Back can find the same tile
+  // even when a new version arrived while the copy was being edited.
+  const [saved] = useState(() => {
+    const last = history.state?.templates
+    return session && last?.user === session.user.id ? last : undefined
+  })
+  const [query, setQuery] = useState<string>(saved?.query ?? '')
+  const [scope, setScope] = useState<string>(saved?.scope ?? '')
+  const [category, setCategory] = useState<string>(saved?.category ?? '')
+  const [tag, setTag] = useState<string>(saved?.tag ?? '')
+  const origin = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (!saved) return
+    origin.current?.focus({ preventScroll: true })
+    origin.current?.scrollIntoView({ block: 'nearest' })
+    history.replaceState({ ...history.state, templates: undefined }, '')
+  }, [saved])
   const { categories, tags, scopes } = useMemo(() => {
     const versions = groups.flat()
     return {
@@ -146,7 +168,16 @@ function Gallery({
         .toLowerCase()
       return terms.every((term) => text.includes(term))
     })
-    return match ? [{ versions, match }] : []
+    if (!match) return []
+    // Surface the reason for a match buried in the contents. A template's
+    // own name, tags and description shouldn't filter its frame list.
+    const metadata = [match.name, match.description, match.category, ...match.tags, match.lesson?.id]
+      .join(' ')
+      .toLowerCase()
+    const contentTerm = terms.find((term) => !metadata.includes(term))
+    const page = contentTerm && match.pages.find((name) => name.toLowerCase().includes(contentTerm))
+    const frame = contentTerm && !page && match.frames.find((name) => name.toLowerCase().includes(contentTerm))
+    return [{ versions, match, contentTerm, page, frame }]
   })
 
   return (
@@ -203,9 +234,9 @@ function Gallery({
         />
       ) : (
         <div className={grid}>
-          {results.map(({ versions, match }) => (
+          {results.map(({ versions, match, contentTerm, page, frame }) => (
             <Tile key={match.id} tone="solid" className="transition-shadow hover:shadow-elevation-1-hover">
-              <TemplateCover cover={match.cover} />
+              <TemplateCover cover={match.cover} pages={match.pages} />
               <TileBody className="flex flex-1 flex-col gap-1.5 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="truncate text-lead font-semibold tracking-tight" title={match.name}>
@@ -213,6 +244,12 @@ function Gallery({
                   </h2>
                   <Badge tone="outline">{t('templates.revision', { version: match.version })}</Badge>
                 </div>
+                {(page || frame) && (
+                  <div className="flex items-center gap-1.5 text-body">
+                    {page ? <PageIcon size="rail" aria-hidden /> : <FrameIcon size="rail" aria-hidden />}
+                    <span className="truncate">{page || frame}</span>
+                  </div>
+                )}
                 {match.description && (
                   <p className="line-clamp-2 text-body text-ink-soft [overflow-wrap:anywhere]">{match.description}</p>
                 )}
@@ -233,7 +270,12 @@ function Gallery({
               <Pressable
                 className="absolute inset-0 rounded-panel"
                 aria-label={match.name}
-                onClick={() => onOpen(versions, match)}
+                ref={match.id === saved?.id ? origin : undefined}
+                onClick={() => {
+                  const templates = { user: session?.user.id, id: match.id, query, scope, category, tag }
+                  history.replaceState({ ...history.state, templates }, '')
+                  onOpen(versions, match, contentTerm)
+                }}
               />
             </Tile>
           ))}

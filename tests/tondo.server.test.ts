@@ -620,6 +620,11 @@ it('scopes templates to the selected organization and keeps student assets and c
   for (const secret of [source.id, frame.id, path]) expect(JSON.stringify(catalog)).not.toContain(secret)
   expect((await outsider.get(root + '?workspaceId=' + workspaceId)).status).toBe(403)
   expect((await student.get(root + '/source/' + source.id)).status).toBe(403)
+  const preview = root + '/' + template.id + '/1/preview'
+  expect((await outsider.get(preview)).status).toBe(404)
+  const review = await (await student.get(preview)).json()
+  expect(review).toMatchObject({ canCopy: true, frames: [{ name: 'Exercise' }] })
+  for (const secret of [source.id, frame.id, path]) expect(JSON.stringify(review)).not.toContain(secret)
   const input = { template: { id: template.id, version: 1 }, name: 'My exercise', requestId: 'lesson-1' }
   expect((await outsider.post(root + '/instantiate', input)).status).toBe(404)
   const launch = await student.post(root + '/instantiate', input)
@@ -654,5 +659,6 @@ it('scopes templates to the selected organization and keeps student assets and c
     (seat: { role: string }) => seat.role === 'member',
   )
   expect((await act(owner, 'remove', workspaceId, member.id)).ok).toBe(true)
+  expect((await student.get(preview)).status).toBe(403)
   expect((await student.post(root + '/instantiate', input)).status).toBe(403)
 })

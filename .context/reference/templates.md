@@ -12,9 +12,19 @@ persistent. Templates work without add-ons, Brand Kits or Learn.
    linked resources and any design text, before sharing. Add tags, a category, a description and
    optional versioned references as needed.
 3. Open **Templates** in the sidebar, or choose **Start from a template** beside **New canvas**.
-   Search or filter, select a version, name the copy and choose **Use template**.
+   Search or filter, then open a template. Compare versions, expand the cover and review frames by
+   page. Each version remembers its selection while the dialog is open. Name the canvas and choose
+   **Create private copy**. Going back to Templates restores the gallery search and filters.
 4. To update the template, use **Save as template** again and select an existing publication.
    Earlier versions remain available. Existing copies stay independent.
+
+When publishing or copying, all pages and frames start selected. **Clear** lets you start with
+an empty selection. A gallery match inside a large template carries the matching term into its
+preview. Search filters the list without changing the selection. **Only matches** starts a subset
+from a full selection. **Select shown** and **Clear shown** apply just to results. The counts
+include selections outside the search. Removing a frame used to generate a new cover also clears that cover.
+A partial copy keeps tokens, guidelines, relevant components and assets, and drops prototype links
+to omitted frames.
 
 ## Access and storage
 
@@ -28,6 +38,10 @@ persistent. Templates work without add-ons, Brand Kits or Learn.
 - Each version stores a detached design and its own file manifest. A copy receives fresh
   identifiers and assets. Editing or deleting the source leaves published versions intact.
   Public external resources still depend on their hosts. The hosted Community gallery stays disabled.
+- `GET /api/tondo/templates/:id/:version/preview` checks visibility and returns the published page
+  and frame inventory and whether workspace policy allows private copies. Pass those version-specific
+  IDs as `selection.pageIds` and `selection.frameIds` when instantiating a subset. Omit `selection`
+  for a full copy. The server checks permissions again at creation.
 - `mountTemplateRoutes` registers `catalog.templates`. Learn can list versions through
   `GET /api/tondo/templates/versions` and call `instantiate` with an exact id, version, name and
   request ID. Retry the same input and request ID for the same member and workspace to recover

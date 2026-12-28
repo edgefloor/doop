@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/tondoResources'
 import { useT } from '../../lib/i18n'
 import { templateBrands } from '../../lib/tondoTemplates'
+import { Button } from '../ui/button'
 import { Field } from '../ui/field'
 import { Segmented, SegmentedItem } from '../ui/segmented'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
@@ -17,13 +18,15 @@ type Props = {
   workspaceId: string | null
   value?: BrandApplication
   onChange: (value: BrandApplication | undefined) => void
+  onReady?: (ready: boolean) => void
   defaultKit?: BrandApplication
   visibility?: ResourceVisibility
 }
 
-export function BrandPicker({ workspaceId, value, onChange, defaultKit, visibility }: Props) {
+export function BrandPicker({ workspaceId, value, onChange, defaultKit, visibility, onReady }: Props) {
   const t = useT()
   const id = useId()
+  const [attempt, setAttempt] = useState(0)
   const [available, setChoices] = useState<ResourceChoice[] | null>()
   useEffect(() => {
     let live = true
@@ -38,9 +41,8 @@ export function BrandPicker({ workspaceId, value, onChange, defaultKit, visibili
     return () => {
       live = false
     }
-  }, [workspaceId])
+  }, [workspaceId, attempt])
 
-  if (available === undefined) return null
   const choices = available?.filter(
     (item) =>
       !visibility ||
@@ -51,20 +53,32 @@ export function BrandPicker({ workspaceId, value, onChange, defaultKit, visibili
   const selected = value ?? defaultKit
   const kit = choices?.find((item) => selected && versionKey(item) === versionKey(selected.kit))
   const missing = selected && !kit
-  if (!selected && choices?.length === 0) return null
+  useEffect(() => {
+    onReady?.(!missing)
+  }, [missing, onReady])
+  if (available === undefined || (!selected && choices?.length === 0)) return null
+  if (available === null)
+    return (
+      <div role="alert" className="flex items-center justify-between gap-2 text-label text-ink-soft">
+        {t('templates.kitsFailed')}
+        <Button
+          size="sm"
+          onClick={() => {
+            setChoices(undefined)
+            setAttempt(attempt + 1)
+          }}
+        >
+          {t('common.retry')}
+        </Button>
+      </div>
+    )
 
   return (
     <Field
       label={t('templates.templateBrand')}
       labelVariant="form"
       htmlFor={id}
-      hint={
-        missing
-          ? t('templates.kitMissing', { version: selected.kit.version })
-          : available === null
-            ? t('templates.kitsFailed')
-            : undefined
-      }
+      hint={missing ? t('templates.kitMissing', { version: selected.kit.version }) : undefined}
     >
       <Select
         value={value ? versionKey(value.kit) : 'default'}
