@@ -5,6 +5,7 @@ import { readingOrder } from '../shared/frameOrder.ts'
 import { canvasPages, pageFrames } from '../shared/pages.ts'
 import { MAX_PDF_FRAMES, PDF_RENDER_CONCURRENCY } from '../shared/pdfLimits.ts'
 import { composedHtml, wholeDocument } from './frameCompose.ts'
+import { finishAnimationsInPage } from './quickScreenshot.ts'
 import { designPx } from './renderLimits.ts'
 import { settleFonts } from './renderFonts.ts'
 import { frameViewport, loadFramePage, rendererAvailable } from './screenshot.ts'
@@ -90,7 +91,7 @@ export async function renderFramePdfPage(frame: Frame): Promise<Uint8Array> {
 /**
  * One frame printed onto a page of its size: `document` in place of the
  * frame's composed HTML when given (the print export's), and `probe` run in
- * the design's document once its fonts have settled, before it prints.
+ * the design's document once its animations and fonts have settled, before it prints.
  */
 export async function printFramePage<T = undefined>(
   frame: Frame,
@@ -103,7 +104,11 @@ export async function printFramePage<T = undefined>(
     const size = pageSizeFor(frame)
     await page.setViewport(frameViewport(frame.width, frame.height))
     await page.emulateMediaType('screen')
-    const design = page.mainFrame().childFrames()[0] ?? page.mainFrame()
+    const [design] = page.mainFrame().childFrames()
+    if (!design) throw new Error('The frame disappeared before it could be printed.')
+    /* A delayed entrance can leave the entire page blank. Finish it inside
+       the design, before measuring images or waiting for newly revealed type. */
+    await design.evaluate(finishAnimationsInPage)
     await settleFonts(design)
     const probed = options.probe ? await options.probe(design) : undefined
     const pdf = await page.pdf({

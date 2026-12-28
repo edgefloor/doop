@@ -38,7 +38,7 @@ const defaults = {
   exportTitle: 'Exportar do Tondo',
   exportPdfSource: 'Documento PDF',
   exportPdfSourceBlurb: 'Uma página vetorial por frame, o texto continua selecionável.',
-  exportLede: 'Escolha um tipo de documento e selecione os frames para exportar.',
+  exportLede: 'Escolha um formato e selecione os frames para exportar.',
   exportWait: 'Nova tentativa de exportar {label} em {seconds} s…',
   exportSaved: 'Arquivos {label} salvos: {saved}/{total}',
   frameExportLede: panels.frameExportLede,

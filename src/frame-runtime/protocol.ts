@@ -269,8 +269,9 @@ export type RuntimePortMessage =
   | { event: 'edit-click' }
   /** the edited document; `edit` counts the runtime's edits, `discrete` keeps it out of a typing run */
   | { event: 'edited'; html: string; discrete?: boolean; edit?: number }
-  /** a mouse's Back or Forward button let go over a playing screen: the player's step, not the browser's */
   | { event: 'prototype-fullscreen' }
+  | { event: 'prototype-step'; key: 'ArrowLeft' | 'ArrowRight' }
+  /** a mouse's Back or Forward button let go over a playing screen: the player's step, not the browser's */
   | { event: 'side-button'; direction: SideButtonStep }
   /** `tondo:settle` answered, after the saves it waited for */
   | { event: 'settled'; reqId: ReqId | undefined }

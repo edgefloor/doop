@@ -24,8 +24,20 @@ import { Client, sharedServer, type Server } from './harness.ts'
 
 const PX_TO_PT = 72 / 96
 
-function doc(text: string, background: string) {
-  return `<!doctype html><html><body style="margin:0;background:${background};font:24px sans-serif"><h1>${text}</h1></body></html>`
+function animatedCover(text: string, background: string) {
+  return `<!doctype html><style>
+    body { margin: 0; background: ${background}; font: 24px sans-serif }
+    @keyframes reveal { from { opacity: 0 } to { opacity: 1 } }
+    h1, aside { animation: reveal 1s 60s both }
+    aside { animation-play-state: paused }
+    a { opacity: 0 }
+  </style>
+  <h1>${text}</h1><a href="https://example.org/join">Join us</a><aside>Paused</aside>
+  <script>
+    document.querySelector('h1').onanimationend = () => {
+      document.querySelector('a').animate([{opacity: 0}, {opacity: 1}], {duration: 60000, fill: 'both'})
+    }
+  </script>`
 }
 
 describe('readingOrder', () => {
@@ -280,6 +292,7 @@ describe('GET /api/canvases/:id/export.pdf', () => {
   let canvasId: string
   let wide: { id: string }
   let tall: { id: string }
+  let detached: { id: string }
 
   beforeAll(async () => {
     server = await sharedServer()
@@ -288,9 +301,31 @@ describe('GET /api/canvases/:id/export.pdf', () => {
     const frame = async (body: Record<string, unknown>) =>
       (await (await owner.post(`/api/canvases/${canvasId}/frames`, body)).json()) as { id: string }
     /* created out of reading order: the PDF must follow the canvas, not creation */
-    tall = await frame({ name: 'Back', x: 0, y: 900, width: 400, height: 700, html: doc('Back cover', '#cde') })
-    wide = await frame({ name: 'Front', x: 0, y: 0, width: 800, height: 600, html: doc('Front cover', '#fde') })
-    await frame({ name: 'Draft', x: 1000, y: 0, width: 300, height: 300, html: doc('Draft', '#eee'), hidden: true })
+    tall = await frame({
+      name: 'Back',
+      x: 0,
+      y: 900,
+      width: 400,
+      height: 700,
+      html: animatedCover('Back cover', '#cde'),
+    })
+    wide = await frame({
+      name: 'Front',
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600,
+      html: animatedCover('Front cover', '#fde'),
+    })
+    detached = await frame({
+      name: 'Draft',
+      x: 1000,
+      y: 0,
+      width: 300,
+      height: 300,
+      hidden: true,
+      html: '<!doctype html><script>window.frameElement.remove()</script>',
+    })
   }, 70_000)
 
   afterAll(() => server?.stop())
@@ -308,11 +343,23 @@ describe('GET /api/canvases/:id/export.pdf', () => {
   })
 
   it.skipIf(!findBrowserPath())(
+    'fails the whole download if a design removes its iframe before printing',
+    async () => {
+      const res = await owner.get(`/api/canvases/${canvasId}/export.pdf?frames=${wide.id},${detached.id}`)
+      expect(res.status).toBe(500)
+      expect(res.headers.get('content-disposition')).toBeNull()
+      expect(await res.json()).toMatchObject({ error: 'The frame disappeared before it could be printed.' })
+    },
+    60_000,
+  )
+
+  it.skipIf(!findBrowserPath())(
     'returns one vector page per frame, each sized to its frame, in the order listed',
     async () => {
       const res = await owner.get(`/api/canvases/${canvasId}/export.pdf?frames=${wide.id},${tall.id}`)
       expect(res.status).toBe(200)
       expect(res.headers.get('content-type')).toBe('application/pdf')
+      expect(res.headers.get('cache-control')).toBe('no-store')
       expect(res.headers.get('content-disposition')).toBe('attachment; filename="Brochure.pdf"')
       const bytes = new Uint8Array(await res.arrayBuffer())
       expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe('%PDF-')
@@ -325,6 +372,19 @@ describe('GET /api/canvases/:id/export.pdf', () => {
       expect(front!.height).toBeCloseTo(600 * PX_TO_PT, 0)
       expect(back!.width).toBeCloseTo(400 * PX_TO_PT, 0)
       expect(back!.height).toBeCloseTo(700 * PX_TO_PT, 0)
+
+      /* Read the merged file as a viewer would. A screenshot or a page
+         printed during the delay loses the selectable text and link. */
+      const mupdf = await import('mupdf')
+      const document = new mupdf.PDFDocument(bytes)
+      for (const [index, title] of ['Front cover', 'Back cover'].entries()) {
+        const page = document.loadPage(index)
+        const text = page.toStructuredText('').asText()
+        expect(text).toContain(title)
+        expect(text).toContain('Join us')
+        expect(text).not.toContain('Paused')
+        expect(page.getLinks().map((link) => link.getURI())).toContain('https://example.org/join')
+      }
     },
     60_000,
   )

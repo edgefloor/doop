@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { canvasPages } from '../../shared/pages'
 import { flowStartFrame } from '../../shared/prototype'
 import { connect, disconnect } from '../lib/ws'
 import { useStore } from '../lib/store'
 import { navigate } from '../lib/navigate'
+import { presentationSlides } from '../lib/presentation'
 import { PrototypePlayer } from '../components/PrototypePlayer'
 import { Button } from '../components/ui/button'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
@@ -23,6 +24,8 @@ export function PrototypePage({ canvasId, guest = false }: { canvasId: string; g
   const notFound = useStore((s) => s.canvasNotFound)
   /* read once: later navigations rewrite ?frame= as the flow moves on */
   const [query] = useState(() => new URLSearchParams(location.search))
+  const frames = canvas?.frames
+  const slides = useMemo(() => frames && presentationSlides(query, frames), [query, frames])
   const t = useT()
 
   useEffect(() => {
@@ -49,17 +52,18 @@ export function PrototypePage({ canvasId, guest = false }: { canvasId: string; g
 
   const requested = query.get('frame')
   const pageId = query.get('page') ?? canvasPages(canvas)[0]!.id
-  const start = canvas.frames.find((f) => f.id === requested) ?? flowStartFrame(canvas, pageId)
+  const start =
+    (slides ?? canvas.frames).find((f) => f.id === requested) ?? (slides ? slides[0] : flowStartFrame(canvas, pageId))
   if (!start)
     return (
       <AuthScreen>
         <AuthCard title={t('panels.protoNothing')} align="center">
-          <AuthCardText>{t('panels.protoNothingText')}</AuthCardText>
+          <AuthCardText>{t(slides ? 'panels.presentationEmpty' : 'panels.protoNothingText')}</AuthCardText>
           <Button className="self-center" onClick={() => navigate(`/c/${canvasId}`)}>
             {t('panels.protoOpenCanvas')}
           </Button>
         </AuthCard>
       </AuthScreen>
     )
-  return <PrototypePlayer startFrameId={start.id} syncUrl />
+  return <PrototypePlayer startFrameId={start.id} slides={slides} syncUrl />
 }

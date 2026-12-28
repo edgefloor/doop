@@ -37,7 +37,7 @@ const defaults = {
   exportTitle: 'Export from Tondo',
   exportPdfSource: 'PDF document',
   exportPdfSourceBlurb: 'One vector page per frame, text stays selectable.',
-  exportLede: 'Choose a document type, then select the frames to export.',
+  exportLede: 'Choose a format, then select the frames to export.',
   exportWait: 'Retrying {label} export in {seconds} s…',
   exportSaved: 'Saved {saved}/{total} {label} files',
   frameExportLede: panels.frameExportLede,

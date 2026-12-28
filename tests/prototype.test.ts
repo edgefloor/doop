@@ -23,7 +23,10 @@ import {
   screenLayout,
   transitionFrames,
   pagerPlace,
+  slidePlace,
 } from '../src/lib/prototypePlayer'
+import { MAX_PDF_FRAMES } from '../shared/pdfLimits'
+import { presentationPath, presentationSlides } from '../src/lib/presentation'
 import { elementInteractions, withElementInteractions } from '../src/lib/prototype'
 
 const click = (action: string, extra: Partial<Interaction> = {}): Interaction => ({
@@ -540,6 +543,24 @@ describe('pagerPlace', () => {
       at('elsewhere', 0, 0, { pageId: 'p2' }),
     ],
   }
+
+  it('resolves an ordered handoff against the live canvas and skips deleted, hidden and duplicate ids', () => {
+    const path = presentationPath('c', ['s2', 'gone', 'hidden', 's2', 's1'], 's1')
+    const query = new URL(path, 'https://tondo.test').searchParams
+    const slides = presentationSlides(query, canvas.frames)!
+    expect(query.get('frame')).toBe('s1')
+    expect(slides.map((slide) => slide.id)).toEqual(['s2', 's1'])
+    expect(slidePlace(slides, 's2')).toEqual({ index: 1, total: 2, prev: null, next: 's1' })
+    expect(slidePlace(slides, 's3')).toBeNull()
+  })
+
+  it('distinguishes an ordinary prototype from an empty or oversized presentation', () => {
+    const read = (search: string) => presentationSlides(new URLSearchParams(search), canvas.frames)
+    expect(read('?page=p1')).toBeUndefined()
+    expect(read('?slide=')).toEqual([])
+    expect(read('?slide=gone&slide=hidden')).toEqual([])
+    expect(read('slide=s1&'.repeat(MAX_PDF_FRAMES + 1))).toEqual([])
+  })
 
   it("steps through the shown frame's page in reading order", () => {
     expect(pagerPlace(canvas, 's1')).toEqual({ index: 1, total: 3, prev: null, next: 's2' })

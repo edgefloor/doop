@@ -55,7 +55,8 @@ function relayKey(ev: KeyboardEvent): void {
   const plainMod = (k.metaKey || k.ctrlKey) && !k.altKey && !k.shiftKey
   /* the Latin key on any layout, as the page reads it (keys.ts) */
   const letter = pressedKey({ key: String(k.key), code: String(k.code) })
-  if (protoOn && (letter !== 'f' || k.repeat || k.altKey || k.metaKey || k.ctrlKey || k.shiftKey)) return
+  const arrow = k.key === 'ArrowLeft' || k.key === 'ArrowRight' ? k.key : null
+  if (protoOn && ((!arrow && letter !== 'f') || k.repeat || k.altKey || k.metaKey || k.ctrlKey || k.shiftKey)) return
   /* ⌃N is "next line" in a Mac's text: there only ⌘ makes N the shell's */
   const newCanvas = plainMod && letter === 'n' && (!IS_MAC || (k.metaKey && !k.ctrlKey))
   const shellChord = newCanvas || (plainMod && /^(Digit[1-9]|Comma)$/.test(String(k.code)))
@@ -76,12 +77,30 @@ function relayKey(ev: KeyboardEvent): void {
   /* relayKey listens for these two alone */
   const type = apply(readType, ev, []) as 'keydown' | 'keyup'
   if (protoOn) {
-    /* Let key:f interactions and the design's own handlers take the key first. */
-    if (type === 'keydown') {
-      setTimeout(() => {
-        if (protoOn && runtimePort && !ev.defaultPrevented) sendToEditor({ event: 'prototype-fullscreen' })
-      }, 0)
+    /* Authored key interactions and script handlers get first refusal.
+       Arrow keys also belong to a scrollable design or a focused widget. */
+    if (type !== 'keydown') return
+    if (arrow) {
+      const root = document.scrollingElement
+      if (root && root.scrollWidth > root.clientWidth) return
+      const target = apply(readTarget, ev, [])
+      if (target instanceof Element) {
+        if (
+          target.closest(
+            '[role="slider"], [role="tablist"], [role="radiogroup"], [role="listbox"], [role="menu"], audio, video',
+          )
+        )
+          return
+        for (let box: Element | null = target; box && box !== root; box = box.parentElement) {
+          if (box.scrollWidth > box.clientWidth && /^(auto|scroll)$/.test(getComputedStyle(box).overflowX)) return
+        }
+      }
     }
+    setTimeout(() => {
+      if (!protoOn || !runtimePort || ev.defaultPrevented) return
+      if (arrow) sendToEditor({ event: 'prototype-step', key: arrow })
+      else sendToEditor({ event: 'prototype-fullscreen' })
+    }, 0)
     return
   }
   const mod = (k.metaKey || k.ctrlKey) && !k.altKey

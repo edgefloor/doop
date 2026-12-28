@@ -1,5 +1,15 @@
 import { useAssetTickets } from '../lib/tondoAssets'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { useComposedFrame } from '../lib/frameCompose'
 import type { Frame } from '../../shared/types'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
@@ -29,6 +39,7 @@ import {
   jumpTargets,
   overlayPlacement,
   pagerPlace,
+  slidePlace,
   protoHistoryState,
   readProtoHistory,
   readProtoScaling,
@@ -43,7 +54,9 @@ import {
   type ScreenLayout,
   type StageBox,
 } from '../lib/prototypePlayer'
+import { presentationPath } from '../lib/presentation'
 import { prototypePath } from '../lib/prototype'
+import { Button } from './ui/button'
 import { IconButton } from './ui/icon-button'
 import { cn } from '@/lib/utils'
 import { Pressable } from './ui/pressable'
@@ -66,6 +79,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuCaption,
+  DropdownMenuItem,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -133,14 +147,20 @@ export function PrototypePlayer({
   startFrameId,
   onClose,
   syncUrl = false,
+  slides,
 }: {
   startFrameId: string
   onClose?: () => void
   syncUrl?: boolean
+  /** The live frames in an exported presentation, in the chosen order. */
+  slides?: Frame[]
 }) {
   const frames = useStore((s) => s.canvas?.frames)
   const canvasId = useStore((s) => s.canvas?.id)
-  const frameById = useCallback((id: string) => frames?.find((f) => f.id === id), [frames])
+  const frameById = useCallback(
+    (id: string) => frames?.find((f) => f.id === id && (!slides || !f.hidden)),
+    [frames, slides],
+  )
   const t = useT()
 
   /* one play of the prototype: Present on the canvas, or its own page */
@@ -236,9 +256,11 @@ export function PrototypePlayer({
   const [chromeHidden, setChromeHidden] = useState(false)
   const fullScreen = usePlayerFullScreen()
 
-  const [scaling, setScalingState] = useState(readProtoScaling)
+  /* A presentation opens consistently even for a reviewer who last
+     inspected a different prototype at actual size. */
+  const [scaling, setScalingState] = useState<ProtoScaling>(() => (slides ? 'auto' : readProtoScaling()))
   const setScaling = (next: ProtoScaling) => {
-    saveProtoScaling(next)
+    if (!slides) saveProtoScaling(next)
     setScalingState(next)
   }
 
@@ -281,7 +303,8 @@ export function PrototypePlayer({
   /* the browser's history moved somewhere other than one screen back: show
      that screen at that depth, keeping the screens before it */
   function jumpTo(frameId: string, depth: number) {
-    if (!frameById(frameId)) return flash(translate('panels.protoScreenGone'))
+    if (!frameById(frameId) || (slides && !slides.some((slide) => slide.id === frameId)))
+      return flash(translate('panels.protoScreenGone'))
     settle()
     const kept = stackRef.current.filter((e) => e.depth < depth)
     setOverlays([])
@@ -295,7 +318,12 @@ export function PrototypePlayer({
   }
 
   function prototypeUrl(frameId: string) {
-    return canvasId ? prototypePath(canvasId, frameId) : location.pathname
+    if (!canvasId) return location.pathname
+    if (!slides) return prototypePath(canvasId, frameId)
+    /* A temporarily hidden screen must not drop out of the link on the
+       next step. Only the live pager filters the original sequence. */
+    const ids = new URLSearchParams(location.search).getAll('slide')
+    return presentationPath(canvasId, ids.length ? ids : slides.map((slide) => slide.id), frameId)
   }
 
   /* Back pops one screen; with the browser's history in play the popstate
@@ -446,20 +474,27 @@ export function PrototypePlayer({
     settle()
     const depth = syncUrl ? (stackRef.current.at(-1)?.depth ?? 0) : 0
     setOverlays([])
-    setStack([entryFor(startFrameId, nextKey(), 'instant', 0, depth)])
-    if (syncUrl) history.replaceState(protoHistoryState(startFrameId, depth), '', prototypeUrl(startFrameId))
+    const start = slides?.[0]?.id ?? startFrameId
+    setStack([entryFor(start, nextKey(), 'instant', 0, depth)])
+    if (syncUrl) history.replaceState(protoHistoryState(start, depth), '', prototypeUrl(start))
   }
 
   function run(data: Extract<FrameMessage, { type: 'tondo:proto-action' }>, senderKey: number) {
     const interaction = sanitizeInteraction(data.interaction)
     if (!interaction) return
+    /* Overlays are part of a design. A navigation to another base screen
+       must stay in the presentation, including a press or a delayed action. */
+    if (slides && interaction.action === 'navigate' && !slides.some((slide) => slide.id === interaction.target))
+      return flash(translate('panels.presentationOutside'))
     /* any other interaction leaves a held press pending: release checks the
        entry it opened is still on top, so it cannot undo a different screen */
-    perform(interaction, anchorFor(interaction, data.rect, senderKey, data.anchorId))
     const overlay = opensOverlay(interaction.action)
+    const previous = overlay ? overlaysRef.current.at(-1) : stackRef.current.at(-1)
+    perform(interaction, anchorFor(interaction, data.rect, senderKey, data.anchorId))
     if (!data.press || (!overlay && interaction.action !== 'navigate')) return
     const opened = overlay ? overlaysRef.current.at(-1) : stackRef.current.at(-1)
-    if (opened) pressRevert.current = { action: overlay ? 'overlay' : 'navigate', key: opened.key }
+    if (opened && opened.key !== previous?.key)
+      pressRevert.current = { action: overlay ? 'overlay' : 'navigate', key: opened.key }
   }
 
   function perform(i: Interaction, anchor?: OverlayAnchor) {
@@ -552,10 +587,30 @@ export function PrototypePlayer({
       wrappers.current.get(entry.key)?.animate(incoming, { duration: entry.duration, easing: EASING, fill: 'both' })
   }
 
+  /* Buttons, the outer window and the focused sandbox step identically.
+     A key belongs to the design first. A late reply cannot step a new visit. */
+  function step(id: string) {
+    focusHandoff.current = true
+    navigate(id, 'instant', 0)
+  }
+
+  function stepKey(key: string) {
+    if (overlaysRef.current.length || (canComment && commentingRef.current)) return
+    const entry = topEntry()
+    if (!entry) return
+    const scroller = wrappers.current.get(entry.key)
+    if (scroller && scroller.scrollWidth > scroller.clientWidth && getComputedStyle(scroller).overflowX === 'auto')
+      return
+    const canvas = useStore.getState().canvas
+    const place = slides ? slidePlace(slides, entry.frameId) : canvas && pagerPlace(canvas, entry.frameId)
+    const id = key === 'ArrowLeft' ? place?.prev : place?.next
+    if (id) step(id)
+  }
+
   /* the latest handlers for the listeners below, which subscribe once */
-  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey })
+  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey, stepKey })
   useLayoutEffect(() => {
-    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey }
+    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey, stepKey }
   })
 
   useEffect(() => {
@@ -575,6 +630,15 @@ export function PrototypePlayer({
       if (e.repeat || e.metaKey || e.ctrlKey) return
       const win = handlers.current.topWindow()
       const letter = e.altKey || e.shiftKey ? '' : pressedKey(e)
+      if (!e.altKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        if (!win) return handlers.current.stepKey(e.key)
+        askKey(win, e.key)
+          .then((handled) => {
+            if (!handled && handlers.current.topWindow() === win) handlers.current.stepKey(e.key)
+          })
+          .catch(console.error)
+        return
+      }
       if (letter === 'c' && handlers.current.commentKey(win)) return
       if (letter === 'f' && handlers.current.fullScreenKey(win)) return
       postToFrame(win, { type: 'tondo:proto-key', key: e.key })
@@ -653,18 +717,21 @@ export function PrototypePlayer({
   }
 
   const current = stack.at(-1)!
-  const base: { entry: Entry; role: 'from' | 'to' | 'still' }[] = move
-    ? [
-        { entry: move.from, role: 'from' },
-        { entry: move.to, role: 'to' },
-      ]
-    : [{ entry: current, role: 'still' }]
+  const shownFrame = frameById(current.frameId)
+  /* A live deletion can remove the destination before its ready message.
+     Show the unavailable state immediately instead of freezing on the old screen. */
+  const base: { entry: Entry; role: 'from' | 'to' | 'still' }[] =
+    move && shownFrame
+      ? [
+          { entry: move.from, role: 'from' },
+          { entry: move.to, role: 'to' },
+        ]
+      : [{ entry: current, role: 'still' }]
   const outgoingOnTop = move ? transitionFrames(move.transition, move.back).outgoingOnTop : false
-  const shownFrame = frameById((move?.to ?? current).frameId)
-  const baseFrame = frameById(current.frameId)
+  const canGoBack = stack.length > 1 || !!overlays.length
   const stage = viewport ?? { w: 0, h: 0 }
   const layoutOf = (frame: Frame) => screenLayout(frame, stage, scaling, scrollbar)
-  const baseScale = baseFrame ? layoutOf(baseFrame).scale : 1
+  const baseScale = shownFrame ? layoutOf(shownFrame).scale : 1
 
   /* a screen arriving by Back opens where it was left; any other starts at its top */
   const arriving = move?.back ? move.to : null
@@ -697,11 +764,13 @@ export function PrototypePlayer({
       if (win) windows.current.set(key, win)
       else windows.current.delete(key)
     },
-    /* a side button let go over a screen, the covered ones included: a press
-       that began before a step can come up on the screen it left */
     onFullScreen: () => {
       if (topEntry()?.key === entry.key && fullScreen.available) fullScreen.toggle()
     },
+    onStepKey: (key: string) => {
+      if (topEntry()?.key === entry.key) stepKey(key)
+    },
+    /* A press that began before a step can come up on the screen it left. */
     onSideButton: sideStep,
     onMessage: (data: FrameMessage) => {
       /* a covered screen is switched off, but an action it sent before the
@@ -730,17 +799,40 @@ export function PrototypePlayer({
     },
   })
 
+  const tools = (
+    <>
+      <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoHotspots')} onClick={flashHotspots}>
+        <HotspotIcon size="rail" />
+      </IconButton>
+      {canComment && (
+        <IconButton
+          size="sm"
+          className={cn(playerBtn, commentsOn && 'bg-white/15 text-code-ink')}
+          aria-label={t('panels.protoComments')}
+          aria-pressed={commentsOn}
+          title={t('panels.protoCommentsTitle')}
+          data-proto-comments=""
+          onClick={() => toggleComments()}
+        >
+          <CommentIcon size="rail" />
+        </IconButton>
+      )}
+    </>
+  )
+
   return (
     <div
       /* below the shell's tab strip, by the --app-inset contract (App.tsx);
          full screen, over it (the strip and the Windows caption buttons) */
       className={cn(
         'fixed inset-x-0 bottom-0 flex flex-col overflow-hidden bg-code',
+        slides &&
+          'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
         fullScreen.on ? 'top-0 z-[960]' : 'top-[var(--app-inset,0px)] z-[80]',
       )}
       role="dialog"
       aria-label={t('panels.protoAria', { name: shownFrame?.name ?? t('panels.protoMissingLower') })}
-      /* hidden, the bar and the pager keep their room, and a click there
+      /* Hidden controls keep their room, and a click there
          (where they were) brings them back: under Fill, or on a screen larger
          than the stage, there is no empty space around the screens to click */
       onClick={(e) => {
@@ -751,51 +843,60 @@ export function PrototypePlayer({
       <CommentThreadLayer.Provider value={threadLayer}>
         <div
           className={cn(
-            'relative z-10 flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/10 px-2 text-code-ink',
+            'relative z-10 flex shrink-0 items-center justify-between text-code-ink',
+            slides
+              ? 'order-last h-12 border-t border-white/10 px-1 sm:px-3 [&_[data-slot=icon-button]]:size-[clamp(32px,11vw,40px)]'
+              : 'h-10 gap-2 border-b border-white/10 px-2',
             chromeHidden && chromeOff,
           )}
           data-proto-bar=""
         >
-          <div className="flex min-w-0 items-center gap-1">
-            <FrameMenu
-              currentId={shownFrame?.id}
-              label={shownFrame?.name ?? t('panels.protoMissing')}
-              /* the screen already shown: picking it again only closes an overlay over it */
-              onPick={(id) => {
-                if (id !== current.frameId) navigate(id, 'instant', 0)
-                else if (overlays.length) setOverlays([])
-              }}
-            />
+          <div className={cn('flex min-w-0 items-center', slides ? 'flex-1' : 'gap-1')}>
+            {!slides && (
+              <FrameMenu
+                currentId={shownFrame?.id}
+                label={shownFrame?.name ?? t('panels.protoMissing')}
+                /* the screen already shown: picking it again only closes an overlay over it */
+                onPick={(id) => {
+                  if (id !== current.frameId) navigate(id, 'instant', 0)
+                  else if (overlays.length) setOverlays([])
+                }}
+              />
+            )}
             <IconButton
               size="sm"
-              className={playerBtn}
+              className={cn(playerBtn, slides && 'max-sm:hidden')}
               aria-label={t('common.back')}
-              disabled={stack.length < 2 && !overlays.length}
+              disabled={!canGoBack}
               onClick={() => back()}
             >
               <ArrowLeftIcon size="rail" />
             </IconButton>
-            <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoRestart')} onClick={restart}>
+            <IconButton
+              size="sm"
+              className={cn(playerBtn, slides && 'max-sm:hidden')}
+              aria-label={t('panels.protoRestart')}
+              onClick={restart}
+            >
               <HistoryIcon size="rail" />
             </IconButton>
+            {slides && tools}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoHotspots')} onClick={flashHotspots}>
-              <HotspotIcon size="rail" />
-            </IconButton>
-            {canComment && (
-              <IconButton
-                size="sm"
-                className={cn(playerBtn, commentsOn && 'bg-white/15 text-code-ink')}
-                aria-label={t('panels.protoComments')}
-                aria-pressed={commentsOn}
-                title={t('panels.protoCommentsTitle')}
-                data-proto-comments=""
-                onClick={() => toggleComments()}
-              >
-                <CommentIcon size="rail" />
-              </IconButton>
-            )}
+          {slides && (
+            <SlideNavigator
+              slides={slides}
+              frame={shownFrame}
+              place={slidePlace(slides, current.frameId)}
+              onStep={(id) => {
+                if (id !== current.frameId) step(id)
+                else setOverlays([])
+              }}
+              onRestart={restart}
+              onBack={canGoBack ? () => back() : undefined}
+            />
+          )}
+          <div className={cn('flex shrink-0 items-center', slides ? 'flex-1 justify-end' : 'gap-1')}>
+            {!slides && tools}
             <ScalingMenu scaling={scaling} onChange={setScaling} />
             {fullScreen.available && (
               <IconButton
@@ -832,7 +933,7 @@ export function PrototypePlayer({
             )}
           </div>
         </div>
-        {/* the screens: everything between the bar and the pager, which never cover them */}
+        {/* Controls reserve their own room and never cover the design. */}
         <div
           ref={stageRef}
           className="relative min-h-0 flex-1 overflow-hidden"
@@ -881,14 +982,28 @@ export function PrototypePlayer({
                   visibility: role === 'to' && !move?.ready ? 'hidden' : undefined,
                 }}
               >
-                <ProtoScreen
-                  {...screenProps(entry)}
-                  layout={layout}
-                  interactive={role !== 'from' && !overlays.length}
-                  commenting={commentsOn && role === 'still' && !overlays.length}
-                  onNotice={flash}
-                  onReady={onScreenReady}
-                />
+                {slides && !frame ? (
+                  <div
+                    className="flex flex-col items-center gap-3 px-5 text-center text-body text-code-ink/70"
+                    role="status"
+                  >
+                    {t('panels.protoDeleted')}
+                    <Button variant="inverse" className="bg-white/10 text-code-ink" onClick={restart}>
+                      <HistoryIcon />
+                      {t('panels.protoRestart')}
+                    </Button>
+                  </div>
+                ) : (
+                  <ProtoScreen
+                    key={frame?.id}
+                    {...screenProps(entry)}
+                    layout={layout}
+                    interactive={role !== 'from' && !overlays.length}
+                    commenting={commentsOn && role === 'still' && !overlays.length}
+                    onNotice={flash}
+                    onReady={onScreenReady}
+                  />
+                )}
               </div>
             )
           })}
@@ -965,21 +1080,15 @@ export function PrototypePlayer({
             onKeyDown={(e) => e.stopPropagation()}
           />
           {notice && (
-            <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-pill bg-black/70 px-3 py-1.5 text-body text-code-ink">
+            <div
+              role="status"
+              className="pointer-events-none absolute bottom-5 left-1/2 z-[21] w-max max-w-[90%] -translate-x-1/2 rounded-pill bg-black/80 px-3 py-1.5 text-center text-body text-code-ink"
+            >
               {notice}
             </div>
           )}
         </div>
-        <Pager
-          frameId={(move?.to ?? current).frameId}
-          hidden={chromeHidden}
-          onStep={(id) => {
-            /* the screen stepped to takes the keys, as one picked from the menu
-               does: Enter or Space for the design never press the pager again */
-            focusHandoff.current = true
-            navigate(id, 'instant', 0)
-          }}
-        />
+        {!slides && <Pager frameId={current.frameId} hidden={chromeHidden} onStep={step} />}
       </CommentThreadLayer.Provider>
     </div>
   )
@@ -1007,35 +1116,131 @@ function Pager({ frameId, hidden, onStep }: { frameId: string; hidden: boolean; 
   )
 }
 
-function PagerControls({ place, onStep }: { place: PagerPlace; onStep: (frameId: string) => void }) {
+function PagerControls({
+  place,
+  onStep,
+  children,
+}: {
+  place: PagerPlace | null
+  onStep: (frameId: string) => void
+  children?: ReactNode
+}) {
   const t = useT()
-  const { prev, next } = place
+  const prev = place?.prev
+  const next = place?.next
   return (
-    <div className="flex h-10 items-center rounded-panel bg-white/10 px-1 text-code-ink">
+    <div className={cn('flex h-10 items-center text-code-ink', !children && 'rounded-panel bg-white/10 px-1')}>
       <IconButton
         size="md"
         className={playerBtn}
         aria-label={t('panels.protoPrevFrame')}
+        title={`${t('panels.protoPrevFrame')} (←)`}
+        aria-keyshortcuts="ArrowLeft"
         disabled={!prev}
         onClick={() => prev && onStep(prev)}
       >
         <ChevronLeftIcon />
       </IconButton>
-      <span className="h-5 w-px bg-white/15" />
-      <span className="min-w-16 px-3 text-center text-body tabular-nums" data-proto-count="">
-        {t('panels.protoCount', { index: place.index, total: place.total })}
-      </span>
-      <span className="h-5 w-px bg-white/15" />
+      {children ??
+        (place && (
+          <span
+            className="min-w-16 border-x border-white/15 px-3 text-center text-body tabular-nums"
+            data-proto-count=""
+          >
+            {t('panels.protoCount', { index: place.index, total: place.total })}
+          </span>
+        ))}
       <IconButton
         size="md"
         className={playerBtn}
         aria-label={t('panels.protoNextFrame')}
+        title={`${t('panels.protoNextFrame')} (→)`}
+        aria-keyshortcuts="ArrowRight"
         disabled={!next}
         onClick={() => next && onStep(next)}
       >
         <ChevronRightIcon />
       </IconButton>
     </div>
+  )
+}
+
+/* The presentation has one bar. Its counter is also the table of contents,
+   keeping the same touch targets on a phone even with very long titles. */
+function SlideNavigator({
+  slides,
+  frame,
+  place,
+  onStep,
+  onRestart,
+  onBack,
+}: {
+  slides: Frame[]
+  frame?: Frame
+  place: PagerPlace | null
+  onStep: (id: string) => void
+  onRestart: () => void
+  onBack?: () => void
+}) {
+  const t = useT()
+  const label = frame ? frame.name || t('panels.exportUntitled') : t('panels.protoMissing')
+  return (
+    <PagerControls place={place} onStep={onStep}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild data-proto-menu-trigger="" onKeyDown={(e) => e.stopPropagation()}>
+          <Pressable
+            layout="inline"
+            data-proto-frame-menu=""
+            aria-label={t('panels.protoJumpTo')}
+            title={label}
+            className="h-9 w-20 justify-center gap-1.5 rounded-control px-1 text-body tabular-nums hover:bg-white/10 sm:w-[min(32vw,320px)] sm:gap-3 sm:px-3"
+          >
+            <span data-proto-count="" aria-live="polite" className="shrink-0">
+              {place ? t('panels.protoCount', { index: place.index, total: place.total }) : '–'}
+            </span>
+            <span data-proto-current="" className="truncate text-code-ink/75 max-sm:sr-only">
+              {label}
+            </span>
+            <ChevronDownIcon size={12} className="shrink-0" />
+          </Pressable>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          width="lg"
+          align="center"
+          className={menuLayer}
+          data-proto-menu=""
+          onKeyDown={(e) => e.stopPropagation()}
+          onCloseAutoFocus={returnToScreen}
+        >
+          <div className="sm:hidden">
+            <DropdownMenuItem disabled={!onBack} onSelect={onBack}>
+              <ArrowLeftIcon size="rail" />
+              {t('common.back')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onRestart}>
+              <HistoryIcon size="rail" />
+              {t('panels.protoRestart')}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </div>
+          <DropdownMenuRadioGroup value={frame?.id ?? ''}>
+            {slides.map((slide, index) => (
+              <DropdownMenuRadioItem
+                key={slide.id}
+                value={slide.id}
+                className="phone:min-h-11"
+                data-proto-jump={slide.id}
+                textValue={slide.name}
+                onSelect={() => onStep(slide.id)}
+              >
+                <span className="w-5 shrink-0 text-right text-caption text-ink-soft tabular-nums">{index + 1}</span>
+                <span className="line-clamp-2 wrap-anywhere">{slide.name || t('panels.exportUntitled')}</span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </PagerControls>
   )
 }
 
@@ -1084,12 +1289,7 @@ function FrameMenu({
         className={cn(menuLayer, 'max-h-[min(70vh,480px)] overflow-y-auto')}
         data-proto-menu=""
         onKeyDown={(e) => e.stopPropagation()}
-        onCloseAutoFocus={(e) => {
-          const screen = interactiveScreen()
-          if (!screen) return
-          e.preventDefault()
-          screen.focus()
-        }}
+        onCloseAutoFocus={returnToScreen}
       >
         <DropdownMenuRadioGroup value={currentId ?? ''}>
           {groups.map(({ page, frames }, index) => (
@@ -1133,12 +1333,7 @@ function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (
         onKeyDown={(e) => e.stopPropagation()}
         /* a closed menu hands the keys back to the prototype: the screen that
            takes them gets the focus; with none up, the button keeps it */
-        onCloseAutoFocus={(e) => {
-          const screen = interactiveScreen()
-          if (!screen) return
-          e.preventDefault()
-          screen.focus()
-        }}
+        onCloseAutoFocus={returnToScreen}
       >
         <DropdownMenuRadioGroup value={scaling} onValueChange={pick}>
           <DropdownMenuCaption>{t('panels.protoScalingRecommended')}</DropdownMenuCaption>
@@ -1156,6 +1351,13 @@ function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (
       </DropdownMenuContent>
     </DropdownMenu>
   )
+}
+
+function returnToScreen(e: Event) {
+  const screen = interactiveScreen()
+  if (!screen) return
+  e.preventDefault()
+  screen.focus()
 }
 
 function readState(): Record<string, unknown> {
@@ -1212,6 +1414,7 @@ function ProtoScreen({
   onReady,
   onMessage,
   onFullScreen,
+  onStepKey,
   onSideButton,
   commenting,
   onNotice,
@@ -1228,6 +1431,8 @@ function ProtoScreen({
   onMessage: (data: FrameMessage) => void
   /** a mouse's Back or Forward button let go over this screen */
   onFullScreen: () => void
+  onStepKey: (key: string) => void
+  /** a mouse's Back or Forward button let go over a playing screen */
   onSideButton: (direction: SideButtonStep) => void
   /** the top screen while the viewer comments: clicks pin comments */
   commenting: boolean
@@ -1239,10 +1444,10 @@ function ProtoScreen({
   /* each document the runtime has shown: comment pins are located again */
   const [rendered, setRendered] = useState(0)
   const [shown, setShown] = useState(false)
-  const latest = useRef({ onReady, onMessage, onFullScreen, onSideButton, register, takeFocus })
+  const latest = useRef({ onReady, onMessage, onFullScreen, onStepKey, onSideButton, register, takeFocus })
   const t = useT()
   useLayoutEffect(() => {
-    latest.current = { onReady, onMessage, onFullScreen, onSideButton, register, takeFocus }
+    latest.current = { onReady, onMessage, onFullScreen, onStepKey, onSideButton, register, takeFocus }
   })
 
   /* the `tondo:proto` switch this screen is waiting on, when its reply is
@@ -1260,6 +1465,8 @@ function ProtoScreen({
     function onPortMessage(ev: MessageEvent) {
       const relay = ev.data as RuntimePortMessage | undefined
       if (relay?.event === 'prototype-fullscreen') return latest.current.onFullScreen()
+      if (relay?.event === 'prototype-step' && (relay.key === 'ArrowLeft' || relay.key === 'ArrowRight'))
+        return latest.current.onStepKey(relay.key)
       if (relay?.event !== 'side-button') return
       if (relay.direction === 'back' || relay.direction === 'forward') latest.current.onSideButton(relay.direction)
     }

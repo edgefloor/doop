@@ -38,7 +38,7 @@ const defaults = {
   exportTitle: 'Экспорт из Tondo',
   exportPdfSource: 'Документ PDF',
   exportPdfSourceBlurb: 'По одной векторной странице на фрейм. Текст можно выделять.',
-  exportLede: 'Выберите тип документа, а затем фреймы для экспорта.',
+  exportLede: 'Выберите формат, а затем фреймы для экспорта.',
   exportWait: 'Повторный экспорт {label} через {seconds} с…',
   exportSaved: 'Сохранено файлов {label}: {saved}/{total}',
   frameExportLede: panels.frameExportLede,

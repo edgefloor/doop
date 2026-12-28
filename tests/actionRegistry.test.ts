@@ -87,6 +87,42 @@ describe('dispatchActionKey', () => {
   })
   afterEach(() => setActionHost(null))
 
+  it('exports visible frames in reading order unless the user selected specific frames', async () => {
+    const pdf = ACTIONS.find((action) => action.id === 'export-pdf')!
+    const download = vi.spyOn(await import('../src/lib/frameExport'), 'downloadFramesPdf').mockResolvedValue()
+    const cover = {
+      id: 'cover',
+      name: 'Cover',
+      canvasId: 'c1',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      html: '',
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'Tester',
+    }
+    const details = { ...cover, id: 'details', x: 200 }
+    const draft = { ...cover, id: 'draft', x: 100, hidden: true }
+    const canvas = { id: 'c1', name: 'Trip', frames: [details, draft, cover], createdAt: 0, updatedAt: 0 }
+    const before = useStore.getState()
+    try {
+      useStore.setState({ canvas, selectedIds: [] })
+      pdf.run()
+      expect(download).toHaveBeenLastCalledWith('c1', [cover, details])
+      useStore.setState({ canvas: { ...canvas, frames: [draft] } })
+      expect(pdf.enabled?.()).toBe(false)
+      useStore.setState({ selectedIds: ['draft'] })
+      expect(pdf.enabled?.()).toBe(true)
+      pdf.run()
+      expect(download).toHaveBeenLastCalledWith('c1', [draft])
+    } finally {
+      download.mockRestore()
+      useStore.setState(before)
+    }
+  })
+
   it('opens the palette on ⌘K, even from a field', () => {
     const e = keyEvent('k', { metaKey: true })
     expect(dispatchActionKey(e, true, true)).toBe(true)

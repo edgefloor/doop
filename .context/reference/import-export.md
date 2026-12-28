@@ -63,6 +63,25 @@ page: [INDEX.md](INDEX.md).
   in canvas reading order, `shared/frameOrder.ts`; the Export checklist sends its displayed
   order); render limits in `shared/pdfLimits.ts`, which also sizes the browser's download
   timeout; served by `GET /api/canvases/:id/export.pdf` and MCP `export_frame`.
+  Vector and print PDFs finish running, finite animations inside each design before waiting for
+  fonts and measuring images. The same six passes as agent screenshots cover chained reveals
+  (`finishAnimationsInPage`). Loops, paused animations, scroll timelines and script timers keep
+  their own timing. A missing design iframe fails the download. Tests in `pdfExport.server.test.ts`
+  check selectable text and links in the merged file.
+- In Export, PDF and Print PDF start with the canvas selection or, with nothing selected, the
+  visible frames on the current page. Hidden frames are labelled and can be checked individually.
+  Select visible and shift-click ranges skip them. Each checked frame shows its page number.
+  Its menu moves the frame directly to another page position, with thumbnails and names of the
+  included pages. Reset order restores canvas reading order without changing the selection.
+  Going Back keeps the order and selection for this dialog, shared with Presentation link.
+  They never rearrange the canvas or integration exports. Moving pages alone leaves the print
+  color list intact. The direct Export frames to PDF command uses the same visible defaults
+  and reading order. Tests in `exportModal.test.tsx`, `exportModal.browser.test.ts` and `actionRegistry.test.ts`.
+- Presentation link previews and copies the same sequence of up to `MAX_PDF_FRAMES` visible
+  frames. Uncheck any explicitly selected hidden frames first. A blocked clipboard leaves the
+  URL available to copy by hand. The URL fixes the order while the designs remain live. It grants
+  no access and does not restrict access to other frames on the canvas. See Prototypes in
+  `editor.md` and the handoff test in `presentation.browser.test.ts`.
 - Print PDF export (`server/printExport.ts`, `server/cmykProfile.ts`, `shared/cmyk.ts`,
   `shared/printSizes.ts`): the vector PDF made ready for a print shop. A print frame is drawn at its paper
   size plus 3 mm bleed (the template button in the Inspector's Layout header, whose print groups sit beside the phone, tablet, desktop and social sizes of `shared/frameSizes.ts`; `printFrameSize`: the paper rounded up to whole px plus a whole-px bleed, `bleedPx`, 12 px for 3 mm, so

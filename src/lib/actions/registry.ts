@@ -155,10 +155,10 @@ const picked = () => !!pickedLayers()
 const editing = () => canEdit()
 const pasteable = () => hasFrameClip() || hasElementClip()
 
-/* the frames a PDF export takes: the selection, else the whole page, in reading order */
+/* Match Export's defaults. Hidden drafts need an explicit selection. */
 function pdfFrames() {
   const selected = selectedFrames()
-  return selected.length ? selected : readingOrder(currentPageCanvas()?.frames ?? [])
+  return readingOrder(selected.length ? selected : (currentPageCanvas()?.frames.filter((frame) => !frame.hidden) ?? []))
 }
 
 function pasteOver(): boolean {
