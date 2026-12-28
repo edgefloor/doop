@@ -1,6 +1,17 @@
 import type { Catalog } from '..'
 
 export const agents: Catalog['agents'] = {
+  connections: 'Conexões de agentes e modelos',
+  connectionFailed: 'Não foi possível carregar as conexões.',
+  checkAgain: 'Verificar novamente',
+  reconnect: 'Reconectar {name}',
+  signedOut: 'Sessão encerrada',
+  offline: 'Offline',
+  online: 'Online',
+  desktopWait: 'As tarefas aguardam até você abrir o Tondo no computador.',
+  catalogFailed: 'Não foi possível atualizar os modelos. Esta é a lista salva.',
+  notListed: 'Fora da lista atual',
+  fallback: 'Sua última conexão está indisponível. Usando {name}.',
   title: 'Equipe de agentes',
   descriptionWorkspace: 'A equipe do Orbit em todos os canvases deste workspace.',
   descriptionPersonal: 'A equipe do Orbit nos canvases do seu espaço pessoal.',

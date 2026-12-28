@@ -1,9 +1,50 @@
-import { createServer } from 'node:http'
+import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest, serveBuilt, type BuiltServer } from './browser'
 import { Client, freePort, startServer, type Server } from './harness'
+
+// The local model streams either an answer or a real Tondo tool call. All
+// storage, task dispatch, history and canvas updates go through the app.
+function answer(
+  response: ServerResponse,
+  result: string | { frame_id: string; old_str: string; new_str: string } | { frame_id: string },
+) {
+  const text = typeof result === 'string'
+  const tool = text ? undefined : 'old_str' in result ? 'edit_frame_html' : 'screenshot_frame'
+  const events = [
+    {
+      type: 'message_start',
+      message: {
+        id: 'm',
+        type: 'message',
+        role: 'assistant',
+        model: 'fake',
+        content: [],
+        usage: { input_tokens: 1, output_tokens: 0 },
+      },
+    },
+    {
+      type: 'content_block_start',
+      index: 0,
+      content_block: text ? { type: 'text', text: '' } : { type: 'tool_use', id: tool, name: tool, input: {} },
+    },
+    {
+      type: 'content_block_delta',
+      index: 0,
+      delta: text
+        ? { type: 'text_delta', text: result }
+        : { type: 'input_json_delta', partial_json: JSON.stringify(result) },
+    },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: text ? 'end_turn' : 'tool_use' }, usage: { output_tokens: 1 } },
+    { type: 'message_stop' },
+  ]
+  response.writeHead(200, { 'content-type': 'text/event-stream' })
+  for (const event of events) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+  response.end()
+}
 
 describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
   const pages = pagePerTest()
@@ -16,37 +57,45 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
   const firstAnswer = 'The poster has an indigo illustration.'
   const followUp = 'Keep the illustration, just calm the typography'
   const secondAnswer = 'The poster now uses a lighter weight.'
+  const headline = 'Shorten the spring headline'
+  const button = 'Now shorten the button label too'
+  let editContext = ''
   let conversation = ''
   const model = createServer(async (request, response) => {
     let body = ''
     for await (const chunk of request) body += chunk
     const messages = body && JSON.parse(body).messages
     const message = messages?.[0]?.content
+    const transcript = JSON.stringify(messages) ?? ''
+    if (transcript.includes(headline)) {
+      const follow = transcript.includes(button)
+      const frameId =
+        /frame ([\w-]+) \("Spring issue"\)/.exec(String(message))?.[1] ??
+        /Frames touched by the original task: ([\w-]+)/.exec(transcript)?.[1]
+      if (frameId && !transcript.includes('tool_result')) {
+        if (follow) editContext = transcript
+        answer(
+          response,
+          follow
+            ? { frame_id: frameId, old_str: 'Explore the issue', new_str: 'Read it' }
+            : { frame_id: frameId, old_str: 'First light after the winter thaw', new_str: 'After the thaw' },
+        )
+        return
+      }
+      if (frameId && !transcript.includes('"name":"screenshot_frame"')) {
+        answer(response, { frame_id: frameId })
+        return
+      }
+      if (frameId) {
+        answer(response, follow ? 'Updated the button.' : 'Updated the headline.')
+        return
+      }
+    }
     // The memory distiller also sees completed feedback but has no chat history.
     if (body.includes(brief) || (messages?.length > 1 && body.includes(followUp))) {
       conversation = JSON.stringify(messages)
       const text = body.includes(followUp) ? secondAnswer : firstAnswer
-      const events = [
-        {
-          type: 'message_start',
-          message: {
-            id: 'm',
-            type: 'message',
-            role: 'assistant',
-            model: 'fake',
-            content: [],
-            usage: { input_tokens: 1, output_tokens: 0 },
-          },
-        },
-        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
-        { type: 'content_block_stop', index: 0 },
-        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
-        { type: 'message_stop' },
-      ]
-      response.writeHead(200, { 'content-type': 'text/event-stream' })
-      for (const event of events) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-      response.end()
+      answer(response, text)
       return
     }
     if (typeof message === 'string' && message.includes('Redesign these screens')) {
@@ -116,6 +165,73 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
     await reply('What did we change?')
     await expect.poll(() => conversation, { timeout: 15_000 }).toContain('What did we change?')
     for (const turn of [brief, firstAnswer, followUp, secondAnswer]) expect(conversation).toContain(turn)
+  }, 60_000)
+
+  it('edits an existing frame twice through Continue without selecting or appending unrelated designs', async () => {
+    const owner = await new Client(server).signUp('spring@test.dev', 'Mira')
+    await owner.put('/api/me/onboarding', { role: null, intent: null })
+    const canvas = await (await owner.post('/api/canvases', { name: 'Fieldwork' })).json()
+    const frame = await (
+      await owner.post(`/api/canvases/${canvas.id}/frames`, {
+        name: 'Spring issue',
+        width: 720,
+        height: 480,
+        html: '<h1>First light after the winter thaw</h1><button>Explore the issue</button>',
+      })
+    ).json()
+    const other = await (
+      await owner.post(`/api/canvases/${canvas.id}/frames`, {
+        name: 'Winter issue',
+        width: 400,
+        height: 600,
+        html: '<h1>First light after the winter thaw</h1>',
+      })
+    ).json()
+    const page = await pages.open()
+    await page.setViewport({ width: 1500, height: 900 })
+    await page
+      .browserContext()
+      .setCookie(...Array.from(owner.cookies, ([name, value]) => ({ name, value, domain: 'localhost' })))
+    await page.goto(`${web.origin}/c/${canvas.id}`)
+    const choose = '::-p-aria([name="Choose a frame to edit"][role="button"])'
+    await page.waitForSelector(choose)
+    await page.focus(choose)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[role=menuitem]::-p-text(Spring issue)')
+    await page.keyboard.press('s')
+    await page.waitForFunction(() => document.activeElement?.textContent?.startsWith('Spring issue'))
+    await page.keyboard.press('Enter')
+    const composer = 'textarea[aria-label="Ask Orbit"]'
+    await page.waitForSelector('[aria-label="Remove frame scope"]')
+    await expect.poll(() => page.$eval(composer, (el) => el === document.activeElement)).toBe(true)
+    await page.type(composer, headline)
+    const saved = page.waitForResponse((response) => response.url().endsWith(`/canvases/${canvas.id}/cards`))
+    await page.keyboard.press('Enter')
+    const card = await (await saved).json()
+    expect(card.scope).toEqual({ frameId: frame.id })
+    const resume = 'button::-p-text(Continue · Spring issue)'
+    await page.waitForSelector(resume, { visible: true, timeout: 25_000 })
+    expect(await page.$('[aria-label="Remove frame scope"]')).toBeNull()
+    await page.type(composer, button)
+    await page.click(resume)
+    const reply = 'textarea[aria-label="Reply"]'
+    await page.waitForSelector(reply)
+    expect(await page.$eval(reply, (el) => (el as HTMLTextAreaElement).value)).toBe(button)
+    const sent = page.waitForResponse((response) => response.url().endsWith('/feedback'))
+    await page.keyboard.press('Enter')
+    expect(await (await sent).json()).toMatchObject({ taskId: card.id, text: button })
+    await page.waitForSelector('section[aria-label="Chat with the agents"] ::-p-text(Updated the button.)')
+    expect(editContext).toContain('Updated the headline.')
+    expect(editContext).toContain(frame.id)
+    expect(editContext).not.toContain(other.id)
+    const stored = await (await owner.get(`/api/canvases/${canvas.id}`)).json()
+    expect(stored.frames).toHaveLength(2)
+    expect(stored.frames).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: frame.id, html: expect.stringMatching(/After the thaw.*Read it/s) }),
+        expect.objectContaining({ id: other.id, html: other.html }),
+      ]),
+    )
   }, 60_000)
 
   it('sends the three selected frames and retries the same failed card on a second Send', async () => {

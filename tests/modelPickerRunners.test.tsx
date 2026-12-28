@@ -3,8 +3,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentRunners } from '../shared/agentRunner.ts'
-const mocks = vi.hoisted(() => ({ runners: vi.fn(), models: vi.fn(), capture: vi.fn() }))
-vi.mock('../src/lib/api', () => ({ api: { agentRunners: mocks.runners, agentModels: mocks.models } }))
+const mocks = vi.hoisted(() => ({ runners: vi.fn(), models: vi.fn(), accounts: vi.fn(), capture: vi.fn() }))
+vi.mock('../src/lib/api', () => ({
+  api: { agentRunners: mocks.runners, agentModels: mocks.models, modelAccounts: mocks.accounts },
+}))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: mocks.capture } }))
 vi.mock('../src/lib/navigate', () => ({ navigate: vi.fn() }))
 import { ModelPicker } from '../src/components/ModelPicker'
@@ -78,7 +80,7 @@ afterEach(() => {
 it('shows the default connection’s model on the trigger and every connection in the menu', async () => {
   await act(async () => root.render(<ModelPicker />))
   await settle()
-  expect(trigger().textContent).toBe('Claude Code · Sonnet')
+  expect(trigger().textContent).toBe('SonnetClaude Code')
   expect(trigger().getAttribute('aria-label')).toBe('Model: Claude Code · Sonnet')
   await open()
   const text = document.body.textContent ?? ''
@@ -86,7 +88,8 @@ it('shows the default connection’s model on the trigger and every connection i
   expect(text).toContain('External agents')
   expect(text).toContain('Claude Code')
   expect(text).toContain('ChatGPT')
-  expect(text).not.toContain('alice@example.com')
+  expect(text).toContain('alice@example.com')
+  expect(trigger().outerHTML).not.toContain('alice@example.com')
   expect(text).not.toContain('· default')
   expect(radio('Opus')).toBeTruthy()
   expect(radio('GPT-5.6 Terra')).toBeTruthy()
@@ -98,8 +101,9 @@ it('sends the next task to the picked connection and remembers it in this browse
   await settle()
   await open()
   await pickItem('GPT-5.6 Terra')
-  /* the effort reads after the model, in a lighter span */
-  expect(trigger().textContent).toBe('Orbit · GPT-5.6 TerraMedium')
+  expect(trigger().textContent).toBe('GPT-5.6 TerraChatGPT · Medium')
+  expect(trigger().getAttribute('aria-label')).toBe('Model: ChatGPT · GPT-5.6 Terra · Medium')
+  expect(document.body.textContent).not.toContain('alice@example.com')
   expect(currentRunnerPick()).toEqual({ provider: 'chatgpt', model: 'gpt-5.6-terra', effort: 'medium' })
   expect(JSON.parse(localStorage.getItem(RUNNER_PICK_KEY)!)).toEqual({
     provider: 'chatgpt',
@@ -117,8 +121,8 @@ it('keeps a stored pick for the Plan with its effort, and shows the dial', async
   useRunnerPick.setState({ stored: { provider: 'claude-local', model: 'opus', effort: 'max' } })
   await act(async () => root.render(<ModelPicker />))
   await settle()
-  expect(trigger().textContent).toBe('Claude Code · OpusMax')
-  expect(trigger().getAttribute('aria-label')).toBe('Model: Claude Code · Opus')
+  expect(trigger().textContent).toBe('OpusClaude Code · Max')
+  expect(trigger().getAttribute('aria-label')).toBe('Model: Claude Code · Opus · Max')
   expect(currentRunnerPick()).toEqual({ provider: 'claude-local', model: 'opus', effort: 'max' })
   await open()
   /* effort is a stepped slider under the models, naming its level */
@@ -131,8 +135,13 @@ it('falls back to the default when the stored connection is gone', async () => {
   mocks.runners.mockResolvedValue({ runners: [both.runners[0]!], default: 'claude-local' })
   await act(async () => root.render(<ModelPicker />))
   await settle()
-  expect(trigger().textContent).toBe('Claude Code · Sonnet')
+  expect(trigger().textContent).toBe('SonnetClaude Code')
   expect(currentRunnerPick()).toEqual({ provider: 'claude-local', model: 'sonnet' })
+  await open()
+  expect(document.body.textContent).toContain('Your last connection is unavailable. Using Claude Code.')
+  await pickItem('Sonnet')
+  await open()
+  expect(document.body.textContent).not.toContain('Your last connection is unavailable')
 })
 
 it('says so with nothing connected, and carries no pick', async () => {
@@ -265,4 +274,125 @@ it('shows the operator-managed cloud harness without offering an ineffective mod
   expect(container.textContent).toBe('Gemini CLI')
   expect(trigger()).toBeNull()
   expect(currentRunnerPick()).toBeUndefined()
+})
+
+const menuAction = (label: string) =>
+  act(async () => {
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+      item.textContent?.includes(label),
+    )
+    item!.click()
+  })
+
+it('recovers from a failed connection check without reporting an empty account or dropping the pick', async () => {
+  useRunnerPick.setState({ stored: { provider: 'chatgpt', model: 'gpt-5.6-terra' } })
+  mocks.runners.mockRejectedValueOnce(new Error('offline'))
+  await act(async () => root.render(<ModelPicker />))
+  expect(trigger().disabled).toBe(false)
+  await open()
+  expect(document.body.textContent).toContain('Couldn’t load connections')
+  expect(document.body.textContent).not.toContain('Nothing connected')
+  await menuAction('Try again')
+  expect(mocks.runners).toHaveBeenCalledTimes(2)
+  expect(radio('GPT-5.6 Terra')?.getAttribute('aria-checked')).toBe('true')
+  expect(currentRunnerPick()?.provider).toBe('chatgpt')
+})
+
+it('keeps stale accounts unavailable until a retry succeeds', async () => {
+  useRunnerPick.setState({ runners: both })
+  let finish!: (result: AgentRunners) => void
+  const retry = new Promise<AgentRunners>((resolve) => {
+    finish = resolve
+  })
+  mocks.runners.mockRejectedValueOnce(new Error('offline')).mockReturnValueOnce(retry)
+  await act(async () => root.render(<ModelPicker />))
+  await open()
+  await menuAction('Try again')
+  expect(document.body.textContent).toContain('Loading…')
+  expect(radio('Sonnet')).toBeUndefined()
+  await act(async () => finish(both))
+  expect(radio('Sonnet')?.getAttribute('aria-checked')).toBe('true')
+})
+
+it('keeps an expired sign-in until an explicit switch, even with the same model on a second account', async () => {
+  const chat = both.runners[1]!
+  mocks.runners.mockResolvedValue({
+    default: 'chatgpt',
+    runners: [
+      { ...chat, signedOut: true },
+      { ...chat, provider: 'openai-key', name: 'OpenAI', email: undefined },
+    ],
+  })
+  await act(async () => root.render(<ModelPicker />))
+  expect(trigger().textContent).toContain('Signed out')
+  await open()
+  expect(mocks.models).not.toHaveBeenCalled()
+  expect(currentRunnerPick()?.provider).toBe('chatgpt')
+  expect(document.body.textContent).toContain('Reconnect ChatGPT')
+  expect(document.querySelectorAll('[role=menuitemradio]')).toHaveLength(1)
+  expect(radio('GPT-5.6 Terra')?.getAttribute('aria-label')).toBe('GPT-5.6 Terra · OpenAI')
+  expect(document.querySelector('input[type=range]')).toBeNull()
+  await pickItem('GPT-5.6 Terra')
+  expect(currentRunnerPick()?.provider).toBe('openai-key')
+  expect(trigger().textContent).toContain('OpenAI')
+})
+
+it('retries setup in place and shows only the expired account, without other account controls', async () => {
+  const chat = both.runners[1]!
+  mocks.runners.mockResolvedValue({ default: 'chatgpt', runners: [{ ...chat, signedOut: true }] })
+  mocks.accounts.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({
+    accounts: [
+      { kind: 'chatgpt', enabled: true, signedOut: true, email: chat.email },
+      { kind: 'openai-key', enabled: true },
+    ],
+    menus: { chatgpt: chat.models },
+  })
+  await act(async () => root.render(<ModelPicker />))
+  await open()
+  await menuAction('Reconnect ChatGPT')
+  const modal = document.querySelector('[role=dialog]')!
+  expect(modal.textContent).toContain('Couldn’t load connections')
+  const button = (label: string) => [...modal.querySelectorAll('button')].find((b) => b.textContent === label)
+  await act(async () => button('Try again')!.click())
+  expect(modal.textContent).toContain('alice@example.com')
+  expect(button('Reconnect')).toBeDefined()
+  expect(modal.textContent).not.toContain('OpenAI API key')
+  expect(modal.querySelector('[role=switch]')).toBeNull()
+  expect(mocks.models).not.toHaveBeenCalled()
+})
+
+it('allows queueing for an offline desktop and rechecking it without changing providers', async () => {
+  mocks.runners.mockResolvedValueOnce({ ...both, runners: [{ ...both.runners[0]!, online: false }, both.runners[1]!] })
+  await act(async () => root.render(<ModelPicker />))
+  expect(trigger().textContent).toContain('Offline')
+  await open()
+  expect(document.body.textContent).toContain('Tasks wait')
+  expect(radio('Sonnet')?.getAttribute('aria-checked')).toBe('true')
+  await menuAction('Check again')
+  expect(document.body.textContent).toContain('Online')
+  expect(currentRunnerPick()?.provider).toBe('claude-local')
+  expect(localStorage.getItem(RUNNER_PICK_KEY)).toBeNull()
+})
+
+it('keeps an unlisted model visible and retries a failed catalog without changing the saved pick', async () => {
+  useRunnerPick.setState({ stored: { provider: 'chatgpt', model: 'new-id' } })
+  mocks.models
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValue({ live: true, models: [{ id: 'new-id', name: 'New model', blurb: '' }] })
+  await act(async () => root.render(<ModelPicker />))
+  await open()
+  expect(document.body.textContent).toContain('Couldn’t refresh models')
+  expect(radio('new-id')?.getAttribute('aria-checked')).toBe('true')
+  expect(radio('GPT-5.6 Terra')).toBeDefined()
+  await menuAction('Try again')
+  expect(radio('New model')?.getAttribute('aria-checked')).toBe('true')
+  expect(document.body.textContent).not.toContain('Not in the current list')
+  expect(currentRunnerPick()?.model).toBe('new-id')
+})
+
+it('keeps setup and models unavailable while the composer is busy', async () => {
+  await act(async () => root.render(<ModelPicker disabled />))
+  expect(trigger().disabled).toBe(true)
+  expect(mocks.models).not.toHaveBeenCalled()
+  expect(mocks.accounts).not.toHaveBeenCalled()
 })

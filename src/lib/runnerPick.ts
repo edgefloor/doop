@@ -9,7 +9,7 @@ import { create } from 'zustand'
 import { api } from './api'
 import { useStore } from './store'
 import { parseRunnerPick, resolveRunnerPick, type AgentRunners, type RunnerPick } from '../../shared/agentRunner'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 export const RUNNER_PICK_KEY = 'tondo:agent-runner'
 
@@ -49,7 +49,9 @@ export const useRunnerPick = create<{
 
 /** Asks the server for the connections whenever a mount or a connection
  *  change (`allowanceVersion`) makes the list stale. */
-export function useAgentRunners(): AgentRunners | null {
+export function useAgentRunners() {
+  const [result, setResult] = useState({ failed: false, attempt: 0 })
+  const [attempt, setAttempt] = useState(0)
   const version = useStore((s) => s.allowanceVersion)
   const runners = useRunnerPick((s) => s.runners)
   useEffect(() => {
@@ -58,16 +60,24 @@ export function useAgentRunners(): AgentRunners | null {
       (next) => {
         /* an answer without the list (an older server, a stubbed route) is
            nothing connected, never a crash in the composer */
-        if (!stale)
-          useRunnerPick.setState({ runners: { ...next, runners: Array.isArray(next?.runners) ? next.runners : [] } })
+        if (stale) return
+        setResult({ failed: false, attempt })
+        useRunnerPick.setState({ runners: { ...next, runners: Array.isArray(next?.runners) ? next.runners : [] } })
       },
-      () => {},
+      () => {
+        if (!stale) setResult({ failed: true, attempt })
+      },
     )
     return () => {
       stale = true
     }
-  }, [version])
-  return runners
+  }, [version, attempt])
+  // A retry must not re-enable sending on a stale account before it succeeds.
+  const retrying = result.attempt !== attempt
+  function retry() {
+    if (!retrying) setAttempt((n) => n + 1)
+  }
+  return { runners, failed: result.failed, retrying, retry }
 }
 
 /** The pick a card should carry right now, or nothing when the person has

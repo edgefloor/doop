@@ -14,6 +14,7 @@ interface ReplyDraft {
   taskId: string
   turnId: string
   prompt: string
+  fromComposer: boolean
   focus: boolean
   text: string
   busy: boolean
@@ -45,13 +46,18 @@ export function useReplyDisabled(userId: string | undefined) {
   return sending || blocked
 }
 
-export function startReply(turn: ChatTurn, userId: string, focus: boolean) {
+export function startReply(turn: ChatTurn, userId: string, focus: boolean, source: 'chat' | 'composer' = 'chat') {
   const state = useStore.getState()
   const { canvas } = state
   const { draft, retrying } = useReply.getState()
   if (!canvas || !canEditOpenCanvas(state) || !turn.canReply || retrying || state.composerSend?.status === 'busy')
     return
   if (draft && (draft.busy || belongsTo(draft, canvas.id, canvas.workspaceId, userId))) return
+  // Continue moves a plain draft into this thread. Reply in the transcript
+  // always starts separately so a different task keeps its text and files.
+  const fromComposer = source === 'composer'
+  const text = fromComposer ? (state.composerDrafts[canvas.id] ?? '') : ''
+  if (fromComposer) state.setComposerDraft(canvas.id, '')
   useReply.setState({
     draft: {
       canvasId: canvas.id,
@@ -61,7 +67,8 @@ export function startReply(turn: ChatTurn, userId: string, focus: boolean) {
       turnId: turn.id,
       prompt: turn.taskText,
       focus,
-      text: '',
+      fromComposer,
+      text,
       busy: false,
     },
   })
@@ -74,6 +81,7 @@ export function editReply(draft: ReplyDraft, text: string) {
 
 export function cancelReply(draft: ReplyDraft, focus: boolean) {
   if (draft.busy || useReply.getState().draft !== draft) return
+  if (draft.fromComposer) useStore.getState().setComposerDraft(draft.canvasId, draft.text)
   useReply.setState({ draft: null })
   if (focus) useStore.getState().requestComposerFocus()
 }
@@ -108,7 +116,9 @@ export async function sendReply(draft: ReplyDraft) {
     const result = await api.sendTaskFeedback(draft.taskId, text)
     acceptFeedback(result, draft.taskId, draft.canvasId)
     useReply.setState({ draft: null })
-    if (useStore.getState().canvas?.id === draft.canvasId) s.pushNotice(t('panels.chatSent'))
+    const current = useStore.getState()
+    if (current.canvas?.id === draft.canvasId && (!current.agentsOpen || current.panelTab !== 'tasks'))
+      s.pushNotice(t('panels.chatSent'))
   } catch (err) {
     if (isResidentLimit(err)) {
       useReply.setState({ draft })

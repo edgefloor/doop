@@ -1,25 +1,49 @@
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import type { AgentTask } from '../../shared/types'
+import { scopeTargets } from '../../shared/cardScope'
 import { agentDisplayName } from '../lib/roleDisplayName'
-import { useId, useLayoutEffect, useMemo, useRef } from 'react'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditOpenCanvas, useStore, type State } from '../lib/store'
 import { authClient } from '../lib/auth'
+import { timeAgo } from '../lib/time'
+import { taskFrameId } from '../lib/taskFrame'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 import { focusComposerOnClick } from '../hooks/use-mobile'
 import { retryReply, startReply, useReplyDisabled } from './chatReply'
 import { Button } from './ui/button'
-import { MessageSquareIcon } from './ui/icons'
+import { Pressable } from './ui/pressable'
+import { Disclosure } from './ui/collapsible'
+import { AlertIcon, ArrowRightIcon, ClockIcon, FrameIcon, MessageSquareIcon } from './ui/icons'
 import { AgentIcon } from './AgentIcon'
 import { DotMatrix } from './ui/dot-matrix'
 import { Tooltip } from './ui/tooltip'
 import { Markdown } from './Markdown'
-import { chatTurns, chatTurnsKey, type ChatTurn } from '../lib/agentChat'
+import { CardAction, visitTaskFrame } from './TaskActions'
+import { chatFailureId, chatTurns, elapsedTime, type ChatTurn } from '../lib/agentChat'
 
 /** How close to the bottom still counts as reading the latest answer. */
 const STICK_PX = 48
 
-/* The Agents tab's conversation: each prompt sent from the composer (or
-   feedback left on one) and the agent's answer under it, oldest at the top,
-   kept scrolled to the newest unless the reader has scrolled up. */
+function nearEnd(el: HTMLElement) {
+  return el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX
+}
+
+// One index for the history. Reuse it on cursor updates and compare only
+// names and ids when a streamed edit replaces the frames.
+function frameNameSelector() {
+  let previous: NonNullable<State['canvas']>['frames'] | undefined
+  let names = new Map<string, string>()
+  return (s: State) => {
+    const frames = s.canvas?.frames
+    if (frames !== previous) {
+      previous = frames
+      names = new Map(frames?.map((frame) => [frame.id, frame.name]))
+    }
+    return names
+  }
+}
+
 export function AgentChat({ className }: { className?: string }) {
   const tasks = useStore((s) => s.tasks)
   const feedback = useStore((s) => s.feedback)
@@ -28,124 +52,235 @@ export function AgentChat({ className }: { className?: string }) {
   const canEdit = useStore(canEditOpenCanvas)
   const disabled = useReplyDisabled(userId)
   const turns = useMemo(() => chatTurns(tasks, feedback, userId), [tasks, feedback, userId])
-  const key = chatTurnsKey(turns)
-  const scroller = useRef<HTMLDivElement>(null)
+  const names = useMemo(() => frameNameSelector(), [])
+  const frameNames = useStore(useShallow(names))
+  const scroller = useRef<HTMLElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const stuck = useRef(true)
+  const resizingDisclosure = useRef(false)
   const t = useT()
 
-  /* follow the conversation while the reader is at its end */
+  // Position a new answer before the failure notifier checks visibility.
   useLayoutEffect(() => {
     const el = scroller.current
     if (el && stuck.current) el.scrollTop = el.scrollHeight
-  }, [key])
+  }, [turns])
 
-  if (turns.length === 0) return null
+  // A new status above chat, a changed composer height, and new frame links
+  // all move the end of the conversation, even without a new message.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || !content.current) return
+    const follow = () => {
+      // Opening a long saved reply or list should reveal its beginning.
+      if (resizingDisclosure.current) {
+        resizingDisclosure.current = false
+        stuck.current = nearEnd(el)
+      } else if (stuck.current) el.scrollTop = el.scrollHeight
+    }
+    const observer = new ResizeObserver(follow)
+    observer.observe(el)
+    observer.observe(content.current)
+    return () => observer.disconnect()
+  }, [])
+
   return (
     <section
       ref={scroller}
       aria-label={t('panels.chatLabel')}
-      onScroll={(e) => {
-        const el = e.currentTarget
-        stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX
+      onClickCapture={(e) => {
+        resizingDisclosure.current =
+          e.target instanceof Element && !!e.target.closest('[data-slot="collapsible-trigger"]')
       }}
-      className={cn('flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain px-3 py-3', className)}
+      onScroll={(e) => {
+        stuck.current = nearEnd(e.currentTarget)
+      }}
+      className={cn('min-h-0 overflow-y-auto overscroll-contain px-3 py-3', className)}
     >
-      {turns.map((turn) => (
-        <ChatExchange key={turn.id} turn={turn} userId={canEdit ? userId : undefined} disabled={disabled} />
-      ))}
+      <div ref={content} className="flex flex-col gap-5">
+        {turns.map((turn) => (
+          <ChatExchange
+            key={turn.id}
+            turn={turn}
+            frameNames={frameNames}
+            userId={canEdit ? userId : undefined}
+            disabled={disabled}
+          />
+        ))}
+      </div>
     </section>
   )
 }
 
-function ChatExchange({ turn, userId, disabled }: { turn: ChatTurn; userId?: string; disabled: boolean }) {
+interface ExchangeProps {
+  turn: ChatTurn
+  userId?: string
+  disabled: boolean
+}
+
+type FrameNames = ReadonlyMap<string, string>
+
+function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { frameNames: FrameNames }) {
   const promptId = useId()
+  const time = turn.finishedAt
+    ? timeAgo(turn.finishedAt)
+    : turn.state === 'working' && turn.claimedAt
+      ? elapsedTime(turn.claimedAt)
+      : null
   const t = useT()
   return (
-    <>
+    <article aria-labelledby={promptId} className="flex min-w-0 flex-col gap-2.5 text-body">
       <div className="flex max-w-[85%] flex-col items-end gap-1 self-end">
-        {turn.id !== turn.taskId && (
+        {!turn.card && (
           <span className="max-w-full truncate text-caption text-ink-soft" title={turn.taskText}>
             {t('panels.chatReplyTo', { prompt: turn.taskText })}
           </span>
         )}
-        {!turn.mine && <span className="text-caption text-ink-faint">{turn.from}</span>}
+        {!turn.mine && <span className="max-w-full truncate text-caption text-ink-faint">{turn.from}</span>}
         <p
           id={promptId}
-          className="rounded-card bg-sub px-2.5 py-1.5 text-body break-words whitespace-pre-line text-ink"
+          className="max-w-full rounded-card bg-sub px-2.5 py-1.5 wrap-anywhere whitespace-pre-line text-ink"
         >
           {turn.text}
         </p>
       </div>
-      {turn.state === 'queued' ? (
-        <p className="text-caption text-ink-faint">{t('panels.chatQueued')}</p>
-      ) : (
-        <div className="flex flex-col gap-1 text-body text-ink-soft">
-          {/* the model the answer ran on, for whoever asks: on hover or focus of the name */}
-          <Tooltip label={turn.ranOn && t('panels.chatRanOn', { model: turn.ranOn })} side="bottom" align="start">
-            <span
-              tabIndex={turn.ranOn ? 0 : undefined}
-              className={cn(
-                'flex items-center gap-1.5 self-start font-medium text-ink',
-                turn.ranOn && 'underline decoration-line decoration-dotted underline-offset-[3px]',
-              )}
-            >
-              <AgentIcon name={turn.agentName} size={14} />
-              {agentDisplayName(turn.agentName)}
-            </span>
-          </Tooltip>
-          <AgentAnswer turn={turn} />
-          {userId && turn.canReply && (
-            <Button
-              variant="bare"
-              size="sm"
-              className="-ml-1.5 self-start gap-1 px-1.5 phone:min-h-9"
-              aria-describedby={promptId}
-              disabled={disabled}
-              onClick={(event) => startReply(turn, userId, focusComposerOnClick(event))}
-            >
-              <MessageSquareIcon className="size-3.5" />
-              {t('panels.chatReply')}
-            </Button>
-          )}
-          {userId && turn.canRetry && (
-            <Button
-              variant="danger-solid"
-              size="pill"
-              className="self-start phone:min-h-9"
-              aria-describedby={promptId}
-              disabled={disabled}
-              onClick={() => void retryReply(turn, userId)}
-            >
-              {t('panels.activityRetry')}
-            </Button>
+      <div className="flex min-w-0 flex-col gap-1.5 text-ink-soft">
+        {turn.agentName && (
+          <div className="flex items-center gap-2">
+            <Tooltip label={turn.ranOn && t('panels.chatRanOn', { model: turn.ranOn })} side="bottom" align="start">
+              <span
+                tabIndex={turn.ranOn ? 0 : undefined}
+                className={cn(
+                  'flex min-w-0 items-center gap-1.5 font-medium text-ink',
+                  turn.ranOn && 'underline decoration-line decoration-dotted underline-offset-[3px]',
+                )}
+              >
+                <AgentIcon name={turn.agentName} size={14} />
+                <span className="truncate">{agentDisplayName(turn.agentName)}</span>
+              </span>
+            </Tooltip>
+            {time && <span className="ml-auto shrink-0 text-caption text-ink-faint tabular-nums">{time}</span>}
+          </div>
+        )}
+        <AgentAnswer turn={turn} promptId={promptId} disabled={disabled} userId={userId} />
+        {turn.card && <RelatedFrames card={turn.card} frameNames={frameNames} />}
+        {userId && turn.canReply && (
+          <Button
+            variant="bare"
+            size="sm"
+            className="-ml-1.5 self-start gap-1 px-1.5 phone:min-h-9"
+            aria-describedby={promptId}
+            disabled={disabled}
+            onClick={(event) => startReply(turn, userId, focusComposerOnClick(event))}
+          >
+            <MessageSquareIcon className="size-3.5" />
+            {t('panels.chatReply')}
+          </Button>
+        )}
+      </div>
+    </article>
+  )
+}
+
+function AgentAnswer({ turn, promptId, disabled, userId }: ExchangeProps & { promptId: string }) {
+  const t = useT()
+  if (turn.state === 'done') return turn.reply ? <Markdown source={turn.reply} /> : <p>{t('panels.chatDone')}</p>
+
+  const failed = turn.state === 'failed'
+  return (
+    <>
+      <div className={cn('flex gap-2', failed ? 'items-start' : 'items-center')}>
+        <div
+          id={failed && turn.card ? chatFailureId(turn.card.id) : undefined}
+          role="status"
+          className={cn('flex min-w-0 gap-2', failed ? 'items-start' : 'items-center')}
+        >
+          {failed ? (
+            <>
+              <AlertIcon size="rail" className="mt-0.5 shrink-0 text-accent-ink" />
+              <span className="wrap-anywhere">{turn.failureReason || t('panels.activityTaskUnfinished')}</span>
+            </>
+          ) : turn.state === 'working' ? (
+            <>
+              <DotMatrix />
+              {t('panels.chatWorking')}
+            </>
+          ) : (
+            <>
+              <ClockIcon size="rail" className="shrink-0" />
+              {t('panels.chatQueued')}
+            </>
           )}
         </div>
+        {turn.card && <CardAction task={turn.card} promptId={promptId} />}
+        {userId && turn.canRetry && (
+          <Button
+            size="sm"
+            className="ml-auto phone:min-h-9"
+            aria-describedby={promptId}
+            disabled={disabled}
+            onClick={() => void retryReply(turn, userId)}
+          >
+            {t('panels.activityRetry')}
+          </Button>
+        )}
+      </div>
+      {turn.savedReply && (
+        <Disclosure label={t('panels.chatSavedReply')} triggerClassName="text-label phone:min-h-9">
+          <p className="mb-1 text-caption">{t('panels.chatEarlierAttempt')}</p>
+          <Markdown source={turn.savedReply} />
+        </Disclosure>
       )}
     </>
   )
 }
 
-function AgentAnswer({ turn }: { turn: ChatTurn }) {
+/** Frame history spans retries and pipeline stages. Give destinations, never
+ * a claim that the latest attempt made or verified a particular change. */
+function RelatedFrames({ card, frameNames }: { card: AgentTask; frameNames: FrameNames }) {
+  const [expanded, setExpanded] = useState(false)
   const t = useT()
-  /* a retry or the next stage of a pipeline keeps the last run's answer on
-     the card until its own replaces it; while it runs, that one is stale */
-  if (turn.state === 'working')
+  const ids = useMemo(() => {
+    const touched = [...(card.frameIds ?? [])].reverse()
+    const targets = card.scope ? scopeTargets(card.scope).map((target) => target.frameId) : []
+    return [...new Set([...touched, ...targets])]
+  }, [card])
+  const live = useStore((s) => card.agentName && !card.endedAt && !card.failedAt && taskFrameId(card, s))
+  const frames = ids.filter((id) => frameNames.has(id))
+  if (live && !frames.includes(live)) frames.unshift(live)
+  if (!frames.length) return null
+
+  function link(id: string) {
+    const name = frameNames.get(id) || t('canvas.untitled')
+    const label = t('panels.activityGoTo', { name })
     return (
-      <span className="flex items-center gap-2 text-ink-faint">
-        <DotMatrix />
-        {t('panels.chatWorking')}
-      </span>
+      <Pressable
+        key={id}
+        title={label}
+        aria-label={label}
+        onClick={() => visitTaskFrame(id)}
+        className="group flex min-w-0 items-center gap-2 rounded-row px-2 py-1.5 text-label text-ink hover:bg-paper-deep phone:min-h-10"
+      >
+        <FrameIcon size="rail" className="shrink-0 text-ink-soft" />
+        <span className="truncate">{name}</span>
+        <ArrowRightIcon size="rail" className="ml-auto shrink-0 text-ink-faint group-hover:text-ink" />
+      </Pressable>
     )
-  const failure = turn.state === 'failed' && (
-    <p className="break-words text-accent-ink">{turn.failureReason ?? t('panels.activityTaskUnfinished')}</p>
+  }
+  return (
+    <div role="group" aria-label={t('panels.chatRelatedFrames')} className="mt-1 rounded-control bg-sub p-0.5">
+      {frames.slice(0, 2).map(link)}
+      {frames.length > 2 && (
+        <Disclosure
+          open={expanded}
+          onOpenChange={setExpanded}
+          label={t(expanded ? 'panels.activityShowLess' : 'panels.activityShowAll')}
+          triggerClassName="px-2 py-1 text-caption phone:min-h-9"
+          contentClassName="mt-0"
+        >
+          {expanded && frames.slice(2).map(link)}
+        </Disclosure>
+      )}
+    </div>
   )
-  if (turn.reply)
-    return (
-      <>
-        <Markdown source={turn.reply} />
-        {failure}
-      </>
-    )
-  /* finished before answers were kept */
-  return failure || <p className="text-ink-faint">{t('panels.chatDone')}</p>
 }

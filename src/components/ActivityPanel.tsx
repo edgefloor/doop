@@ -2,7 +2,8 @@ import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { AgentTask } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
-import { api, noticeFailure } from '../lib/api'
+import { api } from '../lib/api'
+import { taskAgentKey } from '../../shared/agentIdentity'
 import { authClient } from '../lib/auth'
 import { timeAgo } from '../lib/time'
 import { cn } from '@/lib/utils'
@@ -24,11 +25,11 @@ import { Button } from './ui/button'
 import { BookOpenIcon, CheckIcon, ChevronDownIcon, CommentIcon, PulseIcon, SparkIcon } from './ui/icons'
 import { DotMatrix } from './ui/dot-matrix'
 import { Dot } from './ui/dot'
-import { isResidentLimit } from './TeamAllowance'
+import { CardAction, visitTaskFrame } from './TaskActions'
 import { CommentsPanel } from './CommentsPanel'
 import { PromptBar, SCOPE_ROW_CLEARANCE } from './PromptBar'
 import { AgentChat } from './AgentChat'
-import { isChatCard } from '../lib/agentChat'
+import { elapsedTime, isChatCard } from '../lib/agentChat'
 import { clampRecentHeight, MIN_CHAT_PX, MIN_RECENT_PX, readRecentHeight, writeRecentHeight } from '../lib/agentsSplit'
 import { taskFrameId } from '../lib/taskFrame'
 import { useOpenThreadCount } from '../lib/comments'
@@ -39,22 +40,6 @@ const emptyNote = 'px-4 py-6 text-center text-label text-ink-faint'
 /* Radix mounts a tab's content on switch, so this plays once per switch */
 const tabEnter =
   'data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-right-1 data-[state=active]:duration-200 motion-reduce:animate-none'
-
-/* feedback and retries are metered like any other resident task — a 403
-   here means the free tier ran out, so raise the connect wall */
-function reportLimit(err: unknown) {
-  if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-  else console.error(err)
-}
-
-function duration(t: AgentTask): string {
-  const end = t.endedAt ?? Date.now()
-  const s = Math.max(1, Math.round((end - t.startedAt) / 1000))
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m ${s % 60 ? `${s % 60}s` : ''}`.trim()
-  return `${Math.floor(m / 60)}h ${m % 60}m`
-}
 
 export function ActivityPanel({
   canvasId,
@@ -79,7 +64,14 @@ export function ActivityPanel({
   const tab = useStore((s) => (canEdit ? s.panelTab : 'comments'))
   const [, tick] = useState(0)
   const openThreads = useOpenThreadCount()
-  const working = useStore((s) => s.tasks.filter((t) => t.agentName && !t.endedAt && !t.failedAt).length)
+  // An agent can hold a card and announce a status at the same time.
+  const working = useStore((s) => {
+    const agents = new Set<string>()
+    for (const task of s.tasks) {
+      if (task.agentName && !task.endedAt && !task.failedAt) agents.add(taskAgentKey(task))
+    }
+    return agents.size
+  })
   const hasChat = useStore((s) => s.tasks.some(isChatCard))
   const t = useT()
 
@@ -180,6 +172,7 @@ const SPLIT_STEP_PX = 16
    chat more room, down gives it to the tasks. Until someone drags it, Recent
    tasks takes what it needs up to 45%; a double-click goes back to that. */
 function AgentsSplit() {
+  const showRecent = useStore((s) => s.tasks.some(inRecentTasks))
   const column = useRef<HTMLDivElement>(null)
   const recent = useRef<HTMLDivElement>(null)
   /* where the line started, and where the latest move put it: a release can
@@ -194,13 +187,13 @@ function AgentsSplit() {
   useEffect(() => {
     const col = column.current
     const top = recent.current
-    if (!col || !top) return
+    if (!showRecent || !col || !top) return
     const measure = () => setSizes({ recent: top.offsetHeight, column: col.clientHeight })
     const observer = new ResizeObserver(measure)
     observer.observe(col)
     observer.observe(top)
     return () => observer.disconnect()
-  }, [])
+  }, [showRecent])
 
   const place = (next: number) => {
     const placed = clampRecentHeight(next, column.current?.clientHeight ?? 0)
@@ -216,6 +209,7 @@ function AgentsSplit() {
   return (
     <div ref={column} className="flex min-h-0 flex-1 flex-col">
       <div
+        hidden={!showRecent}
         ref={recent}
         className={cn(
           /* Recent tasks scrolls itself, its toggle pinned to its bottom edge */
@@ -224,9 +218,10 @@ function AgentsSplit() {
         )}
         style={height === null ? undefined : { height, maxHeight: `calc(100% - ${MIN_CHAT_PX}px)` }}
       >
-        <RecentTasks />
+        {showRecent && <RecentTasks />}
       </div>
       <div
+        hidden={!showRecent}
         role="separator"
         tabIndex={0}
         aria-label={t('panels.chatResize')}
@@ -292,7 +287,7 @@ function RecentTasks() {
   /* unclaimed board cards have no agent yet, so they are not activity, except
      repo import cards, which can wait a long while (for the person's own
      agent, or for their desktop to come online) and must show that they do */
-  const claimed = useMemo(() => tasks.filter((t) => t.agentName || isWaitingRepoCard(t)), [tasks])
+  const claimed = useMemo(() => tasks.filter(inRecentTasks), [tasks])
   const working = useMemo(() => claimed.filter((t) => !t.endedAt && !t.failedAt), [claimed])
   const finished = useMemo(() => claimed.filter((t) => t.endedAt || t.failedAt), [claimed])
   const t = useT()
@@ -321,7 +316,7 @@ function RecentTasks() {
           {finished.length > 0 && <TaskGroup label={t('panels.activityWorkedOn')} tasks={finished} />}
         </>
       ) : (
-        claimed.slice(0, RECENT_SHOWN).map((task) => <RecentTaskRow key={task.id} task={task} />)
+        [...working, ...finished].slice(0, RECENT_SHOWN).map((task) => <RecentTaskRow key={task.id} task={task} />)
       )}
       {hasMore && (
         /* pinned to the strip's bottom edge, on the panel's own fill so the
@@ -358,7 +353,7 @@ function TaskGroup({ label, tasks }: { label: string; tasks: AgentTask[] }) {
 function taskTime(task: AgentTask): string {
   if (task.failedAt) return timeAgo(task.failedAt)
   if (task.endedAt) return timeAgo(task.endedAt)
-  return duration(task)
+  return elapsedTime(task.claimedAt ?? task.startedAt)
 }
 
 function jobPercent(task: AgentTask): number {
@@ -369,15 +364,11 @@ function jobPercent(task: AgentTask): number {
  *  Clicking it selects the frame where the agent is (or was) working and flies
  *  the camera there, so the click shows even when the frame is already in view. */
 function RecentTaskRow({ task }: { task: AgentTask }) {
-  const canvasId = useStore((s) => s.canvas?.id)
-  const canEdit = useStore(canEditOpenCanvas)
   const frameId = useStore((s) => taskFrameId(task, s))
   const frameName = useStore((s) => s.canvas?.frames.find((f) => f.id === frameId)?.name)
   const goToFrame = () => {
     if (!frameId) return
-    const s = useStore.getState()
-    s.select(frameId)
-    s.requestFlyTo(frameId)
+    visitTaskFrame(frameId)
   }
   const t = useT()
   const running = !task.endedAt && !task.failedAt
@@ -426,28 +417,20 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
       <span className="text-caption text-ink-faint tabular-nums">{taskTime(task)}</span>
       <span className="col-span-2 flex min-w-0 items-center gap-[7px] pl-[22px] text-ink-soft">
         <TaskMark task={task} />
-        {/* one line, with the whole text on hover: a card's status is its
-            whole brief, which must never crowd out why it failed */}
+        {/* Give live announcements two lines. A card's full brief must
+            never crowd out why it failed. */}
         <span
           title={task.status}
-          className={cn('min-w-0 truncate', failed && !separateReason && 'text-accent-ink', task.auto && 'italic')}
+          className={cn(
+            'min-w-0',
+            running && !task.queuedBy ? 'line-clamp-2 wrap-anywhere' : 'truncate',
+            failed && !separateReason && 'text-accent-ink',
+            task.auto && 'italic',
+          )}
         >
           {task.status}
         </span>
-        {running && task.queuedBy && canvasId && canEdit && (
-          <Button
-            variant="ghost"
-            size="pill"
-            className="ml-auto flex-none"
-            title={t('panels.activityStopTitle')}
-            onClick={(e) => {
-              e.stopPropagation()
-              api.stopCard(canvasId, task.id).catch(noticeFailure(t('panels.activityStopFailed')))
-            }}
-          >
-            {t('panels.activityStop')}
-          </Button>
-        )}
+        {running && task.queuedBy && <CardAction task={task} />}
       </span>
       {failed && (
         <span className="col-span-2 flex min-w-0 items-start gap-2 pl-[22px]">
@@ -456,19 +439,7 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
               {reason}
             </span>
           )}
-          {task.queuedBy && canvasId && canEdit && (
-            <Button
-              variant="danger-solid"
-              size="pill"
-              className="ml-auto flex-none"
-              onClick={(e) => {
-                e.stopPropagation()
-                api.retryCard(canvasId, task.id).catch(reportLimit)
-              }}
-            >
-              {t('panels.activityRetry')}
-            </Button>
-          )}
+          {task.queuedBy && <CardAction task={task} />}
         </span>
       )}
       {running && task.progress && (
@@ -488,6 +459,12 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
       )}
     </div>
   )
+}
+
+// Chat already shows the full brief, outcome and controls. Leave room here
+// for what the agent announces separately and for structured jobs.
+function inRecentTasks(task: AgentTask) {
+  return !isChatCard(task) && (!!task.agentName || isWaitingRepoCard(task) || !!(task.kind && task.failedAt))
 }
 
 /** A repo import card nobody has taken yet. */

@@ -120,6 +120,43 @@ describe.skipIf(!findBrowserPath())('replying to an earlier task', () => {
     reply: 'Updated the ticket card.',
   }
 
+  it('lets touch choose an existing frame and move a draft into the last thread without opening the keyboard', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 360, height: 760, isMobile: true, hasTouch: true })
+    const frames = ['Poster', 'Ticket', 'Archive'].map((name, i) => ({
+      ...canvasFrame({ id: name, name, x: i * 320, y: 0, width: 300, height: 200 }),
+      pageId: i === 2 ? 'other' : 'active',
+    }))
+    await openCanvasPage(page, frames, '', {
+      pages: [
+        { id: 'active', name: 'Print' },
+        { id: 'other', name: 'Archive' },
+      ],
+    })
+    await page.tap('button[aria-label^="Agents"]')
+    const choose = '::-p-aria([name="Choose a frame to edit"][role="button"])'
+    await page.waitForSelector(choose, { visible: true })
+    await page.tap(choose)
+    const menu = '[role="menu"]'
+    await page.waitForSelector(menu, { visible: true })
+    expect(await page.$eval(menu, (el) => el.textContent)).not.toContain('Archive')
+    await page.tap('[role="menuitem"]::-p-text(Ticket)')
+    await page.waitForSelector('[aria-label="Remove frame scope"]')
+    expect(await page.$eval(FIELD, (el) => el === document.activeElement)).toBe(false)
+    await page.tap('[aria-label="Remove frame scope"]')
+    await page.evaluate((task) => window.canvasPageHarness.setTasks([task]), { ...card, frameIds: ['Ticket'] })
+    const resume = 'button::-p-text(Continue · Ticket)'
+    await page.waitForSelector(resume, { visible: true })
+    await page.tap(resume)
+    const reply = 'textarea[aria-label="Reply"]'
+    await page.waitForSelector(reply, { visible: true })
+    expect(await page.$eval(reply, (el) => el === document.activeElement)).toBe(false)
+    await page.type(reply, 'Leave the date on one line')
+    await page.tap('button[aria-label="Cancel reply"]')
+    expect(await page.$eval(FIELD, (el) => (el as HTMLTextAreaElement).value)).toBe('Leave the date on one line')
+    expect(await page.$eval(FIELD, (el) => el.closest('form')!.scrollWidth)).toBeLessThan(360)
+  })
+
   it.each([false, true])('keeps the original draft and the panel open on Escape (touch %s)', async (touch) => {
     const page = await pages.open()
     await page.setViewport({ width: touch ? 360 : 1600, height: 800, isMobile: touch, hasTouch: touch })

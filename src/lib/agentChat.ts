@@ -8,6 +8,9 @@ export interface ChatTurn {
   /** The original composer card, also for follow-ups. */
   taskId: string
   taskText: string
+  /** Present only on the original turn. Feedback has its own lifecycle and no frame log. */
+  card?: AgentTask
+  /** Retry of this person's feedback, never the original card. */
   canRetry?: boolean
   /** This account can continue the exchange if it can edit the canvas. */
   canReply: boolean
@@ -19,6 +22,9 @@ export interface ChatTurn {
   /** the agent that answered or is answering; empty while nobody has it */
   agentName: string
   reply?: string
+  savedReply?: string
+  claimedAt?: number
+  finishedAt?: number
   /** the model the answer ran on */
   ranOn?: string
   state: 'queued' | 'working' | 'done' | 'failed'
@@ -28,6 +34,19 @@ export interface ChatTurn {
 // Keep named specialists. The default role is displayed as Orbit only for Orbit runs.
 function speaker(role: string, runner?: RunnerPick) {
   return role === DEFAULT_ROLE_NAME ? (harnessName(runner?.provider) ?? role) : role
+}
+
+// A retry or handoff leaves the last answer and model on the record. Even a
+// failed run can have closing words. Only a completed turn presents an answer.
+function outcome(finishedAt: number | undefined, work: AgentTask | TaskFeedback) {
+  if (work.failedAt) return { finishedAt: work.failedAt, failureReason: work.failureReason, savedReply: work.reply }
+  if (finishedAt) return { finishedAt, reply: work.reply, ranOn: work.ranOn }
+  return {}
+}
+
+/** The failure line that can take the place of a separate toast. */
+export function chatFailureId(taskId: string) {
+  return `chat-failure-${taskId}`
 }
 
 /** A card the composer sent: a prompt, so a turn in the chat. */
@@ -47,6 +66,7 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
     const canReply = mine && !!task.endedAt && !task.failedAt
     const card: ChatTurn = {
       id: task.id,
+      card: task,
       taskId: task.id,
       taskText: task.status,
       canReply,
@@ -55,10 +75,9 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       mine,
       text: task.status,
       agentName: speaker(task.agentName, task.runner),
-      ...(task.reply ? { reply: task.reply } : {}),
-      ...(task.ranOn ? { ranOn: task.ranOn } : {}),
+      claimedAt: task.claimedAt,
+      ...outcome(task.endedAt, task),
       state: task.failedAt ? 'failed' : task.endedAt ? 'done' : task.agentName ? 'working' : 'queued',
-      ...(task.failureReason ? { failureReason: task.failureReason } : {}),
     }
     cards.set(task.id, card)
     turns.push(card)
@@ -78,16 +97,18 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       mine,
       text: fb.text,
       agentName: speaker(fb.claimedBy ?? '', fb.runner),
-      ...(fb.reply ? { reply: fb.reply } : {}),
-      ...(fb.ranOn ? { ranOn: fb.ranOn } : {}),
+      claimedAt: fb.deliveredAt,
+      ...outcome(fb.completedAt, fb),
       state: fb.failedAt ? 'failed' : fb.completedAt ? 'done' : fb.claimedBy ? 'working' : 'queued',
-      ...(fb.failureReason ? { failureReason: fb.failureReason } : {}),
     })
   }
   return turns.sort((a, b) => a.at - b.at)
 }
 
-/** Every turn as one string, so the chat can tell it grew or an answer landed. */
-export function chatTurnsKey(turns: ChatTurn[]): string {
-  return turns.map((t) => `${t.id}:${t.state}:${t.reply?.length ?? 0}`).join('|')
+export function elapsedTime(startedAt: number): string {
+  const s = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ${s % 60 ? `${s % 60}s` : ''}`.trim()
+  return `${Math.floor(m / 60)}h ${m % 60}m`
 }

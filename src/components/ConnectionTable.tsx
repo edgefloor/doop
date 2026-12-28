@@ -308,11 +308,8 @@ export function ModelSelect({
   )
 }
 
-/** The effort at the foot of a model dropdown, as tabs rather than a list:
- *  one row, the picked one raised. A long name gets its short form; the
- *  blurb rides on the tab's title. */
-/** The effort at the foot of a model dropdown: a stepped slider, the level
- *  named above it; each level's blurb rides on its name's title. */
+/** Radix skips native fields when moving through a menu. Give the slider a
+ * menu stop of its own. Enter lets the range handle the arrow keys. */
 export function EffortSlider({
   efforts,
   effort,
@@ -324,7 +321,14 @@ export function EffortSlider({
 }) {
   const t = useT()
   return (
-    <div className="px-2.5 pb-2.5 pt-1">
+    <DropdownMenuItem
+      className="block px-2.5 pb-2.5 pt-1 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-brand"
+      aria-label={t('models.reasoningEffort')}
+      onSelect={(event) => {
+        event.preventDefault()
+        if (event.target instanceof HTMLElement) event.target.querySelector('input')?.focus()
+      }}
+    >
       <DropdownMenuCaption className="px-0">{t('models.reasoningEffort')}</DropdownMenuCaption>
       <StepSlider
         label={t('models.reasoningEffort')}
@@ -332,7 +336,7 @@ export function EffortSlider({
         value={effort}
         onValueChange={onEffort}
       />
-    </div>
+    </DropdownMenuItem>
   )
 }
 

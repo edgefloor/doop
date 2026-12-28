@@ -1,5 +1,16 @@
 /** The agent team card (Settings → Orbit, Workspace → Agents). */
 export const agents = {
+  connections: 'Agent and model connections',
+  connectionFailed: 'Couldn’t load connections.',
+  checkAgain: 'Check again',
+  reconnect: 'Reconnect {name}',
+  signedOut: 'Signed out',
+  offline: 'Offline',
+  online: 'Online',
+  desktopWait: 'Tasks wait until you open Tondo on your desktop.',
+  catalogFailed: 'Couldn’t refresh models. Showing the saved list.',
+  notListed: 'Not in the current list',
+  fallback: 'Your last connection is unavailable. Using {name}.',
   title: 'Agent team',
   descriptionWorkspace: 'The Orbit team on every canvas in this workspace.',
   descriptionPersonal: 'The Orbit team on the canvases in your personal space.',
