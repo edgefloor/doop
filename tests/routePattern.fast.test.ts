@@ -35,6 +35,8 @@ describe('routePattern', () => {
 
   /* what a person names is an ordinary lowercase word, so only its place says it is not the route's */
   it.each([
+    ['a template source', '/api/tondo/templates/source/review?workspaceId=secret', '/api/tondo/templates/source/:id'],
+    ['brand artwork', '/api/tondo/brands/assets/4/assets/preview?key=secret', '/api/tondo/brands/:id/:id/assets/:id'],
     ['an agent handle', '/api/agents/reviewer', '/api/agents/:id'],
     ['a built-in agent', '/api/agents/builtin/designer', '/api/agents/builtin/:id'],
     ['a token name', '/api/canvases/Ab3_xY-9kQ/tokens/brand-primary', '/api/canvases/:id/tokens/:id'],
