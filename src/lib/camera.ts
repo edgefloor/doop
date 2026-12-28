@@ -14,6 +14,6 @@ export interface Viewport {
    which ends a follow) or `setViewportFollowing`; read it with `useCamera.getState().viewport`. */
 export const useCamera = create<{
   viewport: Viewport
-  /** Ending a follow leaves its camera on screen. Only local moves belong in the saved view. */
-  source: 'local' | 'follow' | 'reset'
+  /** Ending a follow leaves its camera on screen. Only local moves belong in the saved view. A temporary detail view stays out too. */
+  source: 'local' | 'follow' | 'reset' | 'detail'
 }>(() => ({ viewport: { x: 0, y: 0, zoom: 1 }, source: 'reset' }))

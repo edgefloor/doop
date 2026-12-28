@@ -5,7 +5,7 @@ import { useCanvasClipboard } from '../hooks/use-canvas-clipboard'
 import { useCanvasDrop } from '../hooks/use-canvas-drop'
 import { clearCaptureStyles } from '../lib/captureStyleAssets'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { canEditOpenCanvas, roleOf, useStore } from '../lib/store'
+import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
 import { followPageInUrl } from '../lib/pageUrl'
 import { useCanvasDocumentTitle } from '../lib/canvasDocumentTitle'
 import { takeSideButtons } from '../lib/sideButtons'
@@ -49,6 +49,7 @@ import { LimitWall } from '../components/TeamAllowance'
 import { WorkingNow } from '../components/WorkingNow'
 import { MobilePanelTabs, SideRail } from '../components/SideRail'
 import { LayersPanel, LayersRailToggle } from '../components/LayersPanel'
+import { MobileElementPanel } from '../components/MobileElementPanel'
 import { MobileGuestSheet } from '../components/MobileGuestSheet'
 import { Onboarding } from '../components/Onboarding'
 import { ErrorBoundary } from '../components/ui/error-boundary'
@@ -630,6 +631,27 @@ export function CanvasPage({
   const selectedElement = useStore((s) => s.selectedElement)
   const elementPanelOpen = useStore((s) => s.elementPanelOpen)
   const elementPicked = frameSelected && selectedElement?.frameId === selectedId
+  const mobilePick = useStore(
+    (s) =>
+      isPhone &&
+      s.tool === 'select' &&
+      !s.prototypeMode &&
+      s.selectedIds.length === 1 &&
+      pickedSelectors(s).length === 1,
+  )
+  const phoneElement =
+    mobilePick &&
+    editorReady &&
+    elementPicked &&
+    !uiHidden &&
+    !inspectorOpen &&
+    !showMobileLayers &&
+    !agentsOpen &&
+    !historyFrame
+      ? selectedElement
+      : null
+  const [detailOpen, setDetailOpen] = useState(false)
+  if (detailOpen && !phoneElement) setDetailOpen(false)
   const panelElement = elementPanelOpen && elementPicked ? selectedElement : null
   /* with nothing selected the slot is the page's own settings, once opened
      from the rail, until closed */
@@ -922,7 +944,7 @@ export function CanvasPage({
               </ErrorBoundary>
             )
           }
-          hideTools={mobileGuest && !!loadedCanvasId && guestSheetExpanded}
+          hideTools={detailOpen || (mobileGuest && !!loadedCanvasId && guestSheetExpanded)}
         />
         <div
           className={cn(
@@ -1004,6 +1026,18 @@ export function CanvasPage({
             )}
             {onboardingAsk.survey}
             {!mobileGuest && <AccessBanner guest={guest} onSignUp={onSignUp} onSignIn={onSignIn} />}
+            {phoneElement && (
+              <SelectedFrame>
+                {(frame) => (
+                  <MobileElementPanel
+                    frame={frame}
+                    selector={phoneElement.selector}
+                    expanded={detailOpen}
+                    onExpand={setDetailOpen}
+                  />
+                )}
+              </SelectedFrame>
+            )}
             {!isPhone && layersOpen && (
               <LayersPanel
                 onAddFrame={addFrame}

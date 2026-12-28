@@ -415,7 +415,7 @@ export interface State {
   requestFindStep(dir: 1 | -1): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
-  setViewport(v: Viewport): void
+  setViewport(v: Viewport, source?: 'local' | 'detail'): void
   setSnapGuides(guides: SnapGuide[]): void
   toggleRulers(): void
   toggleViewOption(name: ViewOption): void
@@ -1215,8 +1215,8 @@ export const useStore = create<State>((set, get) => ({
   toggleUiHidden: () => set((s) => ({ uiHidden: !s.uiHidden, ...(s.uiHidden ? {} : { selectedGuideId: null }) })),
   setPrototypeMode: (prototypeMode) => set({ prototypeMode }),
   /* every ordinary camera move (pan, zoom, fit, fly-to) is ours, so it ends a follow */
-  setViewport: (viewport) => {
-    useCamera.setState({ viewport, source: 'local' })
+  setViewport: (viewport, source = 'local') => {
+    useCamera.setState({ viewport, source })
     const s = get()
     if (s.following || s.followedAgent) set(UNFOLLOW)
   },

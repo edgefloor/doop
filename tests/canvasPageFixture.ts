@@ -9,6 +9,7 @@ declare global {
   interface Window {
     canvasPageHarness: {
       seed: (frames: Frame[], canvas?: Partial<Canvas>) => void
+      setRole: (role: 'edit' | 'comment' | 'view') => void
       /** the page list as the room would send it after someone's edit */
       setPages: (pages: CanvasPageInfo[]) => void
       /** the canvas's tokens as the room's `tokens` message would set them */

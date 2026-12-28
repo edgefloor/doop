@@ -1,4 +1,4 @@
-import { push } from './history/push'
+import { historyChanged, push } from './history/push'
 import { beginMutation, settleSaves, trackSave } from './editorMutation'
 import { editorSession } from './editorSession'
 import { stackOf, type StackWrite } from '../../shared/frameStack'
@@ -85,6 +85,7 @@ export function recordUpdate(frameId: string, before: Patch, after: Patch, discr
     top.after = { ...top.after, ...entry.after }
     top.at = Date.now()
     redo.length = 0
+    historyChanged()
     return top
   }
   push(entry)
@@ -175,6 +176,7 @@ export function dropEntry(entry: HistoryEntry) {
   const { history } = editorSession()
   history.undo = history.undo.filter((e) => e !== entry)
   history.redo = history.redo.filter((e) => e !== entry)
+  historyChanged()
 }
 
 /** A transfer whose source half never landed (another save to the source
@@ -509,6 +511,7 @@ async function step(direction: Direction) {
   const { history } = session
   if (history.busy) return
   history.busy = true
+  historyChanged()
   let entry: Entry | undefined
   let pending: Recreation[] = []
   try {
@@ -551,6 +554,7 @@ async function step(direction: Direction) {
     console.error(`${direction} failed`, err)
   } finally {
     history.busy = false
+    historyChanged()
   }
 }
 

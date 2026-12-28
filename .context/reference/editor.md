@@ -107,7 +107,9 @@ page: [INDEX.md](INDEX.md).
 - With Select on a touchscreen, swipe over unselected artwork or a frame name to pan. Tap to select,
   then drag the selection to edit. Swiping elsewhere keeps the pick. Viewers can pan over a selected
   frame too. Pinch around the moving midpoint, then continue panning with either remaining finger.
-  A new tap can select again (`stageTouch.browser.test.ts`).
+  A new tap can select again. A touch can drift 6 screen px. A second phone tap on a label
+  keeps the nested pick. Use Text for inline typing. Mouse double-click still edits text.
+  See `stageTouch.browser.test.ts` and `touchSelection.browser.test.ts`.
 - During a pan, box selection or box zoom, dragging across a panel leaves its text unselected.
   `useStageGestures.ts` cancels `selectstart` until the drag ends, so the browser can still move
   focus out of an edit and a long press can open the canvas menu. The panels keep their selection
@@ -251,6 +253,13 @@ page: [INDEX.md](INDEX.md).
   flag for the shared slot: later name clicks and picks leave it shut until the rail's button opens
   it again. A frame or element link still opens the Inspector, as an explicit ask. Phones have no
   rail, so there a tap on the name opens the slot again. Tests: `layersSelection.test.ts`.
+- On phones, one element selected with Select gives editors a layer menu, Undo, Redo and Edit.
+  `MobileElementPanel.tsx` can walk to a parent or child. Edit fits the target above the controls
+  and keyboard. Done restores the composition unless the person moved the camera. The temporary
+  view leaves the saved camera and desktop panel preference alone. `PickedDesign` sends discrete
+  style changes through the same ordinary or linked-part path as desktop. `MobileLabel.tsx` only
+  replaces plain single-line text in static, unlinked markup and checks for intervening edits.
+  See `mobileElementPanel.browser.test.ts`.
 - The element Design tab puts type first on text selections and Fill first on a single image.
   Leading controls line height, with a bare number as a ratio. Tracking controls letter spacing,
   with a bare number in px. Both accept CSS units and `normal`. Clear to fall back to the

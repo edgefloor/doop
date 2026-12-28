@@ -9,6 +9,9 @@ import type { DragTarget, useFrameDrag } from './useFrameDrag'
 import type { useFrameEditing } from './useFrameEditing'
 import type { useFrameSelection } from './useFrameSelection'
 
+/** Match the stage's tap radius in screen pixels, even on an already selected layer. */
+export const TOUCH_DRAG_DISTANCE = 6
+
 interface PressOptions {
   frame: Frame
   selection: ReturnType<typeof useFrameSelection>
@@ -35,6 +38,8 @@ export function framePress({
   return function startDrag(e: React.PointerEvent<HTMLDivElement>, target: DragTarget, skipElement = false) {
     const probeOnClick = target === 'surface'
     if ((pathEdit || cropEdit) && probeOnClick) return
+    if (probeOnClick && !skipElement)
+      edit.phoneTouch.current = e.pointerType === 'touch' && readCanvasLayout() === 'phone'
     const s = useStore.getState()
     const action = resolvePointerAction({
       tool: s.tool,
@@ -85,10 +90,8 @@ export function framePress({
             return
           live.select(frame.id, { keepInspector: !probeOnClick })
           if (!canEditOpenCanvas(live) || live.pendingFrames[frame.id]) return
-          if (probeOnClick) {
-            cancelProbe()
-            selection.probeForEdit(at)
-          } else if (readCanvasLayout() === 'phone') live.openInspector()
+          if (probeOnClick) probeAt(at.x, at.y, 'tap')
+          else if (readCanvasLayout() === 'phone') live.openInspector()
           else live.showInspector()
         })
         return

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import type { Frame } from '../../shared/types'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
 import {
@@ -8,6 +17,7 @@ import {
   type InspectedLayer,
   type PanelEditPhase,
   inspectElement,
+  frameShows,
   onFrameChange,
   onTextSelection,
   styleElement,
@@ -16,7 +26,15 @@ import {
   type GeometryEdit,
   type StylePatch,
 } from '../lib/frameBridge'
-import { ancestorsOf, elementHtml, findLayer, layerName, layerTreeOf, readDocument } from '../lib/layers'
+import {
+  ancestorsOf,
+  elementHtml,
+  findLayer,
+  layerName,
+  layerTreeOf,
+  readDocument,
+  type LayerNode,
+} from '../lib/layers'
 import { replaceLayerHtml } from '../lib/layerEdits'
 import {
   aspectRatio,
@@ -54,6 +72,8 @@ import { componentContextOf } from '../lib/components'
 import { useStore as useDraftStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { editorSession } from '../lib/editorSession'
+import { whenFrameSaved } from '../lib/frameSaves'
+import { frameHtmlReady } from '../lib/pages'
 import { partSelection, commitPartStyles, previewParts, localStyleRows, type PartSelection } from '../lib/partStyles'
 import { ComponentSection, DraftNotice, ResetPropertyButton } from './ComponentSection'
 import { Tooltip } from './ui/tooltip'
@@ -76,6 +96,7 @@ import {
 } from '../../shared/designTokens'
 import { TOKEN_TYPE_LABEL, TokenSwatch } from './TokensPanel'
 import { api } from '../lib/api'
+import { loadFramePages } from '../lib/ws'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './ui/popover'
 import { BracesIcon, CheckIcon, PlusIcon } from './ui/icons'
 import type { FieldToken } from './ui/property-field'
@@ -925,14 +946,14 @@ function useTokenFields<T extends PaintInfo>(
    fits "100 %" and a two-digit "12 px" whole, the same in every such row */
 const COLOR_ROW = 'grid grid-cols-[minmax(0,1fr)_72px] gap-1.5'
 
-function fillOf(info: PaintInfo) {
+export function fillOf(info: PaintInfo) {
   const fillColor = info.vector ? info.vector.fill : info.backgroundColor
   const fill = rgbToHex(fillColor, true)
   const fillAlpha = info.vector && fillColor === 'none' ? 0 : colorAlpha(fillColor) * (info.vector?.fillOpacity ?? 1)
   return { fill, fillColor, fillAlpha }
 }
 
-function fillPatch(info: PaintInfo, color: string | null, alpha: number): StylePatch {
+export function fillPatch(info: PaintInfo, color: string | null, alpha: number): StylePatch {
   if (!info.vector) return { 'background-color': color ? colorWithAlpha(color, alpha) : 'transparent' }
   if (!color) return { fill: 'none' }
   return { fill: rgbToHex(color) ?? color, 'fill-opacity': String(Math.min(1, Math.max(0, alpha))) }
@@ -1143,9 +1164,31 @@ function LocalStyles({ selection }: { selection: PartSelection }) {
   )
 }
 
-function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; picks: string[]; guarded?: boolean }) {
+export function PickedDesign({
+  frame,
+  picks,
+  guarded = false,
+  single,
+}: {
+  frame: Frame
+  picks: string[]
+  guarded?: boolean
+  /** Phone controls use the same discrete edit and linked part paths. */
+  single?: {
+    node: LayerNode
+    Controls: ComponentType<{
+      frame: Frame
+      node: LayerNode
+      info: ElementInfo
+      apply: (patch: StylePatch) => void
+      canFill: boolean
+    }>
+  }
+}) {
   const [layers, setLayers] = useState<InspectedLayer[] | null>(null)
   const t = useT()
+  const lastTap = useRef<Promise<void> | undefined>(undefined)
+  const ownSource = useRef<string | undefined>(undefined)
   const request = useRef(0)
   const scrubbing = useRef(false)
   const defs = useStore((s) => s.canvas?.components)
@@ -1167,7 +1210,7 @@ function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; picks: 
   const send = useCallback(
     (edits: PickedLayerEdit[], phase: PanelEditPhase) => {
       const id = ++request.current
-      void editPickedLayers(frame.id, edits, phase)
+      return editPickedLayers(frame.id, edits, phase)
         .then((next) => {
           if (id === request.current && next) setLayers(next)
         })
@@ -1176,11 +1219,11 @@ function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; picks: 
     [frame.id],
   )
   useEffect(() => {
-    send(targets, 'read')
+    void send(targets, 'read')
     let timer: number | undefined
     const off = onFrameChange(frame.id, () => {
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => send(targets, 'read'), INSPECT_DELAY_MS)
+      timer = window.setTimeout(() => void send(targets, 'read'), INSPECT_DELAY_MS)
     })
     return () => {
       off()
@@ -1189,10 +1232,12 @@ function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; picks: 
   }, [frame.id, frame.html, targets, send])
 
   if (guarded && (!selected || (layers && layers.length !== picks.length)))
-    return picks.length > 1 ? (
+    return single ? (
+      <p>{t('inspector.layerNotEditable')}</p>
+    ) : picks.length > 1 ? (
       <p className="p-3 text-caption text-ink-soft">{t('components.selectEditableLayer')}</p>
     ) : null
-  if (!layers) return <Waiting hasText={false} />
+  if (!layers) return single ? <p role="status">{t('inspector.readingElement')}</p> : <Waiting hasText={false} />
   const primary = layers.at(-1)
   if (!primary) return <StaticField>{t('inspector.noEditableLayers')}</StaticField>
   const editable = layers.map(({ selector }) => ({ selector }))
@@ -1212,6 +1257,56 @@ function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; picks: 
   const capture = () => {
     captured.current = selected
   }
+  if (single) {
+    // A previous tap can still be saving when the next lands. Wait for
+    // its acknowledgement and the viewport read it may invalidate. Continue
+    // from our own edits, never rebase a tap onto someone else's document.
+    const apply = (styles: StylePatch) => {
+      const pick = useStore.getState().selectedElement
+      const previous = lastTap.current
+      const run = async () => {
+        await previous
+        await whenFrameSaved(frame.id)
+        if (!frameHtmlReady(useStore.getState(), frame.id)) await loadFramePages([frame.id])
+        const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
+        if (
+          !live ||
+          live.locked ||
+          live.hidden ||
+          (live.html !== frame.html && live.html !== ownSource.current) ||
+          !(await frameShows(frame.id, live.html))
+        )
+          return
+        const state = useStore.getState()
+        if (
+          !canEditOpenCanvas(state) ||
+          editorSession().history.busy ||
+          state.selectedElement !== pick ||
+          pick?.frameId !== frame.id ||
+          pick.selector !== primary.selector ||
+          !frameHtmlReady(state, frame.id) ||
+          state.streams[frame.id] ||
+          !state.canvas?.frames.includes(live)
+        )
+          return
+        await change([{ selector: primary.selector, styles }])
+        ownSource.current = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)?.html
+      }
+      lastTap.current = run().catch(console.error)
+    }
+    return (
+      <div className="contents" onFocusCapture={capture} onPointerDownCapture={capture}>
+        <single.Controls
+          frame={frame}
+          node={single.node}
+          info={primary.info}
+          apply={apply}
+          canFill={selected?.paint.fill ?? true}
+        />
+        {selected && <LocalStyles selection={selected} />}
+      </div>
+    )
+  }
   return (
     <PropertyScrubContext.Provider
       value={{
@@ -1222,7 +1317,7 @@ function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; picks: 
             return
           }
           scrubbing.current = true
-          send(editable, 'begin')
+          void send(editable, 'begin')
         },
         onEnd: (cancel) => {
           if (guarded) {
@@ -1232,7 +1327,7 @@ function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; picks: 
             return
           }
           scrubbing.current = false
-          send(editable, cancel ? 'cancel' : 'commit')
+          void send(editable, cancel ? 'cancel' : 'commit')
         },
       }}
     >

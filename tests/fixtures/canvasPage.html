@@ -26,6 +26,7 @@
           useStore
             .getState()
             .setCanvas({ id: canvasId, name: 'Canvas', frames, role: 'edit', createdAt: 0, updatedAt: 0, ...canvas }),
+        setRole: (role) => useStore.getState().setRole(role, true),
         setPages: (pages) => useStore.getState().setPages(pages, canvasId),
         /* the canvas's shared styles as the room would send them after a change */
         setTokens: (tokens, themes) => useStore.getState().setTokensLocal(tokens, themes),
