@@ -11,7 +11,8 @@ vi.mock('../src/lib/api', async (importOriginal) => ({
 const { api, ApiError } = await import('../src/lib/api')
 const { useStore } = await import('../src/lib/store')
 const { clearHistory } = await import('../src/lib/history')
-const { dropLibraryComponent, libraryDragData, parseLibraryDrag } = await import('../src/lib/components')
+const { dropLibraryComponent, libraryDragData, parseLibraryDrag, placeComponent } =
+  await import('../src/lib/components')
 
 /* A workspace library's card let go over the canvas: the canvas takes the
    component up on the drop, then the instance lands where one of its own would. */
@@ -121,6 +122,31 @@ it('places nothing on a canvas opened while the import was on its way', async ()
   answer(button)
   await dropped
   expect(useStore.getState().canvas?.components ?? []).toEqual([])
+  expect(api.insertInstance).not.toHaveBeenCalled()
+  expect(api.createFrame).not.toHaveBeenCalled()
+})
+
+it('places a configured library link on a new frame without changing the selected one', async () => {
+  useStore.getState().setComponentLocal(button.id, button)
+  useStore.getState().select('a')
+  const tone = 'Light "A" & B'
+  expect(await placeComponent(button, { frame: null, props: { tone } })).toBe(true)
+  expect(api.insertInstance).not.toHaveBeenCalled()
+  const { html } = vi.mocked(api.createFrame).mock.calls[0]![1]
+  const doc = new DOMParser().parseFromString(html!, 'text/html')
+  const use = doc.querySelector('tondo-use')!
+  expect(use.getAttribute('component')).toBe(button.id)
+  expect(use.getAttribute('tone')).toBe(tone)
+  expect(useStore.getState().selectedId).toBe('made')
+})
+
+it('never redirects a reviewed placement to a new frame after changes or loss of access', async () => {
+  useStore.getState().setComponentLocal(button.id, button)
+  const placement = { frame: frame('a'), props: { tone: 'ghost' } }
+  expect(await placeComponent(button, { ...placement, frame: frame('gone') })).toBe(false)
+  expect(await placeComponent({ ...button, rev: 0 }, placement)).toBe(false)
+  useStore.setState((s) => ({ canvas: { ...s.canvas!, role: 'view' } }))
+  expect(await placeComponent(button, placement)).toBe(false)
   expect(api.insertInstance).not.toHaveBeenCalled()
   expect(api.createFrame).not.toHaveBeenCalled()
 })

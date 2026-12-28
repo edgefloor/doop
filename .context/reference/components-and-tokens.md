@@ -56,7 +56,14 @@ page: [INDEX.md](INDEX.md).
   leave the live sheet available. `ComponentThumb` fits that sheet in an isolated iframe using its
   `PREVIEW_SIZE_MESSAGE` events as images and fonts arrive. The original preview route still
   returns HTML to older clients. `src/lib/components.ts` and `ComponentsPanel.tsx` (the Layers panel's Components
-  tab, beside Tokens) / `ComponentSection.tsx` are the editor's side. A card's "…" button and a right-click
+  tab, beside Tokens) / `ComponentSection.tsx` are the editor's side. Search combines words across a component's
+  name, description and signature, including published library offers. Opening a canvas thumbnail lets anyone
+  preview enum and boolean choices. A unique option named in the search starts selected unless the component
+  name already contains it. The private `/preview?variant=…&rev=…` sheet takes one set of choices and bypasses
+  the thumbnail cache. Editors can insert after the selected layer, append to a frame on this page or create
+  a frame. Only choices that differ from the main are assigned. A changed main needs a fresh preview, which
+  retains valid selections. Inserting in an existing frame checks the component revision and frame timestamp
+  at the writer. Dragging and the menu still place the default instance. A card's "…" button and a right-click
   anywhere on the card open the same menu. A component is renamed from that menu
   or a double-click on its name in that tab, or from its main's Layers row (`renameComponent`; instances are
   linked by id, so they follow). As in Figma, renaming an instance's row names that layer

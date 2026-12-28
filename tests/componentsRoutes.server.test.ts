@@ -87,6 +87,46 @@ describe('component routes', () => {
     expect(sheet.html).toContain('One')
   })
 
+  it('previews one real choice privately and refuses stale placements before writing', async () => {
+    const path = '/api/canvases/' + (await (await owner.post('/api/canvases', { name: 'Board' })).json()).id
+    const { component } = await (
+      await owner.post(path + '/components', {
+        name: 'Booking',
+        props: [{ name: 'state', type: 'enum', options: ['open', 'closed'] }],
+        html: '<div><span data-tondo-prop="title">Check in</span></div>',
+      })
+    ).json()
+    const frame = await (await owner.post(path + '/frames', { name: 'Itinerary', html: doc('Welcome') })).json()
+    const preview = (variant: unknown, rev = component.rev) =>
+      path +
+      '/components/' +
+      component.id +
+      '/preview?' +
+      new URLSearchParams({ rev: String(rev), variant: JSON.stringify(variant) })
+    const closed = { state: 'closed' }
+    expect((await stranger.get(preview(closed))).status).toBe(403)
+    expect((await owner.get(preview(closed, 0))).status).toBe(409)
+    for (const invalid of [{ state: 'missing' }, { title: 'private' }, { state: ['open'] }, null])
+      expect((await owner.get(preview(invalid))).status).toBe(400)
+    const sheet = await owner.get(preview(closed))
+    expect(sheet.headers.get('cache-control')).toContain('no-store')
+    expect((await sheet.json()).html).toContain('data-state="closed"')
+    const body = {
+      component: component.id,
+      props: closed,
+      expectedRev: component.rev,
+      expectedUpdatedAt: frame.updatedAt,
+    }
+    const instances = '/api/frames/' + frame.id + '/instances'
+    expect((await stranger.post(instances, body)).status).toBe(403)
+    expect((await owner.post(instances, { ...body, expectedRev: 0 })).status).toBe(400)
+    expect((await owner.post(instances, { ...body, expectedUpdatedAt: 0 })).status).toBe(400)
+    const inserted = await owner.post(instances, body)
+    expect(inserted.status).toBe(200)
+    expect((await inserted.json()).frame.html.match(/data-state="closed"/g)).toHaveLength(1)
+    expect((await owner.post(instances, body)).status).toBe(400)
+  })
+
   it('keeps people without access out', async () => {
     expect((await stranger.get(`/api/canvases/${canvasId}/components`)).status).toBe(403)
     expect(

@@ -73,13 +73,18 @@ const SIZE_REPORT = `<script>(() => {
   for (const cell of document.querySelectorAll('main, main > figure')) cells.observe(cell)
 })()</script>`
 
-export function previewDocument(canvasId: string, def: ComponentDef, combos: Record<string, string>[] = [{}]) {
+export function previewDocument(
+  canvasId: string,
+  def: ComponentDef,
+  combos: Record<string, string>[] = [{}],
+  layout: 'sheet' | 'detail' = 'sheet',
+) {
   const ctx = contextFor(canvasId)
   const cells = combos.map((combo) => {
     const overrides: InstanceOverrides = Object.keys(combo).length ? { props: combo } : {}
     const root = renderInstance(def, def, overrides, '', { ctx, stack: [] })
     return `<figure>${root ? serializeOuter(root) : ''}${
-      Object.keys(combo).length ? `<figcaption>${escapeHtml(label(combo))}</figcaption>` : ''
+      layout === 'sheet' && Object.keys(combo).length ? `<figcaption>${escapeHtml(label(combo))}</figcaption>` : ''
     }</figure>`
   })
   const columns = Math.min(combos.length, 3)
@@ -105,7 +110,9 @@ figcaption{font:11px/1.3 ui-monospace,monospace;color:#777}
   )
   /* `width` and `height` are the sheet's floor: a bigger component grows it, so whoever
      shows it takes the size it lays out at (`renderPreview`, the panel's thumb) */
-  return { html, width: SHEET_WIDTH, height: rows * CELL_HEIGHT, variants: combos.length }
+  // A single interactive preview has its own controls and needs no caption.
+  // Leave less empty space around small components, especially on a phone.
+  return { html, width: layout === 'detail' ? 420 : SHEET_WIDTH, height: rows * CELL_HEIGHT, variants: combos.length }
 }
 
 /** The sheet as a frame-shaped value for the screenshot renderer. */

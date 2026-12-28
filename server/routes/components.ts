@@ -32,7 +32,7 @@ import { previewDocument } from '../componentPreview.ts'
 import { componentThumbnail } from '../componentThumbnails.ts'
 import { codeSchema, propSchema } from '../componentTools.ts'
 import { validated } from '../validated.ts'
-import { activeComponents, wireComponent, type ComponentDef } from '../../shared/components.ts'
+import { activeComponents, choiceDefault, isHollow, wireComponent, type ComponentDef } from '../../shared/components.ts'
 import type express from 'express'
 import { frameMeta, htmlLoaded, loadedHtmlLength, residentDigest } from '../frameHtml.ts'
 import { store } from '../store.ts'
@@ -561,6 +561,29 @@ export function mountComponentRoutes(app: express.Express): void {
     }
     const def = findComponent(canvas.id, req.params.componentId)
     if (!def) return res.status(404).json({ error: 'component not found' })
+    if (req.query.variant !== undefined) {
+      res.set('Cache-Control', 'private, no-store')
+      if (def.id !== req.params.componentId || String(def.rev) !== req.query.rev || isHollow(def))
+        return res.status(409).json({ error: 'component changed' })
+      let variant: unknown
+      try {
+        variant = JSON.parse(String(req.query.variant))
+      } catch {
+        return res.status(400).json({ error: 'invalid variant' })
+      }
+      // Only a single selection of published choices. Never put free-form
+      // instance content in a URL or cache it as the default thumbnail.
+      const result = z.record(z.string(), z.string()).safeParse(variant)
+      if (
+        !result.success ||
+        Object.entries(result.data).some(([name, value]) => {
+          const prop = def.props.find((p) => p.name === name)
+          return !prop || choiceDefault(prop, value) === undefined
+        })
+      )
+        return res.status(400).json({ error: 'invalid variant' })
+      return res.json(previewDocument(canvas.id, def, [result.data], 'detail'))
+    }
     return preview(canvas.id, def)
   })
 
@@ -577,6 +600,8 @@ export function mountComponentRoutes(app: express.Express): void {
           props: body.props,
           target: body.target,
           position: body.position,
+          expectedRev: body.expectedRev,
+          expectedUpdatedAt: body.expectedUpdatedAt,
         },
         actor: userActor(req),
       }),
