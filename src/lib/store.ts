@@ -104,6 +104,8 @@ export interface State {
   /** every selected frame, in selection order — marquee and ⇧-click build
    *  this up; a plain click collapses it to one */
   selectedIds: string[]
+  /** Revisit these alternatives while refining one of them on this canvas. */
+  lastComparison?: string[]
   /** the primary selection (the last frame added) — what the Inspector,
    *  presence, and the flow overlay follow */
   selectedId: string | null
@@ -619,6 +621,7 @@ export const useStore = create<State>((set, get) => ({
           !canvasPages(canvas).some((p) => p.id === s.findOrigin?.pageId) && { findOrigin: null }),
         ...(canvas?.id !== s.canvas?.id && {
           commentReplyDrafts: {},
+          lastComparison: undefined,
           openCommentThreadId: null,
           flyTo: null,
           find: null,

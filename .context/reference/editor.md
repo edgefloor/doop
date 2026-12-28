@@ -96,6 +96,16 @@ page: [INDEX.md](INDEX.md).
   A live window width change keeps that centre at a manually chosen zoom too. An automatic whole-page
   fit tracks available width. Height-only keyboard changes leave the camera alone.
   Tests include `canvasLayout.browser.test.ts`, `canvasViews.test.ts`, `pageWaits.test.ts` and `pageControls.browser.test.ts`.
+- Compare frames (⇧3) opens two to four visible frames on the same page in selection order.
+  Use Compare beside the desktop zoom controls, the frame menu, View or the command palette.
+  A phone carries the action inside the zoom menu. Letters and ← / → isolate one design,
+  0 brings back the group. Click a detail or use + / − to switch between Fit, 100% and 200%.
+  Drag, scroll or use Shift with the arrows to pan the same area across different sizes.
+  Escape keeps the original selection and view. Show on canvas selects and fits the original.
+  While one member remains selected, Compare again reopens the set with its latest artwork.
+  Only the IDs stay in memory for the canvas visit. No documents are saved or rearranged.
+  `FrameComparison.tsx` uses separate sandboxed renderers and keeps a missing frame's letter
+  in place. See `frameComparison.browser.test.ts`.
 - Modal dialogs, confirmations and selects own their keys and clipboard (`isModalTarget`).
   In Version history, arrows step through revisions and Compare keeps the current design in view.
   Only the selected revision loads. A user can retry a failed read or inspect at actual size.

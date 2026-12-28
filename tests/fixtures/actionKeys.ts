@@ -22,6 +22,7 @@ export function installActionKeys() {
     findStep: noop,
     openExport: noop,
     openImport: noop,
+    openFrameComparison: noop,
     openVersionHistory: noop,
     openLink: noop,
     placeImage: noop,

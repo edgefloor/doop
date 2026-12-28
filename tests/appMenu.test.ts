@@ -27,6 +27,7 @@ function stubHost(overrides: Partial<ActionHost> = {}): ActionHost {
     findStep: vi.fn(),
     openExport: vi.fn(),
     openImport: vi.fn(),
+    openFrameComparison: vi.fn(),
     openVersionHistory: vi.fn(),
     openLink: vi.fn(),
     placeImage: vi.fn(),

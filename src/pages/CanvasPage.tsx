@@ -66,6 +66,8 @@ import { CommandPalette } from '../components/CommandPalette'
 import { MainMenu } from '../components/MainMenu'
 import { ShortcutsSheet } from '../components/ShortcutsSheet'
 import { LinkDialog } from '../components/LinkDialog'
+import { comparisonIds } from '../lib/frameComparison'
+import { FrameComparison } from '../components/FrameComparison'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
 import { getIdentity, setName } from '../lib/identity'
 import { hasIncoming, pasteFilesCentered, singlePdf, splitIncoming, type PdfSource } from '../lib/frameClipboard'
@@ -380,6 +382,7 @@ export function CanvasPage({
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [linkOpen, setLinkOpen] = useState(false)
+  const [comparison, setComparison] = useState<string[] | null>(null)
   const [historyFrame, setHistoryFrame] = useState<Frame | null>(null)
   const placeImageRef = useRef<HTMLInputElement>(null)
   const storeNotice = useStore((s) => s.notice)
@@ -535,6 +538,7 @@ export function CanvasPage({
       },
       openExport,
       openImport: () => setShowImport(true),
+      openFrameComparison: () => setComparison(comparisonIds(useStore.getState())),
       openVersionHistory: () => {
         const s = useStore.getState()
         setHistoryFrame(s.canvas?.frames.find((f) => f.id === s.selectedId) ?? null)
@@ -1142,7 +1146,7 @@ export function CanvasPage({
       )}
       {isPhone && (
         <>
-          <Sheet open={showMobileLayers && !uiHidden} onOpenChange={showLayersSheet}>
+          <Sheet open={!comparison && showMobileLayers && !uiHidden} onOpenChange={showLayersSheet}>
             <SheetContent
               side="bottom"
               showCloseButton={false}
@@ -1161,6 +1165,7 @@ export function CanvasPage({
               as they were when ⌘. restores the chrome */}
           <Sheet
             open={
+              !comparison &&
               !historyFrame &&
               !templatesShown &&
               !readOnly &&
@@ -1187,7 +1192,7 @@ export function CanvasPage({
               <SelectedFrame>{(frame) => <Inspector frame={frame} surface="inline" />}</SelectedFrame>
             </SheetContent>
           </Sheet>
-          <Sheet open={!historyFrame && agentsOpen && !uiHidden} onOpenChange={setAgentsOpen}>
+          <Sheet open={!comparison && !historyFrame && agentsOpen && !uiHidden} onOpenChange={setAgentsOpen}>
             <SheetContent
               side="bottom"
               showCloseButton={false}
@@ -1222,6 +1227,27 @@ export function CanvasPage({
       )}
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
       {linkOpen && <LinkDialog onClose={() => setLinkOpen(false)} />}
+      {comparison && (
+        <FrameComparison
+          ids={comparison}
+          onClose={() => setComparison(null)}
+          onReveal={(id) => {
+            setComparison(null)
+            const s = useStore.getState()
+            s.setTool('select')
+            // Keep the available editing space and the panels the person chose.
+            s.select(id, { keepInspector: true })
+            s.pickElement(null)
+            useStore.setState({ lastComparison: comparison })
+            if (isPhone) {
+              setShowMobileLayers(false)
+              setAgentsOpen(false)
+              s.setInspectorOpen(false)
+            }
+            s.requestFlyTo(id, 'selection')
+          }}
+        />
+      )}
       {historyFrame && (
         <FrameHistoryModal
           frame={historyFrame}

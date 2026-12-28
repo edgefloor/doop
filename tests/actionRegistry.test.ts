@@ -49,6 +49,7 @@ function stubHost(): ActionHost {
     findStep: vi.fn(),
     openExport: vi.fn(),
     openImport: vi.fn(),
+    openFrameComparison: vi.fn(),
     openVersionHistory: vi.fn(),
     openLink: vi.fn(),
     placeImage: vi.fn(),
@@ -119,6 +120,53 @@ describe('dispatchActionKey', () => {
       expect(download).toHaveBeenLastCalledWith('c1', [draft])
     } finally {
       download.mockRestore()
+      useStore.setState(before)
+    }
+  })
+
+  it('compares only a complete set of two to four visible frames on this page, including for readers', () => {
+    const before = useStore.getState()
+    const frame = {
+      canvasId: 'c1',
+      name: 'Direction',
+      width: 400,
+      height: 600,
+      x: 0,
+      y: 0,
+      html: '<body></body>',
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'Tester',
+    }
+    const frames = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ ...frame, id }))
+    const canvas = {
+      id: 'c1',
+      name: 'Album',
+      createdAt: 0,
+      updatedAt: 0,
+      role: 'view' as const,
+      frames: [
+        ...frames,
+        { ...frame, id: 'draft', hidden: true },
+        { ...frame, id: 'other', pageId: 'other' },
+        { ...frame, id: 'shape', html: '<body data-tondo-canvas-element="1"></body>' },
+      ],
+    }
+    const compare = (ids: string[]) => {
+      useStore.getState().selectMany(ids)
+      return dispatchActionKey(keyEvent('#', { shiftKey: true }, 'Digit3'), false)
+    }
+    try {
+      useStore.getState().setCanvas(canvas)
+      expect(compare(['a'])).toBe(false)
+      expect(compare(['b', 'a'])).toBe(true)
+      expect(compare(['a', 'b', 'c', 'd'])).toBe(true)
+      expect(compare(['a', 'b', 'c', 'd', 'e'])).toBe(false)
+      expect(compare(['a', 'draft'])).toBe(false)
+      expect(compare(['a', 'other'])).toBe(false)
+      expect(compare(['shape', 'a'])).toBe(false)
+      expect(host.openFrameComparison).toHaveBeenCalledTimes(2)
+    } finally {
       useStore.setState(before)
     }
   })
