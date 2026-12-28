@@ -100,6 +100,89 @@ describe('the Orbit reads another canvas', () => {
     expect((await call('get_frame_images', { frame_id: privateFrameId })).error).toBe(true)
   })
 
+  it('finds repeated design copy on the current canvas without choosing or changing a target', async () => {
+    const canvas = store.getCanvas(workId)!
+    const original = canvas.frames[0]!
+    const pricing = { id: 'price', name: 'Pricing' }
+    canvas.pages = [pricing]
+    const button = (n: number) => `<button data-tondo-id="trial${n}">Start <b>Free</b> Trial</button>`
+    const html = '<h2>Plans</h2>' + button(1)
+    canvas.frames.push(
+      { ...original, id: 'demo', demo: true, name: 'Plan demo', html },
+      {
+        ...original,
+        id: 'draft',
+        name: 'Plan desktop',
+        pageId: undefined,
+        html: html + button(2) + button(3) + button(4),
+      },
+      { ...original, id: 'phone', name: 'Plan phone', pageId: pricing.id, html },
+    )
+    const before = JSON.stringify(canvas.frames)
+    const result = await call('list_frames', { text: ' START free trial ', query: 'plan', page_id: pricing.id })
+    expect(result.error).toBe(false)
+    const hit = (n: number) => ({ snippet: 'Start Free Trial', elementId: `trial${n}` })
+    expect(JSON.parse(result.text)).toMatchObject({
+      frames: [
+        {
+          id: 'draft',
+          number: 2,
+          pageId: 'price',
+          pageName: 'Pricing',
+          matches: [hit(1), hit(2), hit(3)],
+          truncated: true,
+        },
+        { id: 'phone', number: 3, pageId: 'price', pageName: 'Pricing', matches: [hit(1)], truncated: false },
+      ],
+      next_offset: null,
+      incomplete: true,
+    })
+    expect(result.text).not.toContain('<button')
+    expect(JSON.stringify(canvas.frames)).toEqual(before)
+    // An unadvertised canvas_id cannot turn this local tool into a cross-canvas read.
+    for (const canvas_id of [sharedId, privateId]) {
+      const other = await call('list_frames', { canvas_id, text: 'Ana brand' })
+      expect(JSON.parse(other.text)).toMatchObject({ frames: [], incomplete: false })
+    }
+    for (const text of ['   ', 'x'.repeat(121)]) expect((await call('list_frames', { text })).error).toBe(true)
+  })
+
+  it('continues past an empty scan and an oversized frame without skipping the next match', async () => {
+    const canvas = store.getCanvas(workId)!
+    const original = canvas.frames[0]!
+    for (let i = 0; i < 12; i++) canvas.frames.push({ ...original, id: String(i), name: 'Plan' })
+    canvas.frames.push(
+      { ...original, id: 'large', name: 'Plan', html: 'a'.repeat(150_000) },
+      { ...original, id: 'trial', name: 'Plan', html: '<button>Try it</button>' },
+    )
+    const input = { text: 'try it', query: 'plan' }
+    const first = JSON.parse((await call('list_frames', input)).text)
+    expect(first).toMatchObject({ frames: [], scanned: 12, next_offset: 12, incomplete: true })
+    const last = JSON.parse((await call('list_frames', { ...input, offset: first.next_offset })).text)
+    expect(last).toMatchObject({
+      frames: [{ id: 'trial', number: 15, matches: [{ snippet: 'Try it' }] }],
+      skipped: [{ id: 'large', reason: 'too large' }],
+      next_offset: null,
+      incomplete: true,
+    })
+  })
+
+  it('resumes at the first unexamined frame after the total text budget is spent', async () => {
+    const canvas = store.getCanvas(workId)!
+    const original = canvas.frames[0]!
+    const html = '<!--' + 'a'.repeat(110_000) + '--><p>Offer</p>'
+    for (let i = 0; i < 5; i++) canvas.frames.push({ ...original, id: String(i), name: 'Card', html })
+    const input = { text: 'offer', query: 'Card' }
+    const first = JSON.parse((await call('list_frames', input)).text)
+    expect(first).toMatchObject({
+      frames: [{ id: '0' }, { id: '1' }, { id: '2' }, { id: '3' }],
+      next_offset: 4,
+      incomplete: true,
+    })
+    const last = JSON.parse((await call('list_frames', { ...input, offset: first.next_offset })).text)
+    expect(last).toMatchObject({ frames: [{ id: '4' }], next_offset: null, incomplete: false })
+  })
+
   it('reads its own canvas when no canvas_id is given', async () => {
     const own = await call('get_canvas', {})
     expect(own.error).toBe(false)

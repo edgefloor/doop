@@ -71,6 +71,7 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
   // Ordinary instance updates still need the whole canvas.
   const input = args as Record<string, unknown> | undefined
   const indexOnly =
+    tool === 'list_frames' ||
     tool === 'list_files' ||
     tool === 'read_file' ||
     tool === 'get_orbit_instructions' ||
@@ -88,6 +89,8 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
     canvasIds.map(async (id) => {
       /* opened first: its components say which frames hold a main */
       if (preview || !(await store.open(id))) return
+      // Frame discovery reconciles the actor index only after checking view access.
+      if (tool === 'list_frames') return
       if (lists) return loadOutlines(id)
       const scope = scopeOn(id)
       await (scope ? store.loadPages(id, scope.pages, scope.frames) : store.load(id))

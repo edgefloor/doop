@@ -3,6 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { TOOL_SHAPES, type ToolShape } from '../server/agentToolShapes.ts'
+import { frameListParameters } from '../server/residentFrames.ts'
 import { COMPONENT_TOOL_NAMES } from '../server/componentTools.ts'
 import { optionalMcpTools } from '../server/optionalExtensions.ts'
 import { buildMcpServer } from '../server/mcp.ts'
@@ -218,18 +219,19 @@ function structureOf(schema: unknown): unknown {
 
 type JsonSchema = { properties?: Record<string, unknown>; required?: string[] }
 
+const sharedShapes: Record<string, ToolShape> = { ...TOOL_SHAPES, list_frames: frameListParameters.shape }
+
 it('defines each shared tool once, for both surfaces', async () => {
   const resident = new Set(RESIDENT_TOOL_NAMES)
   const shared = (await mcpToolNames()).filter((name) => resident.has(name))
-  const defined = new Set([...Object.keys(TOOL_SHAPES), ...COMPONENT_TOOL_NAMES])
+  const defined = new Set([...Object.keys(sharedShapes), ...COMPONENT_TOOL_NAMES])
   expect(shared.filter((name) => !defined.has(name))).toEqual([])
-  expect(Object.keys(TOOL_SHAPES).filter((name) => !shared.includes(name))).toEqual([])
+  expect(Object.keys(sharedShapes).filter((name) => !shared.includes(name))).toEqual([])
 })
 
 it('registers each shared shape over MCP as it is, around its call context', async () => {
-  const shapes: Record<string, ToolShape> = TOOL_SHAPES
   for (const tool of await mcpTools()) {
-    const shape = shapes[tool.name]
+    const shape = sharedShapes[tool.name]
     if (!shape) continue
     const { properties = {} } = tool.inputSchema as JsonSchema
     const registered = Object.fromEntries(
