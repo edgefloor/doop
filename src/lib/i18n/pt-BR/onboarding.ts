@@ -5,8 +5,8 @@ export const onboarding: Catalog['onboarding'] = {
   continueButton: 'Continuar',
   backButton: 'Voltar',
   skipButton: 'Pular',
-  finishButton: 'Abrir meu canvas',
-  hint: 'Leva 20 segundos. Você pode mudar isso depois em Configurações.',
+  finishButton: 'Salvar respostas',
+  hint: 'As duas perguntas são opcionais.',
   saveFailed: 'Não foi possível salvar suas respostas — tente de novo',
 
   roleTitle: 'O que melhor descreve você?',
@@ -40,9 +40,9 @@ export const onboarding: Catalog['onboarding'] = {
   intentUnsureBlurb: 'Me mostre o lugar primeiro.',
 
   aboutTitle: 'Sobre você',
-  aboutDescription: 'As perguntas de boas-vindas: quem você é e o que veio fazer.',
+  aboutDescription: 'Duas perguntas opcionais sobre seu trabalho e o que você quer criar.',
   aboutRow: 'Suas respostas',
   aboutUnanswered: 'Ainda sem resposta',
-  aboutUpdate: 'Atualizar respostas',
+  aboutUpdate: 'Editar respostas',
   aboutSaved: 'Salvo',
 }

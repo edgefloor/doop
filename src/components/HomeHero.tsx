@@ -13,7 +13,8 @@ import { useSkillMenu } from './SkillMenu'
 import { useRunnerPick } from '../lib/runnerPick'
 import { harnessName, resolveRunnerPick } from '../../shared/agentRunner'
 import { ModelPicker } from './ModelPicker'
-import { BrandMark } from './ui/brand-mark'
+import { navigate } from '../lib/navigate'
+import { useAllowance } from './TeamAllowance'
 import { IconButton } from './ui/icon-button'
 import { Chip } from './ui/chip'
 import { MenuButton } from './ui/menu-button'
@@ -33,16 +34,13 @@ import {
 } from './ui/dropdown-menu'
 import {
   ArrowUpIcon,
-  AttachmentIcon,
-  BlocksIcon,
+  UploadIcon,
   CheckIcon,
-  ChevronRightIcon,
   CirclePlusIcon,
   CopyIcon,
   LayoutTemplateIcon,
   MinusIcon,
   PlusIcon,
-  UploadIcon,
   XIcon,
 } from './ui/icons'
 import { useT, type PlainMessageKey } from '../lib/i18n'
@@ -56,11 +54,9 @@ import { useT, type PlainMessageKey } from '../lib/i18n'
  */
 
 export interface HeroActions {
-  onPrompt: (text: string, drafts: DraftCount) => Promise<void> | void
+  onPrompt: (text: string, drafts: DraftCount) => Promise<boolean>
   onImport: () => void
   onConnectAgents: () => void
-  onAutomations: () => void
-  onIntegrations: () => void
   onTemplates: () => void
 }
 
@@ -82,25 +78,10 @@ const CHIPS: Chip[] = [
     icon: <LayoutTemplateIcon {...chipIcon} />,
     prompt: 'home.chipLandingPrompt',
   },
-  {
-    id: 'automation',
-    label: 'home.chipAutomation',
-    icon: <span className="font-mono text-caption">/</span>,
-    action: 'onAutomations',
-  },
   { id: 'agents', label: 'home.chipAgents', icon: <CirclePlusIcon {...chipIcon} />, action: 'onConnectAgents' },
-  { id: 'import', label: 'home.chipImport', icon: <UploadIcon {...chipIcon} />, action: 'onImport' },
-  {
-    id: 'integrations',
-    label: 'home.chipIntegrations',
-    icon: <BlocksIcon {...chipIcon} />,
-    action: 'onIntegrations',
-  },
   { id: 'templates', label: 'home.chipTemplates', icon: <LayoutTemplateIcon {...chipIcon} />, action: 'onTemplates' },
 ]
 
-/** the beam walks the strip while nobody hovers, like a slow carousel */
-const BEAM_STEP_MS = 4000
 const MAX_COMPOSER_LINES = 6
 
 function autosize(ta: HTMLTextAreaElement) {
@@ -110,56 +91,70 @@ function autosize(ta: HTMLTextAreaElement) {
   ta.style.height = `${Math.min(ta.scrollHeight, Math.round(line * MAX_COMPOSER_LINES))}px`
 }
 
-export function HomeHero({
-  firstName,
-  busy,
-  actions,
-  focusAt,
-  skillScope,
-}: {
-  firstName?: string
-  /** a send in flight: the composer locks until the canvas opens */
+type HeroProps = {
+  draftKey?: string
   busy: boolean
   actions: HeroActions
-  /** Desktop and shortcut activations ask for the keyboard. Touch only reveals the form. */
-  focusAt: number
-  /** the scope the canvas will be made in, whose skills the / menu lists */
   skillScope: AgentScope
-}) {
+}
+
+// Drafts stay in this tab, scoped to the signed-in person and destination.
+// A connection handoff, template visit or blocked storage must never send one.
+const pending = new Map<string, string>()
+function readDraft(key?: string) {
+  if (!key) return ''
+  try {
+    return pending.get(key) ?? sessionStorage.getItem(key) ?? ''
+  } catch {
+    return pending.get(key) ?? ''
+  }
+}
+
+function keepDraft(key: string | undefined, text: string) {
+  if (!key) return
+  try {
+    if (text) sessionStorage.setItem(key, text)
+    else sessionStorage.removeItem(key)
+    pending.delete(key)
+  } catch {
+    if (pending.size >= 16) pending.delete(pending.keys().next().value!)
+    pending.set(key, text)
+  }
+}
+
+export function HomeHero(props: HeroProps) {
   const hidden = usePromptBoxHidden()
+  return hidden ? null : <Composer key={props.draftKey} {...props} />
+}
+
+function Composer({ draftKey, busy, actions, skillScope }: HeroProps) {
+  const key = draftKey && 'tondo.home.brief.' + draftKey
+  const { allowance, refresh } = useAllowance()
+  const [delayed, setDelayed] = useState(false)
+  useEffect(() => {
+    if (allowance || delayed) return
+    const timeout = setTimeout(() => setDelayed(true), 4000)
+    return () => clearTimeout(timeout)
+  }, [allowance, delayed])
+  const needsModel = allowance && !allowance.byoModel && allowance.used >= allowance.limit
   const harness = useRunnerPick(({ runners, stored }) =>
     harnessName(resolveRunnerPick(runners, stored)?.runner.provider ?? runners?.default),
   )
 
   const [confirmHide, setConfirmHide] = useState(false)
   const cancelRef = useRef<HTMLButtonElement>(null)
-  const [text, setText] = useState('')
+  const [text, setText] = useState(() => readDraft(key))
+  useEffect(() => keepDraft(key, text), [key, text])
   const [drafts, setDrafts] = useState<DraftCount>(() =>
     readStoredDrafts(typeof localStorage === 'undefined' ? undefined : localStorage),
   )
-  const [beamAt, setBeamAt] = useState(3)
-  const [hovered, setHovered] = useState<number | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  /* no "New skill" here, because this page holds the box's text and leaving it loses the text */
   const skillMenu = useSkillMenu({ from: { scope: skillScope }, text, setText, inputRef })
   const t = useT()
 
   useLayoutEffect(() => {
     if (inputRef.current) autosize(inputRef.current)
-  }, [text, hidden])
-
-  useEffect(() => {
-    if (hidden) return
-    const input = inputRef.current
-    if (focusAt) input?.focus({ preventScroll: true })
-    input?.scrollIntoView({ block: 'nearest' })
-  }, [focusAt, hidden])
-
-  useEffect(() => {
-    if (hidden || hovered !== null) return
-    const timer = window.setInterval(() => setBeamAt((i) => (i + 1) % CHIPS.length), BEAM_STEP_MS)
-    return () => window.clearInterval(timer)
-  }, [hidden, hovered])
+  }, [text])
 
   function pickDrafts(n: DraftCount) {
     setDrafts(n)
@@ -172,13 +167,15 @@ export function HomeHero({
 
   function submit() {
     const trimmed = text.trim()
-    if (!trimmed || busy) return
-    void actions.onPrompt(trimmed, drafts)
+    if (!trimmed || busy || !allowance || needsModel) return
+    void actions.onPrompt(trimmed, drafts).then((opened) => {
+      if (opened && readDraft(key) === text) keepDraft(key, '')
+    })
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (skillMenu.onKeyDown(e)) return
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (allowance && !needsModel && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       submit()
     }
@@ -191,10 +188,6 @@ export function HomeHero({
       inputRef.current?.focus()
     }
   }
-
-  const beamOn = hovered ?? beamAt
-
-  if (hidden) return null
 
   return (
     <section className="relative px-4 pt-5 pb-4 md:pl-6 md:pr-8" data-slot="home-hero">
@@ -228,8 +221,6 @@ export function HomeHero({
       <div className="mx-auto flex max-w-[740px] items-center gap-2">
         <h2 className="min-w-0 flex-1 text-heading font-medium tracking-tight [overflow-wrap:anywhere]">
           {t('home.greeting')}
-          {firstName ? ', ' : ''}
-          {firstName && <span className="text-ink-faint">{firstName}</span>}
         </h2>
         <IconButton
           aria-label={t('home.hidePromptBox')}
@@ -240,34 +231,9 @@ export function HomeHero({
           <XIcon className="size-4" />
         </IconButton>
       </div>
-      <div className="mx-auto mt-4 hidden max-w-[740px] flex-wrap gap-2 md:flex" onMouseLeave={() => setHovered(null)}>
-        {CHIPS.map((chip, i) => {
-          const on = i === beamOn
-          return (
-            <Chip
-              key={chip.id}
-              className="opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50"
-              icon={chip.icon}
-              on={on}
-              onMouseEnter={() => setHovered(i)}
-              onFocus={() => setHovered(i)}
-              onBlur={() => setHovered(null)}
-              onClick={() => runChip(chip)}
-            >
-              {on && (
-                <span className="chip-beam motion-reduce:animate-none" aria-hidden>
-                  <i />
-                </span>
-              )}
-              {t(chip.label)}
-            </Chip>
-          )
-        })}
-      </div>
-
       {/* the composer */}
-      <div className="relative mx-auto mt-4 w-full max-w-[740px] phone:rounded-panel phone:shadow-float md:mt-6">
-        <div className="relative rounded-panel bg-surface px-[18px] pb-3 pt-5 shadow-float phone:rounded-b-none phone:shadow-none">
+      <div className="relative mx-auto mt-4 w-full max-w-[740px]">
+        <div className="relative rounded-panel bg-surface px-[18px] pb-3 pt-5 shadow-float">
           {skillMenu.menu}
           <Textarea
             ref={inputRef}
@@ -281,59 +247,85 @@ export function HomeHero({
             onKeyDown={onKeyDown}
             className="min-h-[52px] placeholder:text-ink-ghost desktop:text-lead"
           />
-          <div className="mt-1 flex items-center gap-3 text-body text-ink-soft md:gap-5">
-            <Pressable
-              layout="inline"
-              focus="ring"
-              className="gap-[7px] rounded-row text-ink-soft transition-colors hover:text-ink"
-              onClick={actions.onImport}
-              title={t('home.attachTitle')}
-              aria-label={t('home.files')}
+          {!allowance ? (
+            <div
+              role="status"
+              className="mt-2 flex min-h-10 items-center justify-between gap-2 text-body text-ink-soft"
             >
-              {/* icon only on a phone, so the row keeps room for the model's name and the send button */}
-              <AttachmentIcon width={14} height={14} /> <span className="hidden md:inline">{t('home.files')}</span>
-            </Pressable>
-            <span className="flex-1" />
-            <DraftsMenu drafts={drafts} onPick={pickDrafts} />
-            <ModelPicker disabled={busy} />
-            <IconButton
-              variant="primary"
-              size="lg"
-              shape="round"
-              aria-label={t('home.send')}
-              disabled={busy || !text.trim()}
-              onClick={submit}
-            >
-              <ArrowUpIcon width={14} height={14} strokeWidth={1.75} />
-            </IconButton>
-          </div>
+              {delayed ? (
+                <>
+                  {t('home.checkModel')}
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setDelayed(false)
+                      refresh()
+                    }}
+                  >
+                    {t('common.retry')}
+                  </Button>
+                </>
+              ) : (
+                t('common.loading')
+              )}
+            </div>
+          ) : needsModel ? (
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-soft pt-3 text-body text-ink-soft">
+              <span className="flex-1 basis-64">{t('home.connectHint')}</span>
+              <Button
+                size="sm"
+                className="pointer-coarse:min-h-10"
+                onClick={() => navigate('/connections?section=orbit')}
+              >
+                {t('home.connectModel')}
+              </Button>
+            </div>
+          ) : (
+            <div className="mt-1 flex items-center gap-3 text-body text-ink-soft md:gap-5">
+              <Pressable
+                layout="inline"
+                focus="ring"
+                className="gap-[7px] rounded-row text-ink-soft transition-colors hover:text-ink"
+                onClick={actions.onImport}
+                title={t('home.attachTitle')}
+                aria-label={t('home.import')}
+              >
+                {/* icon only on a phone, so the row keeps room for the model's name and the send button */}
+                <UploadIcon width={14} height={14} /> <span className="hidden md:inline">{t('home.import')}</span>
+              </Pressable>
+              <span className="flex-1" />
+              <DraftsMenu drafts={drafts} onPick={pickDrafts} />
+              <ModelPicker disabled={busy} />
+              <IconButton
+                variant="primary"
+                size="lg"
+                shape="round"
+                aria-label={t('home.send')}
+                disabled={busy || !text.trim()}
+                onClick={submit}
+              >
+                <ArrowUpIcon width={14} height={14} strokeWidth={1.75} />
+              </IconButton>
+            </div>
+          )}
         </div>
-        <Pressable
-          focus="ring"
-          onClick={actions.onIntegrations}
-          className="group mx-[14px] flex w-[calc(100%-28px)] items-center rounded-b-card bg-sub px-5 pb-2.5 pt-3 text-body text-ink-soft transition-colors hover:text-ink phone:mx-0 phone:w-full phone:rounded-b-panel phone:border-t phone:border-line-soft phone:bg-surface phone:px-[18px] phone:py-3"
-        >
-          <span className="phone:hidden">{t('home.connectDesigns')}</span>
-          <span className="desktop:hidden">{t('rail.integrations')}</span>
-          <ChevronRightIcon
-            width={12}
-            height={12}
-            className="ml-1.5 phone:hidden -translate-x-0.5 text-ink-faint opacity-0 blur-[2px] transition-[opacity,transform,filter] duration-fast ease-out-quad group-hover:translate-x-0 group-hover:opacity-100 group-hover:blur-none motion-reduce:transition-none"
-            aria-hidden
-          />
-          {/* the marks rest a little faded and desaturated; the bar's hover wakes the
-              row, and the mark under the pointer comes fully to life and lifts */}
-          <span
-            className="marks ml-auto flex flex-none items-center gap-[9px] [&>*]:opacity-75 [&>*]:saturate-[.8] [&>*]:transition-[opacity,filter,transform] [&>*]:duration-fast [&>*]:ease-out-quad group-hover:[&>*]:opacity-90 group-hover:[&>*]:saturate-[.95] [&>*:hover]:-translate-y-px [&>*:hover]:!opacity-100 [&>*:hover]:!saturate-100 motion-reduce:[&>*]:transition-none"
-            aria-hidden
-          >
-            <span className="grid size-4 flex-none place-items-center rounded-tag bg-surface shadow-ring">
-              <BrandMark brand="figma" size={12} />
-            </span>
-            <BrandMark brand="github" size={16} className="text-ink" />
-            <BrandMark brand="photoshop" size={16} />
-          </span>
-        </Pressable>
+        {allowance && !needsModel && (
+          <div className="mt-4 hidden flex-wrap gap-2 md:flex">
+            {CHIPS.map((chip) =>
+              chip.prompt && text ? null : (
+                <Chip
+                  key={chip.id}
+                  disabled={busy}
+                  className="opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50"
+                  icon={chip.icon}
+                  onClick={() => runChip(chip)}
+                >
+                  {t(chip.label)}
+                </Chip>
+              ),
+            )}
+          </div>
+        )}
       </div>
     </section>
   )

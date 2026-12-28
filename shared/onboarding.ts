@@ -1,6 +1,5 @@
-/** The onboarding questionnaire: two skippable questions a new account
- *  answers once, on the first page it lands on. Who they are, and what they
- *  came to make first.
+/** The onboarding questionnaire: two optional questions about role and first project.
+ *  Hosted accounts see them on arrival. Anyone can answer in Settings.
  *  The answers are recorded and land on the PostHog person, so cohorts are
  *  one filter; they change nothing else in the product. */
 

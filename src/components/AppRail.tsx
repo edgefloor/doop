@@ -38,7 +38,7 @@ import { DashNavItem, DashSection, DashSidebar, DashSidebarBrand } from './ui/da
 import { IconButton } from './ui/icon-button'
 import { Button } from './ui/button'
 import { Sheet, SheetContent, SheetTitle } from './ui/sheet'
-import { pressedKey } from '../lib/keys'
+import { MOD_KEY, pressedKey } from '../lib/keys'
 import {
   ChevronDownIcon,
   BlocksIcon,
@@ -133,12 +133,51 @@ const lastFolders = new Map<string, FolderSummary[]>()
 const LIVE_WINDOW = 5 * 60 * 1000
 const RAIL_STORAGE_KEY = 'tondo-rail'
 
-type RailLists = { canvases: CanvasMeta[]; workspaces: WorkspaceSummary[] }
+type RailLists = { userId: string; canvases: CanvasMeta[]; workspaces: WorkspaceSummary[] }
 
 /* the lists the last rail showed: moving between pages remounts the rail, and
    starting from these instead of empty keeps its rows from blinking out until
    the next fetch answers */
 let lastLists: RailLists | null = null
+
+const loadSpaces = async () => (await api.listWorkspaces()).workspaces
+
+/* Pages that supply null own the initial request, but don't report a rejected
+   request to the rail. Search can recover independently if opened in that state.
+   Keep the two requests separate so a failed workspace lookup never hides art. */
+function useRailList<T>(
+  userId: string | undefined,
+  provided: T[] | null | undefined,
+  load: () => Promise<T[]>,
+  searching: boolean,
+) {
+  const [attempt, setAttempt] = useState(0)
+  const [response, setResponse] = useState<{ userId: string; list: T[] | null }>()
+  const fetchList = provided === undefined || (provided === null && searching)
+  useEffect(() => {
+    if (!fetchList || !userId) return
+    let live = true
+    load().then(
+      (list) => {
+        if (live) setResponse({ userId, list })
+      },
+      () => {
+        if (live) setResponse({ userId, list: null })
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [userId, fetchList, load, attempt])
+
+  if (response && (!fetchList || response.userId !== userId)) setResponse(undefined)
+  const list = provided ?? (fetchList && response?.userId === userId ? response?.list : undefined)
+  function retry() {
+    setResponse(undefined)
+    setAttempt((n) => n + 1)
+  }
+  return { list, retry }
+}
 
 function readRailOpen(): boolean {
   try {
@@ -184,22 +223,22 @@ export function AppRail({
   const { data: session } = authClient.useSession()
   const learnVisible = useLearnVisible(session?.user.id)
   const { pins, trash } = useCanvasPreferences(session?.user.id)
-  const [own, setOwn] = useState<RailLists | null>(() => lastLists)
-  const needsOwn = canvases === undefined || workspaces === undefined
-  useEffect(() => {
-    if (!needsOwn) return
-    Promise.all([api.listCanvases(), api.listWorkspaces()])
-      .then(([c, w]) => setOwn({ canvases: c, workspaces: w.workspaces }))
-      .catch(console.error)
-  }, [needsOwn])
-  const all = useMemo(() => canvases ?? own?.canvases ?? [], [canvases, own])
+  const searching = useRailDrawer((s) => s.searching)
+  const userId = session?.user.id
+  /* Integrations and Automations pass [] while loading. */
+  const supplied = canvases?.length === 0 && workspaces === undefined ? null : canvases
+  const designs = useRailList(userId, supplied, api.listCanvases, searching)
+  const teams = useRailList(userId, workspaces, loadSpaces, searching)
+  const [previous] = useState(() => lastLists)
+  const cached = previous?.userId === userId ? previous : null
+  const all = useMemo(() => designs.list ?? cached?.canvases ?? [], [designs.list, cached])
   const list = useMemo(() => all.filter((c) => !trash.has(c.id)), [all, trash])
-  const spaces = useMemo(() => workspaces ?? own?.workspaces ?? [], [workspaces, own])
-  /* only real lists are kept: a page still loading passes null, never an empty stand-in */
+  const spaces = useMemo(() => teams.list ?? cached?.workspaces ?? [], [teams.list, cached])
+  /* Only the rail rows can borrow a previous page's lists. The palette
+     must never offer stale results while access is being checked. */
   useEffect(() => {
-    if ((canvases ?? own?.canvases) && (workspaces ?? own?.workspaces))
-      lastLists = { canvases: all, workspaces: spaces }
-  }, [canvases, workspaces, own, all, spaces])
+    if (userId && designs.list && teams.list) lastLists = { userId, canvases: designs.list, workspaces: teams.list }
+  }, [userId, designs.list, teams.list])
 
   const [open, setOpen] = useState(readRailOpen)
   const drawer = useRailDrawer((s) => s.open)
@@ -221,7 +260,6 @@ export function AppRail({
     phone.addEventListener('change', onChange)
     return () => phone.removeEventListener('change', onChange)
   }, [setDrawer])
-  const searching = useRailDrawer((s) => s.searching)
   const setSearching = useRailDrawer((s) => s.setSearching)
   const [connecting, setConnecting] = useState(false)
   /* a clock the render can read: an agent that just worked shows as live */
@@ -239,7 +277,14 @@ export function AppRail({
   useEffect(() => {
     if (!searchShortcut) return
     function onKey(e: KeyboardEvent) {
-      if (pressedKey(e) === 'k' && (e.metaKey || e.ctrlKey) && !e.altKey) {
+      if (
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        pressedKey(e) === 'k' &&
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
         e.preventDefault()
         setSearching(true)
       }
@@ -335,6 +380,10 @@ export function AppRail({
     general: { label: t('rail.workspaceSettings'), icon: <GearIcon size={17} /> },
   } satisfies Record<WorkspacePane, { label: string; icon: ReactNode }>
 
+  const searchLabel = searchShortcut
+    ? t('rail.searchCanvasesShortcut', { shortcut: MOD_KEY + 'K' })
+    : t('rail.searchCanvases')
+
   function openSearch() {
     setSearching(true)
   }
@@ -368,7 +417,14 @@ export function AppRail({
       {connecting && <ConnectModal onClose={() => setConnecting(false)} />}
       {searching && (
         <CanvasSearchModal
-          canvases={list}
+          canvases={designs.list ? list : []}
+          workspaces={teams.list ?? undefined}
+          loading={
+            designs.list === undefined ||
+            (designs.list !== null && teams.list === undefined && list.some((c) => c.workspaceId))
+          }
+          error={designs.list === null ? 'canvases' : teams.list === null ? 'workspaces' : undefined}
+          onRetry={designs.list === null ? designs.retry : teams.retry}
           onClose={() => setSearching(false)}
           onOpen={(c) => {
             setSearching(false)
@@ -391,7 +447,7 @@ export function AppRail({
       <IconButton aria-label={t('rail.showSidebar')} onClick={() => setRail(true)}>
         <PanelExpandIcon width={17} height={17} strokeWidth={1.6} />
       </IconButton>
-      <IconButton aria-label={t('rail.searchCanvasesShortcut')} onClick={openSearch}>
+      <IconButton aria-label={searchLabel} aria-haspopup="dialog" onClick={openSearch}>
         <SearchIcon width={17} height={17} strokeWidth={1.6} />
       </IconButton>
       <Rule />
@@ -509,7 +565,7 @@ export function AppRail({
     <div key="wide" data-icon-motion className="flex h-full min-h-0 w-full flex-col">
       <DashSidebarBrand expanded onHome={() => go('/')}>
         <span className="ml-auto flex items-center gap-1 text-ink-soft">
-          <IconButton size="sm" aria-label={t('rail.searchCanvasesShortcut')} onClick={openSearch}>
+          <IconButton size="sm" aria-label={searchLabel} aria-haspopup="dialog" onClick={openSearch}>
             <SearchIcon width={17} height={17} strokeWidth={1.6} />
           </IconButton>
           <IconButton

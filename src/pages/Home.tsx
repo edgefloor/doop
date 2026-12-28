@@ -5,7 +5,7 @@ import { copyCanvasPrompt } from '../lib/canvasPrompt'
 import { AppIcon } from '../components/ui/brand-mark'
 import { DEFAULT_ROLE_ID } from '../../shared/agents'
 import { agentDisplayName } from '../lib/roleDisplayName'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ClientCanvas, CanvasMeta, WorkspaceSummary } from '../../shared/types'
 import { folderRoleAllows, type FolderSummary } from '../../shared/folders'
 import { colorFor } from '../../shared/types'
@@ -46,7 +46,9 @@ import { CreateWorkspaceModal, MoveCanvasModal, UpgradeModal } from '../componen
 import { posthog } from '../lib/posthog'
 import { claimNewCanvas, closeTab, openCanvasTab, pruneTabs, renameTab } from '../lib/desktop'
 import { AvatarStack } from '../components/ui/avatar'
-import { EmptyState } from '../components/ui/empty-state'
+import { RecentCanvases } from '../components/RecentCanvases'
+import { StarterGallery } from '../components/StarterGallery'
+import type { StarterDesign } from '../lib/starterDesigns'
 import { Button } from '../components/ui/button'
 import { IconButton } from '../components/ui/icon-button'
 import { MenuButton } from '../components/ui/menu-button'
@@ -70,6 +72,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   LayoutTemplateIcon,
+  LayersIcon,
   CopyIcon,
   EditIcon,
   FolderIcon,
@@ -117,7 +120,16 @@ export function Home() {
   /* an empty list is an answer too: someone removed from their last workspace */
   const [workspacesLoaded, setWorkspacesLoaded] = useState(false)
   const [scope, setScope] = useUrlParam('scope', { defaultValue: 'all', validate: isHomeScope })
-  const [sort, setSort] = useState<Sort>('updated')
+  const [sort, setSort] = useState<Sort>(() => {
+    const saved = history.state?.home?.sort
+    return typeof saved === 'string' && isSort(saved) ? saved : 'updated'
+  })
+  const content = useRef<HTMLDivElement>(null)
+  const [listFailed, setListFailed] = useState(false)
+  const [spacesFailed, setSpacesFailed] = useState(false)
+  const [failedFolders, setFailedFolders] = useState<string>()
+  const [choosingStarter, setChoosingStarter] = useState(false)
+  const [unfinished, setUnfinished] = useState<{ id: string; design: StarterDesign } | null>(null)
   const [view, setView] = useCanvasView()
   const [templateSource, setTemplateSource] = useState<CanvasMeta | null>(null)
   const [shareCanvas, setShareCanvas] = useState<ClientCanvas | null>(null)
@@ -139,7 +151,7 @@ export function Home() {
   /* the upgrade wall, aimed at one workspace, with what they were doing */
   const [upgrade, setUpgrade] = useState<{ workspaceId: string; reason?: string } | null>(null)
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null)
-  /* a prompt or import on its way to a fresh canvas */
+  /* All creation paths share one lock, including the desktop shortcut. */
   const [starting, setStarting] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   /* Touch opens the composer without immediately bringing up the keyboard. */
@@ -147,6 +159,16 @@ export function Home() {
   const { data: session } = authClient.useSession()
   const { pins, setPinned, trash, setTrashed } = useCanvasPreferences(session?.user.id)
   const inTrash = scope === 'trash'
+  const scopedWorkspace = workspaceOf(scope)
+  const scopedFolder = scopeParts(scope).folderId
+  const currentWorkspace = scopedWorkspace ? workspaces.find((w) => w.id === scopedWorkspace) : undefined
+  /* the folders of the workspace in view; another workspace's are not shown while its own load */
+  const folderList = folders && folders.workspaceId === scopedWorkspace ? folders.list : null
+  const currentFolder = scopedFolder ? folderList?.find((f) => f.id === scopedFolder) : undefined
+  const folderReadOnly = !!currentFolder && !folderRoleAllows(currentFolder.role, 'edit')
+  const canCreate =
+    !inTrash && (!scopedWorkspace || !!currentWorkspace) && (!scopedFolder || !!currentFolder) && !folderReadOnly
+  const draftKey = session ? JSON.stringify([session.user.id, scope]) : undefined
   const promptHidden = usePromptBoxHidden()
   const setSearching = useRailDrawer((s) => s.setSearching)
   const onboarding = useOnboardingAsk(session?.user.id)
@@ -175,33 +197,78 @@ export function Home() {
   function askOrbit(focus = true) {
     setPromptBoxHidden(false)
     setComposerFocusAt(focus ? Date.now() : 0)
+    if (content.current) content.current.scrollTop = 0
   }
+
+  // Consume the request once. Changing folders remounts the scoped composer.
+  useEffect(() => {
+    if (!composerFocusAt) return
+    const input = content.current?.querySelector<HTMLTextAreaElement>('[data-slot="home-hero"] textarea')
+    input?.focus({ preventScroll: true })
+    input?.scrollIntoView({ block: 'nearest' })
+  }, [composerFocusAt])
 
   /* ⌘/ hands the keyboard to the composer; ⌘K opens the rail's search */
   useEffect(() => {
-    if (inTrash) return
+    if (!canCreate) return
     function onKey(e: KeyboardEvent) {
-      if (pressedKey(e) === '/' && (e.metaKey || e.ctrlKey) && !e.altKey) {
+      if (!e.defaultPrevented && !e.isComposing && pressedKey(e) === '/' && (e.metaKey || e.ctrlKey) && !e.altKey) {
         e.preventDefault()
         askOrbit()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [inTrash])
+  }, [canCreate])
 
   /* inside a workspace view the new canvas is filed there — and a workspace
      without a plan answers with the wall instead */
   async function createCanvas() {
+    if (!canCreate || starting) return
+    setStarting(true)
     const workspaceId = workspaceOf(scope)
     try {
-      const canvas = await api.createCanvas('Untitled canvas', workspaceId, addingTo())
+      const canvas = await api.createCanvas(t('home.blankName'), workspaceId, scopedFolder)
       posthog.capture('canvas_created', { workspace: !!workspaceId })
       open(canvas.id, canvas.name)
     } catch (error) {
       const walled = paywalledWorkspace(error)
       if (walled) setUpgrade({ workspaceId: walled, reason: t('home.reasonAddCanvas') })
       else showToast(errorMessage(error, t('home.createCanvasFailed')))
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  async function startDesign(design: StarterDesign, retryId?: string) {
+    if (starting || (!retryId && !canCreate)) return
+    setStarting(true)
+    let id = retryId
+    try {
+      if (!id) {
+        const canvas = await api.createCanvas(design.title, scopedWorkspace, scopedFolder)
+        id = canvas.id
+        posthog.capture('canvas_created', { workspace: !!scopedWorkspace, via: 'starter' })
+      }
+      // A lost response can mean the first write succeeded. Don't add a second
+      // copy or change a canvas somebody has already started working on.
+      if (!retryId || !(await api.getCanvas(id)).frames.length) {
+        await api.createFrame(id, { name: t(design.label), width: 1152, height: 720, html: design.html })
+      }
+      setUnfinished(null)
+      open(id, design.title)
+    } catch (error) {
+      setChoosingStarter(false)
+      if (id) {
+        setUnfinished({ id, design })
+        reload()
+      } else {
+        const walled = paywalledWorkspace(error)
+        if (walled) setUpgrade({ workspaceId: walled, reason: t('home.reasonAddCanvas') })
+        else showToast(errorMessage(error, t('home.createCanvasFailed')))
+      }
+    } finally {
+      setStarting(false)
     }
   }
 
@@ -214,11 +281,11 @@ export function Home() {
    *  A card that will not queue (an allowance that ran out) still opens the
    *  canvas — the brief is not lost, the wall there explains. */
   async function promptCanvas(text: string, drafts: DraftCount) {
-    if (starting) return
+    if (!canCreate || starting) return false
     setStarting(true)
     const workspaceId = workspaceOf(scope)
     try {
-      const canvas = await api.createCanvas(canvasNameFromPrompt(text), workspaceId, addingTo())
+      const canvas = await api.createCanvas(canvasNameFromPrompt(text), workspaceId, scopedFolder)
       try {
         await api.addCard(
           canvas.id,
@@ -248,10 +315,12 @@ export function Home() {
         }
       }
       open(canvas.id, canvas.name)
+      return true
     } catch (error) {
       const walled = paywalledWorkspace(error)
       if (walled) setUpgrade({ workspaceId: walled, reason: t('home.reasonAddCanvas') })
       else showToast(errorMessage(error, t('home.startCanvasFailed')))
+      return false
     } finally {
       setStarting(false)
     }
@@ -260,11 +329,11 @@ export function Home() {
   /** Import: the picker opens here; the chosen source lands on a fresh canvas,
    *  which opens straight on that source's screen. */
   async function importInto(source: string) {
-    if (starting) return
+    if (!canCreate || starting) return
     setStarting(true)
     const workspaceId = workspaceOf(scope)
     try {
-      const canvas = await api.createCanvas('Imported design', workspaceId, addingTo())
+      const canvas = await api.createCanvas(t('home.importedName'), workspaceId, scopedFolder)
       posthog.capture('canvas_created', { workspace: !!workspaceId, via: 'import', source })
       setImporting(false)
       navigate(`/c/${canvas.id}?import=${encodeURIComponent(source)}`)
@@ -277,18 +346,18 @@ export function Home() {
     }
   }
 
-  /** The folder in view, when the person may add canvases to it: a new canvas
-   *  goes there. One they may only look at leaves it on the workspace's top level. */
-  function addingTo(): string | undefined {
-    return currentFolder && folderRoleAllows(currentFolder.role, 'edit') ? currentFolder.id : undefined
-  }
-
+  const folderSeq = useRef(0)
   function loadFolders(workspaceId: string) {
+    const seq = ++folderSeq.current
+    setFailedFolders(undefined)
     api
       .listFolders(workspaceId)
-      /* kept under its workspace: another workspace in view by then does not show it */
-      .then((res) => setFolders({ workspaceId, list: res.folders }))
-      .catch(console.error)
+      .then((res) => {
+        if (seq === folderSeq.current) setFolders({ workspaceId, list: res.folders })
+      })
+      .catch(() => {
+        if (seq === folderSeq.current) setFailedFolders(workspaceId)
+      })
   }
 
   /** Put a folder just made or renamed in the list at once, ahead of the reload. */
@@ -366,6 +435,27 @@ export function Home() {
     if (!openCanvasTab(id, title)) navigate(`/c/${id}`)
   }
 
+  // Back restores the actual item even when edits in another tab reordered
+  // the list. Keep the offset on this history entry, never in the shared URL.
+  function openListed(canvas: CanvasMeta, item?: HTMLElement) {
+    const home = {
+      user: session?.user.id,
+      sort,
+      id: item && canvas.id,
+      top: item?.getBoundingClientRect().top,
+      scroll: content.current?.scrollTop,
+    }
+    history.replaceState({ ...history.state, home }, '')
+    open(canvas.id, canvas.name)
+  }
+
+  function locationOf(c: CanvasMeta) {
+    const owner = c.people?.find((person) => person.id === c.ownerId)
+    if (scopedWorkspace && owner) return owner.name
+    if (c.workspaceId) return workspaceName(c.workspaceId) ?? t('rail.workspace')
+    return c.shared && owner ? t('home.sharedBy', { name: owner.name }) : t('rail.personal')
+  }
+
   /* pings can start overlapping reloads; a response older than one already
      shown is dropped, or an invite's slow answer would bring back a canvas
      removed after it */
@@ -379,12 +469,15 @@ export function Home() {
       .then((list) => {
         if (seq < shown.current.canvases) return
         shown.current.canvases = seq
+        setListFailed(false)
         setCanvases(list)
         /* every fresh list is a chance to drop tabs for canvases that are
            gone — deleted here, in another session, or by someone else */
         pruneTabs(new Set(list.map((c) => c.id)))
       })
-      .catch(console.error)
+      .catch(() => {
+        if (seq === reloadSeq.current) setListFailed(true)
+      })
     api
       .listWorkspaces()
       .then((res) => {
@@ -392,17 +485,13 @@ export function Home() {
         shown.current.workspaces = seq
         setWorkspaces(res.workspaces)
         setWorkspacesLoaded(true)
+        setSpacesFailed(false)
       })
-      .catch(console.error)
+      .catch(() => {
+        if (seq === reloadSeq.current) setSpacesFailed(true)
+      })
   }
 
-  const first = session?.user.name?.split(' ')[0]
-  const scopedWorkspace = workspaceOf(scope)
-  const scopedFolder = scopeParts(scope).folderId
-  const currentWorkspace = scopedWorkspace ? workspaces.find((w) => w.id === scopedWorkspace) : undefined
-  /* the folders of the workspace in view; another workspace's are not shown while its own load */
-  const folderList = folders && folders.workspaceId === scopedWorkspace ? folders.list : null
-  const currentFolder = scopedFolder ? folderList?.find((f) => f.id === scopedFolder) : undefined
   const path = folderList && scopedFolder ? folderPath(folderList, scopedFolder) : []
   const accessSummary = useAccessSummary()
   /* its settings are one rail row away: have them ready to draw */
@@ -413,14 +502,7 @@ export function Home() {
   /* the workspace in view brings its folders */
   useEffect(() => {
     if (!scopedWorkspace) return
-    let live = true
-    api
-      .listFolders(scopedWorkspace)
-      .then((res) => live && setFolders({ workspaceId: scopedWorkspace, list: res.folders }))
-      .catch(console.error)
-    return () => {
-      live = false
-    }
+    loadFolders(scopedWorkspace)
   }, [scopedWorkspace])
   /* Wait for the lists before giving up on a link. Back must not reopen a vanished folder. */
   useEffect(() => {
@@ -479,9 +561,30 @@ export function Home() {
   const shownFolders = scopedWorkspace ? (folderList ?? []).filter((f) => f.parentId === scopedFolder) : []
   const folderMoveWorkspace = folderMove ? workspaces.find((w) => w.id === folderMove.workspaceId) : undefined
   /* a new folder goes where the person is, if they may add there */
-  const mayAddFolder = !!currentWorkspace && (!currentFolder || folderRoleAllows(currentFolder.role, 'edit'))
+  const mayAddFolder = !!currentWorkspace && canCreate
 
-  const empty = !inTrash && canvases !== null && canvases.length === 0
+  const ready = !!canvases && (!scopedWorkspace || (!!currentWorkspace && !!folderList))
+  useLayoutEffect(() => {
+    const container = content.current
+    if (!container) return
+    container.scrollTop = 0
+    if (!ready) return
+    const saved = history.state?.home
+    if (!saved || saved.user !== session?.user.id) return
+    const item = saved.id && container.querySelector<HTMLElement>('[data-home-id="' + CSS.escape(saved.id) + '"]')
+    if (item) {
+      container.scrollTop = item.getBoundingClientRect().top - saved.top
+      item.focus({ preventScroll: true })
+    } else container.scrollTop = saved.scroll ?? 0
+    history.replaceState({ ...history.state, home: undefined }, '')
+  }, [ready, scope, session?.user.id])
+
+  const starterInline =
+    ready &&
+    canCreate &&
+    (scope === 'all' ? visible.length <= 1 : scope !== 'shared' && !visible.length && !shownFolders.length)
+  const folderFailure = scopedWorkspace && failedFolders === scopedWorkspace
+  const failed = listFailed || spacesFailed || folderFailure
   const listTitle = inTrash
     ? t('rail.trash')
     : currentWorkspace
@@ -511,7 +614,7 @@ export function Home() {
             <h1 className="min-w-0 truncate text-heading font-semibold tracking-tight xs:text-title md:text-workspace">
               {listTitle}
             </h1>
-            {!inTrash && promptHidden && (
+            {canCreate && promptHidden && (
               <Button
                 variant="bare"
                 size="bar"
@@ -534,7 +637,7 @@ export function Home() {
               </Button>
             )}
           </div>
-          {!inTrash && (
+          {canCreate && (
             <>
               <Button
                 className="col-start-2 row-start-1 ml-auto text-ink-soft hover:bg-paper-deep max-xs:w-10 max-xs:px-0 md:max-lg:w-10 md:max-lg:px-0"
@@ -548,7 +651,13 @@ export function Home() {
                 <span className="max-xs:sr-only md:max-lg:sr-only">{t('home.import')}</span>
               </Button>
               <div className="col-start-3 row-start-1 flex items-center">
-                <Button className="rounded-r-none" variant="primary" size="bar" onClick={createCanvas}>
+                <Button
+                  className="rounded-r-none"
+                  variant="primary"
+                  size="bar"
+                  disabled={starting}
+                  onClick={createCanvas}
+                >
                   <PlusIcon width={15} height={15} strokeWidth={1.75} />
                   <span className="max-md:hidden">{t('home.newCanvas')}</span>
                   <span className="hidden max-md:inline max-[360px]:sr-only">{t('home.newShort')}</span>
@@ -559,6 +668,7 @@ export function Home() {
                       className="rounded-l-none border-l-paper/25 px-2.5"
                       variant="primary"
                       size="bar"
+                      disabled={starting}
                       aria-label={t('templates.newOptions')}
                     >
                       <ChevronDownIcon size={14} />
@@ -567,6 +677,9 @@ export function Home() {
                   <DropdownMenuContent align="end" width="md">
                     <DropdownMenuItem onSelect={createCanvas}>
                       <PlusIcon /> {t('templates.blankCanvas')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setChoosingStarter(true)}>
+                      <LayersIcon /> {t('home.starters')}
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={openTemplates}>
                       <LayoutTemplateIcon /> {t('templates.fromTemplate')}
@@ -578,27 +691,42 @@ export function Home() {
           )}
         </DashHeader>
 
-        <DashContent className="px-0 pt-0 md:px-0 md:pt-0">
+        <DashContent ref={content} className="px-0 pt-0 md:px-0 md:pt-0">
           {inTrash ? (
             <p className="px-4 pt-4 text-body text-ink-soft md:pl-6 md:pr-8">{t('home.trashDescription')}</p>
+          ) : folderReadOnly ? (
+            <p className="px-4 pt-4 text-body text-ink-soft md:pl-6 md:pr-8">{t('home.folderReadOnly')}</p>
           ) : (
-            <HomeHero
-              firstName={first}
-              busy={starting}
-              focusAt={composerFocusAt}
-              skillScope={scopedWorkspace ? { workspaceId: scopedWorkspace } : { personal: true }}
-              actions={{
-                onPrompt: promptCanvas,
-                onImport: () => setImporting(true),
-                onConnectAgents: () => setShowConnect(true),
-                onAutomations: () => navigate('/automations'),
-                onIntegrations: () => navigate('/integrations'),
-                onTemplates: openTemplates,
-              }}
-            />
+            canCreate && (
+              <HomeHero
+                draftKey={draftKey}
+                busy={starting}
+                skillScope={scopedWorkspace ? { workspaceId: scopedWorkspace } : { personal: true }}
+                actions={{
+                  onPrompt: promptCanvas,
+                  onImport: () => setImporting(true),
+                  onConnectAgents: () => setShowConnect(true),
+                  onTemplates: openTemplates,
+                }}
+              />
+            )
           )}
 
           <div className="px-4 pt-2 md:pl-6 md:pr-8 md:pt-6">
+            {failed && (
+              <Callout role="alert" className="my-3 flex items-center justify-between gap-2">
+                {t(listFailed ? 'rail.loadFailed' : spacesFailed ? 'rail.spacesFailed' : 'home.folderLoadFailure')}
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    reload()
+                    if (scopedWorkspace) loadFolders(scopedWorkspace)
+                  }}
+                >
+                  {t('common.retry')}
+                </Button>
+              </Callout>
+            )}
             {currentWorkspace && !currentWorkspace.active && (
               <Callout className="mb-5 flex max-w-[760px] flex-col gap-2 sm:flex-row sm:items-center">
                 <span className="flex-1">
@@ -707,59 +835,69 @@ export function Home() {
                 )}
               </div>
             )}
-            <div className="flex items-center gap-3">
-              {!inTrash && (
-                <Button
-                  variant="bare"
-                  size="bar"
-                  aria-label={t('rail.searchCanvases')}
-                  aria-haspopup="dialog"
-                  onClick={() => setSearching(true)}
-                  className="h-9 gap-2 rounded-control px-2.5 text-ink-soft hover:bg-paper-deep max-sm:size-10 sm:bg-sub"
-                >
-                  <SearchIcon size={17} strokeWidth={1.6} />
-                  <span className="hidden sm:inline">{t('rail.searchCanvases')}</span>
-                  <Kbd aria-hidden className="ml-3 hidden pointer-fine:md:inline-flex">
-                    {MOD_KEY}K
-                  </Kbd>
-                </Button>
-              )}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <MenuButton
-                    variant="quiet"
-                    className="h-9 min-w-0 shrink text-body"
-                    aria-label={t('home.sortAria', { label: t(SORT_LABELS[sort]) })}
+            {(!starterInline || visible.length > 0) && (
+              <div className="flex items-center gap-2 max-[375px]:gap-0.5 sm:gap-3">
+                {!inTrash && (
+                  <Button
+                    variant="bare"
+                    size="bar"
+                    aria-label={t('rail.searchCanvases')}
+                    aria-haspopup="dialog"
+                    onClick={() => setSearching(true)}
+                    className="h-9 gap-2 rounded-control px-2.5 text-ink-soft hover:bg-paper-deep max-sm:size-10 sm:bg-sub"
                   >
-                    <span className="truncate">{t(SORT_LABELS[sort])}</span>
-                  </MenuButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" width="sm">
-                  <DropdownMenuRadioGroup value={sort} onValueChange={(next) => isSort(next) && setSort(next)}>
-                    {(Object.keys(SORT_LABELS) as Sort[]).map((key) => (
-                      <DropdownMenuRadioItem key={key} value={key}>
-                        {t(SORT_LABELS[key])}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <div className="flex items-center border-l border-line-soft pl-3">
-                <SegmentedIcons
-                  className="flex-none gap-1 bg-transparent p-0 [&_button]:rounded-row [&_button[data-state=on]]:bg-paper-deep [&_button[data-state=on]]:shadow-none"
-                  aria-label={t('home.viewAria')}
-                  value={view}
-                  onValueChange={setView}
-                >
-                  <SegmentedIconItem value="grid" aria-label={t('home.gridView')}>
-                    <GridIcon size={16} strokeWidth={1.6} />
-                  </SegmentedIconItem>
-                  <SegmentedIconItem value="list" aria-label={t('home.listView')}>
-                    <ListIcon size={16} strokeWidth={1.6} />
-                  </SegmentedIconItem>
-                </SegmentedIcons>
+                    <SearchIcon size={17} strokeWidth={1.6} />
+                    <span className="hidden sm:inline">{t('rail.searchCanvases')}</span>
+                    <Kbd aria-hidden className="ml-3 hidden pointer-fine:md:inline-flex">
+                      {MOD_KEY}K
+                    </Kbd>
+                  </Button>
+                )}
+                {!inTrash && session && visible.length > 0 && (
+                  <RecentCanvases
+                    userId={session.user.id}
+                    canvases={visible}
+                    locationOf={locationOf}
+                    onOpen={openListed}
+                  />
+                )}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <MenuButton
+                      variant="quiet"
+                      className="ml-auto h-9 min-w-0 shrink text-body max-[375px]:px-0"
+                      aria-label={t('home.sortAria', { label: t(SORT_LABELS[sort]) })}
+                    >
+                      <span className="truncate">{t(SORT_LABELS[sort])}</span>
+                    </MenuButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" width="sm">
+                    <DropdownMenuRadioGroup value={sort} onValueChange={(next) => isSort(next) && setSort(next)}>
+                      {(Object.keys(SORT_LABELS) as Sort[]).map((key) => (
+                        <DropdownMenuRadioItem key={key} value={key}>
+                          {t(SORT_LABELS[key])}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <div className="flex items-center border-l border-line-soft pl-3 max-[375px]:pl-1">
+                  <SegmentedIcons
+                    className="flex-none gap-1 bg-transparent p-0 [&_button]:rounded-row [&_button[data-state=on]]:bg-paper-deep [&_button[data-state=on]]:shadow-none"
+                    aria-label={t('home.viewAria')}
+                    value={view}
+                    onValueChange={setView}
+                  >
+                    <SegmentedIconItem value="grid" aria-label={t('home.gridView')}>
+                      <GridIcon size={16} strokeWidth={1.6} />
+                    </SegmentedIconItem>
+                    <SegmentedIconItem value="list" aria-label={t('home.listView')}>
+                      <ListIcon size={16} strokeWidth={1.6} />
+                    </SegmentedIconItem>
+                  </SegmentedIcons>
+                </div>
               </div>
-            </div>
+            )}
 
             {shownFolders.length > 0 && (
               <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-2.5 xs:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">
@@ -789,26 +927,8 @@ export function Home() {
               </div>
             )}
 
-            {empty ? (
-              <EmptyState
-                variant="dashed"
-                className="mt-5 py-14"
-                illustration={<BlankArtboard />}
-                title={t('home.emptyTitle')}
-                description={t('home.emptyDescription')}
-                action={
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <Button variant="primary" onClick={createCanvas}>
-                      {t('home.createCanvas')}
-                    </Button>
-                    <Button onClick={openTemplates}>
-                      <LayoutTemplateIcon /> {t('templates.fromTemplate')}
-                    </Button>
-                  </div>
-                }
-              />
-            ) : canvases !== null && visible.length === 0 ? (
-              shownFolders.length ? null : (
+            {failed && !ready ? null : ready && visible.length === 0 ? (
+              shownFolders.length || starterInline ? null : (
                 <p className="mt-7 text-copy text-ink-soft">
                   {inTrash ? t('home.trashEmpty') : currentFolder ? t('folders.emptyFolder') : t('home.nothingHere')}
                 </p>
@@ -833,12 +953,13 @@ export function Home() {
                           </span>
                         }
                       />
-                      <AgentStack canvas={c} />
                     </TileCover>
                     <TileBody className="flex items-center gap-1 px-0.5 pt-3 pb-0">
                       <div className="min-w-0 flex-1">
                         <Pressable
-                          onClick={() => open(c.id, c.name)}
+                          data-home-id={c.id}
+                          title={c.name}
+                          onClick={(event) => openListed(c, event.currentTarget)}
                           className="truncate text-lead/5 font-semibold tracking-tight after:absolute after:inset-0"
                         >
                           {c.name}
@@ -849,6 +970,7 @@ export function Home() {
                           workspace={scopedWorkspace ? undefined : workspaceName(c.workspaceId)}
                         />
                       </div>
+                      <AgentStack canvas={c} />
                       <PeopleStack canvas={c} />
                       {!inTrash && (
                         <IconButton
@@ -874,7 +996,9 @@ export function Home() {
                   >
                     <Pressable
                       className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 md:gap-[13px] md:px-3.5 md:py-[9px]"
-                      onClick={() => open(c.id, c.name)}
+                      data-home-id={c.id}
+                      title={c.name}
+                      onClick={(event) => openListed(c, event.currentTarget)}
                     >
                       <FrameThumb
                         frameId={c.previewFrameId}
@@ -884,7 +1008,15 @@ export function Home() {
                       {pins.has(c.id) && !inTrash && (
                         <PinIcon size={14} fill="currentColor" className="shrink-0 text-ink-faint" />
                       )}
-                      <span className="min-w-0 flex-1 truncate text-body font-medium">{c.name}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-body font-medium max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:wrap-anywhere">
+                          {c.name}
+                        </span>
+                        <span className="flex items-center gap-1.5 text-caption text-ink-soft">
+                          <span className="truncate">{locationOf(c)}</span>
+                          <span className="shrink-0 xs:hidden">· {timeAgo(c.updatedAt)}</span>
+                        </span>
+                      </span>
                       <span className="hidden w-[72px] flex-none xs:flex">
                         <PeopleStack canvas={c} />
                       </span>
@@ -893,7 +1025,7 @@ export function Home() {
                           <AgentTile key={a.name} name={a.name} size={14} />
                         ))}
                       </span>
-                      <span className="w-auto flex-none text-right text-caption text-ink-faint md:w-[66px]">
+                      <span className="hidden w-auto flex-none text-right text-caption text-ink-faint xs:block md:w-[66px]">
                         {timeAgo(c.updatedAt)}
                       </span>
                     </Pressable>
@@ -902,9 +1034,29 @@ export function Home() {
                 ))}
               </div>
             )}
+            {starterInline && !choosingStarter && <StarterGallery busy={starting} onChoose={startDesign} />}
           </div>
         </DashContent>
       </DashMain>
+      {choosingStarter && (
+        <StarterGallery busy={starting} onChoose={startDesign} onClose={() => setChoosingStarter(false)} />
+      )}
+      {unfinished && (
+        <Modal size="sm" onClose={() => setUnfinished(null)}>
+          <ModalTitle>{unfinished.design.title}</ModalTitle>
+          <p role="alert" className="mt-2 text-copy text-ink-soft">
+            {t('home.frameFailed')}
+          </p>
+          <ModalActions>
+            <Button disabled={starting} onClick={() => open(unfinished.id, unfinished.design.title)}>
+              {t('home.openAnyway')}
+            </Button>
+            <Button disabled={starting} variant="primary" onClick={() => startDesign(unfinished.design, unfinished.id)}>
+              {t('common.retry')}
+            </Button>
+          </ModalActions>
+        </Modal>
+      )}
       {showConnect && <ConnectModal onClose={() => setShowConnect(false)} />}
       {onboarding.survey}
       {importing && (
@@ -1098,15 +1250,15 @@ function BlankArtboard() {
   )
 }
 
-/** who has worked here, over the preview — the canvas's multiplayer at a glance */
+/** who has worked here, beside the people — the canvas's multiplayer at a glance */
 function AgentStack({ canvas }: { canvas: CanvasMeta }) {
-  const agents = (canvas.agents ?? []).slice(0, 3)
+  const agents = (canvas.agents ?? []).slice(0, 2)
   if (!agents.length) return null
   return (
-    <span className="absolute left-2 top-2 flex gap-1">
+    <span className="flex shrink-0 -space-x-1">
       {agents.map((a) => (
         <i key={a.name} className="flex" title={agentDisplayName(a.name)}>
-          <AgentTile name={a.name} size={20} />
+          <AgentTile name={a.name} size={16} />
         </i>
       ))}
     </span>

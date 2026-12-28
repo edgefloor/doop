@@ -1,11 +1,11 @@
-/** The onboarding questionnaire: two questions on Home, answered once, editable in Settings. */
+/** Optional profile questions, editable in Settings. */
 export const onboarding = {
   stepOf: '{step} / {total}',
   continueButton: 'Continue',
   backButton: 'Back',
   skipButton: 'Skip',
-  finishButton: 'Open my canvas',
-  hint: 'Takes 20 seconds. You can change this later in Settings.',
+  finishButton: 'Save answers',
+  hint: 'Both questions are optional.',
   saveFailed: 'Your answers could not be saved — try again',
 
   roleTitle: 'What best describes you?',
@@ -40,9 +40,9 @@ export const onboarding = {
 
   /* Settings → Your account */
   aboutTitle: 'About you',
-  aboutDescription: 'The onboarding questions: who you are and what you came to make.',
+  aboutDescription: 'Two optional questions about your work and what you want to make.',
   aboutRow: 'Your answers',
   aboutUnanswered: 'Not answered yet',
-  aboutUpdate: 'Update answers',
+  aboutUpdate: 'Edit answers',
   aboutSaved: 'Saved',
 } as const

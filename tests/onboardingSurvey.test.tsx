@@ -112,7 +112,7 @@ it('walks the two questions and hands over both answers', async () => {
 
   expect(survey().textContent).toContain('What are you here to make first?')
   await click(option('landing_page'))
-  await click(button('Open my canvas'))
+  await click(button('Save answers'))
 
   expect(done).toHaveBeenCalledExactlyOnceWith({ role: 'vibe_coder', intent: 'landing_page' })
 })
@@ -121,7 +121,7 @@ it('skips a question as null and still finishes', async () => {
   await render()
   await click(button('Skip'))
   await click(option('email'))
-  await click(button('Open my canvas'))
+  await click(button('Save answers'))
   expect(done).toHaveBeenCalledExactlyOnceWith({ role: null, intent: 'email' })
 })
 

@@ -50,14 +50,7 @@ function useCanvasIds(key: string) {
     const next = new Set(parse(read(key)))
     if (included) next.add(id)
     else next.delete(id)
-    const value = JSON.stringify([...next])
-    try {
-      localStorage.setItem(key, value)
-      unsaved.delete(key)
-    } catch {
-      unsaved.set(key, value)
-    }
-    localChanges.dispatchEvent(new Event(key))
+    write(key, [...next])
   }
   return { ids, set }
 }
@@ -68,4 +61,26 @@ export function useCanvasPreferences(userId: string | undefined) {
   const { ids: pins, set: setPinned } = useCanvasIds('tondo.pins.' + account)
   const { ids: trash, set: setTrashed } = useCanvasIds('tondo.trash.' + account)
   return { pins, setPinned, trash, setTrashed }
+}
+
+function write(key: string, ids: string[]) {
+  const value = JSON.stringify(ids)
+  try {
+    localStorage.setItem(key, value)
+    unsaved.delete(key)
+  } catch {
+    unsaved.set(key, value)
+  }
+  localChanges.dispatchEvent(new Event(key))
+}
+
+/** Only IDs, newest first. Always intersect with a fresh listing before displaying. */
+export function rememberOpenedCanvas(userId: string, canvasId: string) {
+  const key = 'tondo.recent.' + userId
+  const previous = parse(read(key))
+  if (previous[0] !== canvasId) write(key, [canvasId, ...previous.filter((id) => id !== canvasId).slice(0, 31)])
+}
+
+export function useRecentCanvasIds(userId: string) {
+  return useCanvasIds('tondo.recent.' + userId).ids
 }

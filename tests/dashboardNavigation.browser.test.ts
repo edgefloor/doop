@@ -316,12 +316,14 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     await page.waitForSelector(field)
     expect(await page.$eval(field, (el) => document.activeElement === el)).toBe(false)
     expect(await page.$eval(field, (el) => getComputedStyle(el).fontSize)).toBe('16px')
+    // Without a model, the footer offers setup in the same card.
+    await page.waitForSelector('::-p-aria(Connect a model[role="button"])')
     const footer = await page.$eval('[data-slot="home-hero"]', (hero) => {
-      const row = Array.from(hero.querySelectorAll('button')).find((el) => el.innerText === 'Integrations')!
+      const row = Array.from(hero.querySelectorAll('button')).find((el) => el.innerText === 'Connect a model')!
       const box = row.getBoundingClientRect()
       const composer = hero.querySelector('textarea')!.parentElement!.getBoundingClientRect()
       return {
-        joined: box.left === composer.left && box.right === composer.right,
+        joined: box.left >= composer.left && box.right <= composer.right && box.bottom <= composer.bottom,
         fits: row.scrollWidth <= row.clientWidth,
       }
     })

@@ -1,6 +1,9 @@
 import { copyCanvasPrompt } from '../lib/canvasPrompt'
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../lib/store'
+import { useCamera } from '../lib/camera'
+import { runViewCommand } from '../lib/viewMenu'
+import { framePageId } from '../../shared/pages'
 import { isJobWorker, roleByAgentName } from '../../shared/agents'
 import { useRoster } from '../hooks/use-roster'
 import { useCanvasLayout } from '../hooks/use-mobile'
@@ -8,7 +11,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from 
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { IconButton } from './ui/icon-button'
-import { CheckIcon, ChevronDownIcon, CircleIcon, XIcon } from './ui/icons'
+import { CheckIcon, ChevronDownIcon, CircleIcon, CompassIcon, XIcon } from './ui/icons'
 import { ConnectModal } from './ConnectModal'
 import { useT } from '../lib/i18n'
 
@@ -35,14 +38,18 @@ interface Progress {
 
 function load(): Progress {
   try {
-    return JSON.parse(localStorage.getItem(LS_KEY) ?? '{}')
+    return JSON.parse(localStorage.getItem(LS_KEY) ?? '{}') ?? {}
   } catch {
     return {}
   }
 }
 
 function save(p: Progress) {
-  localStorage.setItem(LS_KEY, JSON.stringify(p))
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify(p))
+  } catch {
+    // When storage is unavailable, progress still holds for this visit.
+  }
 }
 
 /** Line the card up under the tools when it fits. The stack changes height
@@ -62,11 +69,39 @@ function alignChecklist(card: HTMLElement | null) {
   return () => observer.disconnect()
 }
 
+/** The demo streams into an initially empty room, after the stage has fitted
+ *  the page. Fit that first frame once, only if the opening view is untouched.
+ *  Existing artwork and saved views on return are the stage's responsibility. */
+function useWelcomeFrame(canvasId: string) {
+  const joined = useStore((s) => s.canvas?.id === canvasId)
+  useEffect(() => {
+    const { canvas, activePageId } = useStore.getState()
+    if (!joined || !canvas || canvas.frames.length || !activePageId) return
+    const openingView = useCamera.getState().viewport
+    const stop = useStore.subscribe((state) => {
+      const room = state.canvas
+      if (room?.id !== canvasId || state.activePageId !== activePageId) return stop()
+      if (!room.frames.length) return
+      stop()
+      const [first] = room.frames
+      if (
+        room.frames.length === 1 &&
+        first?.demo &&
+        framePageId(room, first) === activePageId &&
+        !state.following &&
+        !state.followedAgent &&
+        useCamera.getState().viewport === openingView
+      ) {
+        runViewCommand('zoom-fit')
+      }
+    })
+    return stop
+  }, [canvasId, joined])
+}
+
 export function Onboarding({ canvasId, compact = false }: { canvasId: string; compact?: boolean }) {
-  const [expanded, setExpanded] = useState<boolean>()
-  // Offer help on an empty canvas. Keep existing artwork clear until asked.
-  const hasArtwork = useStore((s) => !!s.canvas?.frames.length)
-  const open = expanded ?? (!compact && !hasArtwork)
+  useWelcomeFrame(canvasId)
+  const [open, setOpen] = useState(false)
   const t = useT()
   const isPhone = useCanvasLayout() === 'phone'
   const tasks = useStore((s) => s.tasks)
@@ -177,6 +212,13 @@ export function Onboarding({ canvasId, compact = false }: { canvasId: string; co
       {done}/2
     </span>
   )
+  const triggerIcon = done ? (
+    progressRing
+  ) : (
+    <span className="grid size-8 shrink-0 place-items-center text-ink-soft">
+      <CompassIcon size="rail" />
+    </span>
+  )
   if (isPhone) {
     return (
       <>
@@ -185,14 +227,14 @@ export function Onboarding({ canvasId, compact = false }: { canvasId: string; co
           <SheetTrigger asChild>
             <Button
               variant="ghost"
-              aria-label={`${t('canvas.gettingStarted')} · ${done}/2`}
+              aria-label={done ? `${t('canvas.gettingStarted')} · ${done}/2` : t('canvas.gettingStarted')}
               title={t('canvas.gettingStarted')}
               className={cn(
                 'h-10 min-w-10 shrink gap-2 rounded-full bg-surface px-1 text-label shadow-float',
                 !compact && 'min-[500px]:pr-3',
               )}
             >
-              {progressRing}
+              {triggerIcon}
               {!compact && <span className="truncate max-[500px]:hidden">{t('canvas.gettingStarted')}</span>}
             </Button>
           </SheetTrigger>
@@ -241,10 +283,10 @@ export function Onboarding({ canvasId, compact = false }: { canvasId: string; co
           size="inline"
           aria-expanded={open}
           title={t('canvas.gettingStarted')}
-          onClick={() => setExpanded(!open)}
+          onClick={() => setOpen(!open)}
           className={cn('gap-2 text-ink hover:bg-transparent', open && '-ml-1')}
         >
-          {progressRing}
+          {open ? progressRing : triggerIcon}
           <span className={cn(open && 'text-lead font-semibold', compact && !open && 'sr-only')}>
             {t('canvas.gettingStarted')}
           </span>

@@ -94,6 +94,10 @@ page: [INDEX.md](INDEX.md).
   Only the selected revision loads. A user can retry a failed read or inspect at actual size.
   Restore checks for a changed frame during confirmation and again at write time. It records the replaced document
   as one undo step. See `frameHistory.browser.test.ts`.
+- On self-hosted signup, `server/demo.ts` streams an editable invitation into the first canvas.
+  Getting started opens folded. `Onboarding.tsx` fits the new demo once if the page was empty,
+  the demo is still its only frame, the camera is untouched and nobody is being followed.
+  See `onboarding.browser.test.ts`.
 - During a pan, box selection or box zoom, dragging across a panel leaves its text unselected.
   `useStageGestures.ts` cancels `selectstart` until the drag ends, so the browser can still move
   focus out of an edit and a long press can open the canvas menu. The panels keep their selection
