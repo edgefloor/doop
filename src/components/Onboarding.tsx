@@ -1,6 +1,7 @@
 import { copyCanvasPrompt } from '../lib/canvasPrompt'
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../lib/store'
+import { foldLayersForFirstEdit, startFirstEdit } from '../lib/firstDesign'
 import { useCamera } from '../lib/camera'
 import { runViewCommand } from '../lib/viewMenu'
 import { framePageId } from '../../shared/pages'
@@ -92,6 +93,9 @@ function useWelcomeFrame(canvasId: string) {
         !state.followedAgent &&
         useCamera.getState().viewport === openingView
       ) {
+        startFirstEdit(canvasId, first.id)
+        if (foldLayersForFirstEdit(canvasId)) state.resetLayersOpen(true)
+        state.setAgentsOpen(false)
         runViewCommand('zoom-fit')
       }
     })

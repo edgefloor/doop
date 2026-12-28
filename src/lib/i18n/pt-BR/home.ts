@@ -55,8 +55,14 @@ export const home: Catalog['home'] = {
   listView: 'Visualização em lista',
 
   /* list body */
+  editHeading: 'Editar título',
+  moreDesigns: 'Mais designs',
   starters: 'Comece com um design',
-  starterHint: 'Escolha um exemplo para abrir uma cópia editável. Não é preciso conectar uma IA.',
+  original: 'Original',
+  lagoon: 'Lagoa',
+  dusk: 'Crepúsculo',
+  palette: 'Paleta de {name}',
+  starterHint: 'Experimente uma paleta e abra um design para editar. Não é preciso conectar uma IA.',
   eventSite: 'Site de festival',
   analytics: 'Painel de análise',
   journal: 'Diário de viagem',

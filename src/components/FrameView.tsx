@@ -13,6 +13,7 @@ import { framePress } from './frame/framePress'
 import { FrameOverlays, SELECTION_CHROME_Z } from './frame/FrameOverlays'
 import { FrameSurface } from './frame/FrameSurface'
 import { FrameSizeBadge, FrameTitle } from './frame/FrameTitle'
+import { FirstEdit } from './FirstEdit'
 import { FrameComments } from './frame/FrameComments'
 import { useFrameComments } from './frame/useFrameComments'
 import { useFrameHover } from './frame/useFrameHover'
@@ -28,11 +29,13 @@ export { FrameFailed, HiddenFrameView } from './frame/FrameFallbacks'
    this component — memo holds as long as the frame and layout zoom are unchanged. */
 export const FrameView = memo(function FrameView({
   frame,
+  firstEdit,
   stack,
   layoutZoom,
   onFollowLink,
 }: {
   frame: Frame
+  firstEdit?: boolean
   /** its place in the page's paint order (the Stage's z-index), front highest */
   stack?: number
   layoutZoom: number
@@ -235,6 +238,9 @@ export const FrameView = memo(function FrameView({
       }
       onContextMenu={onContextMenu}
     >
+      {firstEdit && !selected && !editing && tool === 'select' && edit.canEdit && isDocumentCurrent(frame.html) && (
+        <FirstEdit frameId={frame.id} welcome={!!frame.demo} onEdit={edit.enterEdit} />
+      )}
       {selected &&
         !shapeMoving &&
         !editing &&

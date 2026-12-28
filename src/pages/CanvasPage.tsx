@@ -51,6 +51,7 @@ import { MobilePanelTabs, SideRail } from '../components/SideRail'
 import { LayersPanel, LayersRailToggle } from '../components/LayersPanel'
 import { MobileElementPanel } from '../components/MobileElementPanel'
 import { MobileGuestSheet } from '../components/MobileGuestSheet'
+import { foldLayersForFirstEdit, useFirstDesign } from '../lib/firstDesign'
 import { Onboarding } from '../components/Onboarding'
 import { ErrorBoundary } from '../components/ui/error-boundary'
 import { useOnboardingAsk } from '../hooks/use-onboarding'
@@ -275,14 +276,16 @@ export function CanvasPage({
   const setAgentsOpen = useStore((s) => s.setAgentsOpen)
   useLayoutEffect(() => {
     const s = useStore.getState()
-    s.setAgentsOpen(readCanvasLayout() === 'wide' && !singleRightColumn())
+    s.setAgentsOpen(
+      readCanvasLayout() === 'wide' && !singleRightColumn() && useFirstDesign.getState()?.canvasId !== canvasId,
+    )
     /* Give a shared conversation room beside the design, without changing
        the recipient's saved editor layout. */
     const review = guest || !!new URLSearchParams(location.search).get('comment')
-    const resetLayers = () => s.resetLayersOpen(review)
+    const resetLayers = () => s.resetLayersOpen(review || foldLayersForFirstEdit(canvasId))
     resetLayers()
     return subscribeCanvasLayout(resetLayers)
-  }, [guest])
+  }, [canvasId, guest])
   /* ?connect=1 (the "connect your agent" email) lands on the Connect AI
      modal; the flag comes off the URL once the page is up so a reload or a
      copied link does not reopen it */

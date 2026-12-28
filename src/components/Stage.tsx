@@ -13,6 +13,7 @@ import { selectionBounds } from '../lib/selectionBounds'
 import { pickedSelectors, roleOf, toolAllowed, useStore } from '../lib/store'
 import { useCamera, type Viewport } from '../lib/camera'
 import { CanvasViews } from '../lib/canvasViews'
+import { firstEditInsets, useFirstDesign } from '../lib/firstDesign'
 import { editorViews } from '../lib/editorSession'
 import { usePaper, type Paper } from '../lib/paper'
 import { roleAllows } from '../../shared/canvasRole'
@@ -266,16 +267,21 @@ export function Stage({
   const refitRef = useRef<(() => void) | null>(null)
   // The camera store replaces its viewport on each move. Only track the
   // whole-page fit while it is still the exact view we last produced.
-  const pageFit = useRef<{ viewport: Viewport; mode: 'entry' | 'all' } | null>(null)
+  const pageFit = useRef<{ viewport: Viewport; mode: 'entry' | 'all'; fittedFrameId?: string } | null>(null)
   const stageSizeRef = useRef({ width: 0, height: 0 })
   const windowWidth = useRef(0)
   /* the camera that fits a world box into the open part of the stage */
   const fitView = useCallback(
-    (el: HTMLElement, box: { x: number; y: number; width: number; height: number }, maxZoom: number) =>
+    (
+      el: HTMLElement,
+      box: { x: number; y: number; width: number; height: number },
+      maxZoom: number,
+      insets = insetsRef.current,
+    ) =>
       fitBox(
         box,
         { width: el.clientWidth, height: el.clientHeight },
-        insetsRef.current,
+        insets,
         {
           min: MIN_ZOOM,
           max: Math.min(MAX_ZOOM, maxZoom),
@@ -420,7 +426,12 @@ export function Stage({
       if (!stage || !page || page !== cameraPage.current || state.following || state.canvas?.id !== canvasId) return
       const { source, viewport } = useCamera.getState()
       if (source !== 'local') return
-      pageCameras.save(page, viewport, { width: stage.clientWidth, height: stage.clientHeight })
+      pageCameras.save(
+        page,
+        viewport,
+        { width: stage.clientWidth, height: stage.clientHeight },
+        pageFit.current?.viewport === viewport ? pageFit.current.fittedFrameId : undefined,
+      )
     }
     const flush = () => save()
     const onVisibility = () => {
@@ -622,7 +633,7 @@ export function Stage({
   /* fit a set of frames (with their name labels above) into the open part
      of the view; an empty set resets to the origin at 100% */
   const fitFrames = useCallback(
-    (frames: { x: number; y: number; width: number; height: number }[], mode: 'entry' | 'all' | 'selection') => {
+    (frames: Frame[], mode: 'entry' | 'all' | 'selection') => {
       const entering = mode === 'entry'
       const el = ref.current
       if (!el) return
@@ -662,8 +673,16 @@ export function Stage({
               fitPadding,
             )
           : null
-      const viewport = start ?? fitView(el, box, 1.25)
-      pageFit.current = mode === 'selection' ? null : { viewport, mode }
+      const insets = firstEditInsets(insetsRef.current, frames.length === 1 ? frames[0]?.id : undefined)
+      const viewport = start ?? fitView(el, box, 1.25, insets)
+      pageFit.current =
+        mode === 'selection'
+          ? null
+          : {
+              viewport,
+              mode,
+              fittedFrameId: frames.length === 1 && box.height <= box.width * 2 ? frames[0]?.id : undefined,
+            }
       setViewport(viewport)
     },
     [setViewport, fitView, fitPadding],
@@ -869,9 +888,10 @@ export function Stage({
     }
     if (cameraPage.current === activePageId) return
     cameraPage.current = activePageId
-    const saved = pageCameras.get(activePageId, stageSizeRef.current)
+    const frames = currentPageCanvas()?.frames ?? []
+    const saved = pageCameras.get(activePageId, stageSizeRef.current, frames.length === 1 ? frames[0]?.id : undefined)
     if (saved) setViewport(saved)
-    else fitFrames(currentPageCanvas()?.frames ?? [], 'entry')
+    else fitFrames(frames, 'entry')
   }, [canvasId, activePageId, pageLoading, fitFrames, focusFrame, focusPoint, linkSearch, setViewport, pageCameras])
 
   /* wheel: pan / pinch-zoom — needs a non-passive listener. Trackpads fire
@@ -1485,6 +1505,7 @@ const FrameStack = memo(function FrameStack({
   /** told the frames once their boxes are in (useParkedFrames) */
   onDrawn: (frames: readonly Frame[]) => void
 }) {
+  const firstEdit = useFirstDesign((design) => design?.frameId)
   const frames = usePageCanvas()?.frames ?? NO_FRAMES
   const pending = useStore((s) => s.pendingFrames)
   useLayoutEffect(() => onDrawn(frames), [frames, onDrawn])
@@ -1522,7 +1543,13 @@ const FrameStack = memo(function FrameStack({
             resetKey={f}
             fallback={(retry) => <FrameFailed frame={f} stack={rank.get(f.id)} retry={retry} />}
           >
-            <FrameView frame={f} stack={rank.get(f.id)} layoutZoom={layoutZoom} onFollowLink={onFollowLink} />
+            <FrameView
+              frame={f}
+              firstEdit={firstEdit === f.id}
+              stack={rank.get(f.id)}
+              layoutZoom={layoutZoom}
+              onFollowLink={onFollowLink}
+            />
           </ErrorBoundary>
         ),
       )}

@@ -1,9 +1,11 @@
+import { TONDO_MARK } from '../../shared/tondoMark'
+
 /** Tondo's Dough mark. The compact form is used in the editor and collapsed rail. */
 export function Logo({ className = 'size-[30px]' }: { className?: string }) {
   return (
     <svg className={className} aria-hidden="true" viewBox="0 0 124 124" fill="currentColor" fillRule="evenodd">
       <g transform="translate(2 2)">
-        <path d="M0 61C0 25 26 0 61 0C97 0 120 26 120 60C120 96 95 120 60 120C23 120 0 96 0 61ZM39 39C28 44 29 55 35 68C43 84 51 91 60 91C69 91 78 80 84 64C89 50 85 41 74 38C65 35 48 35 39 39Z" />
+        <path d={TONDO_MARK} />
       </g>
     </svg>
   )

@@ -54,8 +54,14 @@ export const home = {
   listView: 'List view',
 
   /* list body */
+  editHeading: 'Edit headline',
+  moreDesigns: 'More designs',
   starters: 'Start with a design',
-  starterHint: 'Choose an example to open an editable copy. No AI connection needed.',
+  original: 'Original',
+  lagoon: 'Lagoon',
+  dusk: 'Dusk',
+  palette: '{name} palette',
+  starterHint: 'Try a palette, then open a design to edit it. No AI connection needed.',
   eventSite: 'Festival site',
   analytics: 'Analytics dashboard',
   journal: 'Travel journal',

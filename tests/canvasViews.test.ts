@@ -26,6 +26,16 @@ it('remembers each page separately, scoped to the canvas and account, with the s
   expect(new CanvasViews('c').lastPageId).toBeUndefined()
 })
 
+it('can refit a single design on return until the camera is moved by hand', () => {
+  const views = new CanvasViews('c', 'alice')
+  views.save('poster', camera, size, 'art')
+  const reopened = new CanvasViews('c', 'alice')
+  expect(reopened.get('poster', size, 'art')).toBeUndefined()
+  expect(reopened.get('poster', size, 'other')).toEqual(camera)
+  reopened.save('poster', { ...camera, x: 30 }, size)
+  expect(new CanvasViews('c', 'alice').get('poster', size, 'art')).toEqual({ ...camera, x: 30 })
+})
+
 it('keeps links authoritative and falls back to the library landing page if the saved page is gone', () => {
   openEditorSession('c', 'alice').views.save('second', camera, size)
   expect(editorOpeningSearch('c', '?connect=1')).toBe('?connect=1&page=second')

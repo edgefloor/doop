@@ -47,6 +47,7 @@ import { posthog } from '../lib/posthog'
 import { claimNewCanvas, closeTab, openCanvasTab, pruneTabs, renameTab } from '../lib/desktop'
 import { AvatarStack } from '../components/ui/avatar'
 import { RecentCanvases } from '../components/RecentCanvases'
+import { startFirstEdit } from '../lib/firstDesign'
 import { StarterGallery } from '../components/StarterGallery'
 import type { StarterDesign } from '../lib/starterDesigns'
 import { Button } from '../components/ui/button'
@@ -128,6 +129,7 @@ export function Home() {
   const [listFailed, setListFailed] = useState(false)
   const [spacesFailed, setSpacesFailed] = useState(false)
   const [failedFolders, setFailedFolders] = useState<string>()
+  const [fromInvitation] = useState(() => new URLSearchParams(location.search).get('start') === 'design')
   const [choosingStarter, setChoosingStarter] = useState(false)
   const [unfinished, setUnfinished] = useState<{ id: string; design: StarterDesign } | null>(null)
   const [view, setView] = useCanvasView()
@@ -175,14 +177,15 @@ export function Home() {
   const t = useT()
 
   useEffect(() => {
-    /* Only the request to create a workspace is a one-off. */
+    /* Consume launch requests once. Back from the new design should show the project first. */
     const url = new URL(location.href)
-    if (url.searchParams.get('workspace') === 'new') {
-      url.searchParams.delete('workspace')
+    if (url.searchParams.get('workspace') === 'new' || fromInvitation) {
+      if (fromInvitation) url.searchParams.delete('start')
+      if (url.searchParams.get('workspace') === 'new') url.searchParams.delete('workspace')
       history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
     }
     reload()
-  }, [])
+  }, [fromInvitation])
 
   /* a canvas shared with (or taken from) this account, elsewhere: refetch so
      "Shared with me" follows without a reload */
@@ -253,7 +256,8 @@ export function Home() {
       // A lost response can mean the first write succeeded. Don't add a second
       // copy or change a canvas somebody has already started working on.
       if (!retryId || !(await api.getCanvas(id)).frames.length) {
-        await api.createFrame(id, { name: t(design.label), width: 1152, height: 720, html: design.html })
+        const frame = await api.createFrame(id, { name: t(design.label), width: 1152, height: 720, html: design.html })
+        startFirstEdit(id, frame.id)
       }
       setUnfinished(null)
       open(id, design.title)
@@ -579,10 +583,14 @@ export function Home() {
     history.replaceState({ ...history.state, home: undefined }, '')
   }, [ready, scope, session?.user.id])
 
+  const fromWelcome = scope === 'all' && fromInvitation
   const starterInline =
     ready &&
     canCreate &&
-    (scope === 'all' ? visible.length <= 1 : scope !== 'shared' && !visible.length && !shownFolders.length)
+    (scope === 'all'
+      ? fromWelcome || visible.length <= 1
+      : scope !== 'shared' && !visible.length && !shownFolders.length)
+  const starters = starterInline && !choosingStarter && <StarterGallery busy={starting} onChoose={startDesign} />
   const folderFailure = scopedWorkspace && failedFolders === scopedWorkspace
   const failed = listFailed || spacesFailed || folderFailure
   const listTitle = inTrash
@@ -835,6 +843,7 @@ export function Home() {
                 )}
               </div>
             )}
+            {fromWelcome && starters && <div className="mb-8 border-b border-line-soft pb-7">{starters}</div>}
             {(!starterInline || visible.length > 0) && (
               <div className="flex items-center gap-2 max-[375px]:gap-0.5 sm:gap-3">
                 {!inTrash && (
@@ -1034,7 +1043,7 @@ export function Home() {
                 ))}
               </div>
             )}
-            {starterInline && !choosingStarter && <StarterGallery busy={starting} onChoose={startDesign} />}
+            {!fromWelcome && starters}
           </div>
         </DashContent>
       </DashMain>
