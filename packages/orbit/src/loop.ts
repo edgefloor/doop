@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { addAbortListener } from 'node:events'
 import type { TurnUsage } from '../../model/usage.ts'
 import { executeGuardedBatch } from './batch.ts'
 import { retryModelTurn } from './retry.ts'
@@ -60,7 +61,7 @@ export interface AgentOptions<T = string> {
   execute?(call: Call, signal: AbortSignal): Promise<ToolOutput<T>>
   codeMode?: CodeMode
   maxTurns?: number
-  /** Absolute time in milliseconds. Checked between turns. */
+  /** Epoch milliseconds. Signals in-flight work and stops the run with 'limit'. */
   deadline?: number
   signal?: AbortSignal
   onRetry?(attempt: number, turn: number): void | Promise<void>
@@ -81,9 +82,57 @@ export interface RunResult<T = string> {
   history: History<T>
 }
 
+type Interruption = 'aborted' | 'limit'
+
 /** The host supplies a model adapter and authorized tools. Only model generation is retried. */
 export async function runAgent<T = string>(options: AgentOptions<T>): Promise<RunResult<T>> {
-  const { prompt, maxTurns = 32, signal = new AbortController().signal, codeMode, execute } = options
+  const { deadline, signal: caller } = options
+  if (deadline !== undefined && !Number.isFinite(deadline)) throw new Error('Invalid deadline')
+  if (deadline === undefined || caller?.aborted) {
+    const signal = caller ?? new AbortController().signal
+    return runLoop(options, signal, () => (signal.aborted ? 'aborted' : undefined))
+  }
+
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let reason: Interruption | undefined
+  function cleanup() {
+    clearTimeout(timer)
+    listener?.[Symbol.dispose]()
+  }
+  function stop(cause: Interruption) {
+    // The other source may fire while a host operation is still settling.
+    if (reason) return
+    reason = cause
+    cleanup()
+    controller.abort(cause === 'aborted' ? caller?.reason : new DOMException('Orbit deadline reached.', 'TimeoutError'))
+  }
+  // Also check at dispatch boundaries, since a busy turn can delay the timer.
+  const stopped = () => {
+    if (Date.now() >= deadline) stop('limit')
+    return reason
+  }
+  const arm = () => {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) return stop('limit')
+    // Node treats delays larger than a signed 32-bit integer as one millisecond.
+    timer = setTimeout(arm, Math.min(Math.ceil(remaining), 2_147_483_647))
+  }
+  const listener = caller && addAbortListener(caller, () => stop('aborted'))
+  try {
+    arm()
+    return await runLoop(options, controller.signal, stopped)
+  } finally {
+    cleanup()
+  }
+}
+
+async function runLoop<T>(
+  options: AgentOptions<T>,
+  signal: AbortSignal,
+  stopped: () => Interruption | undefined,
+): Promise<RunResult<T>> {
+  const { prompt, maxTurns = 32, codeMode, execute } = options
   const tools = [...(options.tools ?? [])]
   const names = new Set(tools.map((tool) => tool.name))
   if (names.size !== tools.length) throw new Error('Duplicate tool name')
@@ -98,7 +147,6 @@ export async function runAgent<T = string>(options: AgentOptions<T>): Promise<Ru
   )
     throw new Error('Expected a positive turn limit or a finite deadline')
 
-  if (options.deadline !== undefined && !Number.isFinite(options.deadline)) throw new Error('Invalid deadline')
   const savedKey = options.history?.cacheKey
   const cacheKey =
     typeof savedKey === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(savedKey)
@@ -113,23 +161,28 @@ export async function runAgent<T = string>(options: AgentOptions<T>): Promise<Ru
   const end = (stop: RunResult<T>['stop'], text = '') => ({ stop, turns, text, history: history() })
   const failed = (content: string) => ({ content, is_error: true })
 
-  while (turns < maxTurns && Date.now() < (options.deadline ?? Infinity)) {
-    if (signal.aborted) return end('aborted')
+  const interruption = () => {
+    const stop = stopped()
+    if (stop) return stop === 'limit' ? 'Deadline reached.' : 'Execution canceled.'
+  }
+
+  while (turns < maxTurns && !stopped()) {
     const turn = turns + 1
     let response: Turn
     try {
       response = await retryModelTurn(() => options.model({ messages: [...messages], tools, signal, turn, cacheKey }), {
-        isCanceled: () => signal.aborted,
+        signal,
+        isCanceled: () => !!stopped(),
         onRetry: (attempt) => options.onRetry?.(attempt, turn),
       })
     } catch (error) {
-      if (signal.aborted) return end('aborted')
+      if (stopped()) break
       throw error
     }
-    if (signal.aborted) return end('aborted')
+    if (stopped()) break
     turns++
     await options.onTurn?.(response, turn)
-    if (signal.aborted) return end('aborted')
+    if (stopped()) break
     const { content, stop_reason } = response
     const assistant = { role: 'assistant' as const, content }
     // A truncated generation may still contain complete calls. Answer each ID before continuing.
@@ -143,19 +196,31 @@ export async function runAgent<T = string>(options: AgentOptions<T>): Promise<Ru
       if (new Set(calls.map((call) => call.id)).size !== calls.length) throw new Error('Duplicate tool call ID')
       const results = await executeGuardedBatch<Call, ToolOutput<T>>(calls, {
         priority: options.priority,
-        blocked: (call) => (signal.aborted ? 'Execution canceled.' : options.blocked?.(call, calls)),
+        blocked: (call) => {
+          // A guard may itself stop the run, including by throwing the abort reason.
+          try {
+            const reason = stopped() ? undefined : options.blocked?.(call, calls)
+            return interruption() ?? reason
+          } catch (error) {
+            const reason = interruption()
+            if (reason) return reason
+            throw error
+          }
+        },
         skipped: (call, reason) => failed(`Skipped ${call.name}. ${reason}`),
         execute: async (call) => {
-          if (codeMode && call.name === codeTool.name) {
-            const result = await runCode(codeMode, call.input, store, signal)
-            if (result.store) store = result.store
-            return result.output
-          }
-          if (!execute || !names.has(call.name)) return failed(`Unknown tool: ${call.name}`)
           try {
+            if (codeMode && call.name === codeTool.name) {
+              const result = await runCode(codeMode, call.input, store, signal, interruption)
+              if (result.store) store = result.store
+              return result.output
+            }
+            if (!execute || !names.has(call.name)) return failed(`Unknown tool: ${call.name}`)
             return await execute(call, signal)
           } catch (error) {
-            if (signal.aborted) return failed('Execution canceled.')
+            const reason = interruption()
+            if (reason)
+              return failed(`${reason} The call may have taken effect. Inspect the current state before retrying.`)
             throw error
           }
         },
@@ -171,6 +236,7 @@ export async function runAgent<T = string>(options: AgentOptions<T>): Promise<Ru
       })
     } else {
       const next = options.followUp?.(response)
+      if (stopped()) break
       if (content.length) messages.push(assistant)
       if (!next) {
         const text = content
@@ -184,5 +250,5 @@ export async function runAgent<T = string>(options: AgentOptions<T>): Promise<Ru
     }
     await options.onCheckpoint?.(history())
   }
-  return end(signal.aborted ? 'aborted' : 'limit')
+  return end(stopped() ?? 'limit')
 }

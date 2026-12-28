@@ -1,5 +1,8 @@
-import { expect, it, vi } from 'vitest'
+import { getEventListeners } from 'node:events'
+import { afterEach, expect, it, vi } from 'vitest'
 import { runAgent, type Turn, type Call, type History, type CodeMode } from '../packages/orbit/src/index.ts'
+
+afterEach(() => vi.useRealTimers())
 
 const tool = {
   name: 'lookup',
@@ -226,4 +229,118 @@ it('drains an in-flight write and drops queued calls on cancellation', async () 
   })
   expect(run.stop).toBe('aborted')
   expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it('stops during retry backoff at the deadline without another model call', async () => {
+  vi.useFakeTimers()
+  const model = vi.fn().mockRejectedValue(Object.assign(new Error('interrupted'), { code: 'ECONNRESET' }))
+  const onRetry = vi.fn()
+  const run = runAgent({ prompt: 'go', deadline: Date.now() + 250, model, onRetry })
+  await vi.advanceTimersByTimeAsync(250)
+  expect(onRetry).toHaveBeenCalledExactlyOnceWith(1, 1)
+  expect(await run).toMatchObject({ stop: 'limit', turns: 0 })
+  expect(model).toHaveBeenCalledTimes(1)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('rejects late model results before dispatch even when the deadline timer has not run', async () => {
+  vi.useFakeTimers()
+  const deadline = Date.now() + 100
+  const execute = vi.fn()
+  const onCheckpoint = vi.fn()
+  const result = await runAgent({
+    prompt: 'go',
+    deadline,
+    tools: [tool],
+    execute,
+    onCheckpoint,
+    model: async () => {
+      vi.setSystemTime(deadline)
+      return calls(lookup('late'))
+    },
+  })
+  expect(result).toMatchObject({ stop: 'limit', turns: 0, history: { messages: [{ role: 'user', content: 'go' }] } })
+  expect(execute).not.toHaveBeenCalled()
+  expect(onCheckpoint).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('keeps the first stop reason while a tool settles and warns that its write may persist', async () => {
+  vi.useFakeTimers()
+  const controller = new AbortController()
+  const execute = vi.fn(async (_call: Call, signal: AbortSignal) => {
+    await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+    controller.abort()
+    signal.throwIfAborted()
+    return { content: 'unexpected' }
+  })
+  const run = runAgent({
+    prompt: 'go',
+    deadline: Date.now() + 50,
+    signal: controller.signal,
+    model: async () => calls(lookup('active'), lookup('queued')),
+    tools: [tool],
+    execute,
+  })
+  await vi.advanceTimersByTimeAsync(50)
+  const result = await run
+  expect(result.stop).toBe('limit')
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(result.history.messages.at(-1)).toMatchObject({
+    content: [
+      { tool_use_id: 'active', is_error: true, content: expect.stringMatching(/may have taken effect/) },
+      { tool_use_id: 'queued', is_error: true, content: expect.stringMatching(/Skipped/) },
+    ],
+  })
+})
+
+it('cleans up long deadlines and caller listeners after success and exceptions', async () => {
+  vi.useFakeTimers()
+  const { signal } = new AbortController()
+  const deadline = Date.now() + 2_147_483_650
+  const options = { prompt: 'go', deadline, signal, model: async () => answer('done') }
+  const run = runAgent({
+    ...options,
+    model: async ({ signal }) => {
+      await vi.advanceTimersByTimeAsync(2_147_483_648)
+      signal.throwIfAborted()
+      return answer('done')
+    },
+  })
+  expect((await run).stop).toBe('complete')
+  expect(vi.getTimerCount()).toBe(0)
+  expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+  const error = new Error('checkpoint failed')
+  await expect(
+    runAgent({
+      ...options,
+      onCheckpoint: () => {
+        throw error
+      },
+    }),
+  ).rejects.toBe(error)
+  expect(vi.getTimerCount()).toBe(0)
+  expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+})
+
+it('checks the deadline between queued Code Mode writes before the timer runs', async ({ onTestFinished }) => {
+  const deadline = Date.now() + 60_000
+  const now = vi.spyOn(Date, 'now')
+  onTestFinished(() => now.mockRestore())
+  const execute = vi.fn(async () => {
+    now.mockReturnValue(deadline)
+    return 'saved'
+  })
+  const run = await runAgent({
+    prompt: 'write',
+    deadline,
+    model: async () => code("store('pending', true); await Promise.all([tools.lookup({}), tools.lookup({})])"),
+    codeMode: { ...mode, execute },
+  })
+  expect(run.stop).toBe('limit')
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(run.history.store).toBeUndefined()
+  expect(run.history.messages.at(-1)).toMatchObject({
+    content: [{ is_error: true, content: expect.stringMatching(/Deadline reached.*may have taken effect/) }],
+  })
 })

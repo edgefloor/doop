@@ -102,9 +102,25 @@ Replace `model` with a callback that sends `messages` and `tools` to your provid
 
 - Direct calls use top-level `tools` and `execute(call, signal)`. Return `{ content }` or `{ is_error: true, content }` for a recoverable failure. Thrown errors end the run. Use the generic result type for multimodal tool content.
 - Code Mode has a separate tool list and `execute(name, input, signal)` returning JSON values. Scripts call `await tools.name(args)`, inspect `ALL_TOOLS` or `await api('name')`, and return a compact JSON value. Only a successful program commits `store(key, value)` changes for later `load(key)` calls.
-- Validate arguments and enforce permissions in both callbacks. Schemas describe tools to the model. The host owns validation, concurrency across sessions and cancellation of in-flight operations. Await each operation. Host writes take effect immediately and survive a script failure. Cancellation skips queued calls and Orbit waits for in-flight host operations to settle before the next turn. Give those operations their own deadlines.
+- Validate arguments and enforce permissions in both callbacks. Schemas describe tools to the model. The host owns validation and concurrency across sessions. Await each operation. Host writes take effect immediately and survive a script failure.
 - A script defaults to 15 seconds, a 32 MiB QuickJS heap and 24 serialized host calls including discovery. The source and JSON result limits are 32,000 and 24,000 characters. These limits apply per script. Worker threads run within the host process.
-- `priority` and `blocked` control direct calls and the outer Code Mode call. `followUp` can return a reminder after a tool-free response. A refusal always stops. `maxTurns` defaults to 32 per invocation. An optional epoch-millisecond `deadline` is checked between turns.
+- `priority` and `blocked` control direct calls and the outer Code Mode call. `followUp` can return a reminder after a tool-free response. A refusal always stops. `maxTurns` defaults to 32 per invocation.
+
+## Deadlines and cancellation
+
+Pass an absolute deadline in epoch milliseconds to `runAgent({ ...options, signal, deadline })` or
+`agent.run(prompt, signal, Date.now() + 60_000)`. The deadline applies to one run. Expiry returns
+`stop: 'limit'`. Aborting the caller’s signal returns `stop: 'aborted'`. The first stop wins.
+
+Forward the supplied signal to model and tool requests. A stop interrupts retry delays and signals
+active requests, including host calls from Code Mode. Orbit waits for started operations to settle.
+An adapter that ignores cancellation can delay the result, so give it its own timeout.
+
+Orbit retries only interrupted model generation, at most twice, after one and two seconds. If a batch
+stops, Orbit keeps completed results, marks undispatched calls as skipped and checkpoints every call
+ID in the original order. A started write may have taken effect even if it reported an error. Inspect
+the current state before retrying. Resuming the checkpoint sends the results to the model without
+replaying the batch.
 
 ## Continue a session
 

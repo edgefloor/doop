@@ -28,17 +28,21 @@ export async function runCode(
   input: unknown,
   store: Record<string, unknown>,
   signal: AbortSignal,
+  interruption: () => string | undefined = () => (signal.aborted ? 'Execution canceled.' : undefined),
 ): Promise<{ output: { content: string; is_error?: boolean }; store?: Record<string, unknown> }> {
   let dispatched = false
   const fail = (content: string) => {
     const warning = dispatched ? ' Host calls may have taken effect. Inspect the current state before retrying.' : ''
     return { output: { content: content.slice(0, MAX_RESULT - warning.length) + warning, is_error: true } }
   }
+  if (signal.aborted) return fail('Execution canceled.')
   const code = input && typeof input === 'object' && 'code' in input ? input.code : null
   if (typeof code !== 'string' || !code.trim() || code.length > 32000)
     return fail('Expected 1–32000 characters of JavaScript.')
   const { CodemodeSandbox } = await import('@punch-bot/codemode')
   const { discover } = await import('@punch-bot/codemode/discovery')
+  const stopped = interruption()
+  if (stopped) return fail(stopped)
   const catalog = mode.tools.map(({ name, description, input_schema }) => ({
     name,
     description,
@@ -63,6 +67,9 @@ export async function runCode(
       execute(args, ctx) {
         budget()
         const result = pending.then(() => {
+          // A previous host call can use up the deadline before the timer gets a turn.
+          const reason = interruption()
+          if (reason) throw new Error(reason)
           ctx.signal.throwIfAborted()
           dispatched = true
           return mode.execute(tool.name, args, ctx.signal)
@@ -88,6 +95,9 @@ export async function runCode(
   try {
     const result = await sandbox.execute(code, { signal: AbortSignal.any([signal, budgetController.signal]), store })
     if (budgetController.signal.aborted) return fail('Code Mode call limit reached.')
+    // The sandbox includes the caller's abort reason in its error message. Keep it out of tool history.
+    const reason = interruption()
+    if (reason) return fail(reason)
     if (!result.ok) return fail(`${result.error.kind}: ${result.error.message}`)
     if (result.calls.some((call) => call.status === 'cancelled'))
       return fail('Unfinished calls. Await every tool call.')

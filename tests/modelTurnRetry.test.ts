@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events'
 import { afterEach, expect, it, vi } from 'vitest'
 import { runAgent } from '../packages/orbit/src/loop.ts'
 import { ModelStreamInterruptedError, retryModelTurn } from '../packages/orbit/src/retry.ts'
@@ -62,10 +63,19 @@ it('stops after two retries', async () => {
   vi.useFakeTimers()
   const error = socketError()
   const run = vi.fn().mockRejectedValue(error)
-  const result = expect(retryModelTurn(run, options())).rejects.toBe(error)
-  await vi.runAllTimersAsync()
+  const { signal } = new AbortController()
+  const result = expect(retryModelTurn(run, { ...options(), signal })).rejects.toBe(error)
+  await vi.advanceTimersByTimeAsync(999)
+  expect(run).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(run).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1999)
+  expect(run).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1)
   await result
   expect(run).toHaveBeenCalledTimes(3)
+  expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 it('does not retry credential errors or arbitrary tool/application errors', async () => {
@@ -74,7 +84,7 @@ it('does not retry credential errors or arbitrary tool/application errors', asyn
   expect(run).toHaveBeenCalledTimes(1)
 })
 
-it('does not start another request after cancellation during backoff', async () => {
+it('does not start another request after cancellation in onRetry', async () => {
   vi.useFakeTimers()
   let canceled = false
   const error = socketError()
@@ -89,6 +99,28 @@ it('does not start another request after cancellation during backoff', async () 
   ).rejects.toBe(error)
   await vi.runAllTimersAsync()
   await result
+  expect(run).toHaveBeenCalledTimes(1)
+})
+
+it('skips the initial request when the signal is already aborted', async () => {
+  const signal = AbortSignal.abort()
+  const run = vi.fn()
+  await expect(retryModelTurn(run, { ...options(), signal })).rejects.toBe(signal.reason)
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('cancels the pending backoff timer immediately and keeps the model error', async () => {
+  vi.useFakeTimers()
+  const controller = new AbortController()
+  const error = socketError()
+  const run = vi.fn().mockRejectedValue(error)
+  const result = expect(retryModelTurn(run, { ...options(), signal: controller.signal })).rejects.toBe(error)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(vi.getTimerCount()).toBe(1)
+  controller.abort()
+  await result
+  expect(vi.getTimerCount()).toBe(0)
+  expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
   expect(run).toHaveBeenCalledTimes(1)
 })
 

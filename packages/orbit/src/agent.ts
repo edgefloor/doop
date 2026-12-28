@@ -49,7 +49,8 @@ export class Orbit {
     return this.#history
   }
 
-  async run(prompt?: string, signal?: AbortSignal): Promise<RunResult<Media>> {
+  /** The optional deadline is an absolute epoch time in milliseconds for this invocation. */
+  async run(prompt?: string, signal?: AbortSignal, deadline?: number): Promise<RunResult<Media>> {
     if (this.#running) throw new Error('This Orbit session is already running.')
     this.#running = true
     try {
@@ -69,6 +70,7 @@ export class Orbit {
         ...options,
         prompt,
         signal,
+        deadline,
         history: this.#history,
         codeMode:
           codeMode === false
