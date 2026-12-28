@@ -1,3 +1,5 @@
+import { frameWorldPoint } from '../../shared/frameRotation'
+import { localDelta } from './pathControls'
 import type { Frame } from '../../shared/types'
 import { api } from './api'
 import { isCanvasElement, queueDrawingSave, type Point } from './drawing'
@@ -14,7 +16,8 @@ import {
 import { commitVersionedFrame } from './frameMutations'
 import { requestFrame } from './frameBridge'
 import type { FrameRequests } from '../frame-runtime/protocol'
-import { useStore } from './store'
+import { t } from './i18n'
+import { canEditOpenCanvas, useStore } from './store'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 export type PathMatrix = Matrix
@@ -69,12 +72,8 @@ export function mapPathPoint(point: Point, matrix: PathMatrix): Point {
   return apply(matrix, point)
 }
 
-export function unmapPathPoint(point: Point, [a, b, c, d, e, f]: PathMatrix): Point {
-  const determinant = a * d - b * c
-  return {
-    x: (d * (point.x - e) - c * (point.y - f)) / determinant,
-    y: (a * (point.y - f) - b * (point.x - e)) / determinant,
-  }
+export function unmapPathPoint(point: Point, matrix: PathMatrix): Point {
+  return localDelta({ x: point.x - matrix[4], y: point.y - matrix[5] }, matrix)
 }
 
 /** A matrix that only scales along the axes (and, once shifted to the
@@ -235,6 +234,16 @@ export function updatePathFrame(frame: Frame, source: PathEditSource, path: Edit
       scale: 'none',
     })
   }
+  // A turned shell rotates about its centre. Place the new centre through
+  // the old rotation so rebounding one side leaves every other point still.
+  if (frame.rotation && patch.x !== undefined && patch.y !== undefined && patch.width && patch.height) {
+    const center = frameWorldPoint(
+      { x: patch.x - frame.x + patch.width / 2, y: patch.y - frame.y + patch.height / 2 },
+      frame,
+    )
+    patch.x = center.x - patch.width / 2
+    patch.y = center.y - patch.height / 2
+  }
   // The measured matrix already includes the path's own SVG transform.
   element.removeAttribute('transform')
   Object.assign(element.style, { transform: 'none', translate: 'none', rotate: 'none', scale: 'none' })
@@ -252,12 +261,13 @@ export async function savePathEdit(frame: Frame, source: PathEditSource, path: E
       const canvas =
         !session.disposed && state.canvas?.id === frame.canvasId ? state.canvas : await api.getCanvas(frame.canvasId)
       const latest = canvas.frames.find((f) => f.id === frame.id)
-      if (!latest || latest.locked || latest.hidden) throw new Error('The path is no longer editable.')
+      if (!canEditOpenCanvas({ canvas }) || !latest || latest.locked || latest.hidden)
+        throw new Error(t('stage.pathReadOnly'))
       const patch = updatePathFrame(latest, source, path)
-      if (!patch) throw new Error('The path changed while you were editing. Reopen it to continue.')
+      if (!patch) throw new Error(t('stage.pathChanged'))
       saved = await commitVersionedFrame(latest, patch, session)
     },
-    'Couldn’t save the path. Please try again.',
+    t('stage.pathSaveFailed'),
   )
   return saved
 }

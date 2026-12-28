@@ -755,21 +755,67 @@ export function splitSegment(from: PathPoint, to: PathPoint, t: number): [PathPo
   ]
 }
 
-/** The parameter along a segment closest to a point, by sampling then refining. */
-export function nearestT(from: PathPoint, to: PathPoint, at: Point): { t: number; distance: number } {
-  let best = { t: 0, distance: Infinity }
-  const consider = (t: number) => {
-    const p = pointOnSegment(from, to, t)
-    const distance = Math.hypot(p.x - at.x, p.y - at.y)
-    if (distance < best.distance) best = { t, distance }
+/** Relative controls, with a straight segment elevated to a cubic that stays linear in t. */
+export function segmentVectors(from: PathPoint, to: PathPoint): [Point, Point] {
+  const out = from.handleOut ?? from.handle
+  const into = to.handleIn ?? (to.handle && { x: -to.handle.x, y: -to.handle.y })
+  if (out || into) return [out ?? { x: 0, y: 0 }, into ?? { x: 0, y: 0 }]
+  const third = { x: (to.x - from.x) / 3, y: (to.y - from.y) / 3 }
+  return [third, { x: -third.x, y: -third.y }]
+}
+
+/** Sign-changing roots on [0, 1]. Each pair of consecutive derivative roots
+ *  brackets a monotone interval, so bisection finds its only possible crossing. */
+function crossings(coefficients: number[]): number[] {
+  if (coefficients.length < 2) return []
+  const derivative = coefficients.slice(1).map((value, i) => value * (i + 1))
+  const at = (t: number) => coefficients.reduceRight((sum, value) => sum * t + value)
+  const roots: number[] = []
+  let start = 0
+  for (const end of [...crossings(derivative), 1]) {
+    const negative = at(start) < 0
+    const endsNegative = at(end) < 0
+    if (negative !== endsNegative) {
+      let lo = start
+      let hi = end
+      while (hi - lo > 1e-12) {
+        const mid = (lo + hi) / 2
+        const midNegative = at(mid) < 0
+        if (midNegative === negative) lo = mid
+        else hi = mid
+      }
+      roots.push((lo + hi) / 2)
+    }
+    start = end
   }
-  for (let i = 0; i <= 32; i++) consider(i / 32)
-  let step = 1 / 64
-  for (let i = 0; i < 20; i++) {
-    const t = best.t
-    consider(Math.max(0, t - step))
-    consider(Math.min(1, t + step))
-    step /= 2
+  return roots
+}
+
+/** The parameter along a segment closest to a point. */
+export function nearestT(start: PathPoint, end: PathPoint, world: Point): { t: number; distance: number } {
+  const [out, into] = segmentVectors(start, end)
+
+  // A folded cubic can have several distance minima. Test both endpoints
+  // and every crossing of (curve - world) · curve' in the power basis.
+  const slope = (axis: 'x' | 'y') => {
+    const span = end[axis] - start[axis]
+    const a = start[axis] - world[axis]
+    const b = 3 * out[axis]
+    const c = 3 * (span + into[axis] - 2 * out[axis])
+    const d = 3 * (out[axis] - into[axis]) - 2 * span
+    return [a * b, b * b + 2 * a * c, 3 * (a * d + b * c), 4 * b * d + 2 * c * c, 5 * c * d, 3 * d * d]
   }
-  return best
+  const y = slope('y')
+  const roots = crossings(slope('x').map((x, i) => x + y[i]!))
+  let best = 0
+  let distance = Math.hypot(start.x - world.x, start.y - world.y)
+  for (const t of [1, ...roots]) {
+    const point = pointOnSegment(start, end, t)
+    const next = Math.hypot(point.x - world.x, point.y - world.y)
+    if (next < distance) {
+      best = t
+      distance = next
+    }
+  }
+  return { t: best, distance }
 }
