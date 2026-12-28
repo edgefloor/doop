@@ -113,6 +113,7 @@ export function inspect(selector: unknown): ElementInfo | null {
             className: (parentEl.getAttribute('class') || '').trim().split(/[ ]+/)[0] || '',
             display: pcs!.display,
             flexDirection: pcs!.flexDirection,
+            flexWrap: pcs!.flexWrap,
             writingMode: pcs!.writingMode,
           }
         : null,
@@ -120,6 +121,7 @@ export function inspect(selector: unknown): ElementInfo | null {
       ? {
           display: layoutStyle.display,
           flexDirection: layoutStyle.flexDirection,
+          flexWrap: layoutStyle.flexWrap,
           writingMode: layoutStyle.writingMode,
         }
       : null,
@@ -143,6 +145,8 @@ export function inspect(selector: unknown): ElementInfo | null {
     widthValue: dimensionValue(el, 'width', cs),
     heightValue: dimensionValue(el, 'height', cs),
     flexGrow: px(cs.flexGrow),
+    flexShrink: Number(cs.flexShrink),
+    flexBasis: cs.flexBasis,
     boxSizing: cs.boxSizing,
     boxExtras: {
       width:
@@ -164,8 +168,9 @@ export function inspect(selector: unknown): ElementInfo | null {
           ? media.videoWidth / media.videoHeight
           : null,
     minWidth: cs.minWidth,
-    rowGap: px(cs.rowGap),
-    columnGap: px(cs.columnGap),
+    minHeight: cs.minHeight,
+    rowGap: cs.rowGap,
+    columnGap: cs.columnGap,
     padding: [px(cs.paddingTop), px(cs.paddingRight), px(cs.paddingBottom), px(cs.paddingLeft)],
     opacity: px(cs.opacity),
     visibility: cs.visibility,

@@ -47,11 +47,11 @@ import {
   sizeMode,
   type SizeMode,
 } from '../lib/cssValues'
-import { flexSizeAxis } from '../lib/flexLayout'
+import { fillFlexItem, flexSizeAxis } from '../lib/flexLayout'
 import { cn } from '@/lib/utils'
 import { RepeatStyle } from './RepeatStyle'
 import { LayerKindIcon } from './LayerKindIcon'
-import { FlexLayoutControls, PaddingControls } from './FlexLayoutControls'
+import { FlexBaseSize, FlexLayoutControls, GapField, PaddingControls } from './FlexLayoutControls'
 import {
   Panel,
   PanelBody,
@@ -119,8 +119,6 @@ import {
   RotationIcon,
   TextSizeIcon,
   StrokeWidthIcon,
-  ColumnGapIcon,
-  RowGapIcon,
   DropletIcon,
   RadiusIcon,
   EyeIcon,
@@ -279,7 +277,7 @@ export function ElementPanel({
       offSelection()
       if (timer) window.clearTimeout(timer)
     }
-  }, [frame.id, frame.html, selector, multiple, linked])
+  }, [frame.id, frame.html, frame.width, frame.height, selector, multiple, linked])
 
   function updateRead(request: Promise<ElementInfo | null>) {
     request
@@ -1218,18 +1216,24 @@ export function PickedDesign({
     },
     [frame.id],
   )
+  const inspectedSize = useRef({ width: frame.width, height: frame.height })
   useEffect(() => {
-    void send(targets, 'read')
     let timer: number | undefined
-    const off = onFrameChange(frame.id, () => {
+    const refresh = () => {
       window.clearTimeout(timer)
       timer = window.setTimeout(() => void send(targets, 'read'), INSPECT_DELAY_MS)
-    })
+    }
+    // A resize can change wrapping and media queries without changing the HTML.
+    // Give the iframe time to settle and coalesce a drag into one read.
+    if (inspectedSize.current.width !== frame.width || inspectedSize.current.height !== frame.height) refresh()
+    else void send(targets, 'read')
+    inspectedSize.current = { width: frame.width, height: frame.height }
+    const off = onFrameChange(frame.id, refresh)
     return () => {
       off()
       window.clearTimeout(timer)
     }
-  }, [frame.id, frame.html, targets, send])
+  }, [frame.id, frame.html, frame.width, frame.height, targets, send])
 
   if (guarded && (!selected || (layers && layers.length !== picks.length)))
     return single ? (
@@ -1387,14 +1391,7 @@ function sizing(info: ElementInfo) {
         ...(ratio === null ? {} : fixedSize(other, axis === 'width' ? value / ratio : value * ratio)),
       }
     } else if (mode === 'fill' && axis === flexAxis) {
-      return {
-        ...paired,
-        [axis]: 'auto',
-        'flex-grow': '1',
-        'flex-shrink': '1',
-        'flex-basis': '0px',
-        [`min-${axis}`]: '0px',
-      }
+      return { ...paired, ...fillFlexItem(info, axis) }
     } else if (mode === 'fill') {
       // A 100% content box would overflow by its own padding and borders.
       const extra = info.boxSizing === 'border-box' ? 0 : info.boxExtras[axis]
@@ -1752,8 +1749,10 @@ function DesignTab({
             </div>
           ))}
         </div>
+        <FlexBaseSize selection={selection} apply={apply} />
         <PropertyRow label={t('inspector.rowMinWidth')}>
           <LengthField
+            property="min-width"
             label={t('inspector.minimumWidth')}
             value={minWidth}
             placeholder={minWidth === null ? t('inspector.mixed') : 'auto'}
@@ -1773,21 +1772,17 @@ function DesignTab({
           <>
             {selection.every((el) => el.display.includes('grid')) && (
               <PropertyRow label={t('inspector.rowGap')}>
-                <NumberField
+                <GapField
                   label={t('inspector.rowGapLabel')}
-                  prefix={<RowGapIcon size="rail" />}
-                  value={common((el) => el.rowGap ?? 0)}
-                  placeholder={placeholder}
-                  unit="px"
-                  onCommit={(v) => apply({ 'row-gap': `${Math.max(0, v)}px` })}
+                  selection={selection}
+                  apply={apply}
+                  property={() => 'row-gap'}
                 />
-                <NumberField
+                <GapField
                   label={t('inspector.columnGap')}
-                  prefix={<ColumnGapIcon size="rail" />}
-                  value={common((el) => el.columnGap ?? 0)}
-                  placeholder={placeholder}
-                  unit="px"
-                  onCommit={(v) => apply({ 'column-gap': `${Math.max(0, v)}px` })}
+                  selection={selection}
+                  apply={apply}
+                  property={() => 'column-gap'}
                 />
               </PropertyRow>
             )}
