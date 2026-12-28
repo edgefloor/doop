@@ -40,6 +40,7 @@ import { claimNewCanvas, ensureTab, openExternal } from '../lib/desktop'
 import { Stage } from '../components/Stage'
 import { LessonPanel } from '../components/learn/LessonPanel'
 import { FrameTemplatesPanel } from '../components/FrameTemplatesPanel'
+import { HandoffPanel, MobileHandoff } from '../components/HandoffPanel'
 import { Inspector } from '../components/Inspector'
 import { PagePanel } from '../components/PagePanel'
 import { ElementPanel } from '../components/ElementPanel'
@@ -659,6 +660,17 @@ export function CanvasPage({
     !historyFrame
       ? selectedElement
       : null
+  const inspecting = useStore((s) => s.tool === 'inspect')
+  const singleLayer = useStore(
+    (s) => s.tool === 'inspect' && s.selectedIds.length === 1 && pickedSelectors(s).length === 1,
+  )
+  const inspected = singleLayer && elementPicked ? selectedElement : null
+  const phoneInspection =
+    isPhone && !showMobileLayers && !agentsOpen && !historyFrame && !uiHidden && !(mobileGuest && guestSheetExpanded)
+      ? inspected
+      : null
+  const [inspectionOpen, setInspectionOpen] = useState(false)
+  if (inspectionOpen && !phoneInspection) setInspectionOpen(false)
   const [detailOpen, setDetailOpen] = useState(false)
   if (detailOpen && !phoneElement) setDetailOpen(false)
   const panelElement = elementPanelOpen && elementPicked ? selectedElement : null
@@ -667,10 +679,12 @@ export function CanvasPage({
   const pagePanelOpen = useStore((s) => s.pagePanelOpen)
   const frameToolActive = useStore((s) => s.tool === 'frame')
   const templatesShown = editorReady && frameToolActive && propertiesFit
-  const pageShown = !templatesShown && !readOnly && !frameSelected && pagePanelOpen && !deferPanel
+  const pageShown = !inspecting && !templatesShown && !readOnly && !frameSelected && pagePanelOpen && !deferPanel
   /* the frame Inspector, the element panel or the Page panel, whichever has the slot */
   const propertiesShown =
-    templatesShown || (!readOnly && frameSelected && !deferPanel && (!!panelElement || inspectorOpen)) || pageShown
+    templatesShown ||
+    (!deferPanel && (inspecting || (!readOnly && frameSelected && (!!panelElement || inspectorOpen)))) ||
+    pageShown
   /* ⇧R docks the rulers on the canvas's top and left edges; the bar and the
      floating chrome step in past them (the same test Stage draws them by) */
   const rulers = useStore((s) => s.rulers)
@@ -953,7 +967,7 @@ export function CanvasPage({
               </ErrorBoundary>
             )
           }
-          hideTools={detailOpen || (mobileGuest && !!loadedCanvasId && guestSheetExpanded)}
+          hideTools={detailOpen || inspectionOpen || (mobileGuest && !!loadedCanvasId && guestSheetExpanded)}
         />
         <div
           className={cn(
@@ -1034,7 +1048,36 @@ export function CanvasPage({
               </ErrorBoundary>
             )}
             {onboardingAsk.survey}
-            {!mobileGuest && <AccessBanner guest={guest} onSignUp={onSignUp} onSignIn={onSignIn} />}
+            {!mobileGuest && (
+              <AccessBanner
+                guest={guest}
+                onSignUp={onSignUp}
+                onSignIn={onSignIn}
+                className={inspecting ? 'hidden' : undefined}
+              />
+            )}
+            {isPhone &&
+              inspecting &&
+              !inspected &&
+              !showMobileLayers &&
+              !agentsOpen &&
+              !(mobileGuest && guestSheetExpanded) && (
+                <div className="absolute inset-x-3 bottom-[calc(66px+env(safe-area-inset-bottom))] z-[35] mx-auto w-fit max-w-[340px] rounded-pill bg-surface px-3 py-2 text-center text-label text-ink-soft shadow-pop">
+                  {t('inspector.inspectHint')}
+                </div>
+              )}
+            {phoneInspection && (
+              <SelectedFrame>
+                {(frame) => (
+                  <MobileHandoff
+                    frame={frame}
+                    selector={phoneInspection.selector}
+                    expanded={inspectionOpen}
+                    toggle={() => setInspectionOpen(!inspectionOpen)}
+                  />
+                )}
+              </SelectedFrame>
+            )}
             {phoneElement && (
               <SelectedFrame>
                 {(frame) => (
@@ -1071,7 +1114,10 @@ export function CanvasPage({
                 insets={stageInsets}
               />
             )}
-            {!isPhone && !templatesShown && !readOnly && panelElement && !deferPanel && (
+            {!isPhone && inspecting && !deferPanel && (
+              <HandoffPanel surface={panelSurface} style={{ right: chrome.properties }} selection={inspected} />
+            )}
+            {!isPhone && !inspecting && !templatesShown && !readOnly && panelElement && !deferPanel && (
               <SelectedFrame>
                 {(frame) => (
                   <ElementPanel
@@ -1085,11 +1131,17 @@ export function CanvasPage({
                 )}
               </SelectedFrame>
             )}
-            {!isPhone && !templatesShown && !readOnly && inspectorOpen && !panelElement && !deferPanel && (
-              <SelectedFrame>
-                {(frame) => <Inspector frame={frame} surface={panelSurface} style={{ right: chrome.properties }} />}
-              </SelectedFrame>
-            )}
+            {!isPhone &&
+              !inspecting &&
+              !templatesShown &&
+              !readOnly &&
+              inspectorOpen &&
+              !panelElement &&
+              !deferPanel && (
+                <SelectedFrame>
+                  {(frame) => <Inspector frame={frame} surface={panelSurface} style={{ right: chrome.properties }} />}
+                </SelectedFrame>
+              )}
             {!isPhone && pageShown && <PagePanel surface={panelSurface} style={{ right: chrome.properties }} />}
             {!isPhone && agentsOpen && (
               <ActivityPanel
@@ -1115,7 +1167,7 @@ export function CanvasPage({
                 agentsOpen={agentsOpen}
                 onToggleAgents={() => setAgentsOpen(!agentsOpen)}
                 inspectorOpen={propertiesShown}
-                inspectorAvailable={!readOnly}
+                inspectorAvailable={!readOnly && !inspecting}
                 inspectTarget={frameSelected ? (elementPicked ? 'element' : 'frame') : 'page'}
                 onToggleInspector={() => {
                   const s = useStore.getState()
@@ -1168,6 +1220,7 @@ export function CanvasPage({
               !comparison &&
               !historyFrame &&
               !templatesShown &&
+              !inspecting &&
               !readOnly &&
               frameSelected &&
               inspectorOpen &&

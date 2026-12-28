@@ -43,7 +43,7 @@ async function measureElementAt(world: { x: number; y: number }): Promise<Shown 
   const reach = GRIP_REACH / useCamera.getState().viewport.zoom
   if (at.x < -reach || at.y < -reach || at.x > frame.width + reach || at.y > frame.height + reach)
     return measureFramesAt(world)
-  const reply = await measureElement(frame.id, picked.selector, at, pickedSelectors(s))
+  const reply = await measureElement(frame.id, picked.selector, at, pickedSelectors(s), s.tool === 'inspect')
   const selection = reply && boundsOf(reply.rects)
   if (!reply || !selection) return null
   return { within: frame, measurement: measureBetween(selection, reply.over ?? reply.parent) }
@@ -180,6 +180,8 @@ function Measuring() {
  *  with its length. Lives in the Stage's world. */
 export function MeasureOverlay() {
   const held = useMeasureKey()
-  const armed = useStore((s) => held && s.tool === 'select' && !s.panMode && s.selectedIds.length > 0)
+  const armed = useStore(
+    (s) => held && (s.tool === 'select' || s.tool === 'inspect') && !s.panMode && s.selectedIds.length > 0,
+  )
   return armed ? <Measuring /> : null
 }

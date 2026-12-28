@@ -1,6 +1,6 @@
 import type { Frame } from '../../../shared/types'
 import { readCanvasLayout } from '../../hooks/use-mobile'
-import { touchTaps } from '../../lib/gesture'
+import { frameTaps } from '../../lib/gesture'
 import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { resolvePointerAction } from '../../lib/tools'
 import type { useElementMove } from '../ElementMove'
@@ -51,6 +51,20 @@ export function framePress({
     /* a pan (Hand, space held, middle button): let the event reach the
        Stage, which pans */
     if (action === 'pan') return
+    if (action === 'inspect') {
+      // Let the stage distinguish a tap from a pan or pinch. Even a locked
+      // frame can be read, and no press here can reach the drag handlers.
+      const at = designOffset(e, frame.rotation)
+      frameTaps.set(e.nativeEvent, () => {
+        const live = useStore.getState()
+        if (live.tool !== 'inspect' || live.activePageId !== s.activePageId || !live.canvas?.frames.includes(frame))
+          return
+        if (!probeOnClick || live.selectedId !== frame.id || live.selectedIds.length !== 1) live.select(frame.id)
+        if (!probeOnClick) live.pickElement(null)
+        else if (!live.pendingFrames[frame.id]) probeAt(at.x, at.y, 'inspect')
+      })
+      return
+    }
     if (action === 'comment') {
       /* the Comment tool: no drag — the frame is selected and a click on its
          surface opens the composer on the element under the pointer */
@@ -84,7 +98,7 @@ export function framePress({
             return box && at.x >= box.x && at.y >= box.y && at.x <= box.x + box.width && at.y <= box.y + box.height
           }))
       if (!onSelection || !canEditOpenCanvas(s) || s.pendingFrames[frame.id]) {
-        touchTaps.set(e.nativeEvent, () => {
+        frameTaps.set(e.nativeEvent, () => {
           const live = useStore.getState()
           if (live.tool !== 'select' || live.activePageId !== s.activePageId || !live.canvas?.frames.includes(frame))
             return

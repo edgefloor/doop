@@ -2,6 +2,16 @@ import type { Catalog } from '..'
 
 export const inspector: Catalog['inspector'] = {
   // frame inspector
+  inspect: 'Inspecionar',
+  inspectHint: 'Selecione uma camada para ver o tamanho, o espaçamento e o CSS calculado.',
+  measureHint: 'Segure {key} e passe o cursor sobre outra camada para medir a distância.',
+  frameBounds: 'Limites no frame',
+  spacing: 'Espaçamento',
+  copyValue: 'Copiar valor · {name}',
+  copyGroup: 'Copiar CSS · {name}',
+  copyManually: 'Área de transferência indisponível. Selecione o texto e copie manualmente.',
+  copyHint: 'Selecione um valor para copiá-lo',
+  inspectUnavailable: 'Camada indisponível',
   frameName: 'Nome do frame',
   lockedTitle: 'Bloqueado — não pode ser movido, redimensionado nem excluído no canvas',
   locked: 'Bloqueado',

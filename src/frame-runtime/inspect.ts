@@ -25,7 +25,7 @@ function dimensionValue(el: Element, axis: 'width' | 'height', cs: CSSStyleDecla
 
 /* Chrome 158 computes flex-start and flex-end as flow-start and flow-end; the
    panel, and the CSS it writes, keep the names every engine reads */
-function flexAlignment(value: string): string {
+export function flexAlignment(value: string): string {
   return value.replace(/flow-(start|end)/, 'flex-$1')
 }
 

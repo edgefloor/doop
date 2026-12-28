@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { isControlTarget, isMenuTarget, isModalTarget, isTypingTarget, pressedKey } from '../lib/keys'
 import { enterSelection, exitSelection, selectSibling } from '../lib/selectionKeys'
 import { dispatchActionKey, isCanvasChord } from '../lib/actions/registry'
@@ -44,7 +44,7 @@ export function useCanvasKeyboard(presenting: boolean) {
       void mutation.track(
         settling.then((reply) => {
           const s = useStore.getState()
-          if (!reply || !mutation.current() || !canEditOpenCanvas(s)) return
+          if (!reply || !mutation.current() || !canEditSelection(s)) return
           if (s.selectedElement === selectedElement && s.selectedElements === selectedElements) deleteSelection()
         }),
       )
@@ -77,7 +77,7 @@ export function useCanvasKeyboard(presenting: boolean) {
          always claimed, deleted something or not: an unhandled Backspace is
          "back" to some engines (WebKitGTK, the Linux desktop app), and a
          canvas must never leave the page for it. */
-      const canEdit = canEditOpenCanvas(useStore.getState())
+      const canEdit = canEditSelection(useStore.getState())
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()
         if (canEdit && !e.repeat) remove()

@@ -10,13 +10,12 @@ import {
   type CSSProperties,
 } from 'react'
 import { selectionBounds } from '../lib/selectionBounds'
-import { pickedSelectors, roleOf, toolAllowed, useStore } from '../lib/store'
+import { canEditSelection, pickedSelectors, roleOf, toolAllowed, useStore } from '../lib/store'
 import { useCamera, type Viewport } from '../lib/camera'
 import { CanvasViews } from '../lib/canvasViews'
 import { firstEditInsets, useFirstDesign } from '../lib/firstDesign'
 import { editorViews } from '../lib/editorSession'
 import { usePaper, type Paper } from '../lib/paper'
-import { roleAllows } from '../../shared/canvasRole'
 import { onViewCommand } from '../lib/viewMenu'
 import type { Frame } from '../../shared/types'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
@@ -66,6 +65,7 @@ import { Pressable } from './ui/pressable'
 import {
   BoxIcon,
   CircleIcon,
+  CodeIcon,
   CommentIcon,
   CursorIcon,
   EditModeIcon,
@@ -167,6 +167,7 @@ function zoomCentered(el: HTMLElement, next: number) {
 const TOOL_ICONS: Record<Tool, React.ReactNode> = {
   select: <CursorIcon />,
   hand: <HandIcon />,
+  inspect: <CodeIcon />,
   zoom: <ZoomInIcon />,
   comment: <CommentIcon />,
   rectangle: <BoxIcon />,
@@ -322,10 +323,10 @@ export function Stage({
   /* ⇧R — phones have no room for rulers (nor a keyboard to ask for them) */
   const showRulers = useStore((s) => s.rulers) && !uiHidden && !isPhone
   const tool = useStore((s) => s.tool)
-  /* view links get Select and Hand, comment links add the Comment tool */
+  /* view links get Select, Inspect and Hand, comment links add the Comment tool */
   const role = useStore(roleOf)
   const canComment = toolAllowed('comment', role)
-  const readOnly = !roleAllows(role, 'edit')
+  const readOnly = !useStore(canEditSelection)
   const t = useT()
   const setTool = useStore((s) => s.setTool)
   /* Z held down: the tool to go back to on release */
@@ -1333,7 +1334,7 @@ export function Stage({
               aria-orientation={isPhone ? 'horizontal' : 'vertical'}
               className={cn(
                 'shrink-0 phone:sm:h-10 desktop:w-10 desktop:flex-col',
-                'max-sm:h-12 max-sm:rounded-panel max-sm:[&_button]:h-9 max-sm:[&_button]:w-[min(10vw,40px)] max-sm:[&_button]:rounded-pill max-sm:[&_button_svg]:size-[17px]',
+                'max-sm:h-12 max-sm:rounded-panel max-sm:[&_button]:h-9 max-sm:[&_button]:w-[min(calc((100vw-48px)/9),40px)] max-sm:[&_button]:rounded-pill max-sm:[&_button_svg]:size-[17px]',
                 !docked && 'studio-rail',
                 pageLoading && 'opacity-40',
                 docked &&
@@ -1347,7 +1348,11 @@ export function Stage({
                 className={cn('max-sm:rounded-pill', docked ? 'bg-ink' : 'bg-(--silver)')}
               />
               {TOOLS.filter(
-                (entry) => entry.id !== 'comment' && entry.id !== 'zoom' && toolAllowed(entry.id, role),
+                (entry) =>
+                  entry.id !== 'comment' &&
+                  entry.id !== 'inspect' &&
+                  entry.id !== 'zoom' &&
+                  toolAllowed(entry.id, role),
               ).map((entry) => (
                 <Tooltip
                   key={entry.id}
@@ -1364,12 +1369,7 @@ export function Stage({
                   </ToolbarButton>
                 </Tooltip>
               ))}
-              <ToolbarDivider
-                className={cn(
-                  'desktop:mx-0 desktop:my-1 desktop:h-px desktop:w-[18px]',
-                  !canComment && 'max-sm:hidden',
-                )}
-              />
+              <ToolbarDivider className="desktop:mx-0 desktop:my-1 desktop:h-px desktop:w-[18px]" />
               <ModeSwitch canComment={canComment} />
             </Toolbar>
           </div>
@@ -1416,30 +1416,33 @@ function PasteItem({ onSelect }: { onSelect: () => void }) {
   )
 }
 
-type Mode = 'edit' | 'prototype' | 'comment'
+type Mode = 'edit' | 'prototype' | 'comment' | 'inspect'
 
 const MODES: { id: Mode; label: PlainMessageKey; icon: React.ReactNode }[] = [
   { id: 'edit', label: 'stage.modeEdit', icon: <EditModeIcon /> },
   { id: 'prototype', label: 'stage.modePrototype', icon: <PrototypeModeIcon /> },
+  { id: 'inspect', label: 'inspector.inspect', icon: TOOL_ICONS.inspect },
   { id: 'comment', label: 'stage.modeComment', icon: <CommentIcon /> },
 ]
 
-/** The rail's foot: Edit, Prototype or Comment mode. Comment mode is the
- *  Comment tool (C picks it, Esc drops it back to Select); the other two are
+/** The rail's foot: Edit, Prototype, Inspect or Comment. Inspect and Comment
+ *  are tools (Esc drops either back to Select); the other two are
  *  `prototypeMode` with any other tool. Radios, not pressed buttons, so the
  *  tool highlight (which follows `aria-pressed`) never lands on them; the
  *  chosen mode wears a ring instead of the sliding fill. Like any radio
  *  group it is one tab stop, and the arrow keys move and pick. The phone
- *  strip has no room for all three at touch size, so it keeps Comment only
+ *  strip has no room for all four at touch size, so it keeps Inspect and Comment
  *  (any tool leaves it; Prototype mode moves to the canvas actions sheet). */
 function ModeSwitch({ canComment }: { canComment: boolean }) {
   const t = useT()
-  const mode = useStore((s): Mode => (s.tool === 'comment' ? 'comment' : s.prototypeMode ? 'prototype' : 'edit'))
+  const mode = useStore((s): Mode =>
+    s.tool === 'inspect' || s.tool === 'comment' ? s.tool : s.prototypeMode ? 'prototype' : 'edit',
+  )
   const pick = (next: Mode) => {
     const s = useStore.getState()
-    if (next === 'comment') return s.setTool('comment')
+    if (next === 'comment' || next === 'inspect') return s.setTool(next)
     s.setPrototypeMode(next === 'prototype')
-    if (s.tool === 'comment') s.setTool('select')
+    if (s.tool === 'comment' || s.tool === 'inspect') s.setTool('select')
   }
   const modes = MODES.filter((m) => m.id !== 'comment' || canComment)
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -1458,19 +1461,25 @@ function ModeSwitch({ canComment }: { canComment: boolean }) {
     <div
       role="radiogroup"
       aria-label={t('stage.canvasMode')}
-      className={cn('flex items-center gap-0.5 desktop:flex-col', !canComment && 'max-sm:hidden')}
+      className="flex items-center gap-0.5 desktop:flex-col"
       onKeyDown={onKeyDown}
     >
       {modes.map((m) => (
-        <Tooltip key={m.id} label={t(m.label)} side="right">
+        <Tooltip
+          key={m.id}
+          label={m.id === 'inspect' ? t('stage.toolTooltip', { label: t(m.label), key: 'I' }) : t(m.label)}
+          side="right"
+        >
           <ToolbarButton
             role="radio"
             aria-label={t(m.label)}
             aria-checked={mode === m.id}
             tabIndex={mode === m.id ? 0 : -1}
             className={cn(
-              'aria-checked:bg-surface aria-checked:text-ink aria-checked:shadow-ring',
-              m.id !== 'comment' && 'max-sm:hidden',
+              m.id === 'inspect'
+                ? 'aria-checked:bg-ink aria-checked:text-paper aria-checked:hover:bg-ink aria-checked:hover:text-paper'
+                : 'aria-checked:bg-surface aria-checked:text-ink aria-checked:shadow-ring',
+              (m.id === 'edit' || m.id === 'prototype') && 'max-sm:hidden',
             )}
             onClick={() => pick(m.id)}
           >

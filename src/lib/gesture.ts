@@ -2,6 +2,6 @@
    Single-pointer tools read this without rendering on camera moves. */
 export const gesture = { pinching: false }
 
-/* A frame can let a press bubble to the stage for panning and still
-   handle a tap. Key by the actual press, never the reusable pointer id. */
-export const touchTaps = new WeakMap<PointerEvent, () => void>()
+/* A frame can let the stage pan and still handle a tap (Inspect on any
+   pointer, Select on touch). Key by the press, never the reusable pointer id. */
+export const frameTaps = new WeakMap<PointerEvent, () => void>()

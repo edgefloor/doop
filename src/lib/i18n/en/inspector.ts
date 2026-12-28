@@ -3,6 +3,16 @@
  *  controls, the element code view and the shared property fields. */
 export const inspector = {
   // frame inspector
+  inspect: 'Inspect',
+  inspectHint: 'Select a layer to see its size, spacing and computed CSS.',
+  measureHint: 'Hold {key} and hover over another layer to measure the gap.',
+  frameBounds: 'Bounds in frame',
+  spacing: 'Spacing',
+  copyValue: 'Copy value · {name}',
+  copyGroup: 'Copy CSS · {name}',
+  copyManually: 'Clipboard unavailable. Select the text to copy it manually.',
+  copyHint: 'Select a value to copy it',
+  inspectUnavailable: 'Layer unavailable',
   frameName: 'Frame name',
   lockedTitle: 'Locked — can’t be moved, resized or deleted on the canvas',
   locked: 'Locked',

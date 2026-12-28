@@ -1112,9 +1112,13 @@ export const useStore = create<State>((set, get) => ({
     if (frame && state.canvas) state.setActivePage(framePageId(state.canvas, frame))
     set((s) => frameSelection(s, ids, opts))
   },
-  /* the Frame tool opens its templates in the properties slot */
+  /* Inspect and frame templates share the properties slot. */
   setTool: (tool) =>
-    set((s) => (toolAllowed(tool, roleOf(s)) ? { ...(tool === 'frame' && roomForPanel()), tool } : {})),
+    set((s) => {
+      if (!toolAllowed(tool, roleOf(s))) return s
+      if (tool === 'inspect') return { ...roomForPanel(), tool, prototypeMode: false, agentsOpen: false }
+      return { ...(tool === 'frame' && roomForPanel()), tool }
+    }),
   setRole: (role, approver) =>
     set((s) => {
       if (!s.canvas) return {}
@@ -1245,7 +1249,8 @@ export const useStore = create<State>((set, get) => ({
   requestFindStep: (dir) => set({ findStep: dir, layersTab: 'layers' }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */
   toggleUiHidden: () => set((s) => ({ uiHidden: !s.uiHidden, ...(s.uiHidden ? {} : { selectedGuideId: null }) })),
-  setPrototypeMode: (prototypeMode) => set({ prototypeMode }),
+  setPrototypeMode: (prototypeMode) =>
+    set((s) => ({ prototypeMode, ...(prototypeMode && s.tool === 'inspect' && { tool: 'select' as const }) })),
   /* every ordinary camera move (pan, zoom, fit, fly-to) is ours, so it ends a follow */
   setViewport: (viewport, source = 'local') => {
     useCamera.setState({ viewport, source })
@@ -1343,6 +1348,12 @@ export function canEditOpenCanvas(s: Pick<State, 'canvas'>): boolean {
   return roleAllows(roleOf(s), 'edit')
 }
 
+/** Inspect borrows the viewer's canvas gestures. Keep the actual role
+ *  intact for pending saves, comments and other workspace actions. */
+export function canEditSelection(s: Pick<State, 'canvas' | 'tool'>): boolean {
+  return s.tool !== 'inspect' && canEditOpenCanvas(s)
+}
+
 /** May the caller comment on the open canvas? */
 export function canCommentOpenCanvas(s: Pick<State, 'canvas'>): boolean {
   return roleAllows(roleOf(s), 'comment')
@@ -1354,7 +1365,7 @@ export function canApproveOpenCanvas(s: Pick<State, 'canvas'>): boolean {
   return canEditOpenCanvas(s) && s.canvas?.approver !== false
 }
 
-/** Select, Hand and the Comment tool for commenters; every tool for editors. */
+/** Select, Hand, Inspect and the Comment tool for commenters; every tool for editors. */
 export function toolAllowed(tool: Tool, role: CanvasRole): boolean {
   if (isDrawingTool(tool)) return roleAllows(role, 'edit')
   if (tool === 'comment') return roleAllows(role, 'comment')

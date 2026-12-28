@@ -1,6 +1,16 @@
 import type { Catalog } from '..'
 
 export const inspector: Catalog['inspector'] = {
+  inspect: 'Инспекция',
+  inspectHint: 'Выберите слой, чтобы увидеть размеры, отступы и вычисленные стили CSS.',
+  measureHint: 'Удерживайте {key} и наведите курсор на другой слой, чтобы измерить расстояние.',
+  frameBounds: 'Границы во фрейме',
+  spacing: 'Отступы',
+  copyValue: 'Копировать значение · {name}',
+  copyGroup: 'Копировать CSS · {name}',
+  copyManually: 'Буфер обмена недоступен. Выделите текст и скопируйте вручную.',
+  copyHint: 'Нажмите на значение, чтобы скопировать',
+  inspectUnavailable: 'Слой недоступен',
   frameName: 'Название фрейма',
   lockedTitle: 'Заблокировано. Нельзя перемещать, менять размер и удалять на холсте',
   locked: 'Заблокировано',

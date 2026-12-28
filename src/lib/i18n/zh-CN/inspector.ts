@@ -2,6 +2,16 @@ import type { Catalog } from '..'
 
 export const inspector: Catalog['inspector'] = {
   // frame inspector
+  inspect: '检查',
+  inspectHint: '选择图层，查看尺寸、间距和计算后的 CSS。',
+  measureHint: '按住 {key} 并将鼠标悬停在另一个图层上，即可测量间距。',
+  frameBounds: '画框内边界',
+  spacing: '间距',
+  copyValue: '复制值 · {name}',
+  copyGroup: '复制 CSS · {name}',
+  copyManually: '剪贴板不可用。请选择文字手动复制。',
+  copyHint: '点按数值即可复制',
+  inspectUnavailable: '图层不可用',
   frameName: '画框名称',
   lockedTitle: '已锁定——无法在画布上移动、调整大小或删除',
   locked: '已锁定',

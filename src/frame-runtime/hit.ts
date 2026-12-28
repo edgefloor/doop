@@ -244,8 +244,15 @@ export function probeTarget(
   return el && grouped ? groupLevel(el, selected, deeper) : el
 }
 
-export function probe(x: number, y: number, grouped: boolean, selected: Selected): HitInfo | null {
-  const el = probeTarget(x, y, grouped, selected, false)
+// Viewing the rendered design reaches the actual element under the
+// pointer, even inside a locked layer or an editor-created group.
+function handoffTarget(x: number, y: number): Element | null {
+  const el = document.elementFromPoint(viewX(x), viewX(y))
+  return el === document.body || el === document.documentElement ? null : el
+}
+
+export function probe(x: number, y: number, grouped: boolean, selected: Selected, handoff = false): HitInfo | null {
+  const el = handoff ? handoffTarget(x, y) : probeTarget(x, y, grouped, selected, false)
   return el ? hitInfo(el) : null
 }
 
@@ -300,8 +307,8 @@ export function describe(selector: unknown): HitInfo | null {
 /* hover inspection, fired on every (throttled) pointer move: outlines what
    a click there would pick (a drawing is hovered as a whole, the way
    probe() picks it, so the hover and the pick agree) */
-export function hoverProbe(x: number, y: number, selected: Selected): HoverHit | null {
-  const el = probeTarget(x, y, true, selected, false)
+export function hoverProbe(x: number, y: number, selected: Selected, handoff = false): HoverHit | null {
+  const el = handoff ? handoffTarget(x, y) : probeTarget(x, y, true, selected, false)
   if (!el) return null
   /* the link around the pointer, so the editor can outline the link itself
      (not the span inside it) while its follow modifier is held */
@@ -325,7 +332,13 @@ export function textHoverProbe(x: number, y: number): HoverHit | null {
 
 /* ⌥ measuring: where the picked elements are, the box around the primary
    one, and what the pointer is over when that is none of them */
-export function measure(selector: unknown, x: number, y: number, selected: Selected): ElementMeasure | null {
+export function measure(
+  selector: unknown,
+  x: number,
+  y: number,
+  selected: Selected,
+  handoff = false,
+): ElementMeasure | null {
   const picked: Element[] = []
   ;[selector].concat(Array.isArray(selected) ? selected : []).forEach((sel) => {
     const found = styleTarget(sel)
@@ -334,7 +347,7 @@ export function measure(selector: unknown, x: number, y: number, selected: Selec
   })
   const el = picked[0]
   if (!el || !el.matches(selector as string)) return null
-  const over = probeTarget(x, y, true, selected, false)
+  const over = handoff ? handoffTarget(x, y) : probeTarget(x, y, true, selected, false)
   return {
     rects: picked.map((p) => designRect(p)),
     parent: parentBounds(el),

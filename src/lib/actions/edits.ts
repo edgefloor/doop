@@ -9,7 +9,7 @@ import { canvasPages } from '../../../shared/pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { normalizeRotation } from '../../../shared/frameRotation'
 import { t } from '../i18n'
-import { canEditOpenCanvas, pickedSelectors, useStore } from '../store'
+import { canEditSelection, pickedSelectors, useStore } from '../store'
 import { currentPageCanvas } from '../pages'
 import { LAYER_TEXT_PROPERTIES } from '../richText'
 import { commitFrameBatch } from '../frameMutations'
@@ -98,7 +98,7 @@ export function selectedFrames(): Frame[] {
   return frames.filter((f) => s.selectedIds.includes(f.id))
 }
 
-export const canEdit = () => canEditOpenCanvas(useStore.getState())
+export const canEdit = () => canEditSelection(useStore.getState())
 const notice = (text: string) => useStore.getState().pushNotice(text)
 
 /* ---- frames: moved, turned, rounded as one undo step ---- */

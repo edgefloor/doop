@@ -20,6 +20,7 @@ import type {
   ElementMeasure,
   FrameFill,
   GeometryEdit,
+  HandoffInfo,
   InspectedLayer,
   LayoutDrop,
   PanelEditPhase,
@@ -57,6 +58,8 @@ export interface FrameRequests {
   }
   /** the element summary the Design panel shows */
   'tondo:inspect': { send: { selector: string }; reply: { info: ElementInfo | null } }
+  /** Copyable computed CSS for handoff, independent of the editable selection. */
+  'tondo:handoff': { send: { selector: string }; reply: { info: HandoffInfo | null } }
   /** the frame's own fill: what its root paints */
   'tondo:root-fill': { send: NoFields; reply: { fill: FrameFill | null } }
   /** computed values, a text run's own where asked (what ⌥⌘C copies) */
@@ -111,8 +114,11 @@ export interface FrameRequests {
   }
   'tondo:visibility': { send: { selector: string; hidden: boolean }; reply: { ok: boolean } }
   'tondo:lock': { send: { selector: string; locked: boolean }; reply: { ok: boolean } }
-  /** what a click at (x, y) picks; `grouped` picks a group as a whole */
-  'tondo:probe': { send: { x: number; y: number; grouped?: boolean } & Picked; reply: { hit: HitInfo | null } }
+  /** `handoff` reads the rendered element even under a lock, bypassing editor grouping. */
+  'tondo:probe': {
+    send: { x: number; y: number; grouped?: boolean; handoff?: boolean } & Picked
+    reply: { hit: HitInfo | null }
+  }
   'tondo:link-hit': { send: { x: number; y: number }; reply: { href: string | null } }
   /** a double-click: the layer one level into a picked group */
   'tondo:enter-group': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
@@ -139,9 +145,12 @@ export interface FrameRequests {
   'tondo:crop-editing': { send: { selector: string | null; kind?: 'img' | 'background' }; reply: NoFields }
   'tondo:drawing-moving': { send: { selector: string | null }; reply: NoFields }
   /** `text`: the Text tool's hover, text layers only */
-  'tondo:hover': { send: { x: number; y: number; text?: boolean } & Picked; reply: { hit: HoverHit | null } }
+  'tondo:hover': {
+    send: { x: number; y: number; text?: boolean; handoff?: boolean } & Picked
+    reply: { hit: HoverHit | null }
+  }
   'tondo:measure': {
-    send: { selector: string; x: number; y: number; selected: string[] }
+    send: { selector: string; x: number; y: number; selected: string[]; handoff?: boolean }
     reply: { measure: ElementMeasure | null }
   }
   /** the element behind a selector, as a click on it would pick it */

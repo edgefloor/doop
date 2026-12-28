@@ -1,7 +1,7 @@
 import { useState, useCallback, type RefObject } from 'react'
 import { useStore } from '../../lib/store'
 import { useCamera } from '../../lib/camera'
-import { gesture, touchTaps } from '../../lib/gesture'
+import { gesture, frameTaps } from '../../lib/gesture'
 import { placeComposer } from '../../lib/composerPlacement'
 import type { CanvasComposeAt } from '../CanvasComments'
 import { currentPageCanvas } from '../../lib/pages'
@@ -46,7 +46,7 @@ export function useStageGestures(
   }
 
   function onPointerDown(e: React.PointerEvent) {
-    const tap = touchTaps.get(e.nativeEvent)
+    const tap = frameTaps.get(e.nativeEvent)
     if (tap) return startPan(e, false, tap)
     const target = e.target as HTMLElement
     /* a locked frame lets the press through (framePress), and the
@@ -111,10 +111,10 @@ export function useStageGestures(
     function onMove(ev: PointerEvent) {
       /* Count travel from the press, including the first few pixels once
          the gesture becomes a pan. Small tremors never move a tap target. */
-      if (touch && !moved && withinTap(ev)) return
+      if ((touch || tap) && !moved && withinTap(ev)) return
       const dx = ev.clientX - last.x
       const dy = ev.clientY - last.y
-      if (touch || Math.abs(dx) + Math.abs(dy) > 2) moved = true
+      if (touch || tap || Math.abs(dx) + Math.abs(dy) > 2) moved = true
       last = { x: ev.clientX, y: ev.clientY }
       if (gesture.pinching) return
       const vp = useCamera.getState().viewport

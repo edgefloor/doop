@@ -15,7 +15,7 @@ vi.mock('../src/lib/store', () => ({
     }),
   },
   pickedSelectors: () => ['p'],
-  canEditOpenCanvas: () => true,
+  canEditSelection: () => true,
 }))
 vi.mock('../src/lib/layerEdits', () => ({ deleteSelection: vi.fn() }))
 vi.mock('../src/lib/elementClipboard', () => ({

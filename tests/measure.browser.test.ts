@@ -52,6 +52,9 @@ describe.skipIf(!findBrowserPath())('⌥ distances', () => {
 
   it('measures the gap from the selected frame to the one under the pointer', async () => {
     await page.click('[data-frame-title]')
+    // Opening properties refits the board across a frame density boundary.
+    // Wait for that second capture before sending pointer events to the world.
+    await waitForFrameZoom(page, 2)
     await moveTo(1, 100, 50)
     expect(await distances()).toEqual([])
     await page.keyboard.down('Alt')
@@ -69,6 +72,7 @@ describe.skipIf(!findBrowserPath())('⌥ distances', () => {
     const a = await pointIn(0, 80, 65)
     await page.mouse.click(a.x, a.y)
     await page.waitForSelector('[data-element-outline]')
+    await waitForFrameZoom(page, 2)
     await page.keyboard.down('Alt')
     await moveTo(0, 220, 65)
     await expect.poll(distances).toEqual(['x:60'])
