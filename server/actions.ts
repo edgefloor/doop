@@ -117,6 +117,7 @@ export {
   idleStreams,
   isFrameMidStream,
   isFrameStreaming,
+  streamingActors,
   isCanvasStreaming,
 } from './actions/playback.ts'
 export {

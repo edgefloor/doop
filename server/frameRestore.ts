@@ -12,13 +12,13 @@ import { store } from './store.ts'
 
 /** Put a frame back to one of its recorded versions, worked out on a worker (server/frameChange/restoreFrame.ts) where
  *  the frame or the version is large. `null`: the frame has no such version. */
-export async function restoreWithWorker({
-  frameId,
-  versionId,
-  actor,
-}: RestoreVersionCommand): Promise<RestoredFrame | null | undefined> {
+export async function restoreWithWorker(
+  { frameId, versionId, actor }: RestoreVersionCommand,
+  check: () => void,
+): Promise<RestoredFrame | null | undefined> {
   const version = await persist.getFrameVersion(frameId, versionId)
   if (!version) return null
+  check()
   const frame = store.getFrame(frameId)
   const canvas = frame && store.getCanvas(frame.canvasId)
   if (!canvas || !isLarge(canvas, frame, [version.html])) return restoreFrameVersion(frameId, version, actor)
@@ -34,6 +34,7 @@ export async function restoreWithWorker({
     },
     complete: ({ needs }, input) => needs && answered(input, needs),
     commit({ restored }) {
+      check()
       if (!restored) throw new Error('A restore was committed before it was complete')
       return restoreFrameVersion(frameId, version, actor, restored)
     },

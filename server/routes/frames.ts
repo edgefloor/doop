@@ -224,13 +224,14 @@ export function mountFrameHistoryRoutes(app: express.Express): void {
   })
 
   app.post('/api/frames/:id/versions/:versionId/restore', async (req, res) => {
-    const current = await requireFrame(req, res, req.params.id, 'edit')
+    const current = await requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
     if (!current) return
     const actor = userActor(req)
     const restored = await runCanvasWrite(current.canvasId, {
       type: 'restore-version',
       frameId: req.params.id,
       versionId: req.params.versionId,
+      ...versionCheck(req.body?.expectedUpdatedAt),
       actor,
     })
     if (restored === null) return res.status(404).json({ error: 'version not found' })

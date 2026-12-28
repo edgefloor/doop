@@ -344,11 +344,13 @@ export const panels: Catalog['panels'] = {
   historyVersionFailed: '无法加载此版本',
   historyRestoreFailed: '无法恢复此版本',
   historyRestored: '已将“{name}”恢复至 {when} 的版本',
-  historyCurrentBy: '当前设计 · 最后编辑：',
-  historyBy: '编辑者：',
+  historyCompare: '对比',
+  historyReference: '用作参考',
+  historyRestore: '恢复…',
+  historyConfirm: '恢复 {version}？',
+  historyConfirmHint: '所有人都将看到此版本。当前设计会保留在版本历史中。',
+  historyChanged: '此画框已更改。恢复前请检查当前设计。',
   historyLoadingVersion: '正在加载此版本…',
-  historyLede:
-    '每次重设计、流式生成或恢复操作替换掉的设计都会保存在这里。点击任意版本即可预览，并可为画布上的所有人恢复该版本。',
   historyCurrent: '当前',
   historyEmpty: '暂无历史版本——当设计被替换后会显示在这里。',
 

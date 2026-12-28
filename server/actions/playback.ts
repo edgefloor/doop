@@ -4,7 +4,7 @@ import { afterCommit, inTransaction } from '../journal.ts'
 import { store } from '../store.ts'
 import { htmlLoaded } from '../frameHtml.ts'
 import type { StreamRecord, StreamStore } from '../../shared/streamCommands.ts'
-import type { Actor, Frame } from '../../shared/types.ts'
+import type { Actor, Frame, StreamActor } from '../../shared/types.ts'
 import { broadcast, edit, setKey, dropKey } from './effects.ts'
 import { endAutoTask } from './tasks.ts'
 
@@ -213,6 +213,20 @@ export function isFrameMidStream(frameId: string): boolean {
 
 export function isFrameStreaming(frameId: string): boolean {
   return streams.has(frameId) || reveals.has(frameId)
+}
+
+/** A join can miss either edge of a stream. Only the badge fields belong on the wire,
+ *  never the stream's base document or the actor's account details. */
+export function streamingActors(canvasId: string): Record<string, StreamActor> {
+  const active = new Map<string, StreamActor>()
+  for (const group of [streams, reveals]) {
+    for (const [id, { actor }] of group) {
+      if (store.getFrame(id)?.canvasId !== canvasId) continue
+      const { name, color, agentKey } = actor
+      active.set(id, { name, color, agentKey })
+    }
+  }
+  return Object.fromEntries(active)
 }
 
 /** Whether any frame on the canvas has a stream or playback open, which

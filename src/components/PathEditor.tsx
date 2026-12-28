@@ -5,7 +5,7 @@ import { isCanvasElement, nearestPathAnchor, type PathPoint, type Point } from '
 import { requestFrame } from '../lib/frameBridge'
 import { showFrameHtml } from '../lib/frameCompose'
 import { gesture } from '../lib/gesture'
-import { isTypingTarget } from '../lib/keys'
+import { isModalTarget, isTypingTarget } from '../lib/keys'
 import {
   editablePathData,
   loadPathEdit,
@@ -241,7 +241,7 @@ export function PathEditor({
 
   useEffect(() => {
     function key(event: KeyboardEvent) {
-      if (event.isComposing || isTypingTarget(event.target)) return
+      if (event.isComposing || isModalTarget(event.target) || isTypingTarget(event.target)) return
       if (event.key === 'Escape' || event.key === 'Enter') {
         event.preventDefault()
         event.stopImmediatePropagation()

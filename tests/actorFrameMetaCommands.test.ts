@@ -494,6 +494,17 @@ describe.skipIf(!!sqliteUnavailable)('a frame command run by the server and as a
   })
 
   describe('restore-version', () => {
+    it('refuses to replace a newer design on either host', async () => {
+      const ifUpdatedAt = frameOf(screen).updatedAt - 1
+      const version = { html: page('Earlier'), width: 900, height: 700 }
+      const run = await bothHosts(
+        { type: 'restore-version', frameId: screen, version, by: human.name, ifUpdatedAt },
+        { type: 'restore-version', frameId: screen, versionId: 'v1', actor: human, ifUpdatedAt },
+      )
+      expect(run.server).toBeInstanceOf(FrameVersionConflict)
+      expect(run.actor).toEqual({ ok: false, conflict: fieldsOf(frameOf(screen)) })
+    })
+
     it('puts a version back, rendered from the components as they are now', async () => {
       const old = page('<main><h2>Before</h2><tondo-use component="Badge" label="Old"></tondo-use></main>')
       const prepared = await runCanvasWrite(canvas.id, {

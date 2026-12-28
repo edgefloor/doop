@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import * as actions from '../server/actions.ts'
+import { startReveal, finishReveal, memoryStreams } from '../server/actions/playback.ts'
 import { store } from '../server/store.ts'
 import { broadcast } from '../server/realtime/broadcast.ts'
 import { joinRoom } from '../server/realtime/join.ts'
@@ -13,6 +14,7 @@ vi.mock('../server/access.ts', () => ({
 }))
 vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
+  saveFrame: () => {},
   readComments: async () => [],
   readTasks: async () => ({ tasks: [], feedback: [] }),
 }))
@@ -74,4 +76,34 @@ it('closes a join whose canvas cannot be read, so the browser retries instead of
   await join()
   expect(closed()).toBe(1011)
   expect(messages).toEqual([])
+})
+
+it('joins mid-reveal and mid-append with only the open canvas’s public stream identities', async () => {
+  const { canvasId, ws, join, messages } = visitor()
+  const actor = { name: 'Design', kind: 'agent' as const, color: '#123', owner: 'Private', agentKey: 'design' }
+  const reveal = store.createFrame(canvasId, { name: 'Reveal' }, 'Ada')!
+  const append = store.createFrame(canvasId, { name: 'Append' }, 'Ada')!
+  const other = store.createFrame(store.createCanvas('Other').id, { name: 'Elsewhere' }, 'Ada')!
+  startReveal(reveal, actor, 0)
+  startReveal(other, actor, 0)
+  memoryStreams.keepStream(append.id, {
+    actor,
+    escaped: false,
+    lastActivity: Date.now(),
+    base: 'private',
+    tail: '',
+    issues: [],
+    renames: [],
+  })
+  try {
+    await join()
+    const badge = { name: 'Design', color: '#123', agentKey: 'design' }
+    const init = messages[0]
+    expect(init?.type === 'init' && init.streams).toEqual({ [append.id]: badge, [reveal.id]: badge })
+  } finally {
+    ws.close()
+    finishReveal(reveal.id)
+    finishReveal(other.id)
+    memoryStreams.dropStream(append.id)
+  }
 })

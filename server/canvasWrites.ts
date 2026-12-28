@@ -211,6 +211,7 @@ export type DeleteFrameCommand = {
 export type RestoreVersionCommand = {
   type: 'restore-version'
   frameId: string
+  ifUpdatedAt?: number
   versionId: string
   actor: Actor
 }
@@ -759,7 +760,7 @@ const local = {
   'agent-approval': (_canvasId, command) =>
     actions.agentSetFrameApproval(command.frameId, command.status, command.user, command.actor),
   'delete-frame': (_canvasId, command) => actions.deleteFrame(command.frameId, command.actor),
-  'restore-version': (_canvasId, command) => restoreWithWorker(command),
+  'restore-version': (canvasId, command) => restoreWithWorker(command, () => checkCommand(canvasId, command)),
   'stamp-element-id': (_canvasId, command) =>
     actions.ensureElementId(command.frameId, command.selector, command.by, command.like, command.elementId),
   'stamp-element-ids': (_canvasId, command) => actions.stampElementIds(command.frameId, command.selectors, command.ids),

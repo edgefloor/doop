@@ -9,6 +9,7 @@ import { resetActorReads, setActorReadDeadline } from '../src/lib/actorReads'
 import { resetActorConnection } from '../src/lib/actorFrames'
 import { changeInstance } from '../src/lib/components'
 import { openEditorSession } from '../src/lib/editorSession'
+import { recordFrameAround, undo } from '../src/lib/history'
 import { api } from '../src/lib/api'
 import { frameHtmlReady } from '../src/lib/pages'
 import { useStore } from '../src/lib/store'
@@ -947,4 +948,44 @@ it('supersedes an empty first read when a component changes without a frame stam
     release()
     session.dispose()
   }
+})
+
+it('protects another writer’s work from a guarded undo after a metadata-only rejoin', async () => {
+  const session = openEditorSession('c1')
+  const remove = vi.spyOn(api, 'deleteFrame')
+  const create = vi.spyOn(api, 'createFrame')
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await open(false)
+    const original = held.get('a')! as Frame
+    roomSays({ type: 'page:frames', pageId: 'p1', frames: [original, held.get('b')!] as Frame[] })
+    recordFrameAround(original, [frame('shell', 'p1', 'shape') as Frame])
+    held.set('a', frame('a', 'p1', '<p>new design</p>', 2))
+    roomSays(init(false))
+    expect(session.theirSaves.get('a')).toBe(2)
+    expect(session.theirSaves.has('b')).toBe(false)
+    await undo()
+    expect(useStore.getState().notice?.text).toContain('design has changed')
+    expect(remove).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
+  } finally {
+    error.mockRestore()
+    remove.mockRestore()
+    create.mockRestore()
+    session.dispose()
+  }
+})
+
+it('recovers the end of a reveal at the same version while keeping ongoing work locked', async () => {
+  await open()
+  await until(() => htmlOf('a') === '<p>a</p>')
+  const agent = { name: 'Research', kind: 'agent' as const, color: '#000' }
+  roomSays({ type: 'frame:streaming', frameId: 'a', active: true, actor: agent })
+  roomSays({ type: 'frame:updated', frame: frame('a', 'p1', '<p>part</p>', 2) as Frame, actor: agent })
+  held.set('a', frame('a', 'p1', '<p>complete</p>', 2))
+  const rejoin = init(true)
+  if (rejoin.type !== 'init') throw new Error('Missing init')
+  roomSays({ ...rejoin, streams: { b: agent } })
+  expect(useStore.getState().streams).toEqual({ b: agent })
+  await until(() => htmlOf('a') === '<p>complete</p>')
 })

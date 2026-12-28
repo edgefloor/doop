@@ -49,6 +49,18 @@ export function isMenuTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[role="menu"]') !== null
 }
 
+/* The phone's Layers and Agents sheets are dialogs too, and still work on
+   the selection. Only a modal, a confirmation or a portalled picker owns
+   the keyboard. Disabling a focused control can leave focus on the body. */
+const MODAL = '[data-slot="modal"], [data-slot="confirm-dialog"], [data-slot="select-content"]'
+
+export function isModalTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  if (target === document.body && document.body.style.pointerEvents === 'none')
+    return !!document.querySelector(`:is(${MODAL})[data-state="open"]`)
+  return !!target.closest(MODAL)
+}
+
 /** ⌘. (Ctrl+. elsewhere): Figma's "hide UI" — only the bare chord, so
  *  ⌘⇧. and ⌥-variants stay free for the browser and the OS. */
 export function isHideUiShortcut(

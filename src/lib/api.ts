@@ -1151,16 +1151,16 @@ export const api = {
     req<{ statuses: FrameStatus[] }>(`/api/canvases/${canvasId}/frame-statuses`),
   /* design history: the states earlier edits replaced, newest first (no HTML) */
   frameVersions: (frameId: string) => req<FrameVersionInfo[]>(`/api/frames/${frameId}/versions`),
-  frameVersion: (frameId: string, versionId: string) =>
-    req<FrameVersion>(`/api/frames/${frameId}/versions/${versionId}`),
+  frameVersion: (frameId: string, versionId: string, signal?: AbortSignal) =>
+    req<FrameVersion>(`/api/frames/${frameId}/versions/${versionId}`, { signal }),
   /* `replaced` is the complete state the server swapped out — the undo copy */
-  restoreFrameVersion: (frameId: string, versionId: string) =>
+  restoreFrameVersion: (frameId: string, versionId: string, expectedUpdatedAt: number) =>
     sendWhileBusy(() =>
       req<{ frame: Frame; replaced: Pick<Frame, 'html' | 'width' | 'height'> }>(
         `/api/frames/${frameId}/versions/${versionId}/restore`,
         {
           method: 'POST',
-          body: JSON.stringify({ actor: actor() }),
+          body: JSON.stringify({ actor: actor(), expectedUpdatedAt }),
         },
       ),
     ),

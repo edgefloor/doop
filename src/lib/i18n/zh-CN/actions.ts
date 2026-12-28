@@ -29,6 +29,8 @@ export const actions: Catalog['actions'] = {
   exportPdf: '将画框导出为 PDF…',
 
   /* Edit */
+  undoChanged: '设计已更改，无法撤销此步骤。',
+  redoChanged: '设计已更改，无法重做此步骤。',
   undo: '撤销',
   redo: '重做',
   pasteOver: '粘贴到所选内容上方',

@@ -92,7 +92,7 @@ export type FrameMetaCommand =
     }
   | { type: 'delete-frame'; frameId: string; by: string; ifUpdatedAt?: number }
   /** the version's HTML as it is stored (instances as references) and its size */
-  | { type: 'restore-version'; frameId: string; version: RestoredVersion; by: string }
+  | { type: 'restore-version'; frameId: string; version: RestoredVersion; by: string; ifUpdatedAt?: number }
   | {
       type: 'stamp-element-id'
       ifUpdatedAt?: number
@@ -339,8 +339,8 @@ function restoreVersion(
   command: Of<'restore-version'>,
   now: () => number,
 ): FrameMetaOutcome {
-  const before = store.frame(command.frameId)
-  if (!before) return { ok: false, missing: true }
+  const before = current(store, command.frameId, command.ifUpdatedAt)
+  if ('ok' in before) return before
   const { version } = command
   const html = store.wakeHtml(version.html)
   const replaced = { html: store.readHtml(before.id) ?? '', width: before.width, height: before.height }

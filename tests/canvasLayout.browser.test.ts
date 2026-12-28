@@ -260,6 +260,25 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     expect(await page.$(AGENTS)).not.toBeNull()
   })
 
+  it('keeps a manually positioned frame in view as the window narrows', async () => {
+    const page = await pages.open()
+    await resize(page, 1440, 'mouse')
+    await openCanvasPage(page, [board])
+    await page.evaluate(() => window.canvasPageHarness.pan(31))
+    const offset = () => {
+      const box = document.querySelector('iframe[data-tondo-frame]')!.getBoundingClientRect()
+      return { x: box.left + box.width / 2 - innerWidth / 2, width: box.width }
+    }
+    const before = await page.evaluate(offset)
+    for (const width of [1150, 390, 1440]) {
+      await resize(page, width, 'mouse')
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      const after = await page.evaluate(offset)
+      expect(after.x).toBeCloseTo(before.x, 0)
+      expect(after.width).toBeCloseTo(before.width, 0)
+    }
+  })
+
   it('draws the phone strip as the desktop rail on its side', async () => {
     const page = await pages.open()
     /* the rail's thickness, and where each part starts and ends along it */
@@ -376,6 +395,44 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     await exportAction!.click()
     await page.waitForSelector('[role="dialog"] ::-p-text(Export from Tondo)')
   })
+
+  it.each(layouts)(
+    'keeps the canvas selection intact inside Export at $width px',
+    async ({ width, pointer, items }) => {
+      const page = await pages.open()
+      await resize(page, width, pointer)
+      const second = { ...board, id: 'flyer', name: 'Flyer', x: 360 }
+      await openCanvasPage(page, [board, second], '?frame=board')
+      if (pointer === 'touch') {
+        const inspector = '[data-slot="sheet-content"]'
+        await page.waitForSelector(inspector)
+        await page.keyboard.press('Escape')
+        await page.waitForSelector(inspector, { hidden: true })
+      }
+      const modal = '[data-slot="modal"][data-state="open"]'
+      expect(await page.evaluate(() => window.canvasPageHarness.selectedIds())).toEqual(['board'])
+      if (width < 901) await page.click(ACTIONS)
+      const action = await page.waitForSelector(`${items}::-p-text(Export)`)
+      await action!.click()
+      await page.waitForSelector(modal)
+      await page.focus(modal + ' button[aria-label="Close"]')
+      await page.keyboard.press('KeyR')
+      await page.keyboard.press('Delete')
+      const handled = await page.evaluate(() => {
+        const cut = new ClipboardEvent('cut', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() })
+        document.activeElement!.dispatchEvent(cut)
+        return cut.defaultPrevented
+      })
+      expect(handled).toBe(false)
+      expect(await page.evaluate(() => window.canvasPageHarness.tool())).toBe('select')
+      await page.keyboard.press('Escape')
+      await page.waitForSelector(modal, { hidden: true })
+      expect(await page.$$('[data-frame-title]')).toHaveLength(2)
+      expect(await page.evaluate(() => window.canvasPageHarness.selectedIds())).toEqual(['board'])
+      await page.keyboard.press('KeyR')
+      await page.waitForFunction(() => window.canvasPageHarness.tool() === 'rectangle')
+    },
+  )
 
   it.each(layouts)('leaves Import out for a viewer at $width px with a $pointer', async ({ width, pointer, items }) => {
     const page = await pages.open()

@@ -91,7 +91,7 @@ it('sends a comment, a move, a link to an element, an instance and a restore aga
     api.addComment(frame.id, input),
     api.moveComment('comment-1', { frameId: frame.id, ...input }, () => true),
     api.ensureElementId(frame.id, 'body > p'),
-    api.restoreFrameVersion(frame.id, 'version-1'),
+    api.restoreFrameVersion(frame.id, 'version-1', frame.updatedAt),
     api.insertInstance(frame.id, { component: 'Button' }),
     api.changeInstances(frame.id, [{ instanceId: 'button', props: { label: 'Go' } }]),
     api.createComponent('canvas-1', { name: 'Card', frameId: frame.id, element: 'body > p' }, () => true),
@@ -101,6 +101,7 @@ it('sends a comment, a move, a link to an element, an instance and a restore aga
   for (const n of sent.keys()) (await request(sent.length + n)).take()
   await Promise.all(sent)
   expect(requests).toHaveLength(2 * sent.length)
+  for (const index of [3, sent.length + 3]) expect(requests[index]!.body.expectedUpdatedAt).toBe(frame.updatedAt)
 })
 
 it('sends a moved comment again only while its thread is where it was moved from', async () => {

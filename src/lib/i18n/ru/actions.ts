@@ -22,6 +22,8 @@ export const actions: Catalog['actions'] = {
   versionHistory: 'История версий',
   export: 'Экспорт…',
   exportPdf: 'Экспорт фреймов в PDF…',
+  undoChanged: 'Макет изменился. Отменить это действие нельзя.',
+  redoChanged: 'Макет изменился. Повторить это действие нельзя.',
   undo: 'Отменить',
   redo: 'Повторить',
   pasteOver: 'Вставить поверх выделения',

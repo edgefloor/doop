@@ -26,7 +26,7 @@ vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 
 const actions = await import('../server/actions.ts')
 const { store } = await import('../server/store.ts')
-const { runCanvasWrite } = await import('../server/canvasWrites.ts')
+const { runCanvasWrite, FrameVersionConflict } = await import('../server/canvasWrites.ts')
 const { createComponentFromHtml, updateComponent } = await import('../server/componentActions.ts')
 const { restingHtml } = await import('../shared/frameRest.ts')
 const { composedHtml } = await import('../server/frameCompose.ts')
@@ -124,6 +124,21 @@ it('writes nothing when the frame shows that version already', async () => {
   sent = []
   expect(await restore(frame)).toMatchObject({ frame: { updatedAt } })
   expect(sent).toEqual([])
+})
+
+it('leaves a newer edit in place when a guarded restore is still on the worker', async () => {
+  const { frame, version } = screen(EARLIER)
+  meanwhile(() => actions.updateFrame(frame.id, { html: doc('<p>keep me</p>') }, user, { replace: true }))
+  await expect(
+    runCanvasWrite(canvasId, {
+      type: 'restore-version',
+      frameId: frame.id,
+      versionId: version.id,
+      ifUpdatedAt: frame.updatedAt,
+      actor: user,
+    }),
+  ).rejects.toThrow(FrameVersionConflict)
+  expect(frame.html).toContain('<p>keep me</p>')
 })
 
 it('restores over what changed while the worker had it, which can be brought back', async () => {

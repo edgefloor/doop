@@ -86,7 +86,14 @@ page: [INDEX.md](INDEX.md).
   a move settles, before switching pages or following someone, and when hidden or closed. Reopening
   keeps the same world point centred at the saved zoom, even in a resized window. Frame and comment
   links focus their targets first. A page without a saved camera gets its usual initial fit.
-  Tests include `canvasViews.test.ts`, `pageWaits.test.ts` and `pageControls.browser.test.ts`.
+  A live window width change keeps that centre at a manually chosen zoom too. An automatic whole-page
+  fit tracks available width. Height-only keyboard changes leave the camera alone.
+  Tests include `canvasLayout.browser.test.ts`, `canvasViews.test.ts`, `pageWaits.test.ts` and `pageControls.browser.test.ts`.
+- Modal dialogs, confirmations and selects own their keys and clipboard (`isModalTarget`).
+  In Version history, arrows step through revisions and Compare keeps the current design in view.
+  Only the selected revision loads. A user can retry a failed read or inspect at actual size.
+  Restore checks for a changed frame during confirmation and again at write time. It records the replaced document
+  as one undo step. See `frameHistory.browser.test.ts`.
 - During a pan, box selection or box zoom, dragging across a panel leaves its text unselected.
   `useStageGestures.ts` cancels `selectstart` until the drag ends, so the browser can still move
   focus out of an edit and a long press can open the canvas menu. The panels keep their selection

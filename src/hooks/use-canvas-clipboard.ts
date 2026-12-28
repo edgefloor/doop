@@ -1,7 +1,7 @@
 import { isWebCapture, pasteWebCapture } from '../lib/webCapture'
 import { useEffect } from 'react'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
-import { isMenuTarget, isTypingTarget } from '../lib/keys'
+import { isMenuTarget, isModalTarget, isTypingTarget } from '../lib/keys'
 import {
   copyFrames,
   hasFrameClip,
@@ -33,7 +33,13 @@ export function useCanvasClipboard(canvasId: string, setToast: (message: string 
        false when there is nothing of the canvas's to take (text selected on
        the page, a field focused, nothing selected) */
     function writeSelection(e: ClipboardEvent, onWritten?: () => void): boolean {
-      if (isTypingTarget(e.target) || isMenuTarget(e.target) || window.getSelection()?.toString() || !e.clipboardData)
+      if (
+        isTypingTarget(e.target) ||
+        isMenuTarget(e.target) ||
+        isModalTarget(e.target) ||
+        window.getSelection()?.toString() ||
+        !e.clipboardData
+      )
         return false
       const state = useStore.getState()
       const picked = state.selectedElement
@@ -76,7 +82,7 @@ export function useCanvasClipboard(canvasId: string, setToast: (message: string 
       if (writeSelection(e, remove)) e.preventDefault()
     }
     function onPaste(e: ClipboardEvent) {
-      if (isTypingTarget(e.target) || isMenuTarget(e.target)) return
+      if (isTypingTarget(e.target) || isMenuTarget(e.target) || isModalTarget(e.target)) return
       /* every paste lands a frame or a layer */
       if (!canEditOpenCanvas(useStore.getState())) return
       const captureText = e.clipboardData?.getData('text/plain') ?? ''

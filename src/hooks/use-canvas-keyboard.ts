@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { canEditOpenCanvas, useStore } from '../lib/store'
-import { isControlTarget, isMenuTarget, isTypingTarget, pressedKey } from '../lib/keys'
+import { isControlTarget, isMenuTarget, isModalTarget, isTypingTarget, pressedKey } from '../lib/keys'
 import { enterSelection, exitSelection, selectSibling } from '../lib/selectionKeys'
 import { dispatchActionKey, isCanvasChord } from '../lib/actions/registry'
 import { deleteSelection, nudgeSelection } from '../lib/layerEdits'
@@ -23,8 +23,8 @@ export function useCanvasKeyboard(presenting: boolean) {
       /* an open menu has the keyboard, as in Figma: a letter is its
          typeahead and no shortcut runs. The canvas's own chords are still
          kept from the browser, and Backspace, "back" to some engines (below) */
-      if (isMenuTarget(e.target)) {
-        if (e.key === 'Backspace' || isCanvasChord(e)) e.preventDefault()
+      if (isMenuTarget(e.target) || isModalTarget(e.target)) {
+        if (!typing && (e.key === 'Backspace' || isCanvasChord(e))) e.preventDefault()
         return
       }
       if (dispatchActionKey(e, typing)) return
@@ -67,7 +67,7 @@ export function useCanvasKeyboard(presenting: boolean) {
         if (nudgeSelection(nudge[0] * step, nudge[1] * step)) e.preventDefault()
         return
       }
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         useStore.getState().select(null)
         useStore.getState().setFollowing(null)
       }

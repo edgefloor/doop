@@ -18,7 +18,7 @@ import { endOpenTextEdit, textEditUnder } from '../lib/textToolTarget'
 import { visibleGuides } from '../lib/guides'
 import { printSnapGuides } from '../lib/printGuides'
 import { snapPointToGuides } from '../lib/snap'
-import { isTypingTarget } from '../lib/keys'
+import { isModalTarget, isTypingTarget } from '../lib/keys'
 import { useT } from '../lib/i18n'
 import { usePaper } from '../lib/paper'
 import { Textarea } from './ui/textarea'
@@ -94,7 +94,12 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     function onKey(e: KeyboardEvent) {
       const current = draftRef.current
       if (!current) return
-      if (e.isComposing || (isTypingTarget(e.target) && !e.target.matches('textarea[data-drawing-input]'))) return
+      if (
+        e.isComposing ||
+        isModalTarget(e.target) ||
+        (isTypingTarget(e.target) && !e.target.matches('textarea[data-drawing-input]'))
+      )
+        return
       if (e.key === 'Alt') {
         setHover((at) => (at ? { ...at, unsnapped: true } : null))
       } else if (e.key === 'Escape') {

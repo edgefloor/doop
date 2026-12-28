@@ -68,6 +68,20 @@ describe('frame version history', () => {
     expect(full.html).toBe(DOC_A)
   })
 
+  it('requires the design confirmed in history to still be current', async () => {
+    const frame = await newFrame('guard', DOC_A)
+    const path = `/api/frames/${frame.id}`
+    const seen = await (await client.patch(path, { html: DOC_B })).json()
+    const [prior] = await versionsOf(client, frame.id)
+    const latest = await (await client.patch(path, { html: DOC_C })).json()
+    const restore = (expectedUpdatedAt: number) =>
+      client.post(`${path}/versions/${prior!.id}/restore`, { expectedUpdatedAt })
+    expect((await restore(seen.updatedAt)).status).toBe(409)
+    const result = await restore(latest.updatedAt)
+    expect(result.status).toBe(200)
+    expect(await result.json()).toMatchObject({ frame: { html: DOC_A }, replaced: { html: DOC_C } })
+  })
+
   it('folds a burst of tweaks into one version and opens a new one on the next redesign', async () => {
     const frame = await newFrame('tweaks', DOC_A)
     await client.patch(`/api/frames/${frame.id}`, { html: DOC_B })

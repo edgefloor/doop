@@ -347,11 +347,13 @@ export const panels = {
   historyVersionFailed: 'Couldn’t load this version',
   historyRestoreFailed: 'Couldn’t restore this version',
   historyRestored: 'Restored “{name}” to the version from {when}',
-  historyCurrentBy: 'current design · last edit by',
-  historyBy: 'by',
+  historyCompare: 'Compare',
+  historyReference: 'Use as reference',
+  historyRestore: 'Restore…',
+  historyConfirm: 'Restore {version}?',
+  historyConfirmHint: 'Everyone will see this version. The current design will stay in version history.',
+  historyChanged: 'This frame changed. Check the current design before restoring.',
   historyLoadingVersion: 'Loading this version…',
-  historyLede:
-    'Every design a redesign, stream or restore replaced is kept here. Pick one to preview it, then restore it for everyone on the canvas.',
   historyCurrent: 'Current',
   historyEmpty: 'No earlier versions yet — they appear once a design is replaced.',
 

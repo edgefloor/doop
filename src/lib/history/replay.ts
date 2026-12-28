@@ -24,9 +24,7 @@ function changedSince(e: Command<'transfer'>, direction: Direction): boolean {
 }
 
 const changedNotice = (direction: Direction) =>
-  useStore
-    .getState()
-    .pushNotice(`A shape changed since, so this step can’t be ${direction === 'undo' ? 'undone' : 'redone'}`)
+  useStore.getState().pushNotice(t(direction === 'undo' ? 'actions.undoChanged' : 'actions.redoChanged'))
 
 /* A step whose prerequisite failed is not lost: `remaining` goes back on the
    stack it came from for another try, `applied` (what did land before the

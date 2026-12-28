@@ -118,7 +118,7 @@ export function orbitHandoff(canvasId: string, scope?: CardScope) {
   return { ...context, scope: scope ?? context.scope, task: s.composerDrafts[canvasId] }
 }
 
-export function askOrbit(canvasId: string, scope: CardScope) {
+export function askOrbit(canvasId: string, scope: CardScope, references?: OrbitContext['references']) {
   const s = useStore.getState()
   if (s.canvas?.id !== canvasId || !canEditOpenCanvas(s)) return
   const targets = scopeTargets(scope)
@@ -129,7 +129,7 @@ export function askOrbit(canvasId: string, scope: CardScope) {
   useStore.setState({
     orbitDraft: {
       selection: selectionKey(useStore.getState()),
-      context: { scope, references: s.orbitDraft?.context.references },
+      context: { scope, references: references ?? s.orbitDraft?.context.references },
     },
   })
   s.setAgentsOpen(true)

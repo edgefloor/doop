@@ -181,7 +181,13 @@ export function dryRunOf(command: CanvasWrite, before: Known): DryRunCommand | u
       }
     case 'restore-version':
       if (!before.version) return undefined
-      return { type: 'restore-version', frameId: command.frameId, version: before.version, by: by! }
+      return {
+        type: 'restore-version',
+        frameId: command.frameId,
+        version: before.version,
+        by: by!,
+        ...(command.ifUpdatedAt !== undefined ? { ifUpdatedAt: command.ifUpdatedAt } : {}),
+      }
     case 'stamp-element-id':
       return {
         type: 'stamp-element-id',

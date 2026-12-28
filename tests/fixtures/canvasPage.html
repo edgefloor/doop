@@ -38,6 +38,7 @@
         patchFrame: (id, patch) => useStore.getState().patchFrameLocal(id, patch),
         frameHtml: (id) => useStore.getState().canvas.frames.find((frame) => frame.id === id).html,
         tool: () => useStore.getState().tool,
+        selectedIds: () => useStore.getState().selectedIds,
         pan: (x) => {
           const { viewport } = useCamera.getState()
           useStore.getState().setViewport({ ...viewport, x: viewport.x - x })

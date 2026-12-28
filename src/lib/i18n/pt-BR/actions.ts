@@ -29,6 +29,8 @@ export const actions: Catalog['actions'] = {
   exportPdf: 'Exportar frames para PDF…',
 
   /* Edit */
+  undoChanged: 'Não é possível desfazer esta etapa porque o design mudou.',
+  redoChanged: 'Não é possível refazer esta etapa porque o design mudou.',
   undo: 'Desfazer',
   redo: 'Refazer',
   pasteOver: 'Colar sobre a seleção',

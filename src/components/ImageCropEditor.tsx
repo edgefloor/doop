@@ -26,7 +26,7 @@ import {
   type Rect,
   type Size,
 } from '../lib/imageCrop'
-import { isTypingTarget } from '../lib/keys'
+import { isModalTarget, isTypingTarget } from '../lib/keys'
 import { useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { Button } from './ui/button'
@@ -313,7 +313,7 @@ export function ImageCropEditor({
       void applyAndClose()
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || isTypingTarget(event.target)) return
+      if (event.isComposing || isModalTarget(event.target) || isTypingTarget(event.target)) return
       if (event.key === 'Enter') {
         event.preventDefault()
         event.stopImmediatePropagation()

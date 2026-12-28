@@ -374,6 +374,17 @@ function handle(msg: ServerMessage) {
       }
       {
         const firstJoin = s.canvas?.id !== msg.canvas.id
+        /* A snapshot has no writer id. An advance we never saw while away must
+           protect a guarded undo just as a live save would, even without HTML. */
+        if (!firstJoin && s.canvas) {
+          const known = new Map(s.canvas.frames.map((f) => [f.id, f.updatedAt]))
+          for (const frame of msg.canvas.frames) {
+            const previous = known.get(frame.id)
+            if (previous !== undefined && frame.updatedAt > previous) noteTheirSave(frame)
+          }
+        }
+        const streams = msg.streams ?? {}
+        useStore.setState({ streams })
         stopViews()
         if (msg.frameViews?.mode === 'source' && msg.frameViews.version === 1) {
           stopActorReads()
@@ -407,6 +418,9 @@ function handle(msg: ServerMessage) {
           )
           s.setCanvas(msg.canvas, kept)
           startActorReads(msg.canvas.id)
+          /* Playback can finish at the same version as its last partial document.
+             The actor index alone would leave that partial copy on screen. */
+          if (!firstJoin) rereadFrames(Object.keys(s.streams).filter((id) => !streams[id]))
           /* a component whose markup changed while this browser was away: its frames here are
              rendered differently now, with no frame written */
           if (kept.length)

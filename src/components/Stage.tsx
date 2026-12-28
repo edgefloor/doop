@@ -1,4 +1,14 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react'
 import { roleOf, toolAllowed, useStore } from '../lib/store'
 import { useCamera, type Viewport } from '../lib/camera'
 import { CanvasViews } from '../lib/canvasViews'
@@ -40,7 +50,7 @@ import { MeasureOverlay } from './MeasureOverlay'
 import { SnapGuides } from './SnapGuides'
 import { GuideLines, Rulers } from './Rulers'
 import { useCanvasLayout } from '../hooks/use-mobile'
-import { isMenuTarget, isTypingTarget, MOD_KEY, pressedKey } from '../lib/keys'
+import { isMenuTarget, isModalTarget, isTypingTarget, MOD_KEY, pressedKey } from '../lib/keys'
 import { cn } from '../lib/utils'
 import { commentCursorStyle } from '../lib/commentCursor'
 import { hasFrameClip, pasteFrameAtScreen } from '../lib/frameClipboard'
@@ -257,6 +267,7 @@ export function Stage({
   // whole-page fit while it is still the exact view we last produced.
   const pageFit = useRef<{ viewport: Viewport; mode: 'entry' | 'all' } | null>(null)
   const stageSizeRef = useRef({ width: 0, height: 0 })
+  const windowWidth = useRef(0)
   /* the camera that fits a world box into the open part of the stage */
   const fitView = useCallback(
     (el: HTMLElement, box: { x: number; y: number; width: number; height: number }, maxZoom: number) =>
@@ -471,96 +482,6 @@ export function Stage({
     delete world.dataset.rezoom
   }, [layoutZoom])
 
-  /* following a peer: whenever their camera (or, lacking one, their cursor)
-     moves, ease ours toward the same view. Following an agent: whenever the
-     frame it works on changes (another frame, or this one growing), ease
-     ours onto that frame, onto its page first; an idle agent leaves the
-     camera where it is until it works again. Writes go through
-     setViewportFollowing so they don't count as "our own move" and end the
-     follow — everything else that touches the camera does. */
-  useEffect(() => {
-    let raf = 0
-    let target: { x: number; y: number; zoom: number } | null = null
-    /* the agent frame the camera last went to (agentFollowKey) */
-    let agentKey = ''
-    function step() {
-      raf = 0
-      const s = useStore.getState()
-      if (!target || !s.following) return
-      const vp = useCamera.getState().viewport
-      const k = 0.35
-      const next = {
-        x: vp.x + (target.x - vp.x) * k,
-        y: vp.y + (target.y - vp.y) * k,
-        zoom: vp.zoom + (target.zoom - vp.zoom) * k,
-      }
-      const done =
-        Math.abs(next.x - target.x) < 0.5 &&
-        Math.abs(next.y - target.y) < 0.5 &&
-        Math.abs(next.zoom - target.zoom) < 0.001
-      s.setViewportFollowing(done ? target : next)
-      if (!done) raf = requestAnimationFrame(step)
-    }
-    function retarget() {
-      const el = ref.current
-      const s = useStore.getState()
-      if (!el || !s.following) return
-      if (followedAgent(s)) {
-        const frame = agentFollowFrame(s)
-        agentKey = agentFollowKey(frame)
-        if (!frame || !s.canvas) return
-        const pageId = framePageId(s.canvas, frame)
-        if (pageId !== s.activePageId) s.setActivePage(pageId, { keepFollow: true })
-        target = fitView(el, frame, 1)
-        if (!raf) raf = requestAnimationFrame(step)
-        return
-      }
-      const leaderViewport = s.peerViewports[s.following]
-      const cursor = s.cursors[s.following]
-      const stage = { width: el.clientWidth, height: el.clientHeight }
-      if (leaderViewport?.pageId && leaderViewport.pageId !== s.activePageId)
-        s.setActivePage(leaderViewport.pageId, { keepFollow: true })
-      if (leaderViewport) target = cameraToFollow(leaderViewport, stage)
-      else if (cursor) target = cameraOnCursor(cursor, stage, useCamera.getState().viewport.zoom)
-      else return
-      if (!raf) raf = requestAnimationFrame(step)
-    }
-    const unsub = useStore.subscribe((s, prev) => {
-      if (!s.following) {
-        target = null
-        agentKey = ''
-        return
-      }
-      const started = s.following !== prev.following
-      if (followedAgent(s)) {
-        if (started || (agentFollowInputsChanged(s, prev) && agentFollowKey(agentFollowFrame(s)) !== agentKey))
-          retarget()
-        return
-      }
-      const moved =
-        s.peerViewports[s.following] !== prev.peerViewports[s.following] ||
-        s.cursors[s.following] !== prev.cursors[s.following]
-      if (started || moved) retarget()
-    })
-    /* the stage growing or shrinking changes what we can see: followers of
-       ours need the new size, and if we are following, the leader's view
-       has to be refitted to it */
-    const el = ref.current
-    const ro = new ResizeObserver(() => {
-      if (!el) return
-      // Resizing can reveal frames at the same zoom, even when parking is unavailable.
-      scheduleZoom()
-      sendViewport(useCamera.getState().viewport, el)
-      retarget()
-    })
-    if (el) ro.observe(el)
-    return () => {
-      unsub()
-      ro.disconnect()
-      if (raf) cancelAnimationFrame(raf)
-    }
-  }, [fitView, scheduleZoom])
-
   /** where a fly-to lands: a frame fitted with padding, or a bare world
    *  point centred at the zoom we already have (a peer's cursor) */
   function flyTargetFor(
@@ -740,31 +661,140 @@ export function Stage({
     if (frames.length) fitFrames(frames, 'selection')
   }, [fitFrames])
 
-  useLayoutEffect(() => {
+  /* Layout effects catch panel changes before paint. The observer also sees
+     window resizes that do not cross a React layout breakpoint. */
+  const syncStageSize = useEffectEvent(() => {
     const el = ref.current
+    const previous = stageSizeRef.current
+    const windowResized = windowWidth.current !== window.innerWidth
+    windowWidth.current = window.innerWidth
     const size = { width: el?.clientWidth ?? 0, height: el?.clientHeight ?? 0 }
     const resized =
-      size.width !== stageSizeRef.current.width ||
+      size.width !== previous.width ||
       insets.left !== insetsRef.current.left ||
       insets.right !== insetsRef.current.right
     const changed =
       (Object.keys(insets) as (keyof StageInsets)[]).some((k) => insets[k] !== insetsRef.current[k]) ||
-      size.width !== stageSizeRef.current.width ||
-      size.height !== stageSizeRef.current.height
+      size.width !== previous.width ||
+      size.height !== previous.height
     insetsRef.current = insets
     stageSizeRef.current = size
     const refit = refitRef.current
     refitRef.current = null
     if (refit && changed) refit()
-    else if (resized && pageFit.current?.viewport === useCamera.getState().viewport) {
-      // Ignore height-only changes such as opening the phone keyboard.
+    else if (resized) {
       const state = useStore.getState()
-      if (!state.following && !state.followedAgent && state.activePageId === cameraPage.current) {
+      if (state.following || state.followedAgent || !state.activePageId || state.activePageId !== cameraPage.current)
+        return
+      const { viewport, source } = useCamera.getState()
+      if (pageFit.current?.viewport === viewport) {
         const page = currentPageCanvas()
         if (page?.frames.length) fitFrames(page.frames, pageFit.current.mode)
+      } else if (windowResized && previous.width && size.width && size.width !== previous.width && source === 'local') {
+        /* Preserve the world point at the centre, as when reopening. A panel
+           toggle or a keyboard changing height alone must not pan the canvas. */
+        setViewport({
+          x: viewport.x + (size.width - previous.width) / 2,
+          y: viewport.y + (size.height - previous.height) / 2,
+          zoom: viewport.zoom,
+        })
       }
     }
   })
+  useLayoutEffect(() => {
+    syncStageSize()
+  })
+
+  /* following a peer: whenever their camera (or, lacking one, their cursor)
+     moves, ease ours toward the same view. Following an agent: whenever the
+     frame it works on changes (another frame, or this one growing), ease
+     ours onto that frame, onto its page first; an idle agent leaves the
+     camera where it is until it works again. Writes go through
+     setViewportFollowing so they don't count as "our own move" and end the
+     follow — everything else that touches the camera does. */
+  useEffect(() => {
+    let raf = 0
+    let target: { x: number; y: number; zoom: number } | null = null
+    /* the agent frame the camera last went to (agentFollowKey) */
+    let agentKey = ''
+    function step() {
+      raf = 0
+      const s = useStore.getState()
+      if (!target || !s.following) return
+      const vp = useCamera.getState().viewport
+      const k = 0.35
+      const next = {
+        x: vp.x + (target.x - vp.x) * k,
+        y: vp.y + (target.y - vp.y) * k,
+        zoom: vp.zoom + (target.zoom - vp.zoom) * k,
+      }
+      const done =
+        Math.abs(next.x - target.x) < 0.5 &&
+        Math.abs(next.y - target.y) < 0.5 &&
+        Math.abs(next.zoom - target.zoom) < 0.001
+      s.setViewportFollowing(done ? target : next)
+      if (!done) raf = requestAnimationFrame(step)
+    }
+    function retarget() {
+      const el = ref.current
+      const s = useStore.getState()
+      if (!el || !s.following) return
+      if (followedAgent(s)) {
+        const frame = agentFollowFrame(s)
+        agentKey = agentFollowKey(frame)
+        if (!frame || !s.canvas) return
+        const pageId = framePageId(s.canvas, frame)
+        if (pageId !== s.activePageId) s.setActivePage(pageId, { keepFollow: true })
+        target = fitView(el, frame, 1)
+        if (!raf) raf = requestAnimationFrame(step)
+        return
+      }
+      const leaderViewport = s.peerViewports[s.following]
+      const cursor = s.cursors[s.following]
+      const stage = { width: el.clientWidth, height: el.clientHeight }
+      if (leaderViewport?.pageId && leaderViewport.pageId !== s.activePageId)
+        s.setActivePage(leaderViewport.pageId, { keepFollow: true })
+      if (leaderViewport) target = cameraToFollow(leaderViewport, stage)
+      else if (cursor) target = cameraOnCursor(cursor, stage, useCamera.getState().viewport.zoom)
+      else return
+      if (!raf) raf = requestAnimationFrame(step)
+    }
+    const unsub = useStore.subscribe((s, prev) => {
+      if (!s.following) {
+        target = null
+        agentKey = ''
+        return
+      }
+      const started = s.following !== prev.following
+      if (followedAgent(s)) {
+        if (started || (agentFollowInputsChanged(s, prev) && agentFollowKey(agentFollowFrame(s)) !== agentKey))
+          retarget()
+        return
+      }
+      const moved =
+        s.peerViewports[s.following] !== prev.peerViewports[s.following] ||
+        s.cursors[s.following] !== prev.cursors[s.following]
+      if (started || moved) retarget()
+    })
+    /* the stage growing or shrinking changes what we can see: followers of
+       ours need the new size, and if we are following, the leader's view
+       has to be refitted to it */
+    const el = ref.current
+    const ro = new ResizeObserver(() => {
+      if (!el) return
+      syncStageSize()
+      // Resizing can reveal frames at the same zoom, even when parking is unavailable.
+      scheduleZoom()
+      sendViewport(useCamera.getState().viewport, el)
+      retarget()
+    })
+    if (el) ro.observe(el)
+    return () => {
+      unsub()
+      ro.disconnect()
+      if (raf) cancelAnimationFrame(raf)
+    }
+  }, [fitView, scheduleZoom])
 
   /* On page entry a link wins over the saved camera, which wins over the
      first-visit view. Lay it out before the new page paints, and not before
@@ -933,7 +963,13 @@ export function Stage({
         byPointer = false
         return
       }
-      if (isTyping(e) || !byPointer || (e.target instanceof Element && e.target.closest('[role="dialog"]'))) return
+      if (
+        isTyping(e) ||
+        isModalTarget(e.target) ||
+        !byPointer ||
+        (e.target instanceof Element && e.target.closest('[role="dialog"]'))
+      )
+        return
       const control = (e.target as HTMLElement).closest<HTMLElement>(PRESSABLE)
       if (!control) return
       control.blur()
@@ -943,7 +979,7 @@ export function Stage({
       startPan(e)
     }
     function onDown(e: KeyboardEvent) {
-      if (e.key !== ' ' || isTyping(e)) return
+      if (e.key !== ' ' || isTyping(e) || isModalTarget(e.target)) return
       if (!byPointer && (e.target as HTMLElement).closest(PRESSABLE)) return
       startPan(e)
     }
@@ -987,10 +1023,10 @@ export function Stage({
     function onKey(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat) return
       /* an open menu's typeahead keeps its letters, and its Esc only closes it */
-      if (isMenuTarget(e.target)) return
+      if (isMenuTarget(e.target) || isModalTarget(e.target)) return
       if (e.key === 'Escape') {
         if (isTypingTarget(e.target) && !e.target.closest('[data-comment-ui], [data-drawing-input]')) return
-        if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('[data-slot=modal]'))) return
+        if (e.defaultPrevented) return
         const state = useStore.getState()
         if (state.openCommentThreadId) state.setOpenCommentThread(null)
         if (state.tool !== 'select') state.setTool('select')

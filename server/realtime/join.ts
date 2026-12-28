@@ -146,6 +146,7 @@ async function joinAsGuest(
       frameStatuses: frameStatusesOf(canvas.workspaceId),
     },
     loadedPageIds: opened.loadedPageIds,
+    streams: actions.streamingActors(canvasId),
     presences: [
       ...[...room(canvasId)].filter((c) => c.ws !== ws && !c.silent).map((c) => guestPresence(c.presence)),
       ...agentsInRoom(canvasId).map(guestPresence),
@@ -325,6 +326,7 @@ export async function joinRoom(
       loadedPageIds: opened.loadedPageIds,
       ...(actorReads ? { actorReads: true as const } : {}),
       ...(frameViews ? { frameViews: { mode: frameViews, version: 1 as const } } : {}),
+      streams: actions.streamingActors(canvas.id),
       presences: [...others, ...agents],
       /* read when the Activity tab opens (GET /api/canvases/:id/activity); empty for a browser
          from before that, which shows the lines from here on */

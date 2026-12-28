@@ -349,11 +349,13 @@ export const panels: Catalog['panels'] = {
   historyVersionFailed: 'Não foi possível carregar esta versão',
   historyRestoreFailed: 'Não foi possível restaurar esta versão',
   historyRestored: '“{name}” restaurado para a versão de {when}',
-  historyCurrentBy: 'design atual · última edição por',
-  historyBy: 'por',
+  historyCompare: 'Comparar',
+  historyReference: 'Usar como referência',
+  historyRestore: 'Restaurar…',
+  historyConfirm: 'Restaurar {version}?',
+  historyConfirmHint: 'Todos verão esta versão. O design atual ficará no histórico de versões.',
+  historyChanged: 'Este frame mudou. Confira o design atual antes de restaurar.',
   historyLoadingVersion: 'Carregando esta versão…',
-  historyLede:
-    'Todo design substituído por um redesign, uma transmissão ou uma restauração fica guardado aqui. Escolha um para visualizar e depois restaure-o para todos no canvas.',
   historyCurrent: 'Atual',
   historyEmpty: 'Nenhuma versão anterior ainda — elas aparecem quando um design é substituído.',
 

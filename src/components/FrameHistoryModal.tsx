@@ -1,196 +1,444 @@
-import { agentDisplayName } from '../lib/roleDisplayName'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { MAX_ORBIT_REFERENCES } from '../../shared/orbitContext'
 import type { Frame, FrameVersion, FrameVersionInfo } from '../../shared/types'
-import { api, errorMessage } from '../lib/api'
+import { api, ApiError, errorMessage } from '../lib/api'
+import { beginMutation } from '../lib/editorMutation'
+import { useComposedFrame } from '../lib/frameCompose'
+import { useFrameSaves } from '../lib/frameSaves'
 import { recordUpdate } from '../lib/history'
+import { getLocale, useT } from '../lib/i18n'
+import { askOrbit } from '../lib/orbitContext'
+import { frameHtmlReady } from '../lib/pages'
+import { agentDisplayName } from '../lib/roleDisplayName'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { timeAgo } from '../lib/time'
+import { cn } from '../lib/utils'
 import { AgentIcon } from './AgentIcon'
-import { Badge } from './ui/badge'
+import { useReplyDraft } from './chatReply'
+import { ConfirmDialog } from './ui/alert-dialog'
 import { Button } from './ui/button'
-import { ListMeta, ListRow, ListSummary, ListTitle } from './ui/list'
-import { Modal, ModalActions, ModalLede, ModalSpacer, ModalTitle } from './ui/modal'
-import { getLocale, t as translate, useT } from '@/lib/i18n'
+import { CheckIcon, PanelsDockedIcon, SparkIcon } from './ui/icons'
+import { Modal, ModalTitle } from './ui/modal'
+import { Pressable } from './ui/pressable'
 
-/* a version is shown at its own size, scaled to fit the modal */
-const PREVIEW_W = 696
-
-type Shown = Pick<FrameVersion, 'html' | 'width' | 'height'>
-
-/** A frame's design history: every state a later edit replaced, newest
- *  first, with the live design on top. Pick one to preview it at its own
- *  size; Restore puts it back (HTML and size) through the server, so the
- *  whole room sees it land. The server files the current design as a version
- *  first, so a restore can itself be undone from here — and ⌘Z reverts it
- *  locally like any other edit. */
+/** Only the selected revision needs its document. Keep the list and the live design
+ *  in place while stepping through older directions, including after a failed read. */
 export function FrameHistoryModal({ frame, onClose }: { frame: Frame; onClose: () => void }) {
-  /* the live frame: the prop is a snapshot from the menu that opened us */
-  const live = useStore((s) => s.canvas?.frames.find((f) => f.id === frame.id)) ?? frame
-  /* a view or comment link may browse the history, not restore from it */
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
-  const [versions, setVersions] = useState<FrameVersionInfo[] | null>(null)
-  const [selected, setSelected] = useState<FrameVersionInfo | 'current' | null>(null)
-  const [loaded, setLoaded] = useState<FrameVersion | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const live = useStore((s) => s.canvas?.frames.find((f) => f.id === frame.id))
   const t = useT()
+  if (!live)
+    return (
+      <Modal onClose={onClose}>
+        <ModalTitle>{t('panels.protoScreenGone')}</ModalTitle>
+      </Modal>
+    )
+  return <History key={live.id} frame={live} onClose={onClose} />
+}
+
+function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
+  const t = useT()
+  const [versions, setVersions] = useState<FrameVersionInfo[] | null>(null)
+  const [listAttempt, setListAttempt] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const [selected, setSelected] = useState(0)
+  const [compare, setCompare] = useState(false)
+  const [error, setError] = useState<string>()
+  const [confirmAt, setConfirmAt] = useState<number>()
+  const [busy, setBusy] = useState(false)
+  const handoff = useRef(false)
+  const canEdit = useStore(canEditOpenCanvas)
+  const sending = useStore((s) => s.composerSend?.status === 'busy')
+  const reply = useReplyDraft(frame.canvasId)
+  const ready = useStore((s) => !s.streams[frame.id] && frameHtmlReady(s, frame.id))
+  const saving = useFrameSaves((s) => !!s.pending[frame.id])
+  const picked = versions?.[selected - 1]
+  const label = picked ? 'v' + ((versions?.length ?? 0) - selected + 1) : t('panels.historyCurrent')
+  const { loaded, retry } = useVersion(frame.id, picked?.id)
+  const current = useComposedFrame(ready ? frame.html : '')
+  const canRestore = canEdit && !frame.locked && !saving && ready && !!loaded
+  const comparing = compare && !!picked
 
   useEffect(() => {
     let alive = true
     api
       .frameVersions(frame.id)
       .then((list) => alive && setVersions(list))
-      .catch((err) => alive && setError(errorMessage(err, translate('panels.historyLoadFailed'))))
+      .catch(() => alive && setFailed(true))
     return () => {
       alive = false
     }
-  }, [frame.id])
+  }, [frame.id, listAttempt])
 
-  useEffect(() => {
-    if (!selected || selected === 'current') return
-    let alive = true
-    api
-      .frameVersion(frame.id, selected.id)
-      .then((version) => alive && setLoaded(version))
-      .catch((err) => alive && setError(errorMessage(err, translate('panels.historyVersionFailed'))))
-    return () => {
-      alive = false
+  function reference() {
+    if (!picked || !loaded || !canEdit) return
+    const references = useStore.getState().orbitDraft?.context.references ?? []
+    const attached = references.some((r) => r.kind === 'version' && r.frameId === frame.id && r.versionId === picked.id)
+    if (!attached && references.length >= MAX_ORBIT_REFERENCES) {
+      setError(t('panels.orbitLimit', { count: MAX_ORBIT_REFERENCES }))
+      return
     }
-  }, [frame.id, selected])
+    handoff.current = true
+    onClose()
+    askOrbit(
+      frame.canvasId,
+      { frameId: frame.id },
+      attached ? references : [...references, { kind: 'version', frameId: frame.id, versionId: picked.id }],
+    )
+  }
 
-  async function restore(version: FrameVersionInfo) {
+  function changed() {
+    setCompare(true)
+    setError(t('panels.historyChanged'))
+  }
+
+  async function restore() {
+    if (!picked || !canRestore || confirmAt !== frame.updatedAt) return changed()
+    const mutation = beginMutation(frame.canvasId)
     setBusy(true)
-    setError(null)
+    setError(undefined)
     try {
-      /* the undo copy is the server's, not this client's: during an agent's
-         reveal the local frame holds only the HTML shown so far */
-      const { frame: after, replaced } = await api.restoreFrameVersion(frame.id, version.id)
-      recordUpdate(frame.id, replaced, { html: after.html, width: after.width, height: after.height })
-      useStore.getState().upsertFrame(after)
-      useStore.getState().pushNotice(t('panels.historyRestored', { name: after.name, when: timeAgo(version.savedAt) }))
+      const { frame: after, replaced } = await mutation.track(
+        api.restoreFrameVersion(frame.id, picked.id, frame.updatedAt),
+      )
+      if (!mutation.current()) return
+      recordUpdate(frame.id, replaced, { html: after.html, width: after.width, height: after.height }, true)
+      const state = useStore.getState()
+      const latest = state.canvas?.frames.find((f) => f.id === frame.id)
+      if (latest && latest.updatedAt <= after.updatedAt) state.upsertFrame(after)
+      state.pushNotice(t('panels.historyRestored', { name: after.name, when: timeAgo(picked.savedAt) }))
       onClose()
     } catch (err) {
-      setError(errorMessage(err, t('panels.historyRestoreFailed')))
+      if (err instanceof ApiError && err.status === 409) changed()
+      else setError(errorMessage(err, t('panels.historyRestoreFailed')))
       setBusy(false)
     }
   }
 
-  /* who wrote the picked state, and when — known from the listing before its HTML loads */
-  const picked =
-    selected === 'current'
-      ? { label: t('panels.historyCurrentBy'), name: live.updatedBy, kind: undefined, at: live.updatedAt }
-      : selected
-        ? { label: t('panels.historyBy'), name: selected.savedBy, kind: selected.savedByKind, at: selected.savedAt }
-        : null
-  const shown: Shown | null =
-    selected === 'current'
-      ? { html: live.html, width: live.width, height: live.height }
-      : selected && loaded?.id === selected.id
-        ? loaded
-        : null
-
   return (
-    <Modal size="xl" onClose={onClose}>
-      <div className="flex flex-wrap items-baseline gap-2.5">
-        <ModalTitle className="break-words">{t('panels.historyTitle', { name: live.name })}</ModalTitle>
-        {shown && (
-          <Badge tone="outline" className="rounded-full px-2 py-px">
-            {Math.round(shown.width)}×{Math.round(shown.height)}
-          </Badge>
-        )}
-      </div>
-      {error && <p className="mt-2.5 text-body text-accent-ink">{error}</p>}
-      {picked ? (
-        <>
-          <div className="mt-1.5 flex items-center gap-1.5 text-caption text-ink-faint">
-            {picked.label} <Author name={picked.name} kind={picked.kind} /> ·{' '}
-            {new Date(picked.at).toLocaleString(getLocale())}
-          </div>
-          {shown ? (
-            <VersionPreview title={live.name} version={shown} />
-          ) : (
-            <ModalLede>{t('panels.historyLoadingVersion')}</ModalLede>
+    <Modal
+      size="xl"
+      className="flex h-[calc(var(--app-height)-32px)] sm:h-[min(680px,calc(var(--app-height)-32px))] sm:max-h-[calc(var(--app-height)-32px)] max-w-[min(1040px,calc(100vw-24px))] flex-col gap-4 max-sm:gap-3 max-sm:p-4"
+      onClose={() => {
+        if (!busy && confirmAt === undefined) onClose()
+      }}
+      showClose={!busy}
+      onCloseAutoFocus={(event) => {
+        if (handoff.current) event.preventDefault()
+      }}
+    >
+      <ModalTitle className="line-clamp-2 shrink-0 wrap-anywhere" title={frame.name}>
+        {t('panels.historyTitle', { name: frame.name })}
+      </ModalTitle>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 sm:flex-row sm:gap-4">
+        <Versions
+          frame={frame}
+          versions={versions ?? []}
+          selected={selected}
+          disabled={busy}
+          select={(index) => {
+            setError(undefined)
+            setSelected(index)
+          }}
+        />
+        <div
+          className={cn('grid min-h-0 min-w-0 flex-1 gap-2', comparing && 'grid-rows-2 sm:grid-cols-2 sm:grid-rows-1')}
+        >
+          {picked && <Preview key={picked.id} title={label} version={loaded} retry={retry} />}
+          {(!picked || comparing) && (
+            <Preview
+              title={t('panels.historyCurrent')}
+              version={ready ? { ...frame, html: current.html } : undefined}
+            />
           )}
-          <ModalActions>
-            <Button variant="ghost" disabled={busy} onClick={() => setSelected(null)}>
-              {t('common.back')}
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="text-body text-accent-ink">
+          {error}
+        </p>
+      )}
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 text-body text-ink-soft">
+        {failed && (
+          <>
+            {t('panels.historyLoadFailed')}
+            <Button
+              onClick={() => {
+                setFailed(false)
+                setListAttempt(listAttempt + 1)
+              }}
+            >
+              {t('common.retry')}
             </Button>
-            <ModalSpacer />
-            {selected && selected !== 'current' && !readOnly && (
-              <Button variant="primary" disabled={busy || !shown} onClick={() => void restore(selected)}>
-                {busy ? t('panels.memoryRestoring') : t('panels.memoryRestore')}
-              </Button>
-            )}
-          </ModalActions>
-        </>
-      ) : (
-        <>
-          <ModalLede>{t('panels.historyLede')}</ModalLede>
-          <div className="mt-3.5 overflow-hidden rounded-card border border-line bg-surface">
-            <ListRow className="border-b-0" onClick={() => setSelected('current')}>
-              <ListTitle>{t('panels.historyCurrent')}</ListTitle>
-              <ListSummary>
-                {Math.round(live.width)}×{Math.round(live.height)} · {kb(live.html.length)}
-              </ListSummary>
-              <ListMeta className="flex items-center gap-1">
-                <Author name={live.updatedBy} /> · {timeAgo(live.updatedAt)}
-              </ListMeta>
-            </ListRow>
-            {versions === null && !error && <ModalLede className="px-4 pb-3">{t('common.loading')}</ModalLede>}
-            {versions?.length === 0 && <ModalLede className="px-4 pb-3">{t('panels.historyEmpty')}</ModalLede>}
-            {(versions ?? []).map((v, i) => (
-              <ListRow key={v.id} className="border-b-0 border-t border-line-soft" onClick={() => setSelected(v)}>
-                <ListTitle>v{(versions?.length ?? 0) - i}</ListTitle>
-                <ListSummary>
-                  {Math.round(v.width)}×{Math.round(v.height)} · {kb(v.htmlBytes)}
-                </ListSummary>
-                <ListMeta className="flex items-center gap-1">
-                  <Author name={v.savedBy} kind={v.savedByKind} /> · {timeAgo(v.savedAt)}
-                </ListMeta>
-              </ListRow>
-            ))}
-          </div>
-          <ModalActions>
-            <Button variant="ghost" onClick={onClose}>
+          </>
+        )}
+        {!failed && !versions && t('common.loading')}
+        {!picked &&
+          versions &&
+          (versions.length === 0 ? (
+            t('panels.historyEmpty')
+          ) : (
+            <Button variant="ghost" onClick={() => onClose()} className="ml-auto">
               {t('common.close')}
             </Button>
-          </ModalActions>
-        </>
-      )}
+          ))}
+        {picked && (
+          <>
+            <Button
+              variant="bare"
+              aria-pressed={comparing}
+              aria-label={t('panels.historyCompare')}
+              title={t('panels.historyCompare')}
+              className="aria-pressed:bg-paper-deep aria-pressed:text-ink phone:h-10 max-sm:size-10 max-sm:p-0 max-sm:shadow-ring"
+              onClick={() => setCompare(!compare)}
+            >
+              <PanelsDockedIcon size="rail" />
+              <span className="max-sm:hidden">{t('panels.historyCompare')}</span>
+            </Button>
+            {canEdit && (
+              <div className="ml-auto flex flex-wrap justify-end gap-2">
+                <Button
+                  className="phone:h-10 max-sm:px-2"
+                  disabled={!canRestore || busy}
+                  onClick={() => setConfirmAt(frame.updatedAt)}
+                >
+                  {busy ? t('panels.memoryRestoring') : t('panels.historyRestore')}
+                </Button>
+                {!frame.demo && !reply && (
+                  <Button
+                    className="phone:h-10 max-sm:px-2"
+                    variant="primary"
+                    disabled={!loaded || busy || sending}
+                    onClick={reference}
+                  >
+                    <SparkIcon size="rail" className="max-sm:hidden" />
+                    {t('panels.historyReference')}
+                  </Button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      <ConfirmDialog
+        open={confirmAt !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setConfirmAt(undefined)
+        }}
+        title={t('panels.historyConfirm', { version: label })}
+        description={t('panels.historyConfirmHint')}
+        confirmLabel={t('panels.memoryRestore')}
+        onConfirm={() => void restore()}
+      />
     </Modal>
   )
 }
 
-function kb(bytes: number): string {
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(bytes < 10_240 ? 1 : 0)} KB`
-}
-
-function Author({ name, kind }: { name: string; kind?: FrameVersion['savedByKind'] }) {
+function Versions({
+  frame,
+  versions,
+  selected,
+  disabled,
+  select,
+}: {
+  frame: Frame
+  versions: FrameVersionInfo[]
+  selected: number
+  disabled: boolean
+  select: (index: number) => void
+}) {
+  const t = useT()
+  const list = useRef<HTMLDivElement>(null)
+  /* A resize can turn the column into a horizontal strip with the picked
+     version outside it. Leave ordinary scrolling alone. */
+  useEffect(() => {
+    const node = list.current
+    if (!node) return
+    const observer = new ResizeObserver(() => {
+      node.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
   return (
-    <span className="inline-flex items-center gap-1">
-      {kind === 'agent' && <AgentIcon name={name} size={11} />}
-      {kind === 'user' ? name : agentDisplayName(name)}
-    </span>
+    <div
+      className="flex shrink-0 gap-1 overflow-auto sm:w-40 sm:flex-col md:w-48"
+      ref={list}
+      role="listbox"
+      aria-label={t('actions.versionHistory')}
+      onKeyDown={(e) => {
+        const count = versions.length
+        let next = selected
+        switch (e.key) {
+          case 'ArrowDown':
+          case 'ArrowRight':
+            next = Math.min(count, selected + 1)
+            break
+          case 'ArrowUp':
+          case 'ArrowLeft':
+            next = Math.max(0, selected - 1)
+            break
+          case 'Home':
+            next = 0
+            break
+          case 'End':
+            next = count
+            break
+          default:
+            return
+        }
+        e.preventDefault()
+        const option = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=option]')[next]
+        option?.focus()
+        option?.click()
+      }}
+    >
+      {[null, ...versions].map((version, index) => {
+        const by = version?.savedBy ?? frame.updatedBy
+        const date = new Date(version?.savedAt ?? frame.updatedAt)
+        return (
+          <Pressable
+            key={version?.id ?? 'current'}
+            role="option"
+            aria-selected={selected === index}
+            tabIndex={selected === index ? 0 : -1}
+            disabled={disabled}
+            title={by + ' · ' + date.toLocaleString(getLocale())}
+            className="w-[calc(50%-2px)] shrink-0 rounded-control px-3 py-2.5 max-sm:py-1.5 text-body hover:bg-sub aria-selected:bg-paper-deep sm:w-full"
+            onClick={(event) => {
+              select(index)
+              event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+            }}
+          >
+            <span className="flex items-center justify-between gap-1 font-medium">
+              {version ? 'v' + (versions.length - index + 1) : t('panels.historyCurrent')}
+              {index === selected && <CheckIcon size="rail" className="text-brand" />}
+            </span>
+            <span className="mt-1 flex items-center gap-1 text-label text-ink-soft">
+              {version?.savedByKind === 'agent' && <AgentIcon name={by} size={12} />}
+              <span className="truncate">{version?.savedByKind === 'user' ? by : agentDisplayName(by)}</span>
+            </span>
+            <span className="mt-0.5 block truncate text-caption text-ink-soft">
+              {date.toLocaleString(getLocale(), {
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+                second: '2-digit',
+              })}
+            </span>
+          </Pressable>
+        )
+      })}
+    </div>
   )
 }
 
-/** The version's HTML at its own size, scaled to fit; no scripts run. */
-function VersionPreview({ title, version }: { title: string; version: Shown }) {
-  const w = Math.min(PREVIEW_W, window.innerWidth - 110)
-  const scale = Math.min(1, w / version.width)
+function useVersion(frameId: string, id?: string) {
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<{ id: string; version?: FrameVersion }>()
+  useEffect(() => {
+    if (!id) return
+    const controller = new AbortController()
+    api.frameVersion(frameId, id, controller.signal).then(
+      (version) => {
+        if (!controller.signal.aborted) setResult({ id, version })
+      },
+      () => {
+        if (!controller.signal.aborted) setResult({ id })
+      },
+    )
+    return () => controller.abort()
+  }, [frameId, id, attempt])
+  const match = result && result.id === id ? result : undefined
+  return {
+    loaded: match?.version,
+    retry:
+      match && !match.version
+        ? () => {
+            setResult(undefined)
+            setAttempt(attempt + 1)
+          }
+        : undefined,
+  }
+}
+
+function Preview({
+  title,
+  version,
+  retry,
+}: {
+  title: string
+  version?: Pick<FrameVersion, 'html' | 'width' | 'height'>
+  retry?: () => void
+}) {
+  const t = useT()
+  const area = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  const [actual, setActual] = useState(false)
+  useEffect(() => {
+    if (!area.current) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setSize(entry.contentRect)
+    })
+    observer.observe(area.current)
+    return () => observer.disconnect()
+  }, [])
+  const fit = version ? Math.min(1, size.width / version.width, size.height / version.height) : 1
+  const scale = actual ? 1 : fit
   return (
-    <div
-      className="mt-3.5 overflow-auto rounded-card border border-line bg-surface"
-      style={{ height: Math.min(version.height * scale, window.innerHeight * 0.55) }}
-    >
-      <iframe
-        className="pointer-events-none origin-top-left border-0"
-        title={title}
-        srcDoc={version.html}
-        sandbox=""
-        tabIndex={-1}
-        style={{ width: version.width, height: version.height, transform: `scale(${scale})` }}
-      />
+    <div className="flex min-h-0 min-w-0 flex-col gap-2 rounded-card bg-canvas p-3 max-md:p-2">
+      <div className="flex min-h-7 items-center gap-2 text-label font-medium">
+        <span className="truncate">{title}</span>
+        {version && (
+          <span className="truncate font-mono text-caption font-normal text-ink-soft">
+            {Math.round(version.width)}×{Math.round(version.height)}
+          </span>
+        )}
+        {version && fit < 1 && (
+          <Button
+            variant="bare"
+            size="sm"
+            className="ml-auto font-mono max-md:px-1.5 phone:h-9"
+            aria-label={t(actual ? 'actions.zoomFit' : 'actions.zoom100')}
+            onClick={() => setActual(!actual)}
+          >
+            {Math.round(scale * 100)}%
+          </Button>
+        )}
+      </div>
+      <div className="min-h-0 flex-1" ref={area}>
+        {version ? (
+          <div className="flex size-full overflow-auto">
+            <div
+              className="relative m-auto shrink-0 overflow-clip bg-white shadow-ring"
+              style={{ width: version.width * scale, height: version.height * scale }}
+            >
+              <iframe
+                className="pointer-events-none absolute origin-top-left border-0"
+                title={title}
+                srcDoc={version.html}
+                sandbox=""
+                tabIndex={-1}
+                style={{ width: version.width, height: version.height, transform: `scale(${scale})` }}
+              />
+            </div>
+          </div>
+        ) : (
+          <div
+            className="flex size-full flex-col items-center justify-center gap-2 text-body text-ink-soft"
+            role="status"
+          >
+            {retry ? (
+              <>
+                {t('panels.historyVersionFailed')}
+                <Button onClick={retry}>{t('common.retry')}</Button>
+              </>
+            ) : (
+              t('panels.historyLoadingVersion')
+            )}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

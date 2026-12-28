@@ -26,7 +26,7 @@ import {
   type MenuId,
 } from './actions/registry'
 import { onLocaleChange, t } from './i18n'
-import { isTypingTarget } from './keys'
+import { isModalTarget, isTypingTarget } from './keys'
 import { useStore } from './store'
 
 /** One row of a native menu; `null` in a menu's items is a separator. */
@@ -186,6 +186,7 @@ export function runNativeItem(id: string, key: boolean) {
   if (!action) return
   const focused = document.activeElement
   const byKey = echoesHeardKey(action) || key
+  if (isModalTarget(focused)) return
   if (byKey && !takesKey(action, isTypingTarget(focused) || focused instanceof HTMLIFrameElement)) return
   runAction(action)
 }

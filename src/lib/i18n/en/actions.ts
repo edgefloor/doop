@@ -29,6 +29,8 @@ export const actions = {
   exportPdf: 'Export frames to PDF…',
 
   /* Edit */
+  undoChanged: 'Can’t undo this step because the design has changed.',
+  redoChanged: 'Can’t redo this step because the design has changed.',
   undo: 'Undo',
   redo: 'Redo',
   pasteOver: 'Paste over selection',

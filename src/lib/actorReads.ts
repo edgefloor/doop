@@ -4,6 +4,7 @@ import { framePageId, pageFrames } from '../../shared/pages'
 import type { Frame } from '../../shared/types'
 import { isOwnEdit, openActorSocket } from './actorFrames'
 import { hasLocalEdit, onLocalEditSettled, resetLocalEdits } from './localEdits'
+import { noteTheirSave } from './theirSaves'
 import { useStore, type State } from './store'
 
 /**
@@ -452,6 +453,9 @@ function answered(current: Reader, answer: FramesRead) {
     /* the HTML here is as new already (a stream's chunk from the room, a later read), pending
        or not, unless the frame is on a page not read */
     if (!state.stalePages[pageId] && (current.htmlAt.get(frame.id) ?? -Infinity) > frame.updatedAt) continue
+    /* The actor can catch up before the room reconnects. A newer snapshot
+       taken here would otherwise look unchanged at the next room join. */
+    if (frame.updatedAt > held.updatedAt) noteTheirSave(frame)
     taken.push(asFrame(frame, streaming.has(frame.id)))
     noteHtml(frame)
   }

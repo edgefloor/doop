@@ -23,6 +23,7 @@ import type {
   MemoryProposal,
   PeerViewport,
   Presence,
+  StreamActor,
   TaskFeedback,
   WireCanvas,
   WireFrame,
@@ -68,9 +69,6 @@ export interface Notice {
   busy?: boolean
   details?: NoticeDetails
 }
-
-/** Who is streaming into a frame: enough to name, color and identify them. */
-type StreamActor = { name: string; color: string; agentKey?: string }
 
 /** A frame title or Layers frame row can carry an open Inspector to the
  *  next frame. Surface picks, paste and undo still clear it. */

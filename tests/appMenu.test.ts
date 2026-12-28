@@ -200,6 +200,24 @@ describe('runNativeItem', () => {
     expect(host.openShortcuts).toHaveBeenCalledOnce()
   })
 
+  it.each(['modal', 'confirm-dialog', 'select-content'])('leaves %s in charge even for global keys', (slot) => {
+    const host = stubHost()
+    setActionHost(host)
+    const dialog = document.createElement('div')
+    dialog.dataset.slot = slot
+    const button = document.createElement('button')
+    dialog.append(button)
+    document.body.append(dialog)
+    button.focus()
+    runNativeItem('palette', true)
+    runNativeItem('shortcuts', false)
+    expect(host.openPalette).not.toHaveBeenCalled()
+    expect(host.openShortcuts).not.toHaveBeenCalled()
+    dialog.remove()
+    runNativeItem('palette', true)
+    expect(host.openPalette).toHaveBeenCalledOnce()
+  })
+
   it('keeps the canvas keyboard rules for a key equivalent', () => {
     const host = stubHost()
     setActionHost(host)

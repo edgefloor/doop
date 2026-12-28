@@ -11,6 +11,11 @@ page: [INDEX.md](INDEX.md).
   `effects.ts` handles commit and rollback for the action modules. For a frame edit, start in `frames.ts`.
   `versions.ts` groups edits into versions, `restore.ts` restores them, `streams.ts` handles incoming chunks,
   and `playback.ts` controls what viewers see while a frame is being written.
+  Room init includes active stream and reveal identities for this canvas only. The client
+  replaces its badge list on each join and rereads actor frames whose reveal ended while
+  disconnected, even at the same revision. A newer room or actor snapshot with no known
+  author counts as a possible collaborator save for guarded undo (`roomJoin.test.ts`,
+  `actorReadsClient.test.ts`).
 
 - Write boundary (`server/journal.ts`): every operation is one transaction over the in-memory
   state. `runOperation` opens it (an MCP tool call, detached from its HTTP request; a resident tool

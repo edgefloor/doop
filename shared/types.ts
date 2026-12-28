@@ -436,6 +436,8 @@ export interface Actor {
   agentKey?: string
 }
 
+export type StreamActor = Pick<Actor, 'name' | 'color' | 'agentKey'>
+
 export interface Presence {
   clientId: string
   /** Authenticated identity for people, shared across their connections. */
@@ -765,6 +767,8 @@ export type ServerMessage =
       /** the join's `actorReads` was taken: this browser reads frames' HTML from the canvas's
        *  actor, and the room sends it frames without their HTML (but a stream's) */
       actorReads?: true
+      /** Active appends and reveals at join. Older servers omit this snapshot. */
+      streams?: Record<string, StreamActor>
       presences: Presence[]
       activity: ActivityItem[]
       tasks: AgentTask[]

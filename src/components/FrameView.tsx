@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { Frame } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { isCanvasElement } from '../lib/drawing'
+import { isModalTarget } from '../lib/keys'
 import { cn } from '../lib/utils'
 import { useElementMove } from './ElementMove'
 import { useFrameEditors } from './frame/useFrameEditors'
@@ -170,7 +171,7 @@ export const FrameView = memo(function FrameView({
   useEffect(() => {
     if (!probe) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') closePopovers()
+      if (e.key === 'Escape' && !isModalTarget(e.target)) closePopovers()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

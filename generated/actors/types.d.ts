@@ -741,6 +741,7 @@ type DryRunFrameMetaCommand =
     | ({
           type: "restore-version"
           frameId: string
+          ifUpdatedAt?: number
           version: {
               html: string
               width: number

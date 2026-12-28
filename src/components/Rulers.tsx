@@ -5,7 +5,7 @@ import { useStoreWithEqualityFn } from 'zustand/traditional'
 import type { CanvasGuide } from '../../shared/types'
 import { currentPageCanvas } from '../lib/pages'
 import { commitGuide, newGuide, visibleGuides } from '../lib/guides'
-import { isTypingTarget } from '../lib/keys'
+import { isModalTarget, isTypingTarget } from '../lib/keys'
 import { boundsOf, formatRulerValue, rulerTicks } from '../lib/rulers'
 import { snapFrame } from '../lib/snap'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -425,7 +425,7 @@ export const GuideLines = memo(function GuideLines({ stage }: { stage: RefObject
     function onKey(e: KeyboardEvent) {
       const s = useStore.getState()
       const id = s.selectedGuideId
-      if (!id || isTypingTarget(e.target)) return
+      if (!id || isModalTarget(e.target) || isTypingTarget(e.target)) return
       if (e.key === 'Escape') return s.selectGuide(null)
       if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.repeat) return
       /* a guide out of sight (rulers off, chrome hidden, another page, a
