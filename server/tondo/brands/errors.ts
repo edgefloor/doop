@@ -5,3 +5,9 @@ export class BrandError extends Error {
     this.status = status
   }
 }
+
+export class StaleBrandReview extends BrandError {
+  constructor() {
+    super(409, 'The canvas changed. Review again.')
+  }
+}

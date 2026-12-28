@@ -138,8 +138,13 @@ export function registerBrandTools(server: McpServer, ctx: ToolContext) {
       annotations: read,
       inputSchema: application,
     },
-    async (input) =>
-      text(await brandService.review(member(input), input.canvas_id, { kit: pin(input), mode: input.mode })),
+    async (input) => {
+      const { reviewToken, changes, conflicts } = await brandService.review(member(input), input.canvas_id, {
+        kit: pin(input),
+        mode: input.mode,
+      })
+      return text({ reviewToken, changes, conflicts })
+    },
   )
 
   server.registerTool(

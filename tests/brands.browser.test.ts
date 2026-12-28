@@ -3,7 +3,7 @@ import { findBrowserPath } from '../server/screenshot.ts'
 import { pagePerTest, serveBuilt, type BuiltServer } from './browser.ts'
 import { freePort, startServer, type Server } from './harness.ts'
 
-describe.skipIf(!findBrowserPath())('Brand kits at phone width', () => {
+describe.skipIf(!findBrowserPath())('Brand kits', () => {
   let web: BuiltServer
   let server: Server
   const pages = pagePerTest()
@@ -84,4 +84,133 @@ describe.skipIf(!findBrowserPath())('Brand kits at phone width', () => {
     expect(saved).toContainEqual(expect.objectContaining({ markdown: expect.stringContaining('Use clear space.') }))
     expect(saved).toContainEqual(expect.objectContaining({ markdown: expect.stringContaining('Mark.svg') }))
   }, 30000)
+  it('previews the real frame, protects a newer edit and keeps it through a linked update', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1280, height: 840 })
+    await page.goto(web.origin)
+    const canvasId = await page.evaluate(async () => {
+      async function send(path: string, body: unknown, method = 'POST') {
+        const response = await fetch('/api/' + path, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        if (!response.ok) throw new Error(await response.text())
+        return response.json()
+      }
+      await send('auth/sign-up/email', { name: 'Designer', email: 'kit-update@test.dev', password: 'password12345' })
+      await send('me/onboarding', { role: null, intent: null }, 'PUT')
+      const kit = {
+        name: 'Tidal Radio',
+        visibility: 'personal',
+        content: {
+          logos: [],
+          assets: [],
+          guidelines: 'Keep contrast high.',
+          variants: [],
+          components: [],
+          typography: [],
+          spacing: [],
+          colors: [
+            { name: '--signal', value: '#f45026' },
+            { name: '--paper', value: '#f4e8cc' },
+          ],
+        },
+      }
+      const { id, version } = await send('tondo/brands/save', kit)
+      const base = { id, version }
+      const { canvasId } = await send('tondo/brands/create', {
+        name: 'July dates',
+        application: { kit: base, mode: 'linked' },
+      })
+      await send('canvases/' + canvasId + '/tokens/--signal', { value: '#fb4176' }, 'PUT')
+      await send('canvases/' + canvasId + '/frames', {
+        name: 'July poster',
+        width: 400,
+        height: 580,
+        html: '<html><body style="background:var(--paper);color:var(--signal)">Entry €15</body></html>',
+      })
+      kit.content.colors = [
+        { name: '--signal', value: '#c5fb46' },
+        { name: '--paper', value: '#d3e2ff' },
+      ]
+      await send('tondo/brands/save', { ...kit, base })
+      return canvasId as string
+    })
+    const press = async (label: string) => page.locator('::-p-aria([name="' + label + '"][role="button"])').click()
+    const preview = async (signal: string) => {
+      await page.waitForFunction(
+        (signal) => {
+          const after = document.querySelector<HTMLIFrameElement>('iframe[title="With changes"]')
+          return (
+            after &&
+            after.getBoundingClientRect().width > 60 &&
+            after.srcdoc.includes('--signal:' + signal) &&
+            after.srcdoc.includes('--paper:#d3e2ff')
+          )
+        },
+        {},
+        signal,
+      )
+      const frames = await page.$$eval('[data-slot=modal] iframe', (nodes) =>
+        nodes.map((node) => {
+          const frame = node as HTMLIFrameElement
+          return {
+            sandbox: frame.getAttribute('sandbox'),
+            width: frame.getBoundingClientRect().width,
+            price: frame.srcdoc.includes('Entry €15'),
+          }
+        }),
+      )
+      expect(frames).toHaveLength(2)
+      for (const frame of frames) {
+        expect(frame.sandbox).toBe('')
+        expect(frame.price).toBe(true)
+        expect(frame.width).toBeGreaterThan(60)
+      }
+    }
+    const route = web.origin + '/brands?apply=' + canvasId
+    await page.goto(route)
+    await press('Review version 2')
+    await preview('#fb4176')
+    await page.setViewport({ width: 720, height: 360 })
+    await page.waitForFunction(() => {
+      const current = document.querySelector('[aria-label="--signal"]')?.getBoundingClientRect()
+      const after = document.querySelector('iframe[title="With changes"]')?.getBoundingClientRect()
+      return current && after && current.left > after.right && current.bottom < innerHeight && after.width > 60
+    })
+    await page.focus('[aria-label="--signal"] [role=radio]:first-child')
+    await page.keyboard.press('ArrowRight')
+    await page.waitForSelector('[aria-label="--signal"] [role=radio]:last-child:focus')
+    await page.keyboard.press('Space')
+    await preview('#c5fb46')
+    await page.waitForSelector('[data-slot=modal-actions] button:last-child:enabled')
+    const path = '/api/canvases/' + canvasId
+    const newer = await page.evaluate(
+      async (path) =>
+        (
+          await fetch(path + '/tokens/--signal', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ value: '#ff9933' }),
+          })
+        ).ok,
+      path,
+    )
+    expect(newer).toBe(true)
+    await press('Apply version 2')
+    await page.waitForSelector('[role=alert]')
+    await page.setViewport({ width: 375, height: 720 })
+    await press('Review again')
+    await preview('#ff9933')
+    expect(await page.$eval('[data-slot=modal]', (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await press('Apply version 2')
+    await page.waitForFunction((id) => location.pathname === '/c/' + id, {}, canvasId)
+    await page.goto(route)
+    await page.waitForFunction(() => document.body.innerText.includes('Linked to Tidal Radio, version 2'))
+    const saved = await page.evaluate(async (path) => (await (await fetch(path)).json()).frames[0].html, path)
+    expect(saved).toContain('--signal:#ff9933')
+    expect(saved).toContain('--paper:#d3e2ff')
+    expect(saved).toContain('Entry €15')
+  })
 })

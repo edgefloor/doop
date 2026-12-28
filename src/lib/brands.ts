@@ -1,4 +1,11 @@
-import type { BrandContent, BrandLink, BrandReview, BrandSave, BrandSnapshot } from '../../shared/brands'
+import type {
+  BrandContent,
+  BrandDecisions,
+  BrandLink,
+  BrandReview,
+  BrandSave,
+  BrandSnapshot,
+} from '../../shared/brands'
 import {
   resourceChoices,
   type BrandApplication,
@@ -43,10 +50,10 @@ export const brandApi = {
   extract: (canvasId: string) => request<BrandContent>(base + 'extract', { canvasId }),
   website: (url: string, authorized: boolean) => request<BrandContent>(base + 'website', { url, authorized }),
   link: (canvasId: string) => request<BrandLink | null>(base + 'link', { canvasId }),
-  review: (canvasId: string, application: BrandApplication) =>
-    request<BrandReview>(base + 'review', { canvasId, application }),
-  apply: async (canvasId: string, application: BrandApplication, reviewToken: string) => {
-    await request(base + 'apply', { canvasId, application, reviewToken })
+  review: (canvasId: string, application: BrandApplication, decisions?: BrandDecisions) =>
+    request<BrandReview>(base + 'review', { canvasId, application, decisions }),
+  apply: async (canvasId: string, application: BrandApplication, reviewToken: string, decisions?: BrandDecisions) => {
+    await request(base + 'apply', { canvasId, application, reviewToken, decisions })
   },
   create: (name: string, application: BrandApplication) =>
     request<{ canvasId: string }>(base + 'create', { name, application }),

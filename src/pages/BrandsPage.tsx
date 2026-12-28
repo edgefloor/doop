@@ -173,7 +173,7 @@ export default function BrandsPage() {
                   )}
                 </div>
               )}
-              {targetId && <CanvasTarget id={targetId} versions={versions} onUpdate={setApplication} />}
+              {targetId && <CanvasTarget id={targetId} versions={versions} />}
               {catalog.error && <LoadError error={catalog.error} retry={catalog.retry} />}
               {kits.length ? (
                 <div className={grid}>

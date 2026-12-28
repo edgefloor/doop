@@ -12,9 +12,15 @@ copies of images and a `brand-kit` guide for Orbit. Existing frames that use tho
 their values. Hardcoded frame styles are left alone.
 
 For a linked update, open the canvas menu on Home, choose **Apply brand kit**, then **Review version**.
-The review compares the current canvas to its pinned version. Local conflicts block the write. Resolve the listed
-differences on the canvas or create a separate design. If the design system changes after review, review it again.
-Components removed from the kit remain local so their instances keep working.
+Compare a frame that uses the changed tokens with its proposed appearance. The preview uses the frame's
+current HTML and components. It shows token changes only, including theme overrides and aliases. Choose another
+matching frame from the frame menu. The list also shows changes to the link, guide and components.
+
+When changing versions of the same linked kit, **Keep local** preserves a customized token, including all
+its theme values or a local deletion. **Use kit** takes the incoming token or removes it if the kit dropped it.
+Kept differences can appear again on later updates. A conflicting guide, component or invalid alias still
+blocks the update. Components removed from the kit stay local. If the canvas changes during review, choose
+**Review again** to load the latest state. Choices reset to **Keep local**.
 
 ## Scope and setup
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { errorMessage } from '@/lib/api'
+import { ApiError, errorMessage } from '@/lib/api'
 import { brandApi } from '@/lib/brands'
 import { t, useT } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
@@ -11,6 +11,7 @@ export type WorkspaceAssets = Awaited<ReturnType<typeof brandApi.assets>>
 type Canvases = Awaited<ReturnType<typeof brandApi.canvases>>
 
 export function brandError(error: unknown) {
+  if (error instanceof ApiError && error.body.code === 'stale_review') return t('brands.artworkStale')
   return errorMessage(error, t('brands.error'))
 }
 
