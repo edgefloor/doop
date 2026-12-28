@@ -228,10 +228,11 @@ export function OrbitSuggestions({
   const kind = suggestionKind(scope, target)
   return (
     <div key={kind} className="grid grid-cols-[auto_auto] gap-1.5 p-0.5">
+      {/* Reserve two lines so a shorter suggestion does not move the chat on selection. */}
       {suggestions[kind].map((key) => (
         <Chip
           key={key}
-          className="h-auto min-h-7 min-w-0 justify-center rounded-control px-1.5 py-1 text-center text-caption text-balance whitespace-normal [overflow-wrap:anywhere] opacity-100 disabled:opacity-50 phone:min-h-9"
+          className="h-auto min-h-10 min-w-0 justify-center rounded-control px-1.5 py-1 text-center text-caption text-balance whitespace-normal [overflow-wrap:anywhere] opacity-100 disabled:opacity-50 phone:min-h-9"
           disabled={disabled}
           onClick={() => onInsert(t(key))}
         >

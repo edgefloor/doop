@@ -1,9 +1,13 @@
 import { agentDisplayName } from '../lib/roleDisplayName'
-import { useLayoutEffect, useMemo, useRef } from 'react'
-import { useStore } from '../lib/store'
+import { useId, useLayoutEffect, useMemo, useRef } from 'react'
+import { canEditOpenCanvas, useStore } from '../lib/store'
 import { authClient } from '../lib/auth'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
+import { focusComposerOnClick } from '../hooks/use-mobile'
+import { retryReply, startReply, useReplyDisabled } from './chatReply'
+import { Button } from './ui/button'
+import { MessageSquareIcon } from './ui/icons'
 import { AgentIcon } from './AgentIcon'
 import { DotMatrix } from './ui/dot-matrix'
 import { Tooltip } from './ui/tooltip'
@@ -21,6 +25,8 @@ export function AgentChat({ className }: { className?: string }) {
   const feedback = useStore((s) => s.feedback)
   const { data: session } = authClient.useSession()
   const userId = session?.user.id
+  const canEdit = useStore(canEditOpenCanvas)
+  const disabled = useReplyDisabled(userId)
   const turns = useMemo(() => chatTurns(tasks, feedback, userId), [tasks, feedback, userId])
   const key = chatTurnsKey(turns)
   const scroller = useRef<HTMLDivElement>(null)
@@ -45,19 +51,28 @@ export function AgentChat({ className }: { className?: string }) {
       className={cn('flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain px-3 py-3', className)}
     >
       {turns.map((turn) => (
-        <ChatExchange key={turn.id} turn={turn} />
+        <ChatExchange key={turn.id} turn={turn} userId={canEdit ? userId : undefined} disabled={disabled} />
       ))}
     </section>
   )
 }
 
-function ChatExchange({ turn }: { turn: ChatTurn }) {
+function ChatExchange({ turn, userId, disabled }: { turn: ChatTurn; userId?: string; disabled: boolean }) {
+  const promptId = useId()
   const t = useT()
   return (
     <>
       <div className="flex max-w-[85%] flex-col items-end gap-1 self-end">
+        {turn.id !== turn.taskId && (
+          <span className="max-w-full truncate text-caption text-ink-soft" title={turn.taskText}>
+            {t('panels.chatReplyTo', { prompt: turn.taskText })}
+          </span>
+        )}
         {!turn.mine && <span className="text-caption text-ink-faint">{turn.from}</span>}
-        <p className="rounded-card bg-sub px-2.5 py-1.5 text-body break-words whitespace-pre-line text-ink">
+        <p
+          id={promptId}
+          className="rounded-card bg-sub px-2.5 py-1.5 text-body break-words whitespace-pre-line text-ink"
+        >
           {turn.text}
         </p>
       </div>
@@ -79,6 +94,31 @@ function ChatExchange({ turn }: { turn: ChatTurn }) {
             </span>
           </Tooltip>
           <AgentAnswer turn={turn} />
+          {userId && turn.canReply && (
+            <Button
+              variant="bare"
+              size="sm"
+              className="-ml-1.5 self-start gap-1 px-1.5 phone:min-h-9"
+              aria-describedby={promptId}
+              disabled={disabled}
+              onClick={(event) => startReply(turn, userId, focusComposerOnClick(event))}
+            >
+              <MessageSquareIcon className="size-3.5" />
+              {t('panels.chatReply')}
+            </Button>
+          )}
+          {userId && turn.canRetry && (
+            <Button
+              variant="danger-solid"
+              size="pill"
+              className="self-start phone:min-h-9"
+              aria-describedby={promptId}
+              disabled={disabled}
+              onClick={() => void retryReply(turn, userId)}
+            >
+              {t('panels.activityRetry')}
+            </Button>
+          )}
         </div>
       )}
     </>

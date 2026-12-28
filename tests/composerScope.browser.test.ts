@@ -110,3 +110,37 @@ describe.skipIf(!findBrowserPath())('composer scope chip', () => {
     expect(await chat()).toEqual(resting)
   })
 })
+
+describe.skipIf(!findBrowserPath())('replying to an earlier task', () => {
+  const pages = pagePerTest()
+  const card: AgentTask = {
+    ...PROMPTS[0]!,
+    agentName: 'Doop',
+    endedAt: 2000,
+    reply: 'Updated the ticket card.',
+  }
+
+  it.each([false, true])('keeps the original draft and the panel open on Escape (touch %s)', async (touch) => {
+    const page = await pages.open()
+    await page.setViewport({ width: touch ? 360 : 1600, height: 800, isMobile: touch, hasTouch: touch })
+    await openCanvasPage(page, [canvasFrame({ id: 'hero', name: 'Hero', x: 0, y: 0, width: 300, height: 200 })])
+    await page.evaluate((task) => window.canvasPageHarness.setTasks([task]), card)
+    if (touch) await page.tap('button[aria-label^="Agents"]')
+    await page.waitForSelector(FIELD, { visible: true })
+    await page.type(FIELD, 'A separate request')
+    const trigger = CHAT + ' button::-p-text(Reply)'
+    const reply = 'textarea[aria-label="Reply"]'
+    await page.waitForSelector(trigger, { visible: true })
+    if (touch) await page.tap(trigger)
+    else {
+      await page.focus(trigger)
+      await page.keyboard.press('Enter')
+    }
+    await page.waitForSelector(reply, { visible: true })
+    expect(await page.$eval(reply, (field) => field === document.activeElement)).toBe(!touch)
+    await page.type(reply, 'Keep the illustration, just calm the typography')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(FIELD, { visible: true })
+    expect(await page.$eval(FIELD, (field) => (field as HTMLTextAreaElement).value)).toBe('A separate request')
+  })
+})
