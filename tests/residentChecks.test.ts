@@ -1035,30 +1035,47 @@ it('lets API models inspect canvas data in Code Mode and still finish an unedite
   }
 })
 
-it('restores a feedback conversation without crossing task or requester boundaries', async () => {
+function replyToCard(id: string, status: string, text: string) {
   const agentName = actor().name
   const task: AgentTask = {
-    id: 'original',
+    id,
     agentName,
     color: '#000',
-    status: 'Which heading?',
+    status,
     startedAt: 1,
     endedAt: 2,
     queuedBy: 'Ann',
     queuedByUserId: OWNER,
     reply: 'The blue one.',
+    frameIds: [notesId],
   }
   const reply: TaskFeedback = {
-    id: 'current',
+    id: 'reply-' + id,
     taskId: task.id,
     canvasId,
     agentName,
     targetAgent: agentName,
     from: 'Ann',
     fromUserId: OWNER,
-    text: 'What about that color?',
+    text,
     at: 100,
   }
+  return { task, reply }
+}
+
+it('restores a feedback conversation without crossing task or requester boundaries', async () => {
+  const otherCanvas = store.createCanvas('Other', OWNER)
+  const outside = actions.createFrame(
+    otherCanvas.id,
+    { name: 'Elsewhere', width: 300, height: 100, html: page('Private'), x: 0, y: 0 },
+    actor(),
+  )!
+  actions.setGuideline(canvasId, 'Brand', 'Private design rules', actor())
+  store.getCanvas(canvasId)!.decisionCaptureEnabled = false
+  const { task, reply } = replyToCard('original', 'Which heading?', 'What about that color on https://example.com?')
+  task.frameIds = [notesId, 'deleted', outside.id, hoursId]
+  task.attachments = [hoursId]
+  task.scope = { frameId: notesId, selector: '#old-selection' }
   const earlier = {
     ...reply,
     id: 'earlier',
@@ -1102,7 +1119,57 @@ it('restores a feedback conversation without crossing task or requester boundari
     [{ type: 'text', text: earlier.reply }],
     expect.stringContaining(reply.text),
   ])
+  const prompt = String(request.messages.at(-1)?.content)
+  expect(prompt.startsWith(reply.text)).toBe(true)
+  expect(prompt).not.toContain(task.status)
+  expect(prompt).not.toContain(earlier.text)
+  expect(prompt).toContain(notesId)
+  expect(prompt).toContain('Notes')
+  for (const hidden of ['deleted', outside.id, hoursId, '#old-selection', 'Private design rules', 'Lanes'])
+    expect(prompt).not.toContain(hidden)
+  expect(prompt).toContain('list_guidelines')
+  expect(prompt).toContain('Decision capture is off')
+  expect(prompt).toContain('view_website')
+  expect(prompt.match(/https:\/\/example\.com/g)).toHaveLength(1)
 })
+
+it.each(['external harness', 'mixed Orbit queue', 'missing answer'])(
+  'keeps the task topic with each reply in a standalone kickoff (%s)',
+  async (scenario) => {
+    const first = replyToCard('first', 'Typography', 'Make it quieter')
+    if (scenario === 'missing answer') delete first.task.reply
+    const requests = [first]
+    if (scenario === 'mixed Orbit queue') requests.push(replyToCard('second', 'Logo', 'Make it larger'))
+    const feedback = requests.map(({ reply }) => reply)
+    actions.hydrateLogs({
+      tasks: new Map([[canvasId, requests.map(({ task }) => task)]]),
+      feedback: new Map([[canvasId, feedback]]),
+      decisions: new Map(),
+      proposals: new Map(),
+    })
+    const external = vi.fn(async (_req: LocalHarnessRequest) => ({ success: true, text: 'Done' }))
+    const run = vi.fn(async (_req: AgentTurnRequest) => ({
+      stop_reason: 'end_turn',
+      content: [{ type: 'text', text: 'Done' }],
+    }))
+    const harness = scenario === 'external harness'
+    mocks.pickRunner.mockResolvedValue({
+      label: 'Mock',
+      userId: OWNER,
+      ...(harness ? { provider: 'claude-local', runHarness: external } : { provider: 'anthropic-key', run }),
+    })
+    resident.onFeedback(canvasId)
+    await vi.waitFor(() => expect(feedback.every((item) => item.completedAt)).toBe(true))
+    expect(harness ? external : run).toHaveBeenCalledTimes(1)
+    if (!harness) expect(run.mock.calls[0]![0].messages).toHaveLength(1)
+    const prompt = harness ? external.mock.calls[0]![0].prompt : run.mock.calls[0]![0].messages[0]!.content
+    for (const { task, reply } of requests) {
+      expect(prompt).toContain(`(about the work "${task.status}"): "${reply.text}"`)
+      if (task.reply) expect(prompt).not.toContain(task.reply)
+    }
+    expect(prompt).not.toContain(notesId)
+  },
+)
 
 it('enforces the same live canvas grant for harness calls and sandbox calls', async () => {
   const { bindCanvasTools } = await import('../server/resident/execTool.ts')

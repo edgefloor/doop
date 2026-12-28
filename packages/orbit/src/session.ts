@@ -12,6 +12,8 @@ export interface Exchange {
 }
 
 export interface SessionOptions<T> extends Omit<AgentOptions<T>, 'history'> {
+  /** Alternate prompt when a restored or seeded transcript supplies the context. */
+  promptWithHistory?: string
   session?: {
     store: SessionStore
     /** The user's words, without the host's private context or attachments. */
@@ -47,16 +49,25 @@ function recent(exchanges: Exchange[]) {
 }
 
 /** Run a turn sequence and let the host accept the final answer after verification. */
-export async function runSession<T = string>({ session, ...options }: SessionOptions<T>) {
+export async function runSession<T = string>({ session, promptWithHistory, ...options }: SessionOptions<T>) {
   const snapshot = await session?.store.load()
   const saved = snapshot === undefined ? undefined : restore(snapshot)
   const exchanges = recent(saved?.exchanges ?? (await session?.seed?.()) ?? [])
-  const result = await runAgent({ ...options, history: { ...transcript<T>(exchanges), cacheKey: saved?.cacheKey } })
+  const prompt = exchanges.length ? (promptWithHistory ?? options.prompt) : options.prompt
+  const result = await runAgent({
+    ...options,
+    prompt,
+    history: { ...transcript<T>(exchanges), cacheKey: saved?.cacheKey },
+  })
   return {
     ...result,
     async commit(reply: string) {
       if (!session || options.signal?.aborted || result.stop === 'refusal' || result.stop === 'aborted') return
-      const next = recent([...exchanges, { prompt: session.prompt, reply }])
+      // Imported exchanges may carry extra host fields. Keep only the public text.
+      const next = recent([...exchanges, { prompt: session.prompt, reply }]).map(({ prompt, reply }) => ({
+        prompt,
+        reply,
+      }))
       await session.store.save(JSON.stringify({ version: 1, cacheKey: result.history.cacheKey, exchanges: next }))
     },
   }

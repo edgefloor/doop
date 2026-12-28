@@ -156,6 +156,20 @@ async function sweep(canvasId: string) {
 
 type RunOutcome = 'ran' | 'idle' | 'no-model'
 
+/** A card records the frames it touched. Recheck them on this canvas before
+ * mentioning them as leads, without reinstating a selection or its references. */
+function followUpFrames(canvasId: string, task: AgentTask | undefined): string {
+  if (!task?.frameIds) return ''
+  const frames = task.frameIds.flatMap((id) => {
+    const frame = store.getFrame(id)
+    if (frame?.canvasId !== canvasId || frame.demo || task.attachments?.includes(id)) return []
+    return [`${id} (${JSON.stringify(frame.name.slice(0, 100))})`]
+  })
+  return frames.length
+    ? `\nFrames touched by the original task: ${frames.join(', ')}. Inspect the relevant ones before editing.`
+    : ''
+}
+
 /**
  * Work one requester's queue for one agent. A run bills exactly one person:
  * the account behind the oldest claimable item, resolved BEFORE anything is
@@ -174,10 +188,11 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
   const runnerFilter = runnerKey(runner)
   /* Only work that predates per-user attribution falls back to the canvas
      owner — a real requester never bills a collaborator or the owner. */
-  const canvasOwner = store.getCanvas(canvasId)?.ownerId
+  const { ownerId: canvasOwner, workspaceId } = store.getCanvas(canvasId) ?? {}
   const allowed = async () =>
     (!env.TONDO_HOSTED || !!(payer && (await membership(payer)).selected)) &&
-    canEditCanvas(payer || canvasOwner, { id: canvasId })
+    (await canEditCanvas(payer || canvasOwner, { id: canvasId })) &&
+    store.getCanvas(canvasId)?.workspaceId === workspaceId
   if (!(await allowed())) {
     stalled.add(key)
     return 'idle'
@@ -293,13 +308,15 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
 
     const canvas = store.getCanvas(canvasId)
     const sections: string[] = []
+    const correction =
+      items.length && signalsEnabled()
+        ? `\nFor each one that says the earlier work is wrong, misses something they had asked for, or is not what they wanted, call mark_correction with its number before you start. A request for something new or more needs no call.`
+        : ''
     if (items.length > 0) {
       sections.push(
         `New human feedback on this canvas:\n` +
           items.map((i, n) => `${n + 1}. ${i.from} (about the work "${i.about}"): "${i.text}"`).join('\n') +
-          (signalsEnabled()
-            ? `\nFor each one that says the earlier work is wrong, misses something they had asked for, or is not what they wanted, call mark_correction with its number before you start. A request for something new or more needs no call.`
-            : ''),
+          correction,
       )
     }
     function describeScope(scope: AgentTask['scope']): string {
@@ -384,16 +401,19 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       !claimed.length &&
       !comments.length &&
       actions.pipelineOf(cards[0]!).length === 1
-    const kickoff =
-      sections.join('\n\n') +
+    const canvasContext =
       `\n\nA link to a page is /c/${canvasId}?page=<id>. Use get_canvas for page management.` +
       (store.getCanvas(canvasId)?.decisionCaptureEnabled === false ? `\n\n${DECISION_CAPTURE_OFF}` : '') +
       (store.getGuidelines(canvasId).length
         ? '\n\nThis canvas has design guidelines. Use list_guidelines and read each relevant guide with get_guidelines before editing. Follow its rules.'
-        : '') +
-      (urls.length > 0
-        ? `\n\nThe request references ${urls.join(', ')}. Use view_website for read-only inspection or import_webpage for an editable snapshot. Mark sources for a separate design as_reference=true and preserve them.`
-        : '') +
+        : '')
+    const websiteContext = urls.length
+      ? 'Use view_website for read-only inspection or import_webpage for an editable snapshot. Mark sources for a separate design as_reference=true and preserve them.'
+      : ''
+    const kickoff =
+      sections.join('\n\n') +
+      canvasContext +
+      (websiteContext ? `\n\nThe request references ${urls.join(', ')}. ${websiteContext}` : '') +
       `\n\nAddress everything above now.` +
       (allowNoChange
         ? ' For questions about the design or a review, inspect the relevant frames first. If the person only wants a review, an answer, a discussion or a pause, you MUST call finish_without_changes last with your full reply (up to 4000 characters). Text alone leaves the task failed. Never use it for a requested edit.'
@@ -502,6 +522,17 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
         closingText = result.text
         if (crashed) actions.agentSummary(canvasId, actor, result.text)
       } else {
+        // Orbit can omit the task quote only after loading the accepted conversation.
+        const reply = claimed.length === 1 && !cards.length && !comments.length ? claimed[0] : undefined
+        const kickoffWithHistory = reply
+          ? (correction ? `1. ${reply.from}: "${reply.text}"${correction}` : reply.text) +
+            followUpFrames(
+              canvasId,
+              tasks.find((task) => task.id === reply.taskId),
+            ) +
+            canvasContext +
+            (websiteContext ? `\n\n${websiteContext}` : '')
+          : undefined
         const result = await runOrbitTask({
           target,
           canvasId,
@@ -514,6 +545,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
           system,
           runTools,
           kickoff,
+          kickoffWithHistory,
           runState,
           allowed,
           canceled,
@@ -525,6 +557,9 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
         turnsUsed = result.turns
         commitSession = result.commit
         if (canceled() || result.stop === 'aborted') return 'ran'
+        // A public reply can seed a later session, even if its snapshot is missing.
+        if (!(await allowed())) throw new Error('Canvas editor access required')
+        if (canceled()) return 'ran'
         if (result.stop === 'refusal') {
           await actions.setAgentStatus(canvasId, actor, "Couldn't address that feedback", { failed: true })
           refused = true
@@ -623,8 +658,11 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
     }
     if (canceled()) return 'ran'
     if (finished && !blockedWebsiteAccess && !noMutation && !unverifiedMutation) {
+      // recordWorkReply trims and bounds the public answer. Keep exactly what the person saw.
       // A storage failure must never requeue already applied canvas writes.
-      await commitSession?.(summary).catch((error: unknown) => console.error('[orbit] could not save session', error))
+      const reply = (cards[0] ?? claimed[0])?.reply
+      if (summary.trim() && reply)
+        await commitSession?.(reply).catch((error: unknown) => console.error('[orbit] could not save session', error))
       for (const f of claimed) await actions.completeTaskFeedback(canvasId, f.id)
       await settleComments(canvasId, comments, actor, { ok: true, summary }, runState)
       /* a card moves to the next agent in its pipeline, or finishes here */
