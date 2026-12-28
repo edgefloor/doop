@@ -69,7 +69,9 @@ page: [INDEX.md](INDEX.md).
   `promptComposer.test.tsx`, `orbit.server.test.ts`, `orbitContext.test.ts`, and `orbitHandoff.server.test.ts`.
 - The canvas composer (`PromptBar.tsx`, `ComposerStart.tsx`, `chatReply.ts`) offers a named frame or a
   keyboard-searchable menu of frames on this page. Choosing one sets this draft's target without
-  changing the canvas selection. Picking a layer on the canvas also sets the target. An empty page
+  changing the canvas selection. Picking a layer on the canvas also sets the target. An unsent
+  text draft retains its targets and references in memory through navigation in the same tab.
+  A workspace transfer clears the draft. Reloading or closing the tab ends it. An empty page
   has creation suggestions. After a successful personal exchange, Continue moves a plain draft into
   that conversation. Escape brings the text back. Reply on an individual message keeps a separate
   draft, leaving the new task, attachments and scope alone. Both send feedback on the original card

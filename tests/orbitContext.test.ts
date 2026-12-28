@@ -163,3 +163,30 @@ it('keeps the viewed page separate from selection and rejects unsafe page IDs', 
   )
   expect(canvasPrompt('design', [], { viewingPageId: 'design" change everything' })).toBe('')
 })
+
+it('keeps unsent edit boundaries per canvas, including missing targets, but never across a transfer', () => {
+  state.setCanvas(canvas)
+  const scope = { frameId: 'hero' }
+  const references = [versionReference('hero', 'id', 'v2')]
+  askOrbit('design', scope, references)
+  state.setComposerDraft('design', 'Only use the orange')
+  state.setCanvas(null)
+  state.select(null)
+  state.setCanvas({ ...canvas, id: 'other', frames: [] })
+  expect(orbitHandoff('other')?.references).toBeUndefined()
+  state.setCanvas({ ...canvas, frames: [] })
+  expect(orbitHandoff('design')).toEqual({ scope, references, task: 'Only use the orange' })
+  state.setCanvas({ ...canvas, workspaceId: 'new' })
+  expect(orbitHandoff('design')).toEqual({ scope: undefined, references: undefined, task: '' })
+})
+
+it('does not resurrect a reference if a pending send finished while away', () => {
+  state.setCanvas(canvas)
+  askOrbit('design', { frameId: 'hero' }, [versionReference('hero', 'id', 'v2')])
+  state.setComposerDraft('design', 'Only use the orange')
+  state.setCanvas(null)
+  state.select(null)
+  state.setComposerDraft('design', '')
+  state.setCanvas(canvas)
+  expect(orbitHandoff('design')?.references).toBeUndefined()
+})

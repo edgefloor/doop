@@ -4,7 +4,7 @@ import { elementIdSelector, isElementId } from '../../shared/elementId'
 import type { OrbitContext, OrbitReference } from '../../shared/orbitContext'
 import type { CardScope, CardTarget, ClientCanvas, Frame } from '../../shared/types'
 import { elementIdAt, readDocument } from './layers'
-import { canEditOpenCanvas, pickedSelectors, useStore, type State } from './store'
+import { canEditOpenCanvas, orbitSelectionKey, pickedSelectors, useStore, type State } from './store'
 
 // A version’s display number belongs to the list the designer saw. Only the
 // stable identifiers travel with a task, including through Copy for Codex.
@@ -55,12 +55,8 @@ export function isCurrentTarget(canvas: Pick<ClientCanvas, 'frames'>, target: Ca
   }
 }
 
-function selectionKey(s: Omit<Selection, 'canvas'>) {
-  return JSON.stringify([s.selectedIds, s.selectedId, s.selectedElement, s.selectedElements])
-}
-
 function currentDraft(s: State) {
-  const selection = selectionKey(s)
+  const selection = orbitSelectionKey(s)
   if (s.orbitDraft?.selection === selection) return s.orbitDraft
   const { references, scope } = s.orbitDraft?.context ?? {}
   // A peer deleting a frame can clear the selection. Keep the missing chip
@@ -99,7 +95,7 @@ export function useOrbitDraft(canvasId: string) {
   const selectedElement = useStore((s) => s.selectedElement)
   const selectedElements = useStore((s) => s.selectedElements)
   const selection = useMemo(
-    () => (active ? selectionKey({ selectedIds, selectedId, selectedElement, selectedElements }) : undefined),
+    () => (active ? orbitSelectionKey({ selectedIds, selectedId, selectedElement, selectedElements }) : undefined),
     [active, selectedIds, selectedId, selectedElement, selectedElements],
   )
   const stored = useStore((s) => s.orbitDraft)
@@ -113,7 +109,7 @@ export function useOrbitDraft(canvasId: string) {
 
   function setContext(context: OrbitContext) {
     const s = useStore.getState()
-    if (s.canvas?.id === canvasId && selection && selectionKey(s) === selection)
+    if (s.canvas?.id === canvasId && selection && orbitSelectionKey(s) === selection)
       useStore.setState({ orbitDraft: { selection, context } })
   }
 
@@ -142,7 +138,7 @@ export function askOrbit(canvasId: string, scope: CardScope, references?: OrbitC
   else s.setSelectedElement(null)
   useStore.setState({
     orbitDraft: {
-      selection: selectionKey(useStore.getState()),
+      selection: orbitSelectionKey(useStore.getState()),
       context: { scope, references: references ?? s.orbitDraft?.context.references },
     },
   })

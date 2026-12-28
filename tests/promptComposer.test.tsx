@@ -808,6 +808,16 @@ describe('the Agents tab composer', () => {
     expect(mocks.addCard).not.toHaveBeenCalled()
     expect(composer().value).toBe('Match the spacing')
     expect(useStore.getState().selectedIds).toEqual(['first', 'middle', 'last'])
+    // Navigate to Files and back with a bare canvas URL before sending.
+    const open = useStore.getState().canvas
+    await act(async () => root.unmount())
+    container.remove()
+    useStore.getState().setCanvas(null)
+    useStore.getState().select(null)
+    useStore.getState().setCanvas(open)
+    await render()
+    expect(useStore.getState().selectedIds).toEqual([])
+    expect(composer().value).toBe('Match the spacing')
     await press('Enter')
     expect(mocks.addCard).toHaveBeenCalledExactlyOnceWith(
       canvas.id,

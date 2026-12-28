@@ -74,6 +74,34 @@ export interface Notice {
  *  next frame. Surface picks, paste and undo still clear it. */
 type SelectionOptions = { keepInspector?: boolean }
 
+export function orbitSelectionKey(
+  s: Pick<State, 'selectedIds' | 'selectedId' | 'selectedElement' | 'selectedElements'>,
+) {
+  return JSON.stringify([s.selectedIds, s.selectedId, s.selectedElement, s.selectedElements])
+}
+
+function switchComposer(s: State, canvas: ClientCanvas | null): Partial<State> {
+  const previous = s.canvas
+  if (canvas?.id === previous?.id && canvas?.workspaceId === previous?.workspaceId) return {}
+  const awayContexts = { ...s.awayContexts }
+  if (previous && s.composerDrafts[previous.id]?.trim()) {
+    awayContexts[previous.id] = { workspaceId: previous.workspaceId, context: s.orbitDraft?.context }
+  }
+  const next: Partial<State> = { awayContexts, orbitDraft: undefined }
+  if (!canvas) return next
+  const saved = awayContexts[canvas.id]
+  if (!saved) return next
+  delete awayContexts[canvas.id]
+  if (saved.workspaceId !== canvas.workspaceId) {
+    // A transfer can change both the audience and the instructions the draft referenced.
+    next.composerDrafts = { ...s.composerDrafts, [canvas.id]: '' }
+  } else if (saved.context && s.composerDrafts[canvas.id]?.trim()) {
+    // Opening the canvas needn't reselect the artwork. A later pick still retargets the draft.
+    next.orbitDraft = { selection: orbitSelectionKey(s), context: saved.context }
+  }
+  return next
+}
+
 export interface State {
   canvas: ClientCanvas | null
   presences: Record<string, Presence>
@@ -230,6 +258,8 @@ export interface State {
   /** the composer's unsent text per canvas — collapsing the panel or
    *  switching tabs unmounts the field and must not eat the draft */
   composerDrafts: Record<string, string>
+  /** In-memory only. Keep the edit boundary with unsent text during a trip to Files. */
+  awayContexts: Record<string, { workspaceId?: string; context?: OrbitContext }>
   /** Temporary for this visit. A positional selection is frozen until the person picks again. */
   orbitDraft?: { selection: string; context: OrbitContext }
   composerSend: ComposerSend | null
@@ -554,6 +584,7 @@ export const useStore = create<State>((set, get) => ({
   cropRequest: null,
   composerFocusAt: 0,
   composerDrafts: {},
+  awayContexts: {},
   composerSend: null,
   following: null,
   selectedIds: [],
@@ -613,9 +644,7 @@ export const useStore = create<State>((set, get) => ({
                     .map((f) => [f.id, true as const]),
                 )
               : {},
-        ...((canvas?.id !== s.canvas?.id || canvas?.workspaceId !== s.canvas?.workspaceId) && {
-          orbitDraft: undefined,
-        }),
+        ...switchComposer(s, canvas),
         ...(s.findOrigin &&
           canvas &&
           !canvasPages(canvas).some((p) => p.id === s.findOrigin?.pageId) && { findOrigin: null }),
