@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Frame } from '../../shared/types'
 import { useStore } from '../lib/store'
+import { HtmlDraftRecovery } from './HtmlDraftRecovery'
 import { useFrameHtmlEditor } from '../hooks/use-frame-html-editor'
 import {
   copyFramePng,
@@ -94,7 +95,8 @@ export function Inspector({
   style?: CSSProperties
 }) {
   const t = useT()
-  const { draft, saveState, htmlReady, failure, discard, onHtmlChange, setEditing } = useFrameHtmlEditor(frame)
+  const { draft, saveState, htmlReady, failure, discard, retry, onHtmlChange, setEditing } = useFrameHtmlEditor(frame)
+  const [reviewing, setReviewing] = useState(false)
   const [discarding, setDiscarding] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
   /* a PDF can take a while, and the button is where the person is looking,
@@ -112,6 +114,7 @@ export function Inspector({
   const [copyFrame, setCopyFrame] = useState(frame.id)
   if (copyFrame !== frame.id) {
     setCopyFrame(frame.id)
+    setReviewing(false)
     setDiscarding(false)
     setHtmlCopy('idle')
     setCopiedUrl(false)
@@ -371,17 +374,15 @@ export function Inspector({
             {failure && (
               <div className="mt-2 grid gap-1.5">
                 <p role="alert" className="text-caption text-warning-ink">
-                  {failure === 'conflict' ? t('inspector.htmlConflict') : t('inspector.saveFailed')}
+                  {failure === 'conflict' ? t('inspector.htmlConflict') : t('inspector.draftFailed')}
                 </p>
                 <div className="flex flex-wrap gap-1">
-                  {failure === 'retry' && (
-                    <Button
-                      size="sm"
-                      className="phone:min-h-10"
-                      variant="ghost"
-                      disabled={!htmlReady}
-                      onClick={() => onHtmlChange(draft)}
-                    >
+                  {failure === 'conflict' ? (
+                    <Button size="sm" className="phone:min-h-10" variant="ghost" onClick={() => setReviewing(true)}>
+                      {t('inspector.reviewHtml')}
+                    </Button>
+                  ) : (
+                    <Button size="sm" className="phone:min-h-10" variant="ghost" disabled={!htmlReady} onClick={retry}>
                       {t('common.retry')}
                     </Button>
                   )}
@@ -406,6 +407,7 @@ export function Inspector({
                 />
               </div>
             )}
+            {reviewing && <HtmlDraftRecovery frameId={frame.id} onClose={() => setReviewing(false)} />}
             {htmlCopy === 'failed' && (
               <p className="pt-2 text-caption text-accent-ink">{t('inspector.copyHtmlFailed')}</p>
             )}

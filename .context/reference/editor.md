@@ -296,12 +296,15 @@ page: [INDEX.md](INDEX.md).
   Switching frames or closing the panel submits the last edit immediately. Pending and failed
   drafts belong to their frame for this canvas visit. Returning to a frame restores its draft,
   and streamed HTML waits until the field loses focus and the draft has saved. Each draft saves
-  against the revision shown when editing began, advanced only by its own successful saves. Only
-  successful edits enter undo. Failed drafts remain available to copy, download, retry after a
-  transient failure, or discard with confirmation to return to the current frame. The wide title
-  bar reports pending saves and failed drafts. Unloading the document with a dirty HTML draft
-  requests a browser warning. Drafts are not stored across visits.
-  Tests in `inspectorAutosave.test.tsx` and `inspectorPageLoading.test.tsx`.
+  against the revision shown when editing began, advanced only by its own successful saves.
+  The title bar keeps failed drafts reachable during reconnects and at every width. Review
+  (`HtmlDraftRecovery.tsx`) can copy or discard a draft even after deletion or loss of edit access.
+  Retry uses the original revision. A refusal with identical saved HTML clears the draft without
+  claiming an undo step. On conflict, editing stays local. Review shows the server's reply beside
+  the draft. Applying replaces only that reviewed revision after confirmation, as one undo step.
+  A newer edit requires another review. The browser warns on unload and in-app `navigate` links
+  ask before leaving with dirty HTML. Drafts are held only for this visit.
+  Tests in `inspectorAutosave.test.tsx`, `inspectorPageLoading.test.tsx` and `inspectorRecovery.browser.test.ts`.
 - Rulers and guides (`src/components/Rulers.tsx`, math in `src/lib/rulers.ts`): ⇧R or the zoom menu
   toggles `<canvas>` rulers docked on the stage's top and left edges (the top bar and the floating
   chrome step in by `RULER_PX`) (remembered under

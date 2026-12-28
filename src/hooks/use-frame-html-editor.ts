@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore as useDraftStore } from 'zustand'
 import type { Frame } from '../../shared/types'
 import { api, ApiError, errorMessage } from '../lib/api'
-import { editorSession, type EditorSession, type HtmlSource } from '../lib/editorSession'
+import { editorSession, type EditorSession, type HtmlChange, type HtmlSource } from '../lib/editorSession'
 import { beginFrameSave } from '../lib/frameSaves'
 import { recordUpdate, trackSave } from '../lib/history'
 import { t } from '../lib/i18n'
 import { frameHtmlReady } from '../lib/pages'
-import { useStore } from '../lib/store'
+import { canEditOpenCanvas, useStore } from '../lib/store'
+import { frameConflict } from '../lib/frameMutations'
+import { hasLocalEdit } from '../lib/localEdits'
 
 /* Rewriting the textarea for a large frame can cost 25ms per streamed chunk. */
 const HTML_PULL_MS = 250
@@ -19,13 +21,41 @@ const writes = new Map<string, Promise<void>>()
 function submit(
   session: EditorSession,
   id: string,
-  change: { html: string; state: 'dirty'; base: HtmlSource },
+  change: HtmlChange & { base: HtmlSource },
   finish: () => void,
+  reviewing = false,
 ) {
   const { htmlDrafts } = session
   const { html: value, base } = change
+  function markSaved() {
+    if (htmlDrafts.getState()[id] !== change) return
+    const saved = { state: 'saved' as const }
+    htmlDrafts.setState({ [id]: saved })
+    window.setTimeout(() => {
+      if (htmlDrafts.getState()[id] !== saved) return
+      const { [id]: _expired, ...rest } = htmlDrafts.getState()
+      htmlDrafts.setState(rest, true)
+    }, 1500)
+  }
+
+  /* The HTTP answer can be all we get while the room is reconnecting.
+     Never revive a removed frame or cover a newer broadcast or local edit. */
+  function receive(frame: Frame) {
+    const state = useStore.getState()
+    const current = state.canvas?.frames.find((f) => f.id === id)
+    if (!current || current.canvasId !== frame.canvasId || frame.id !== id || current.updatedAt > frame.updatedAt)
+      return false
+    if (current.updatedAt < frame.updatedAt && !hasLocalEdit(id) && !state.streams[id]) state.upsertFrame(frame)
+    return true
+  }
+
   async function save() {
     try {
+      const state = useStore.getState()
+      if (!canEditOpenCanvas(state) || !state.canvas?.frames.some((frame) => frame.id === id)) {
+        htmlDrafts.setState({ [id]: { ...change, failure: 'retry' } })
+        return
+      }
       const prior = writes.get(id)
       const savedFrame = prior
         ? await api.updateFrame(
@@ -43,24 +73,35 @@ function submit(
       // Already queued saves still need this revision after navigation, but
       // their undo steps and notices must never enter a new visit.
       if (session.disposed) return
-      const entry = recordUpdate(id, { html: before }, { html: savedFrame.html })
+      receive(savedFrame)
+      const entry = recordUpdate(id, { html: before }, { html: savedFrame.html }, reviewing)
       if (entry) entry.version = savedFrame.updatedAt
-      if (htmlDrafts.getState()[id] !== change) return
-      const saved = { state: 'saved' as const }
-      htmlDrafts.setState({ [id]: saved })
-      window.setTimeout(() => {
-        if (htmlDrafts.getState()[id] !== saved) return
-        const { [id]: _expired, ...rest } = htmlDrafts.getState()
-        htmlDrafts.setState(rest, true)
-      }, 1500)
+      markSaved()
     } catch (err) {
-      if (htmlDrafts.getState()[id] === change) {
-        const conflict = err instanceof ApiError && err.status === 409
-        htmlDrafts.setState({ [id]: { ...change, failure: conflict ? 'conflict' : 'retry' } })
-        useStore
-          .getState()
-          .pushNotice(conflict ? t('inspector.htmlConflict') : errorMessage(err, t('inspector.saveFailed')))
+      if (htmlDrafts.getState()[id] !== change) return
+      const conflict = err instanceof ApiError && err.status === 409
+      const frame = frameConflict(err)
+      const remote =
+        frame &&
+        typeof frame.html === 'string' &&
+        Number.isSafeInteger(frame.updatedAt) &&
+        frame.updatedAt > base.updatedAt &&
+        receive(frame)
+          ? { html: frame.html, updatedAt: frame.updatedAt }
+          : undefined
+      /* The first request may have landed without a reply. Equality proves
+         the draft is there, but not who saved it. Don't invent an undo step. */
+      if (remote?.html === value) {
+        markSaved()
+        useStore.getState().pushNotice(t('inspector.alreadySaved'))
+        return
       }
+      useStore
+        .getState()
+        .pushNotice(conflict ? t('inspector.htmlConflict') : errorMessage(err, t('inspector.draftFailed')))
+      htmlDrafts.setState({
+        [id]: { ...change, failure: conflict ? 'conflict' : 'retry', remote, notice: useStore.getState().notice },
+      })
     } finally {
       finish()
     }
@@ -71,9 +112,38 @@ function submit(
   })
   writes.set(id, pending)
   trackSave(pending, session)
+  return pending
 }
 
-export function useFrameHtmlEditor({ id, html, updatedAt }: Frame) {
+/** A retry uses the original revision. Only a confirmed comparison may
+ *  replace the revision the person reviewed, even if a newer one is visible. */
+export function saveHtmlDraft(id: string, draft: HtmlChange) {
+  const session = editorSession()
+  const state = useStore.getState()
+  const base = draft.remote ?? draft.base
+  if (
+    !base ||
+    !draft.failure ||
+    session.htmlDrafts.getState()[id] !== draft ||
+    !canEditOpenCanvas(state) ||
+    !state.canvas?.frames.some((frame) => frame.id === id) ||
+    !frameHtmlReady(state, id) ||
+    state.streams[id]
+  )
+    return
+  const change = { state: 'dirty' as const, html: draft.html, name: draft.name, base }
+  session.htmlDrafts.setState({ [id]: change })
+  return submit(session, id, change, beginFrameSave(id), true)
+}
+
+export function discardHtmlDraft(id: string, draft: HtmlChange) {
+  const { htmlDrafts } = editorSession()
+  if (!draft.failure || htmlDrafts.getState()[id] !== draft) return
+  const { [id]: _discarded, ...rest } = htmlDrafts.getState()
+  htmlDrafts.setState(rest, true)
+}
+
+export function useFrameHtmlEditor({ id, name, html, updatedAt }: Frame) {
   const session = editorSession()
   const { htmlDrafts } = session
   const edit = useDraftStore(htmlDrafts, (drafts) => drafts[id])
@@ -90,6 +160,9 @@ export function useFrameHtmlEditor({ id, html, updatedAt }: Frame) {
   if (source.id !== id || source.htmlReady !== htmlReady) {
     setSource({ id, htmlReady })
     setField(initial)
+  } else if (dirty?.base && (dirty.html !== field.text || dirty.base !== field.base)) {
+    // Review can edit the same draft while the Inspector stays mounted.
+    setField({ text: dirty.html, base: dirty.base })
   }
 
   /* Focus defers remote changes until blur. A failed or pending draft also
@@ -112,16 +185,21 @@ export function useFrameHtmlEditor({ id, html, updatedAt }: Frame) {
 
   function onHtmlChange(value: string) {
     if (session.disposed || !frameHtmlReady(useStore.getState(), id)) return
+    /* A rejected revision cannot autosave. Keep edits local until review. */
+    if (dirty?.failure === 'conflict') {
+      htmlDrafts.setState({ [id]: { ...dirty, html: value } })
+      return
+    }
     queued.current?.cancel()
     const finish = beginFrameSave(id)
-    const change = { html: value, state: 'dirty' as const, base: field.base }
+    const change = { html: value, name, state: 'dirty' as const, base: dirty?.base ?? field.base }
     htmlDrafts.setState({ [id]: change })
-    setField({ text: value, base: field.base })
+    setField({ text: value, base: change.base })
 
     function flush() {
       window.clearTimeout(timer)
       queued.current = null
-      submit(session, id, change, finish)
+      void submit(session, id, change, finish)
     }
     const timer = window.setTimeout(flush, 700)
     queued.current = {
@@ -134,9 +212,7 @@ export function useFrameHtmlEditor({ id, html, updatedAt }: Frame) {
   }
 
   function discard() {
-    if (!dirty?.failure || htmlDrafts.getState()[id] !== dirty) return
-    const { [id]: _discarded, ...rest } = htmlDrafts.getState()
-    htmlDrafts.setState(rest, true)
+    if (dirty) discardHtmlDraft(id, dirty)
     setField({ text: html, base: { html, updatedAt } })
   }
 
@@ -146,6 +222,9 @@ export function useFrameHtmlEditor({ id, html, updatedAt }: Frame) {
     saveState: edit?.state ?? 'idle',
     failure: dirty?.failure,
     discard,
+    retry: () => {
+      if (dirty?.failure === 'retry') void saveHtmlDraft(id, dirty)
+    },
     onHtmlChange,
     setEditing,
   }

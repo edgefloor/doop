@@ -4,6 +4,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Frame } from '../shared/types'
 import { Inspector } from '../src/components/Inspector'
+import { CanvasSaveStatus } from '../src/components/HtmlDraftRecovery'
+import { saveHtmlDraft } from '../src/hooks/use-frame-html-editor'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { api, ApiError } from '../src/lib/api'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
@@ -251,4 +253,106 @@ it('retries a failed draft against its original revision after returning to the 
   expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'local' }, 1)
   expect(editorSession().history.undo).toEqual([])
   expect(container.textContent).toContain('This frame changed')
+})
+
+it('recognizes a retry whose reply was lost without claiming a second write or undo', async () => {
+  const committed = { ...a, html: 'already on the server', updatedAt: 2 }
+  vi.mocked(api.updateFrame)
+    .mockRejectedValueOnce(new TypeError('connection closed'))
+    .mockRejectedValueOnce(new ApiError(409, JSON.stringify({ frame: committed })))
+  type(committed.html)
+  await tick()
+  const retry = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!
+  await act(async () => {
+    retry.click()
+    retry.click()
+  })
+  expect(vi.mocked(api.updateFrame).mock.calls).toEqual([
+    ['a', { html: committed.html }, 1],
+    ['a', { html: committed.html }, 1],
+  ])
+  expect(editorSession().htmlDrafts.getState().a).toEqual({ state: 'saved' })
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject(committed)
+  expect(editorSession().history.undo).toEqual([])
+  expect(useFrameSaves.getState().pending).toEqual({})
+})
+
+it('keeps new typing local during a conflict and undoes only the reviewed change', async () => {
+  const remote = { ...a, html: 'Friday', updatedAt: 2 }
+  vi.mocked(api.updateFrame).mockRejectedValueOnce(new ApiError(409, JSON.stringify({ frame: remote })))
+  type('Autumn Saturday')
+  await tick()
+  type('Autumn Friday')
+  await tick()
+  expect(api.updateFrame).toHaveBeenCalledTimes(1)
+  show(null)
+  const draft = editorSession().htmlDrafts.getState().a
+  if (draft?.state !== 'dirty') throw new Error('missing draft')
+  expect(draft.remote).toEqual({ html: 'Friday', updatedAt: 2 })
+  vi.mocked(api.updateFrame).mockResolvedValueOnce({ ...a, html: 'Autumn Friday', updatedAt: 3 })
+  await saveHtmlDraft('a', draft)
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Autumn Friday' }, 2)
+  expect(editorSession().history.undo).toMatchObject([
+    {
+      frameId: 'a',
+      before: { html: 'Friday' },
+      after: { html: 'Autumn Friday' },
+      version: 3,
+      discrete: true,
+    },
+  ])
+})
+
+it('does not clear a draft when a matching conflict reply trails a newer room edit', async () => {
+  const slow = holdSave()
+  type('mine')
+  await tick()
+  const latest = { ...a, html: 'theirs', updatedAt: 3 }
+  act(() => useStore.getState().upsertFrame(latest))
+  await act(async () => slow.reject(new ApiError(409, JSON.stringify({ frame: { ...a, html: 'mine', updatedAt: 2 } }))))
+  expect(editorSession().htmlDrafts.getState().a).toMatchObject({ html: 'mine', failure: 'conflict' })
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject(latest)
+})
+
+it('keeps a queued draft for copying after demotion, and never saves it to a deleted frame', async () => {
+  type('kept')
+  act(() => useStore.getState().setRole('view', false))
+  show(null)
+  await tick()
+  const draft = editorSession().htmlDrafts.getState().a
+  if (draft?.state !== 'dirty') throw new Error('missing draft')
+  expect(draft).toMatchObject({ failure: 'retry', html: 'kept' })
+  await saveHtmlDraft('a', draft)
+  useStore.getState().setCanvas({ id: 'c', name: 'Canvas', frames: [b], createdAt: 1, updatedAt: 1 })
+  await saveHtmlDraft('a', draft)
+  expect(api.updateFrame).not.toHaveBeenCalled()
+  expect(useFrameSaves.getState().pending).toEqual({})
+})
+
+it('offers the right draft after a panel close, including copy-only recovery after losing edit access', async () => {
+  vi.mocked(api.updateFrame).mockRejectedValue(new TypeError('offline'))
+  type('first draft')
+  await tick()
+  show(b)
+  type('second draft')
+  await tick()
+  show(null)
+  act(() => root.render(<CanvasSaveStatus connected={false} readOnly={false} />))
+  const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Review unsaved drafts (2)"]')!
+  act(() => trigger.click())
+  const code = () => document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!
+  expect(code().value).toBe('first draft')
+  const picker = document.querySelector<HTMLButtonElement>('[role="dialog"] [role="combobox"]')!
+  act(() => picker.focus())
+  act(() => {
+    picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+  })
+  const second = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent === 'B')!
+  act(() => second.click())
+  expect(code().value).toBe('second draft')
+  act(() => useStore.getState().setRole('view', false))
+  expect(code().readOnly).toBe(true)
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('Try again')
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Copy')
+  expect(api.updateFrame).toHaveBeenCalledTimes(2)
 })

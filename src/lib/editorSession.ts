@@ -7,6 +7,7 @@ import { createStore } from 'zustand/vanilla'
 import type { HistoryEntry } from './history'
 import type { FlagQueue } from './frameMutations'
 import type { Flags } from './theirSaves'
+import type { Notice } from './store'
 
 export interface StylePriority {
   selector: string
@@ -18,9 +19,18 @@ export interface HtmlSource {
   updatedAt: number
 }
 
-type HtmlDraft =
-  | { html: string; state: 'dirty'; base?: HtmlSource; failure?: 'conflict' | 'retry' }
-  | { state: 'saved' }
+export interface HtmlChange {
+  html: string
+  state: 'dirty'
+  name?: string
+  base?: HtmlSource
+  failure?: 'conflict' | 'retry'
+  /** The version returned by the refused save, pinned while comparing. */
+  remote?: HtmlSource
+  notice?: Notice | null
+}
+
+type HtmlDraft = HtmlChange | { state: 'saved' }
 
 /** One visit to a canvas. Already submitted writes may finish after navigation,
  *  but they cannot publish into a later visit, even to the same canvas. */
