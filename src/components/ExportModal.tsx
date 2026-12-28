@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../lib/api'
+import { PresentationActions } from './PresentationActions'
 import { PrintColors, type InkWrite } from './PrintColors'
 import type { Frame } from '../../shared/types'
 import { navigate } from '../lib/navigate'
@@ -17,6 +18,7 @@ import { useExportTargets } from '../integrations/optionalIntegrations'
 import type { ExportChecklist, ExportTarget } from '../integrations'
 import { ImportStepFooter, ImportStepHeader, SourcePicker } from './ImportSources'
 import { Button } from './ui/button'
+import { PdfPageMenu } from './PdfPageMenu'
 import { FrameThumb } from './FramePreview'
 import { Checkbox } from './ui/checkbox'
 import { AppIcon } from './ui/brand-mark'
@@ -39,6 +41,14 @@ function checklistCopy(t: Translate, destination: string, count: number, target?
         note: t('panels.exportPdfHint'),
         action: count > 1 ? t('panels.exportDownloadPdfPages', { count }) : t('panels.exportDownloadPdf'),
       }
+    case 'presentation':
+      return {
+        icon: <AppIcon brand="presentation" size={40} />,
+        title: t('panels.presentationTitle'),
+        lede: t('panels.presentationLede'),
+        note: t('panels.presentationNote'),
+        action: t('panels.shareCopyLink'),
+      }
     case 'print':
       return {
         icon: <AppIcon brand="pdf" size={40} />,
@@ -54,9 +64,8 @@ function checklistCopy(t: Translate, destination: string, count: number, target?
 /**
  * The top bar's Export, in two steps: a picker of destinations mirroring the
  * import modal's source cards, then the page's frames as a checklist (the
- * canvas selection pre-checked, or every frame when nothing is selected).
- * A PDF binds the checked frames into one document, a page per frame in
- * reading order. An integration can open its own dialog immediately.
+ * canvas selection pre-checked). PDF, print and presentations share their page order and
+ * selection for this dialog only. Integrations keep their own layer order.
  */
 export function ExportModal({
   frames,
@@ -66,7 +75,7 @@ export function ExportModal({
 }: {
   /** every frame on the current page, in layer order */
   frames: Frame[]
-  /** frame ids checked when the modal opens; empty checks them all */
+  /** frame ids checked when the modal opens; empty starts PDFs with visible frames */
   initialSelection: string[]
   readOnly?: boolean
   onClose: () => void
@@ -78,11 +87,32 @@ export function ExportModal({
     Dialog: React.ComponentType<{ frames: Frame[]; onClose(): void }>
     frames: Frame[]
   } | null>(null)
-  /* a PDF's pages follow reading order, so the list shows that order and
-     the PDF takes the checked frames in exactly that order (re-sorting only
-     the checked ones could regroup the rows) */
-  const paged = destination === 'pdf' || destination === 'print'
-  const listed = paged ? readingOrder(frames) : frames
+  const presenting = destination === 'presentation'
+  const paged = presenting || destination === 'pdf' || destination === 'print'
+  const canvasOrder = useMemo(() => readingOrder(frames), [frames])
+  const [pageOrder, setPageOrder] = useState<Frame[] | null>(null)
+  const listed = paged ? (pageOrder ?? canvasOrder) : frames
+  // Only an explicit pick can include a hidden frame, even in a shift-click range.
+  const visible = listed.filter((frame) => !frame.hidden).map((frame) => frame.id)
+  const all = frames.map((frame) => frame.id)
+  const pages = useChecklist(visible, {
+    initial: () => (initialSelection.length ? initialSelection : visible),
+    limit: MAX_PDF_FRAMES,
+  })
+  const integration = useChecklist(all, { initial: () => (initialSelection.length ? initialSelection : all) })
+  const { selected, capped, set: setSelected, checkbox } = paged ? pages : integration
+  const chosen = listed.filter((frame) => selected.has(frame.id))
+  const pageNumbers = new Map(chosen.map((frame, i) => [frame.id, i]))
+  const hasHidden = paged && visible.length < frames.length
+
+  function movePage(frame: Frame, target: Frame) {
+    // Move one row in the full list. Unchecking and rechecking keeps its place.
+    const next = [...listed]
+    next.splice(listed.indexOf(frame), 1)
+    next.splice(listed.indexOf(target), 0, frame)
+    setPageOrder(next.every((item, i) => item === canvasOrder[i]) ? null : next)
+  }
+
   const colorSave = useRef<Promise<boolean>>(Promise.resolve(true))
   const failedColors = useRef(new Map<string, InkWrite>())
   const inkSession = useRef<AbortController | null>(null)
@@ -94,17 +124,6 @@ export function ExportModal({
   const [colorSaveError, setColorSaveError] = useState(false)
   const [waitingForColors, setWaitingForColors] = useState(false)
   const [print, setPrint] = useState<PrintPdfOptions>({ bleedMm: DEFAULT_BLEED_MM, cropMarks: true, pdfx: 'x4' })
-  const pdfLimit = paged ? MAX_PDF_FRAMES : undefined
-  const {
-    selected,
-    capped,
-    set: setSelected,
-    checkbox,
-  } = useChecklist(
-    listed.map((frame) => frame.id),
-    { initial: () => (initialSelection.length ? initialSelection : frames.map((frame) => frame.id)), limit: pdfLimit },
-  )
-  const chosen = listed.filter((frame) => selected.has(frame.id))
   /* the server refuses a longer PDF: keep the checklist open until it fits */
   const overPdfLimit = paged && chosen.length > MAX_PDF_FRAMES
   const t = useT()
@@ -198,6 +217,12 @@ export function ExportModal({
             icon: <AppIcon brand="pdf" />,
           },
           {
+            id: 'presentation',
+            title: t('panels.presentationTitle'),
+            blurb: t('panels.presentationBlurb'),
+            icon: <AppIcon brand="presentation" />,
+          },
+          {
             id: 'print',
             title: t('panels.exportPrintSource'),
             blurb: t('panels.exportPrintSourceBlurb'),
@@ -211,50 +236,98 @@ export function ExportModal({
     body = target.connectStep(() => setDestination(null), openIntegrations)
   } else {
     const copy = checklistCopy(t, destination, chosen.length, target)
+    const selectionError = overPdfLimit
+      ? presenting
+        ? t('panels.presentationLimit', { limit: MAX_PDF_FRAMES })
+        : `${t('panels.exportPdfMax', { count: MAX_PDF_FRAMES })} ${t('panels.exportUncheck', { count: chosen.length - MAX_PDF_FRAMES })}`
+      : presenting && chosen.some((frame) => frame.hidden)
+        ? t('panels.presentationHidden')
+        : null
     const checklist = (
       <>
         <SelectionBar
-          className="mt-5"
+          className="mt-5 flex-wrap gap-y-1"
           count={chosen.length}
           total={frames.length}
-          limit={pdfLimit}
+          limit={paged ? MAX_PDF_FRAMES : undefined}
           capped={capped}
           actions={
-            <>
-              <SelectionBarAction onClick={() => setSelected(new Set(frames.map((frame) => frame.id)))}>
-                {t('panels.exportSelectAll')}
-              </SelectionBarAction>
-              <SelectionBarAction onClick={() => setSelected(new Set())}>{t('panels.exportClear')}</SelectionBarAction>
-            </>
+            <span className="flex flex-wrap gap-x-3 gap-y-1 max-xs:gap-x-2">
+              {paged && pageOrder && (
+                <SelectionBarAction onClick={() => setPageOrder(null)}>
+                  {t('panels.exportResetOrder')}
+                </SelectionBarAction>
+              )}
+              {(!hasHidden || visible.length > 0) && (
+                <SelectionBarAction onClick={() => setSelected(hasHidden ? visible : all)}>
+                  {hasHidden ? t('panels.exportSelectVisible') : t('panels.exportSelectAll')}
+                </SelectionBarAction>
+              )}
+              <SelectionBarAction onClick={() => setSelected([])}>{t('panels.exportClear')}</SelectionBarAction>
+            </span>
           }
         />
+        {selectionError && (
+          <p role="alert" className="mb-2 px-0.5 text-caption text-accent-ink">
+            {selectionError}
+          </p>
+        )}
         <div
           className={cn(
             'rounded-panel bg-surface shadow-ring',
-            destination === 'print'
+            paged
               ? 'overflow-clip'
               : 'max-h-[calc(100dvh-390px)] overflow-y-auto sm:max-h-[min(350px,calc(100vh-390px))]',
           )}
           role="group"
           aria-label={t('panels.exportFramesAria')}
         >
-          {listed.map((frame) => (
-            <label
-              key={frame.id}
-              className="relative grid min-h-[60px] cursor-pointer grid-cols-[20px_64px_minmax(0,1fr)] items-center gap-3 border-b border-line-soft px-4 py-2.5 transition-colors select-none last:border-b-0 hover:bg-sub"
-            >
-              <Checkbox {...checkbox(frame.id)} />
-              <FrameThumb frameId={frame.id} />
-              <span className="min-w-0">
-                <span className="block truncate text-copy font-medium text-ink">
-                  {frame.name || t('panels.exportUntitled')}
-                </span>
-                <span className="block font-mono text-caption text-ink-faint">
-                  {Math.round(frame.width)} × {Math.round(frame.height)}
-                </span>
-              </span>
-            </label>
-          ))}
+          {listed.map((frame) => {
+            const name = frame.name || t('panels.exportUntitled')
+            const position = paged ? pageNumbers.get(frame.id) : undefined
+            return (
+              <div
+                key={frame.id}
+                className="flex items-center border-b border-line-soft transition-colors last:border-b-0 hover:bg-sub"
+              >
+                <label
+                  className={cn(
+                    'relative grid min-h-[60px] min-w-0 flex-1 cursor-pointer grid-cols-[20px_auto_minmax(0,1fr)] items-center gap-3 px-4 py-2.5 select-none',
+                    paged && 'max-xs:gap-2 max-xs:px-2.5',
+                  )}
+                >
+                  <Checkbox {...checkbox(frame.id)} />
+                  <FrameThumb
+                    frameId={frame.id}
+                    fit={paged}
+                    className={paged ? 'grid-cols-1 grid-rows-1 max-xs:w-10' : undefined}
+                  />
+                  <span className="min-w-0">
+                    <span
+                      title={name}
+                      className={cn(
+                        'block text-copy font-medium text-ink',
+                        paged ? 'line-clamp-2 wrap-anywhere' : 'truncate',
+                      )}
+                    >
+                      {name}
+                    </span>
+                    <span className="flex flex-wrap gap-x-2 text-caption text-ink-faint">
+                      <span className="font-mono">
+                        {Math.round(frame.width)} × {Math.round(frame.height)}
+                      </span>
+                      {paged && frame.hidden && <span className="text-ink-soft">{t('panels.exportHidden')}</span>}
+                    </span>
+                  </span>
+                </label>
+                {position !== undefined && (
+                  <div className="mr-1.5 shrink-0 sm:mr-2.5">
+                    <PdfPageMenu pages={chosen} index={position} onMove={movePage} />
+                  </div>
+                )}
+              </div>
+            )
+          })}
         </div>
         {destination === 'print' && (
           <>
@@ -263,29 +336,23 @@ export function ExportModal({
               <PrintColors
                 queueSave={readOnly ? undefined : queueSave}
                 canvasId={chosen[0].canvasId}
-                frameIds={chosen.map((frame) => frame.id)}
+                frameIds={canvasOrder.filter((frame) => selected.has(frame.id)).map((frame) => frame.id)}
               />
             )}
           </>
         )}
-        {(overPdfLimit || copy.note) && (
-          <p className={cn('mt-2 px-0.5 text-caption', overPdfLimit ? 'text-accent-ink' : 'text-ink-faint')}>
-            {overPdfLimit
-              ? `${t('panels.exportPdfMax', { count: MAX_PDF_FRAMES })} ${t('panels.exportUncheck', { count: chosen.length - MAX_PDF_FRAMES })}`
-              : copy.note}
-          </p>
-        )}
+        {!selectionError && copy.note && <p className="mt-2 px-0.5 text-caption text-ink-soft">{copy.note}</p>}
       </>
     )
     body = (
       <>
         <ImportStepHeader icon={copy.icon} title={copy.title} lede={copy.lede} />
-        {destination === 'print' ? (
+        {paged ? (
           <div className="print-export-scroll -mx-2 min-h-0 overflow-y-auto overscroll-contain px-2 pb-1">
             <fieldset className="min-w-0" disabled={waitingForColors}>
               {checklist}
             </fieldset>
-            {!readOnly && colorSaveError && (
+            {destination === 'print' && !readOnly && colorSaveError && (
               <p role="alert" className="mt-2 text-caption text-accent-ink">
                 {t('panels.exportPrintColorsFailed')}
               </p>
@@ -294,15 +361,20 @@ export function ExportModal({
         ) : (
           checklist
         )}
-        <ImportStepFooter backDisabled={waitingForColors} onBack={() => setDestination(null)}>
-          <Button
-            variant="primary"
-            disabled={!chosen.length || overPdfLimit || waitingForColors}
-            onClick={() => void run()}
-          >
-            {copy.action}
-          </Button>
-        </ImportStepFooter>
+        {presenting ? (
+          <PresentationActions frames={selectionError ? [] : chosen} onBack={() => setDestination(null)} />
+        ) : (
+          <ImportStepFooter backDisabled={waitingForColors} onBack={() => setDestination(null)}>
+            <Button
+              variant="primary"
+              className={paged ? 'min-w-0 shrink whitespace-normal max-xs:px-2' : undefined}
+              disabled={!chosen.length || overPdfLimit || waitingForColors}
+              onClick={() => void run()}
+            >
+              {copy.action}
+            </Button>
+          </ImportStepFooter>
+        )}
       </>
     )
   }
@@ -310,11 +382,12 @@ export function ExportModal({
   return (
     <Modal
       size="lg"
-      className={
-        destination === 'print'
-          ? 'grid grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden px-[18px] sm:max-w-[704px] sm:px-[26px]'
-          : undefined
-      }
+      className={cn(
+        paged &&
+          'grid grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden max-xs:px-3.5 sm:max-h-[calc(var(--app-height)-48px)]',
+        destination === 'print' && 'sm:max-w-[704px] sm:px-[26px]',
+        (presenting || destination === 'pdf') && 'sm:max-h-[min(720px,calc(var(--app-height)-48px))]',
+      )}
       onClose={() => {
         inkSession.current?.abort()
         onClose()

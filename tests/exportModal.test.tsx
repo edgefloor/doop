@@ -279,3 +279,112 @@ it('allows a retry after an ink request times out', async () => {
   expect(write).toHaveBeenCalledTimes(2)
   expect(downloadFramesPrintPdf).toHaveBeenCalledOnce()
 })
+
+it('keeps hidden drafts out of the default PDF, Select visible and shift ranges', async () => {
+  const draft = { ...base, id: 'secret', name: 'Internal', hidden: true }
+  const dialog = await open([base, draft, frames[1]!])
+  await click(card(dialog, 'PDF document'))
+  const checked = () => checkboxes(dialog).map((input) => input.checked)
+  expect(checked()).toEqual([true, false, true])
+  expect(dialog.textContent).toContain('Hidden on canvas')
+  await click(buttonNamed(dialog, 'Clear'))
+  await click(checkboxes(dialog)[0])
+  await act(async () => {
+    checkboxes(dialog)[2]!.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+  })
+  expect(checked()).toEqual([true, false, true])
+  await click(checkboxes(dialog)[1])
+  expect(checked()).toEqual([true, true, true])
+  await click(buttonNamed(dialog, 'Select visible'))
+  expect(checked()).toEqual([true, false, true])
+  await click(buttonNamed(dialog, 'Download PDF (2 pages)'))
+  expect(downloadFramesPdf).toHaveBeenCalledExactlyOnceWith('canvas', frames)
+})
+
+it('allows an explicit hidden page even when every frame is hidden', async () => {
+  const hidden = { ...base, hidden: true }
+  const dialog = await open([hidden])
+  await click(card(dialog, 'PDF document'))
+  expect(buttonNamed(dialog, 'Select visible')).toBeUndefined()
+  expect(buttonNamed(dialog, 'Download PDF')?.disabled).toBe(true)
+  await click(checkboxes(dialog)[0])
+  expect(dialog.textContent).toContain('Page 1')
+  await click(buttonNamed(dialog, 'Download PDF'))
+  expect(downloadFramesPdf).toHaveBeenCalledExactlyOnceWith('canvas', [hidden])
+})
+
+it('keeps an integration checklist in layer order with its own opening selection', async () => {
+  const send = vi.fn(async () => {})
+  vi.mocked(useExportTargets).mockReturnValue([
+    {
+      id: 'example',
+      title: 'Send frames',
+      blurb: 'Example destination',
+      icon: null,
+      frameTitle: () => 'Send frames',
+      frameHint: 'Example destination',
+      checklist: () => ({ icon: null, title: 'Send frames', lede: 'Confirm', action: 'Send' }),
+      send,
+    },
+  ])
+  const layerOrder = [{ ...base, id: 'right', x: 200, hidden: true }, base]
+  try {
+    const dialog = await open(layerOrder)
+    await click(card(dialog, 'PDF document'))
+    await click(buttonNamed(dialog, 'Clear'))
+    await click(card(dialog, 'Back'))
+    await click(card(dialog, 'Send frames'))
+    expect(dialog.textContent).not.toContain('Page 1')
+    await click(buttonNamed(dialog, 'Send'))
+    expect(send).toHaveBeenCalledExactlyOnceWith(layerOrder)
+  } finally {
+    vi.mocked(useExportTargets).mockReturnValue([])
+  }
+})
+
+async function move(dialog: Element, from: number, to: number) {
+  const trigger = buttonNamed(dialog, `Page ${from}`)!
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
+  })
+  await click(document.querySelectorAll('[role="menuitemradio"]')[to - 1])
+}
+
+it('keeps PDF order through Back, a format change and a print ink retry without rereading colors on move', async () => {
+  const { dialog } = await printDialog()
+  await move(dialog, 2, 1)
+  expect(api.printColors).toHaveBeenCalledTimes(1)
+  await click(buttonNamed(dialog, 'Back'))
+  await click(card(dialog, 'PDF document'))
+  expect(buttonNamed(dialog, 'Page 1')?.getAttribute('aria-label')).toContain('Flyer')
+  await click(buttonNamed(dialog, 'Back'))
+  await click(card(dialog, 'Print PDF (CMYK)'))
+  const write = vi
+    .spyOn(api, 'setPrintColors')
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockImplementation(async (_id, printColors) => ({ printColors }))
+  editInk(dialog.querySelector<HTMLInputElement>('[aria-label="C ink, %"]')!, '36')
+  await click(buttonNamed(dialog, 'Download print PDF'))
+  expect(downloadFramesPrintPdf).not.toHaveBeenCalled()
+  expect(dialog.querySelector('[role="alert"]')).toBeTruthy()
+  await click(buttonNamed(dialog, 'Download print PDF'))
+  expect(write).toHaveBeenCalledTimes(2)
+  expect(downloadFramesPrintPdf).toHaveBeenCalledExactlyOnceWith('canvas', [frames[1], base], {
+    bleedMm: 3,
+    cropMarks: true,
+    pdfx: 'x4',
+  })
+})
+
+it('tracks duplicate names by id and keeps a moved page in place across unchecking and rechecking', async () => {
+  const covers = ['front', 'draft', 'back'].map((id, i) => ({ ...base, id, x: i * 120, name: 'Cover' }))
+  const dialog = await open(covers)
+  await click(card(dialog, 'PDF document'))
+  await click(checkboxes(dialog)[1])
+  await move(dialog, 2, 1)
+  await click(checkboxes(dialog)[0])
+  expect(buttonNamed(dialog, 'Page 1')).toBeUndefined()
+  await click(checkboxes(dialog)[0])
+  await click(buttonNamed(dialog, 'Download PDF (2 pages)'))
+  expect(downloadFramesPdf).toHaveBeenCalledExactlyOnceWith('canvas', [covers[2], covers[0]])
+})

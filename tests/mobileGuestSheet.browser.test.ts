@@ -43,6 +43,8 @@ describe.skipIf(!findBrowserPath())('shared canvas guest authentication', () => 
   let server: Server
   let url: string
   let privateUrl: string
+  let deckUrl: string
+  let owner: Client
 
   beforeAll(async () => {
     server = await startServer({
@@ -50,11 +52,25 @@ describe.skipIf(!findBrowserPath())('shared canvas guest authentication', () => 
       BETTER_AUTH_SECRET: 'only-used-for-this-isolated-browser-test',
     })
     symlinkSync(browserRig().builtDir, path.join(server.dataDir, 'dist'), 'junction')
-    const owner = new Client(server)
+    owner = new Client(server)
     await owner.signUp('owner@example.test', 'Owner')
     const canvas = await (await owner.post('/api/canvases', { name: 'Shared design' })).json()
     await owner.patch(`/api/canvases/${canvas.id}`, { linkAccess: 'view' })
-    await owner.post(`/api/canvases/${canvas.id}/frames`, { name: 'Hero' })
+    const add = async (name: string) =>
+      (
+        await (
+          await owner.post(`/api/canvases/${canvas.id}/frames`, {
+            name,
+            width: 390,
+            height: 844,
+            html: `<button>${name}</button>`,
+          })
+        ).json()
+      ).id as string
+    const hero = await add('Hero')
+    await add('Alternate')
+    const ticket = await add('Ticket')
+    deckUrl = `${server.base}/c/${canvas.id}/proto?slide=${ticket}&slide=${hero}`
     url = `${server.base}/c/${canvas.id}`
     const locked = await (await owner.post('/api/canvases', { name: 'Private design' })).json()
     await owner.post(`/api/canvases/${locked.id}/frames`, { name: 'Hero' })
@@ -79,6 +95,51 @@ describe.skipIf(!findBrowserPath())('shared canvas guest authentication', () => 
     expect(await page.$('input[autocomplete="email"]')).toBeNull()
 
     await page.goto(`${privateUrl}/proto`)
+    await page.waitForSelector('input[autocomplete="email"]', { visible: true })
+    expect(await page.$('[data-prototype-player]')).toBeNull()
+  }, 30_000)
+
+  it('keeps the chosen sequence through touch, reload and restart without granting canvas access', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.goto(deckUrl)
+    const shown = (name: string) =>
+      page.waitForSelector(`[data-proto-role="still"] iframe[title="${name}"]`, { visible: true })
+    await shown('Ticket')
+    expect(await page.$('[data-proto-comments]')).toBeNull()
+    expect(await page.$eval('[data-proto-count]', (el) => el.textContent)).toBe('1 / 2')
+    const next = await page.waitForSelector('[aria-label="Next frame"]')
+    await next!.tap()
+    await shown('Hero')
+    expect(new URL(page.url()).searchParams.getAll('slide')).toEqual(new URL(deckUrl).searchParams.getAll('slide'))
+    await page.reload()
+    await shown('Hero')
+    await page.tap('[data-proto-frame-menu]')
+    await page.waitForSelector('[data-proto-jump]')
+    expect(await page.$$eval('[data-proto-jump]', (items) => items.map((item) => item.textContent))).toEqual([
+      '1Ticket',
+      '2Hero',
+    ])
+    await page.locator('[role="menuitem"] ::-p-text(Restart prototype)').click()
+    await shown('Ticket')
+    expect(page.url()).toBe(deckUrl)
+    const ticket = new URL(deckUrl).searchParams.get('slide')
+    await owner.patch(`/api/frames/${ticket}`, { hidden: true })
+    try {
+      await page.waitForSelector('[data-proto-screen] [role="status"] button')
+      await page.tap('[data-proto-screen] [role="status"] button')
+      await shown('Hero')
+      expect(await page.$eval('[data-proto-count]', (el) => el.textContent)).toBe('1 / 1')
+    } finally {
+      await owner.patch(`/api/frames/${ticket}`, { hidden: false })
+    }
+    await page.reload()
+    await shown('Hero')
+    expect(await page.$eval('[data-proto-count]', (el) => el.textContent)).toBe('2 / 2')
+    await page.goto(`${url}/proto?slide=deleted`)
+    await page.waitForSelector('::-p-text(None of the screens)')
+    expect(await page.$('[data-prototype-player]')).toBeNull()
+    await page.goto(`${privateUrl}/proto${new URL(deckUrl).search}`)
     await page.waitForSelector('input[autocomplete="email"]', { visible: true })
     expect(await page.$('[data-prototype-player]')).toBeNull()
   }, 30_000)

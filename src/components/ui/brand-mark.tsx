@@ -1,6 +1,16 @@
 import { useId, type JSX } from 'react'
 import { cn } from '@/lib/utils'
-import { CodeIcon, ImageIcon, PdfIcon, PuzzleIcon, RadioTowerIcon, ServerIcon, VectorIcon, WebIcon } from './icons'
+import {
+  CodeIcon,
+  ImageIcon,
+  PdfIcon,
+  PlayIcon,
+  PuzzleIcon,
+  RadioTowerIcon,
+  ServerIcon,
+  VectorIcon,
+  WebIcon,
+} from './icons'
 import canvaLogo from './brand/canva.svg'
 import linearLogo from './brand/linear.svg'
 import linearArt from './brand/app/linear.svg'
@@ -396,6 +406,7 @@ export type AppIconBrand =
   | 'meta'
   | 'posthog'
   | 'storybook'
+  | 'presentation'
   | 'pdf'
   | 'png'
   | 'jpg'
@@ -529,6 +540,7 @@ const APP_TILES: Record<AppIconBrand, AppTile> = {
     tile: '#fff',
     art: (side) => <img src={storybookLogo} alt="" width={Math.round(side * 0.75)} height={Math.round(side * 0.75)} />,
   },
+  presentation: { tile: 'var(--brand)', art: chromeGlyph(PlayIcon) },
   pdf: { tile: '#e5322d', art: chromeGlyph(PdfIcon) },
   png: { tile: '#6e56cf', art: chromeGlyph(ImageIcon) },
   jpg: { tile: '#0891b2', art: chromeGlyph(ImageIcon) },

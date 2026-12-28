@@ -317,7 +317,13 @@ export function pagerPlace(canvas: Pick<Canvas, 'id' | 'pages' | 'frames'>, fram
   const page = framePageId(canvas, shown)
   const frames = readingOrder(canvas.frames.filter((f) => steppable(f) && framePageId(canvas, f) === page))
   if (frames.length < 2) return null
+  return slidePlace(frames, frameId)
+}
+
+/** The order in a live presentation comes straight from the export list. */
+export function slidePlace(frames: readonly Frame[], frameId: string): PagerPlace | null {
   const at = frames.findIndex((f) => f.id === frameId)
+  if (at < 0) return null
   return {
     index: at + 1,
     total: frames.length,

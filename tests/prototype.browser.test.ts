@@ -13,7 +13,7 @@ type Fixture = {
   seed: (canvas: Canvas) => void
   seedComments: (comments: ElementComment[]) => void
   play: (frameId: string) => void
-  playSynced: (frameId: string) => void
+  playSynced: (frameId: string, slides?: Frame[]) => void
   editFrame: (id: string, html: string) => void
   addRawFrame: () => void
   mountStage: (prototypeMode: boolean) => void
@@ -1610,6 +1610,86 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
 
   describe('frame menu and comments', () => {
     const current = () => page.$eval('[data-proto-current]', (el) => el.textContent)
+
+    it('keeps the pager still for arrows in a scrollable widget, a script or an open overlay', async () => {
+      const flow = {
+        ...CANVAS,
+        frames: CANVAS.frames.map((f) =>
+          f.id === 'home'
+            ? {
+                ...f,
+                html: f.html.replace(
+                  '</body>',
+                  '<div tabindex="0" id="rail" style="overflow:auto;width:80px"><div style="width:200px;height:20px">Scrollable</div></div></body>',
+                ),
+              }
+            : f,
+        ),
+      }
+      await page.evaluate((canvas) => {
+        const w = window as unknown as Fixture
+        w.seed(canvas)
+        w.play('home')
+      }, flow)
+      const home = await screen('home')
+      await home.focus('#rail')
+      await page.keyboard.press('ArrowRight')
+      await home.waitForFunction(() => document.getElementById('rail')!.scrollLeft > 0)
+      await home.focus('#help')
+      await home.evaluate(() => window.addEventListener('keydown', (event) => event.preventDefault(), { once: true }))
+      await page.keyboard.press('ArrowRight')
+      await nextFrames(page)
+      await clickUntil(home, '#help', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+      await screen('menu')
+      await page.keyboard.press('ArrowRight')
+      await nextFrames(page)
+      expect(await current()).toBe('HOME')
+      expect(await page.$('[data-proto-overlay="menu"]')).toBeTruthy()
+    })
+
+    it('steps with unclaimed arrows from the player and focused screen, leaving fields and authored keys alone', async () => {
+      const flow = {
+        ...CANVAS,
+        frames: [
+          frame('home', '<button id="leave" data-tondo-on="click" data-tondo-action="navigate:menu">Leave</button>'),
+          frame(
+            'detail',
+            '<input value="Cabin"><button>Go</button><div data-tondo-on="key:ArrowRight" data-tondo-action="navigate:home"></div>',
+            200,
+          ),
+          frame('menu', '<button>Not included</button>', 400),
+          frame('last', '<button>Done</button>', 600),
+        ],
+      }
+      await page.evaluate((canvas) => {
+        const w = window as unknown as Fixture
+        w.seed(canvas)
+        w.playSynced(
+          'home',
+          canvas.frames.filter((f) => f.id !== 'menu'),
+        )
+      }, flow)
+      const home = await screen('home')
+      await clickUntil(home, '#leave', async () => !!(await page.$('[role="status"]')))
+      expect(await current()).toBe('HOME')
+      await page.keyboard.press('ArrowRight')
+      const detail = await screen('detail')
+      await page.waitForFunction(() => document.activeElement?.matches('iframe[title="DETAIL"]'))
+      await detail.focus('input')
+      await page.keyboard.press('ArrowLeft')
+      await nextFrames(page)
+      expect(await current()).toBe('DETAIL')
+      await detail.focus('button')
+      await page.keyboard.press('ArrowRight')
+      await screen('home')
+      await page.waitForFunction(() => document.querySelectorAll('iframe').length === 1)
+      expect(await current()).toBe('HOME')
+      await page.click('[aria-label="Next frame"]')
+      await page.waitForFunction(() => document.activeElement?.matches('iframe[title="DETAIL"]'))
+      await page.keyboard.press('ArrowLeft')
+      await screen('home')
+      expect(await current()).toBe('HOME')
+    })
 
     it('jumps to any frame from the menu, and Back returns', async () => {
       await page.evaluate((canvas) => {
