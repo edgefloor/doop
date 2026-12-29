@@ -61,7 +61,9 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
   const wheelFrameRef = useRef(wheelFrame)
   // oxlint-disable-next-line react/refs -- the latest box, for the wheel listener attached once
   wheelFrameRef.current = wheelFrame
-  useEffect(() => {
+  // A cached srcdoc can post its one ready signal before passive effects
+  // run on WebKit, especially when several documents mount on rejoin.
+  useLayoutEffect(() => {
     /* a key pressed while the focus sits in this frame's document: replay
        it on the iframe, where it bubbles to the canvas shortcuts as if the
        page had the focus. Keys arrive over a private port handed to the

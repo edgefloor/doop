@@ -68,6 +68,39 @@ describe.skipIf(!findBrowserPath())('frame runtime body attributes', () => {
     return html
   }
 
+  it('bounds mobile image starts and preserves queued sources across morphs and saves', async () => {
+    const child = page.frames().find((f) => f !== page.mainFrame())!
+    await child.evaluate(() => {
+      HTMLImageElement.prototype.decode = () =>
+        new Promise<void>((resolve) => {
+          window.addEventListener('decoded', () => resolve(), { once: true })
+        })
+    })
+    const images =
+      '<img src="/1.png"><img src="/2.png"><picture><source srcset="/3.webp"><img src="/3.png"></picture><img src="/4.png">'
+    const show = (text: string) =>
+      ask({ type: 'tondo:html', html: images + text, boundedImages: true }, 'tondo:html-result')
+    await show('initial')
+    await show('next')
+    expect(await child.evaluate(() => [...document.images].map((img) => img.getAttribute('src')))).toEqual([
+      '/1.png',
+      '/2.png',
+      null,
+      null,
+    ])
+    await gesture('begin')
+    await style({ 'padding-top': '20px' })
+    await gesture('commit')
+    await page.waitForFunction(() => (window as unknown as Fixture).messages.some((m) => m.type === 'tondo:edited'))
+    const saved = await page.evaluate(
+      () => (window as unknown as Fixture).messages.find((m) => m.type === 'tondo:edited')!.html,
+    )
+    expect(saved).toContain(images + 'next')
+    await child.evaluate(() => window.dispatchEvent(new Event('decoded')))
+    await child.waitForFunction(() => document.querySelectorAll('img[src]').length === 4)
+    expect(await child.$eval('source', (el) => el.getAttribute('srcset'))).toBe('/3.webp')
+  })
+
   it('leaves ordinary padding before a logical override when a different shorthand contains tokens', async () => {
     await render(`<body style="--space: 4px; gap: var(--space); padding: 8px; padding-inline-start: 40px">Box</body>`)
     const padding = async () => (await inspectBody())?.padding

@@ -536,6 +536,13 @@ body[data-panel-resizing] * {
   transition-duration: 0s !important;
 }
 
+/* The counter-scaled Orbit badge can make WebKit composite the whole
+   zoomed-out world. Keep the status visible with a static ellipsis. */
+[data-mobile-frame] [data-frame-title] *,
+[data-mobile-frame] [data-frame-title] *::after {
+  animation: none !important;
+}
+
 /* Keyframes: the one thing utilities cannot express. Components reference
    these by name (`animate-[chip-in_0.18s_ease]`), so the names are API —
    renaming one means updating its callers. */

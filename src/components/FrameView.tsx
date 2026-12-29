@@ -30,12 +30,14 @@ export { FrameFailed, HiddenFrameView } from './frame/FrameFallbacks'
 export const FrameView = memo(function FrameView({
   frame,
   firstEdit,
+  mobile = false,
   stack,
   layoutZoom,
   onFollowLink,
 }: {
   frame: Frame
   firstEdit?: boolean
+  mobile?: boolean
   /** its place in the page's paint order (the Stage's z-index), front highest */
   stack?: number
   layoutZoom: number
@@ -70,6 +72,7 @@ export const FrameView = memo(function FrameView({
      place, so updates never white-flash the frame with a full reload. */
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const frameDocument = useFrameDocument({
+    mobile,
     frame,
     layoutZoom,
     iframeRef,
@@ -222,11 +225,14 @@ export const FrameView = memo(function FrameView({
       data-frame-locked={frame.locked ? '' : undefined}
       /* switched off when more than a stage away (useParkedFrames) */
       data-frame-box=""
+      data-mobile-frame={mobile ? '' : undefined}
       data-frame-read-only={readOnly ? '' : undefined}
       className={cn(
         'group absolute',
         stream &&
-          "before:pointer-events-none before:absolute before:-inset-[3px] before:border-2 before:border-dashed before:border-[var(--editing-color,var(--brand))] before:content-[''] before:animate-[stream-pulse_1.1s_ease-in-out_infinite]",
+          "before:pointer-events-none before:absolute before:-inset-[3px] before:border-2 before:border-dashed before:border-[var(--editing-color,var(--brand))] before:content-['']",
+        // An animated opacity layer spans the entire artboard at device density.
+        stream && !mobile && 'before:animate-[stream-pulse_1.1s_ease-in-out_infinite]',
       )}
       style={
         {
@@ -295,7 +301,7 @@ export const FrameView = memo(function FrameView({
         elementMove={elementMove}
         lifted={lifted}
         readOnly={readOnly}
-        flash={flash}
+        flash={mobile ? undefined : flash}
         frameCommentHover={frameCommentHover}
         hover={hover}
         linkHovered={!!links.linkHovered}

@@ -380,7 +380,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
       if (d.reqId) answer('tondo:html-result', d.reqId, { outdated: true })
       return
     }
-    render(d.html)
+    render(d.html, d.boundedImages === true)
     notifyFrameUpdated()
     protoHtmlChanged()
     if (d.reqId) answer('tondo:html-result', d.reqId, {})

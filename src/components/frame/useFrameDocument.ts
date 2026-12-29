@@ -28,6 +28,7 @@ function useThrottledValue<T>(value: T, ms: number): T {
 }
 
 interface FrameDocumentOptions {
+  mobile: boolean
   frame: Frame
   layoutZoom: number
   iframeRef: React.RefObject<HTMLIFrameElement | null>
@@ -39,6 +40,7 @@ interface FrameDocumentOptions {
 
 /** Keep posted documents and locally serialized edits in the same sequence. */
 export function useFrameDocument({
+  mobile,
   frame,
   layoutZoom,
   iframeRef,
@@ -132,7 +134,7 @@ export function useFrameDocument({
     const request = ++htmlRequest.current
     noteFrameDocument(frame.id, null)
     let cancelled = false
-    void requestFrame(frame.id, 'tondo:html', { html: composed, basis }).then((reply) => {
+    void requestFrame(frame.id, 'tondo:html', { html: composed, basis, boundedImages: mobile }).then((reply) => {
       /* outdated: the runtime has edited since; that edit's save comes back instead */
       if (!reply || reply.outdated) return
       /* the runtime shows documents in the order they were posted: a crop
@@ -146,7 +148,7 @@ export function useFrameDocument({
     return () => {
       cancelled = true
     }
-  }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost])
+  }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost, mobile])
 
   // The same HTML can be posted twice. A hit test must wait for the latest acknowledgement.
   const isDocumentCurrent = useCallback(

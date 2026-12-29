@@ -114,6 +114,112 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     )
   }
 
+  it('reopens a phone canvas mid-stream and renders the latest draft when selected', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true })
+    await page.evaluateOnNewDocument(() => {
+      delete (Element.prototype as { moveBefore?: unknown }).moveBefore
+    })
+    const actor = { name: 'Orbit', color: '#308', kind: 'agent' } as const
+    const photo = '<img width="512" height="384" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=">'
+    const site = { ...home, width: 1440, height: 6000, html: photo.repeat(14) }
+    const ads = Array.from({ length: 4 }, (_, i) => ({
+      ...frame('ad' + i, 'first', '<body>' + photo.repeat(6) + '<output>draft</output></body>'),
+      x: 1500 + i * 1100,
+      width: 1080,
+      height: 1350,
+    }))
+    await open('', ['first'], [site])
+    await page.waitForSelector('[data-frame-preview="home"]')
+    await page.evaluate(
+      (ads, actor) => {
+        for (const ad of ads) {
+          window.room.deliver({ type: 'frame:created', frame: ad, actor })
+          window.room.deliver({ type: 'frame:streaming', frameId: ad.id, active: true, actor })
+        }
+      },
+      ads,
+      actor,
+    )
+    // The camera is still fitted to the import. Only its nearest neighbour intersects.
+    await page.waitForSelector('iframe[title="ad0"]')
+    expect(await page.$$('iframe')).toHaveLength(1)
+    await joinRoom('')
+    await page.evaluate(
+      (canvas, actor) => {
+        window.room.deliver({
+          type: 'init',
+          canvas,
+          loadedPageIds: ['first'],
+          streams: Object.fromEntries(canvas.frames.slice(1).map((f) => [f.id, actor])),
+          presences: [],
+          activity: [],
+          tasks: [],
+          feedback: [],
+          comments: [],
+          decisions: [],
+          proposals: [],
+          selfColor: '#000',
+          serverBuild: 'dev',
+        })
+      },
+      wireCanvas(['first'], [site, ...ads]),
+      actor,
+    )
+    await page.waitForSelector('iframe')
+    expect(await page.$$('iframe')).toHaveLength(1)
+    expect(await page.$('iframe[title="home"]')).toBeNull()
+    expect(await page.$$('[data-frame-preview^="ad"]')).toHaveLength(3)
+    expect(await page.$eval('[data-frame-title]', (title) => title.getAnimations({ subtree: true }).length)).toBe(0)
+    const id = await page.$eval('[data-frame-preview^="ad"]', (el) => el.getAttribute('data-frame-preview')!)
+    const ad = ads.find((f) => f.id === id)!
+    const state = await page.evaluate(
+      (ad, actor) => {
+        for (let i = 1; i <= 30; i++)
+          window.room.deliver({
+            type: 'frame:updated',
+            frame: { ...ad, html: ad.html.replace('draft', 'v' + i), updatedAt: i },
+            actor,
+          })
+        const before = window.loadingState().frames[ad.id]
+        window.room.deliver({ type: 'frame:streaming', frameId: ad.id, active: false, actor })
+        return [before, window.loadingState().frames[ad.id]]
+      },
+      ad,
+      actor,
+    )
+    expect(state).toEqual([ad.html, ad.html.replace('draft', 'v30')])
+    await page.evaluate((id) => document.querySelector<HTMLElement>('[data-frame-preview="' + id + '"]')!.click(), id)
+    const iframe = await page.waitForSelector('iframe[title="' + id + '"]')
+    const child = await iframe!.contentFrame()
+    await child!.waitForFunction(
+      () =>
+        document.querySelector('output')?.textContent === 'v30' && document.querySelectorAll('img[src]').length === 6,
+    )
+    expect(await page.$$('iframe')).toHaveLength(1)
+  })
+
+  it('recovers a discarded mobile tab without booting documents and keeps receiving room edits', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true })
+    await joinRoom('')
+    // Simulate the marker surviving a WebContent kill without pagehide.
+    await page.evaluate(() => sessionStorage.setItem('tondo:mobile-active-canvas', 'c'))
+    await open('', ['first'], [home])
+    await page.waitForSelector('[data-frame-preview="home"]')
+    expect(await page.$('iframe')).toBeNull()
+    await page.evaluate((home) => {
+      const actor = { name: 'Orbit', kind: 'agent', color: '#308' } as const
+      window.room.deliver({ type: 'frame:streaming', frameId: home.id, active: true, actor })
+      window.room.deliver({ type: 'frame:updated', frame: { ...home, html: '<h1>Working</h1>' }, actor })
+    }, home)
+    await page.waitForFunction(() => window.loadingState().frames.home === '<h1>Working</h1>')
+    expect(await page.$('iframe')).toBeNull()
+    await page.click('[data-frame-preview="home"]')
+    await page.waitForSelector('iframe[title="home"]')
+    // A normal pagehide clears the marker.
+    await open('', ['first'], [home])
+    await page.waitForSelector('iframe[title="home"]')
+  })
+
   it('distinguishes a slow join from a ready, empty canvas', async () => {
     await joinRoom('')
     await page.waitForSelector('[data-page-loading]', { visible: true })

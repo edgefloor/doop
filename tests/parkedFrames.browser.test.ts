@@ -75,7 +75,7 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
     await page.evaluate(() => window.rulersHarness.viewport({ x: 40, y: 40, zoom: 1 }))
     /* the stage is 1200 wide: `far` arrives more than two stages to the right, parked before it is ever placed */
     await seed([frame('near', 0), frame('far', 4000)])
-    await page.waitForSelector('iframe[title="far"]')
+    if (!beforeLoad) await page.waitForSelector('iframe[title="far"]')
   }
 
   beforeEach(async () => {
@@ -371,6 +371,19 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
     expect(stops).not.toContain('far')
   })
 
+  it('unmounts distant documents without moveBefore and remounts the current HTML after a pan', async () => {
+    await open(() => {
+      delete (Element.prototype as { moveBefore?: unknown }).moveBefore
+    })
+    expect(await page.$('iframe[title="far"]')).toBeNull()
+    await seed([frame('near', 0), { ...frame('far', 4000), html: '<output>latest</output>' }])
+    await page.evaluate(() => window.rulersHarness.viewport({ x: -3960, y: 40, zoom: 1 }))
+    await page.waitForSelector('iframe[title="far"]')
+    await (await doc('far')).waitForSelector('output')
+    expect(await output('far')).toBe('latest')
+    expect(await page.$('iframe[title="near"]')).toBeNull()
+  })
+
   it('sharpens a frame revealed by a resize even without moveBefore', async () => {
     await open(() => {
       delete (Element.prototype as { moveBefore?: unknown }).moveBefore
@@ -382,6 +395,7 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
     await page.evaluate((vp) => window.rulersHarness.viewport(vp), camera)
     const density = async (id: string) => (await doc(id)).evaluate(() => devicePixelRatio)
     await expect.poll(() => density('near')).toBe(2)
+    await page.waitForSelector('iframe[title="far"]')
     expect(await density('far')).toBe(1)
     // Arriving while zoomed in must not sharpen a document outside the stage.
     await seed([...frames, { ...frame('late', 0), y: 500 }])
@@ -400,8 +414,7 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
     await open(() => {
       delete (Element.prototype as { moveBefore?: unknown }).moveBefore
     })
-    expect(await parked('far')).toBe(false)
-    expect(await boxShown('far')).toBe(true)
+    expect(await page.$('iframe[title="far"]')).toBeNull()
     await page.evaluate(() => window.rulersHarness.viewport({ x: 40, y: 40, zoom: 16 }))
     await page.waitForFunction(
       () => document.querySelector<HTMLIFrameElement>('iframe[title="near"]')?.style.zoom === '16',

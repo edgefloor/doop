@@ -99,7 +99,7 @@ export interface FrameRequests {
     reply: { info: ElementInfo | null }
   }
   /** show this document; `basis` is the edit a document built from one of the runtime's own was made from */
-  'tondo:html': { send: { html: string; basis?: number }; reply: { outdated?: true } }
+  'tondo:html': { send: { html: string; basis?: number; boundedImages?: boolean }; reply: { outdated?: true } }
   /** with `selectors`, whole layers (answered with their selectors afterwards); without, the edited text's selection */
   'tondo:text-format': {
     send: { command: TextFormatCommand; selectors?: string[] }

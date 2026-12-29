@@ -18,7 +18,7 @@ import { releaseFrameDensity, setFrameDensity } from '../lib/visibleFrameZoom'
  * A frame's title or handles may still be visible when its document is just outside the stage. Leave the
  * box in the world until it is a stage away, then switch it off to avoid restyling and hit-testing it.
  *
- * Where `moveBefore` is missing, nothing is parked.
+ * Where `moveBefore` is missing, useFrameWindow unmounts distant documents.
  *
  * Keep the park transparent and clipped to one pixel inside the viewport. Putting it off screen lets Chrome
  * discard the contents of the sandboxed iframes. Moving them back while still far outside the viewport does
@@ -28,7 +28,7 @@ import { releaseFrameDensity, setFrameDensity } from '../lib/visibleFrameZoom'
 type Camera = { x: number; y: number; zoom: number }
 type Size = { width: number; height: number }
 
-const CAN_PARK = typeof Element !== 'undefined' && 'moveBefore' in Element.prototype
+export const CAN_PARK = typeof Element !== 'undefined' && typeof Element.prototype.moveBefore === 'function'
 
 type ParkedFrame = { iframe: HTMLIFrameElement; box: HTMLElement | null }
 const parked = new WeakMap<HTMLElement, ParkedFrame>()

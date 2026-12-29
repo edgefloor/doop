@@ -19,6 +19,7 @@ import {
   stopActorReads,
 } from './actorReads'
 import { useStore } from './store'
+import { readCanvasLayout } from '../hooks/use-mobile'
 import { noteTheirSave } from './theirSaves'
 
 let views: ReturnType<typeof startViewportReads> | undefined
@@ -128,6 +129,18 @@ function open() {
     useStore.getState().setConnected(true)
   }
 
+  // Stream chunks are complete snapshots. On phones keep only the latest per
+  // document for one paint interval. Flush before any other room operation
+  // (especially stream end, metadata, deletion and rejoin) to retain wire order.
+  const chunks = new Map<string, WireFrame>()
+  let timer: number | undefined
+  function flush() {
+    window.clearTimeout(timer)
+    timer = undefined
+    if (socket === s) for (const frame of chunks.values()) upsertRoomFrame(frame)
+    chunks.clear()
+  }
+
   s.onmessage = (ev) => {
     if (socket !== s) return
     let msg: ServerMessage
@@ -136,10 +149,26 @@ function open() {
     } catch {
       return
     }
+    if (
+      msg.type === 'frame:updated' &&
+      msg.frame.html !== undefined &&
+      useStore.getState().streams[msg.frame.id] &&
+      (navigator.maxTouchPoints > 0 || readCanvasLayout() === 'phone') &&
+      msg.actor.clientId !== getIdentity().clientId &&
+      msg.actor.clientId !== editorSession().instanceEditClientId
+    ) {
+      // Guard undo immediately, including versions skipped by the renderer.
+      noteTheirSave(msg.frame)
+      chunks.set(msg.frame.id, msg.frame)
+      timer ??= window.setTimeout(flush, 150)
+      return
+    }
+    if (chunks.size) flush()
     handle(msg)
   }
 
   s.onclose = (ev) => {
+    if (chunks.size) flush()
     /* a superseded socket must not trigger reconnects */
     if (socket !== s) return
     stopViews()

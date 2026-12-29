@@ -83,6 +83,8 @@ import { pixelGridLines } from './PixelGrid'
 import { visibleFrameZoom } from '../lib/visibleFrameZoom'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, layoutZoomFor, MAX_ZOOM, MIN_ZOOM } from '../lib/layoutZoom'
 import { useHoldAnimationsWhileZooming } from '../hooks/use-hold-animations'
+import { useFrameWindow } from '../hooks/use-frame-window'
+import { FramePreview } from './FramePreview'
 import { useParkedFrames } from '../hooks/use-parked-frames'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { NO_INSETS, fitBox, fitColumnStart, type StageInsets } from '../lib/viewFit'
@@ -1223,7 +1225,13 @@ export function Stage({
             <CommentThreadLayer.Provider value={threadLayer}>
               <FrameLabelLayer.Provider value={labelLayer}>
                 <FramePopoverLayer.Provider value={popoverLayer}>
-                  <FrameStack layoutZoom={layoutZoom} onFollowLink={followFrameLink} onDrawn={framesDrawn} />
+                  <FrameStack
+                    stage={ref}
+                    mobile={isPhone || navigator.maxTouchPoints > 0}
+                    layoutZoom={layoutZoom}
+                    onFollowLink={followFrameLink}
+                    onDrawn={framesDrawn}
+                  />
                 </FramePopoverLayer.Provider>
               </FrameLabelLayer.Provider>
               <GhostFrames />
@@ -1509,31 +1517,40 @@ function byCreation(a: Frame, b: Frame) {
  *  isolates the stack, so the overlays after it (cursors, guides, the
  *  marquee) stay above every frame. */
 const FrameStack = memo(function FrameStack({
+  stage,
+  mobile,
   layoutZoom,
   onFollowLink,
   onDrawn,
 }: {
   layoutZoom: number
   onFollowLink: (source: Frame, href: string) => void
+  stage: React.RefObject<HTMLElement | null>
+  mobile: boolean
   /** told the frames once their boxes are in (useParkedFrames) */
   onDrawn: (frames: readonly Frame[]) => void
 }) {
   const firstEdit = useFirstDesign((design) => design?.frameId)
   const frames = usePageCanvas()?.frames ?? NO_FRAMES
   const pending = useStore((s) => s.pendingFrames)
-  useLayoutEffect(() => onDrawn(frames), [frames, onDrawn])
-  const mounted = useMemo(() => [...frames].sort(byCreation), [frames])
+  const shown = useFrameWindow(stage, frames, mobile)
+  const mounted = useMemo(
+    () => frames.filter((f) => !shown || f.hidden || shown.has(f.id)).sort(byCreation),
+    [frames, shown],
+  )
+  useLayoutEffect(() => onDrawn(mounted), [mounted, onDrawn])
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
   return (
     <div className="absolute top-0 left-0 isolate">
       {mounted.map((f) =>
         f.hidden ? (
           <HiddenFrameView key={f.id} frame={f} stack={rank.get(f.id)} />
-        ) : pending[f.id] && !f.html ? (
+        ) : (pending[f.id] && !f.html) || (shown && shown.get(f.id) !== 'live') ? (
           <Pressable
             type="button"
             key={f.id}
-            data-frame-pending={f.id}
+            data-frame-pending={pending[f.id] ? f.id : undefined}
+            data-frame-preview={shown?.get(f.id) === 'preview' ? f.id : undefined}
             aria-label={f.name}
             className="absolute overflow-hidden bg-paper-deep/40 text-ink-faint"
             style={{
@@ -1546,7 +1563,7 @@ const FrameStack = memo(function FrameStack({
             }}
             onClick={() => useStore.getState().select(f.id)}
           >
-            {f.name}
+            {shown?.get(f.id) === 'preview' && f.html ? <DeferredPreview frame={f} /> : f.name}
           </Pressable>
         ) : (
           /* one frame that fails to draw shows in its own box; the rest of
@@ -1559,6 +1576,7 @@ const FrameStack = memo(function FrameStack({
             <FrameView
               frame={f}
               firstEdit={firstEdit === f.id}
+              mobile={mobile}
               stack={rank.get(f.id)}
               layoutZoom={layoutZoom}
               onFollowLink={onFollowLink}
@@ -1569,3 +1587,13 @@ const FrameStack = memo(function FrameStack({
     </div>
   )
 })
+
+// Never issue a server render for each partial version of a streamed ad.
+function DeferredPreview({ frame }: { frame: Frame }) {
+  const streaming = useStore((s) => !!s.streams[frame.id])
+  return streaming ? (
+    frame.name
+  ) : (
+    <FramePreview frameId={frame.id} revision={frame.updatedAt} fit unavailable={frame.name} />
+  )
+}

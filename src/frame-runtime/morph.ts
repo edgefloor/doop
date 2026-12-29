@@ -1,3 +1,4 @@
+import { prepareImages } from './imageQueue'
 import { markDesignHeadNode, isScriptMadeStyle } from './designHead'
 import { syncCropVisibility } from './cropVisibility'
 import { syncPathVisibility } from './paths'
@@ -10,10 +11,18 @@ import { rebaseStyleEdits } from './styles'
    only changed elements are touched, so updates render in place with no
    white reload flash. */
 
-function syncAttrs(from: Element, to: Element): void {
+function syncAttrs(from: Element, to: Element, queued = false): void {
   for (let i = from.attributes.length - 1; i >= 0; i--) {
     const name = from.attributes[i]!.name
     if (name === 'data-v-ran') continue
+    // The image queue reconciles sources after the morph. Keep loaded pixels
+    // when an unrelated stream update changes only the text around them.
+    if (
+      queued &&
+      ((from.nodeName === 'IMG' && (name === 'src' || name === 'srcset')) ||
+        (from.nodeName === 'SOURCE' && from.parentElement?.nodeName === 'PICTURE' && name === 'srcset'))
+    )
+      continue
     if (!to.hasAttribute(name)) from.removeAttribute(name)
   }
   for (const a of to.attributes) {
@@ -27,7 +36,7 @@ function isOpaque(el: Element): boolean {
   return n === 'STYLE' || n === 'TEXTAREA' || n === 'IFRAME' || el.namespaceURI !== 'http://www.w3.org/1999/xhtml'
 }
 
-function morphChildren(from: Node, to: Node): void {
+function morphChildren(from: Node, to: Node, queued: boolean): void {
   const head = from === document.head
   /* a script-made style the new HTML also holds (a copy saved before saves
      left them out, or pasted in) is the design's from now on, so the morph
@@ -59,7 +68,7 @@ function morphChildren(from: Node, to: Node): void {
     } else if (t.nodeType === 1) {
       const fe = f as Element
       const te = t as Element
-      syncAttrs(fe, te)
+      syncAttrs(fe, te, queued)
       if (fe.nodeName === 'SCRIPT') {
         if (fe.textContent !== te.textContent) {
           fe.textContent = te.textContent
@@ -68,7 +77,7 @@ function morphChildren(from: Node, to: Node): void {
       } else if (isOpaque(fe)) {
         if (fe.innerHTML !== te.innerHTML) fe.innerHTML = te.innerHTML
       } else {
-        morphChildren(fe, te)
+        morphChildren(fe, te, queued)
       }
     }
     if (head) markDesignHeadNode(f)
@@ -154,33 +163,37 @@ function activateScripts(): void {
   firstPaint()
 }
 
-export function render(html: string): void {
+export function render(html: string, bounded = false): void {
   holdStill()
   try {
     clearReview()
-    morph(html)
+    morph(html, bounded)
   } finally {
     releaseStill()
   }
 }
 
-function morph(html: string): void {
+function morph(html: string, bounded: boolean): void {
   let doc: Document | undefined
+  let loadImages: (() => void) | undefined
   try {
     doc = new DOMParser().parseFromString(html, 'text/html')
+    loadImages = prepareImages(doc, bounded)
     syncAttrs(document.documentElement, doc.documentElement)
     /* the body's own attributes carry whole design systems (<body class="glaze">
        with every rule scoped under .glaze) — morphing only its children left
        those designs unstyled on the canvas */
     syncAttrs(document.body, doc.body)
-    morphChildren(document.head, doc.head)
-    morphChildren(document.body, doc.body)
+    morphChildren(document.head, doc.head, bounded)
+    morphChildren(document.body, doc.body, bounded)
+    loadImages?.()
     activateScripts()
     syncPathVisibility()
     syncCropVisibility(true)
   } catch {
     if (doc) {
       document.documentElement.innerHTML = doc.documentElement.innerHTML
+      loadImages?.()
       for (const node of document.head.childNodes) markDesignHeadNode(node)
     }
   }

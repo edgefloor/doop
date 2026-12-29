@@ -227,7 +227,7 @@ page: [INDEX.md](INDEX.md).
   gain, and panning is how people look around), nor
   does prototype mode, whose designs are being played. Nothing is saved: an export or snapshot taken meanwhile is
   unchanged. Test: `holdAnimations.browser.test.ts`.
-- Frames off screen (`src/hooks/use-parked-frames.ts`, called by `Stage`) keep their documents. Once a
+- Desktop browsers with `moveBefore` keep offscreen documents (`src/hooks/use-parked-frames.ts`). Once a
   frame leaves the stage, including its turned bounds and any stroke bleed, `Element.moveBefore` moves
   its iframe into a stationary, inert, transparent container clipped to one pixel inside the viewport.
   Keeping that intersection lets Chromium retain the frame's paint. Moving it outside the viewport,
@@ -241,8 +241,18 @@ page: [INDEX.md](INDEX.md).
   Before unmount, `unpark` returns the iframe to its box so React removes them together. An open
   comment thread follows the camera while its pin has no box and measures the pin again when it returns.
   Session replay stops recording a parked document (`data-tondo-park`, `src/lib/frameReplay.ts`) and
-  records it afresh when it returns. Browsers without `moveBefore` leave documents in the world.
+  records it afresh when it returns.
   Tests include `parkedFrames.fast.test.ts`, `parkedFrames.browser.test.ts` and `frameReplay.browser.test.ts`.
+- On phone layouts and touch devices, `src/hooks/use-frame-window.ts` mounts visible documents in order
+  of proximity to the centre. It limits live documents, large surfaces and image references even at fit zoom.
+  The primary selection and open thread stay live across pans. Overflow frames show a preview or their name
+  until selected. A streaming preview shows the name to avoid rendering a thumbnail for each chunk.
+  Browsers without `moveBefore` also unmount distant frames on desktop, with half a stage of overscan.
+  Remounting starts the design's scripts again with the latest HTML.
+  If a mobile tab restores the active canvas marker in session storage after an interrupted visit,
+  automatic mounts stay off for that visit. Picking a frame opens it. A clean pagehide clears the marker.
+  The room remains connected. On mobile, `src/lib/ws.ts` coalesces remote stream snapshots per frame
+  for up to 150 ms and flushes before the next different room operation. See `pageLoading.browser.test.ts`.
 - Following (`src/lib/follow.ts`, the loop in `Stage.tsx`, `FollowFrame.tsx`): every face in the
   presence stack is a toggle. A person is followed by their camera (`cameraToFollow`). An agent is
   followed to the frame it works on (`agentFollowFrame`, by `locatePresence`), fitted into the open

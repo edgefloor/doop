@@ -1,3 +1,4 @@
+import { imagesQueued, restoreImageSources } from './imageQueue'
 import { bleedSheet } from './bleed'
 import { restoreCropBgInClone } from './cropVisibility'
 import { isScriptMadeStyle } from './designHead'
@@ -48,6 +49,7 @@ function cleanClone(root: HTMLElement): HTMLElement {
 
 export function serialize(): string {
   const root = document.documentElement.cloneNode(true) as HTMLElement
+  restoreImageSources(root)
   dropScriptMadeStyles(root)
   return '<!doctype html>\n' + cleanClone(root).outerHTML
 }
@@ -99,7 +101,8 @@ function isOwnSheet(sheet: CSSStyleSheet): boolean {
    lets the server render instead. Live and clone are walked by the same
    selectors, so they pair by index. */
 export function exportSnapshot(): Promise<string | null> {
-  return imagesSettled().then(snapshotNow)
+  // The server can render the complete source while the phone is still loading.
+  return imagesQueued() ? Promise.resolve(null) : imagesSettled().then(snapshotNow)
 }
 
 /* For each image, the source its last load or error event was dispatched

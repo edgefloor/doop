@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { mapTondoAssets } from '../../shared/tondoAssets'
 import { useTondo } from '../lib/tondo'
 import { useStore } from './store'
@@ -7,13 +7,15 @@ export function useAssetTickets(html: string) {
   const hosted = useTondo()
   const canvasId = useStore((s) => s.canvas?.id)
   const [signed, setSigned] = useState<{ key: string; urls: Record<string, string> }>()
-  const files = new Set<string>()
-  if (hosted && canvasId)
+  const key = useMemo(() => {
+    if (!hosted || !canvasId) return ''
+    const files = new Set<string>()
     mapTondoAssets(html, location.origin, (id, path) => {
       files.add(id)
       return path
     })
-  const key = files.size ? JSON.stringify({ canvasId, ids: [...files].sort() }) : ''
+    return files.size ? JSON.stringify({ canvasId, ids: [...files].sort() }) : ''
+  }, [hosted, canvasId, html])
   useEffect(() => {
     if (!key) return
     const controller = new AbortController()
@@ -37,9 +39,13 @@ export function useAssetTickets(html: string) {
       controller.abort()
     }
   }, [key])
-  return key && key === signed?.key
-    ? mapTondoAssets(html, location.origin, (id, path) =>
-        Object.hasOwn(signed.urls, id) ? path + '?td_asset=' + signed.urls[id] : path,
-      )
-    : html
+  return useMemo(
+    () =>
+      key && key === signed?.key
+        ? mapTondoAssets(html, location.origin, (id, path) =>
+            Object.hasOwn(signed.urls, id) ? path + '?td_asset=' + signed.urls[id] : path,
+          )
+        : html,
+    [key, signed, html],
+  )
 }

@@ -26,6 +26,11 @@ page: [INDEX.md](INDEX.md).
   `timers.ts`. The dev server rebuilds the script when one of its sources changes. Tests:
   `frameRuntimeBuild.fast.test.ts`, `frameRuntimeCss.fast.test.ts` and the `*.browser.test.ts` files that drive
   frames.
+- The mobile stage requests bounded image loading. Before importing a subtree, `imageQueue.ts` holds
+  back the image and picture sources. Each document starts two eager image decodes at a time and
+  releases stalled slots after eight seconds. Native lazy images retain browser scheduling.
+  Text updates keep unchanged images in place. Saves restore queued sources in the serialized copy.
+  Exports fall back to the server while sources are queued. See `frameRuntimeBody.browser.test.ts`.
 - Chromium shell (the macOS and Linux apps): `desktop/src-tauri-chromium` builds the same sources (its
   `[[bin]]` and build script point into `desktop/src-tauri`) on Tauri 3.0.0-alpha.7 with
   `tauri-runtime-cef` 3.0.0-alpha.8 (CEF 156, Chromium 156), so frame iframes render out of the

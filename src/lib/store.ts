@@ -6,7 +6,7 @@ import { isApproved, type FrameStatus } from '../../shared/frameStatuses'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { openingPageId } from './pageLink'
 import { editorOpeningSearch } from './editorSession'
-import { sortByStack } from '../../shared/frameStack'
+import { byStack, sortByStack } from '../../shared/frameStack'
 import type { Mentionable } from '../../shared/personMentions'
 import { sourceOf, type SharedComponent } from '../../shared/frameCompose'
 import type { DesignToken } from '../../shared/designTokens'
@@ -921,11 +921,9 @@ export const useStore = create<State>((set, get) => ({
       const f = newestRendering(incoming, held)
       if (wire.html !== undefined && incoming.rendered && f === incoming) confirmRendering(f)
       else if (held) keepRendering(held, f)
-      const frames = sortByStack(
-        s.canvas.frames.some((x) => x.id === f.id)
-          ? s.canvas.frames.map((x) => (x.id === f.id ? f : x))
-          : [...s.canvas.frames, f],
-      )
+      // A stream replaces one document without changing its stack position.
+      const next = held ? s.canvas.frames.map((x) => (x.id === f.id ? f : x)) : [...s.canvas.frames, f]
+      const frames = held && byStack(held, f) === 0 ? next : sortByStack(next)
       const pageId = framePageId(s.canvas, f)
       /* the room left the HTML out: this page's copy of the frame may be stale,
          so the page is read again before it shows */
