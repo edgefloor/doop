@@ -88,10 +88,12 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
       const page = framePageId(canvas, f)
       if (demand.pages.has(page) || hasLocalEdit(f.id) || protectedFrames.has(f.id)) keep.add(f.id)
       else if (page === state.activePageId) {
-        if (state.pendingFrames[f.id]) waiting.push(f)
-        else {
-          loaded++
+        if (!state.pendingFrames[f.id]) {
           keep.add(f.id)
+          if (!f.hidden) loaded++
+        } else if (!f.hidden) {
+          if (snapshots.has(f.id)) keep.add(f.id)
+          else waiting.push(f)
         }
       }
     }
@@ -101,9 +103,14 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
     // Only defer automatic reads. Selections and explicit requests still get
     // their documents, and a pending stream keeps its current snapshot.
     const paused = waiting.length > 0 && busyStartingFrames(session.startingFrames, limit)
+    // Only the automatic opening batch yields after six. A requested page
+    // can still be loading after the viewer has switched to another empty page.
+    const readable = (id: string) =>
+      state.pendingFrames[id] && !snapshots.has(id) && !hasLocalEdit(id) && !protectedFrames.has(id)
+    const opening = large && loaded === 0 && ![...keep].some(readable)
     const priority = paused ? [...keep] : undefined
     if (paused) {
-      for (const f of waiting) if (!f.hidden) keep.add(f.id)
+      for (const f of waiting) keep.add(f.id)
       schedule()
     } else {
       const order = viewportOrder(waiting, useCamera.getState().viewport, window.innerWidth, window.innerHeight)
@@ -124,9 +131,7 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
       if (flight.ids.some((id) => keep.has(id))) return
       cancel()
     }
-    const ids = (priority ?? [...keep])
-      .filter((id) => state.pendingFrames[id] && !snapshots.has(id) && !hasLocalEdit(id) && !protectedFrames.has(id))
-      .slice(0, large && loaded === 0 ? FIRST_BATCH_SIZE : BATCH_SIZE)
+    const ids = (priority ?? [...keep]).filter(readable).slice(0, opening ? FIRST_BATCH_SIZE : BATCH_SIZE)
     if (!ids.length) return
     const request = { ids, controller: new AbortController() }
     flight = request

@@ -799,9 +799,7 @@ it('finishes a large page once, prioritizing the new view between batches after 
   }
 })
 
-it('paces automatic reads behind starting iframes without blocking a selection or a page switch', async () => {
-  const session = openEditorSession('c1')
-  useStore.setState({ selectedId: null, selectedIds: [] })
+function recordViewRequests() {
   const requests: string[][] = []
   vi.stubGlobal('fetch', async (url: string) => {
     const ids = new URL(url, 'https://example.org').searchParams.getAll('frameId')
@@ -817,6 +815,60 @@ it('paces automatic reads behind starting iframes without blocking a selection o
       })),
     })
   })
+  return requests
+}
+
+it('keeps full batches for an explicit page read after switching to another large empty page', async () => {
+  const session = openEditorSession('c1')
+  useStore.getState().select(null)
+  held.clear()
+  for (const [page, count] of [
+    ['p1', 24],
+    ['p2', 13],
+  ] as const) {
+    for (let i = 0; i < count; i++) {
+      const id = page + '-' + i
+      held.set(id, frame(id, page, '<p>' + id + '</p>'))
+    }
+  }
+  const requests = recordViewRequests()
+  try {
+    await paged()
+    const first = loadPages(['p1'])
+    useStore.getState().setActivePage('p2')
+    await first
+    expect(requests.map((ids) => ids.length)).toEqual([12, 12])
+    expect(requests.flat().every((id) => id.startsWith('p1-'))).toBe(true)
+    await until(() => requests.length > 2)
+    expect(requests[2]).toHaveLength(6)
+    expect(requests[2]!.every((id) => id.startsWith('p2-'))).toBe(true)
+  } finally {
+    session.dispose()
+  }
+})
+
+it('opens seven visible designs together when six hidden frames share the page', async () => {
+  const session = openEditorSession('c1')
+  useStore.getState().select(null)
+  held.clear()
+  for (let i = 0; i < 13; i++) {
+    const id = String(i)
+    held.set(id, { ...frame(id, 'p1', '<p>' + id + '</p>'), hidden: i >= 7 })
+  }
+  const requests = recordViewRequests()
+  try {
+    await paged()
+    await until(() => requests.length)
+    expect(requests[0]?.slice().sort()).toEqual(['0', '1', '2', '3', '4', '5', '6'])
+  } finally {
+    session.dispose()
+  }
+})
+
+it('paces automatic reads behind starting iframes without blocking a selection or a page switch', async () => {
+  const session = openEditorSession('c1')
+  useStore.setState({ selectedId: null, selectedIds: [] })
+  const requests = recordViewRequests()
   try {
     await paged()
     for (let i = 0; i < 24; i++) session.startingFrames.set('starting-' + i, performance.now())
