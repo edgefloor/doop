@@ -139,6 +139,118 @@ describe.skipIf(!findBrowserPath())('Inspect', () => {
     expect(await fill()).toBe('rgba(0, 0, 0, 0)')
     expect(await doc!.$eval('main', (el) => getComputedStyle(el).boxShadow)).toBe('none')
   })
+  it('copies properties through Outlines and pastes the original fill and shadow in Edit', async () => {
+    const page = await open(false, 'edit')
+    const html = `<!doctype html><style>
+      button{display:block;width:220px;height:80px;margin:32px}
+      #source{background:#185445;box-shadow:0 6px 12px #123456}
+    </style><button id="source">Pay</button><button id="target">Back</button>`
+    await page.evaluate((html) => window.canvasPageHarness.patchFrame('order', { html }), html)
+    const frame = await page.waitForSelector('iframe[title="Checkout · Review"]')
+    const doc = await frame!.contentFrame()
+    await doc!.waitForSelector('#source')
+    const outline = (on: boolean) =>
+      frame!.evaluate(
+        (el, on) => (el as HTMLIFrameElement).contentWindow!.postMessage({ type: 'tondo:outlines', on }, '*'),
+        on,
+      )
+    const look = (selector: string) =>
+      doc!.$eval(selector, (el) => {
+        const cs = getComputedStyle(el)
+        return [cs.backgroundColor, cs.boxShadow]
+      })
+    const original = await look('#source')
+    await outline(true)
+    const overlay = ['rgba(0, 0, 0, 0)', 'none']
+    await expect.poll(() => look('#source')).toEqual(overlay)
+    const p = await point(page, 120, 65)
+    await page.mouse.click(p.x, p.y)
+    await page.waitForSelector('[data-handoff] [title="button#source"]')
+    await page.click('[role="treeitem"][aria-selected="true"]', { button: 'right' })
+    await page.locator('[role="menuitem"]::-p-text(Copy properties)').click()
+    await page.waitForFunction(() => !!localStorage.getItem('tondo:style-clip'))
+    expect(await look('#source')).toEqual(overlay)
+    await page.click('[role="radio"][aria-label="Edit mode"]')
+    await outline(false)
+    await expect.poll(() => look('#source')).toEqual(original)
+    await page.click('[data-row-key="order|#target"]')
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    await page.keyboard.down(mod)
+    await page.keyboard.down('Alt')
+    await page.keyboard.press('v')
+    await page.keyboard.up('Alt')
+    await page.keyboard.up(mod)
+    await expect.poll(() => look('#target'), { timeout: 3000 }).toEqual(original)
+  })
+
+  it('hides the compact Layers sign-off when a resize fails before Inspect opens', async () => {
+    const page = await open(false, 'edit')
+    await page.click('[role="radio"][aria-label="Edit mode"]')
+    await page.click('[data-frame-title]')
+    const badge = '[role="treeitem"] [aria-label="Approved"]'
+    await page.waitForSelector(badge)
+    await page.evaluate(() => {
+      const request = window.fetch
+      window.fetch = async (input, init) => {
+        if (!String(input).endsWith('/frames/order') || init?.method !== 'PATCH') return request(input, init)
+        document.body.dataset.width = String(JSON.parse(String(init.body)).width)
+        return Response.json({ error: 'Resize rejected' }, { status: 400 })
+      }
+    })
+    const grip = await page.waitForSelector('[data-frame-resize-handle="e"]')
+    const box = await grip!.boundingBox()
+    const x = box!.x + box!.width / 2
+    const y = box!.y + box!.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 56, y, { steps: 4 })
+    await page.mouse.up()
+    await page.waitForFunction(() => document.body.textContent?.includes('Resize rejected'))
+    expect(await page.evaluate(() => Number(document.body.dataset.width))).toBeGreaterThan(receipt.width)
+    await page.click(inspect)
+    await page.waitForSelector('[data-handoff]')
+    expect(await page.$(badge)).toBeNull()
+    await page.evaluate((width) => window.canvasPageHarness.patchFrame('order', { width }), receipt.width)
+    await page.waitForSelector(badge)
+  })
+
+  it('keeps a late approval tied to the design before a rejected theme change', async () => {
+    const page = await open(false, 'edit')
+    await page.click('[role="radio"][aria-label="Edit mode"]')
+    await page.evaluate((approved) => {
+      window.canvasPageHarness.patchFrame('order', { approval: null })
+      window.canvasPageHarness.setTokens([], ['Evening'])
+      const request = window.fetch
+      window.fetch = async (input, init) => {
+        if (String(input).endsWith('/frames/order/approval') && init?.method === 'PUT') {
+          document.body.dataset.approving = 'true'
+          await new Promise((resolve) => window.addEventListener('approved', resolve, { once: true }))
+          return Response.json({ ...approved, updatedAt: 1 })
+        }
+        if (String(input).endsWith('/frames/order') && init?.method === 'PATCH')
+          return Response.json({ error: 'Theme edit failed' }, { status: 400 })
+        return request(input, init)
+      }
+    }, receipt)
+    await page.click('[data-frame-title]')
+    await page.locator('[role="combobox"][aria-label="Status"]').click()
+    await page.locator('[role="option"]::-p-text(Approved)').click()
+    await page.waitForSelector('body[data-approving]')
+    await page.click('[role="tab"][title="Tokens"]')
+    await page.click('[role="radio"]::-p-text(Evening)')
+    await page.waitForFunction(() => document.body.textContent?.includes('Theme edit failed'))
+    await page.evaluate(() => window.dispatchEvent(new Event('approved')))
+    await page.waitForSelector('[data-frame-title] [aria-label="Approved"]')
+    await page.click(inspect)
+    const p = await point(page, 295, 335)
+    await page.mouse.click(p.x, p.y)
+    await page.waitForSelector(padding)
+    expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('order'))).toContain('Evening')
+    expect(await page.$('[data-handoff] [aria-label="Approved"]')).toBeNull()
+    await page.evaluate((html) => window.canvasPageHarness.patchFrame('order', { html }), receipt.html)
+    await page.waitForSelector('[data-handoff] [aria-label="Approved"]')
+  })
+
   it('withholds approval for a pending and then failed design edit across returns to Inspect', async () => {
     const page = await open(false, 'edit')
     const badge = '[data-handoff] [aria-label="Approved"]'

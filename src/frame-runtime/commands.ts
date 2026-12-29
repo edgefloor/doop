@@ -51,7 +51,7 @@ import { pathInfo, setMovingDrawing, setPathEditing } from './paths'
 import { protoHtmlChanged, type ProtoMessageType } from './proto'
 import type { EditorMessage, EditorMessageOf, FrameRequests, FrameRequestType, ReqId } from './protocol'
 import { exportSnapshot } from './serialize'
-import { setCanvasCursor, setOutlines } from './sheets'
+import { setCanvasCursor, setOutlines, withoutOutlines } from './sheets'
 import {
   applyStyle,
   beginPanelEdit,
@@ -291,7 +291,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   'tondo:computed': (d) => {
     if (!Array.isArray(d.properties)) return
     answer('tondo:computed-result', d.reqId, {
-      values: computedValues(d.selector, d.properties, d.fromTextRun === true),
+      values: withoutOutlines(() => computedValues(d.selector, d.properties, d.fromTextRun === true)),
     })
   },
   'tondo:settle': (d) => {

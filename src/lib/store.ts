@@ -357,6 +357,7 @@ export interface State {
   /** a page read from the canvas's actor whole (`asked`: the frames the read named): it is
    *  shown from now on, and a frame on it the read did not name waits for its HTML */
   markPageRead(pageId: string, asked: readonly string[]): void
+  applyFrameStatus(updated: Frame): void
   patchFrameLocal(frameId: string, patch: Partial<Frame>): void
   /** several frames patched (keyed by id) and, when given, the snap guides set, in one store
    *  update: a drag step moves its whole group without every subscriber checking once per frame */
@@ -992,6 +993,18 @@ export const useStore = create<State>((set, get) => ({
             }
           : {}),
       }
+    }),
+  applyFrameStatus: (updated) =>
+    set((s) => {
+      const { canvas } = s
+      if (!canvas || canvas.id !== updated.canvasId) return s
+      const current = canvas.frames.find((f) => f.id === updated.id)
+      if (!current || current.updatedAt > updated.updatedAt) return s
+      // The reply signs the server's design. Keep any local edits made
+      // while it was in flight, without extending that sign-off to them.
+      const { approval, updatedAt, updatedBy } = updated
+      const next = carrySignOff(asSource(updated, canvas.components), { ...current, approval, updatedAt, updatedBy })
+      return { canvas: { ...canvas, frames: canvas.frames.map((f) => (f === current ? next : f)) } }
     }),
   patchFrameLocal: (frameId, patch) => get().patchFramesLocal({ [frameId]: patch }),
   patchFramesLocal: (patches, snapGuides) =>

@@ -68,10 +68,15 @@ export function FrameApprovalBadge({ frame, compact = false }: { frame: Frame; c
 function StatusBadge({ frame, compact }: { frame: Frame; compact: boolean }) {
   const t = useT()
   const statuses = useFrameStatuses()
-  const inspecting = useStore((s) => s.tool === 'inspect')
-  const streaming = useStore((s) => !!s.streams[frame.id])
   const saving = useFrameSaves((s) => !!s.pending[frame.id])
-  if (inspecting && isApproved(frame.approval) && (saving || streaming || hasUnconfirmedDesign(frame))) return null
+  const unconfirmed = useStore((s) => {
+    if (s.tool !== 'inspect' || !isApproved(frame.approval)) return false
+    if (saving || s.streams[frame.id]) return true
+    // Layers keeps the pre-resize object so a drag doesn't redraw the tree.
+    const current = s.canvas?.frames.find((f) => f.id === frame.id)
+    return !current || hasUnconfirmedDesign(current)
+  })
+  if (unconfirmed) return null
   const status = frameStatusOf(frame.approval, statuses)
   const reopened = isReopened(frame.approval)
   const label = reopened ? t('stage.changedSinceApproval') : status.name
