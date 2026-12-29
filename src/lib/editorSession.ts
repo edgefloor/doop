@@ -62,6 +62,9 @@ function createSession(canvasId?: string, userId?: string) {
         }
       >
     >(() => ({})),
+    /** The revision a guarded history step knew before requesting a missing page.
+     *  A timed-out read can still arrive after the step has returned to the stack. */
+    guardedPageReads: new Map<string, { expected: number }>(),
     theirSaves: new Map<string, number>(),
     flagWatchers: new Map<string, Set<Flags[]>>(),
     dispose() {
@@ -76,6 +79,7 @@ function createSession(canvasId?: string, userId?: string) {
       this.propertyRenderer.stop()
       this.instanceEdits.clear()
       this.propertyDrafts.setState({}, true)
+      this.guardedPageReads.clear()
       this.theirSaves.clear()
       for (const observers of this.flagWatchers.values()) {
         for (const saves of observers) saves.length = 0

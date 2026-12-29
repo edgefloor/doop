@@ -42,6 +42,8 @@ const { openEditorSession } = await import('../src/lib/editorSession')
 const { connect, disconnect, loadFramePages, showFrames } = await import('../src/lib/ws')
 const { api, ApiError } = await import('../src/lib/api')
 const { apply } = await import('../src/lib/history/replay')
+const { push } = await import('../src/lib/history/push')
+const { undo: undoStep } = await import('../src/lib/history')
 
 const frame = (id: string, pageId: string, html = `<p>${id}</p>`): Frame => ({
   id,
@@ -300,4 +302,40 @@ it.each(['deleted', 'edited'])('keeps a frame %s by a peer ahead of a delayed Un
   const current = useStore.getState().canvas?.frames.find((f) => f.id === card.id)
   if (action === 'deleted') expect(current).toBeUndefined()
   else expect(current).toMatchObject(latest)
+})
+
+async function timeOutRestoreUndo() {
+  push(await restoredCard())
+  vi.useFakeTimers()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  deliver({ type: 'page:dropped', pageId: 'second' })
+  const waiting = undoStep()
+  await vi.advanceTimersByTimeAsync(30_000)
+  await waiting
+  expect(sent('page:load').at(-1)?.pageId).toBe('second')
+  expect(useStore.getState().notice?.text).toBe('The page did not load.')
+}
+
+it('protects a snapshot-only peer save on repeated Undo after a page timeout', async () => {
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...restored, updatedAt: 70 })
+  await timeOutRestoreUndo()
+  deliver({ type: 'page:frames', pageId: 'second', frames: [changed] })
+  await undoStep()
+  await undoStep()
+  expect(write).not.toHaveBeenCalled()
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject(changed)
+})
+
+it.each(['before', 'during'])('allows our own move %s an Undo retry after a page timeout', async (when) => {
+  const moved = { ...restored, x: 150, updatedAt: 55 }
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...moved, html: previous, updatedAt: 56 })
+  await timeOutRestoreUndo()
+  const retry = when === 'during' ? undoStep() : undefined
+  await vi.advanceTimersByTimeAsync(0)
+  const { clientId, name } = sent('join')[0]!
+  deliver({ type: 'frame:updated', frame: moved, actor: { kind: 'user', name, clientId, color: '#000' } })
+  deliver({ type: 'page:frames', pageId: 'second', frames: [moved] })
+  await (retry ?? undoStep())
+  expect(write).toHaveBeenCalledExactlyOnceWith(card.id, { html: previous }, 55)
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject({ html: previous, x: 150 })
 })

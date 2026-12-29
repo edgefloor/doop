@@ -189,10 +189,20 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
   const session = editorSession()
   const forward = direction === 'redo'
   const patch = { ...(forward ? e.after : e.before) }
-  const expected = expectedVersion(e, guarded)
+  let expected = expectedVersion(e, guarded)
   /* an HTML step on a frame whose page this browser has not read: read it
        first, so the save is not refused and the page shows the result */
-  if ('html' in patch) await loadFramePages([e.frameId])
+  if ('html' in patch) {
+    // Keep the guard through a timeout until the room delivers the page.
+    const read = expected === undefined ? undefined : { expected }
+    if (read) session.guardedPageReads.set(e.frameId, read)
+    await loadFramePages([e.frameId])
+    if (read) {
+      // Only a room echo of our own save can advance this while waiting.
+      expected = read.expected
+      session.guardedPageReads.delete(e.frameId)
+    }
+  }
   if (session.disposed) return null
   /* a frame that was straight has no rotation to go back to: JSON drops
        an undefined field, so the server is told 0 to clear the turn */

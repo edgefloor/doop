@@ -470,10 +470,22 @@ function handle(msg: ServerMessage) {
     case 'views:invalidate':
       views?.invalidate(s.canvas?.frames.map((f) => f.id) ?? [])
       break
-    case 'page:frames':
+    case 'page:frames': {
       requested.delete(msg.pageId)
+      // A late snapshot can outlive the Undo that asked for it. Remember
+      // unexplained advances even when nobody is waiting for the page now.
+      const reads = editorSession().guardedPageReads
+      if (reads.size) {
+        for (const frame of msg.frames) {
+          const read = reads.get(frame.id)
+          if (!read) continue
+          reads.delete(frame.id)
+          if (frame.updatedAt > read.expected) noteTheirSave(frame)
+        }
+      }
       s.setPageFrames(msg.pageId, msg.frames)
       break
+    }
     case 'page:dropped':
       s.setPageStale(msg.pageId)
       break
@@ -532,7 +544,11 @@ function handle(msg: ServerMessage) {
       upsertRoomFrame(msg.frame, msg.actor.clientId === editorSession().instanceEditClientId)
       /* the server rendered the frame again from a changed component: the actor renders it so */
       if (msg.rerender && msg.frame.html === undefined) rereadFrames([msg.frame.id])
-      if (msg.actor.clientId === me || msg.actor.clientId === editorSession().instanceEditClientId) break
+      if (msg.actor.clientId === me || msg.actor.clientId === editorSession().instanceEditClientId) {
+        const read = editorSession().guardedPageReads.get(msg.frame.id)
+        if (read) read.expected = Math.max(read.expected, msg.frame.updatedAt)
+        break
+      }
       noteTheirSave(msg.frame)
       /* during a live stream the marching border replaces per-chunk flashes */
       if (!s.streams[msg.frame.id]) s.flash(msg.frame.id, msg.actor.color)
@@ -544,6 +560,7 @@ function handle(msg: ServerMessage) {
       if (!msg.active) rereadFrames([msg.frameId])
       break
     case 'frame:deleted':
+      editorSession().guardedPageReads.delete(msg.frameId)
       views?.forget(msg.frameId)
       s.removeFrame(msg.frameId)
       break
