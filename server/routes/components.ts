@@ -38,7 +38,7 @@ import type express from 'express'
 import { frameMeta, htmlLoaded, loadedHtmlLength, residentDigest } from '../frameHtml.ts'
 import { store } from '../store.ts'
 import { captureFeature } from '../featureEvents.ts'
-import { canEditCanvas, canvasRole, canvasesAllowing, canvasesFor, canvasesHeld, connectionsAccess } from '../access.ts'
+import { canvasRole, canvasesAllowing, canvasesFor, canvasesHeld, connectionsAccess } from '../access.ts'
 import { roleAllows } from '../../shared/canvasRole.ts'
 import * as workspaces from '../workspaces.ts'
 import { transaction } from '../journal.ts'
@@ -326,7 +326,6 @@ export function mountComponentRoutes(app: express.Express): void {
     const userId = req.user!.id
     const canRead = async (id: string) => roleAllows(await canvasRole(userId, { id }), 'view')
     const canEdit = async (id: string) => {
-      if (!body.reviewed) return canEditCanvas(userId, { id })
       // Read both rows together again after the consumer's frame load.
       const editable = await canvasesAllowing(userId, [canvas.id, id], 'edit')
       return editable.has(canvas.id) && editable.has(id)

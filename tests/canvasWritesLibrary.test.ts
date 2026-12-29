@@ -54,6 +54,8 @@ vi.mock('../server/workspaces.ts', async (original) => ({
 }))
 
 const actions = await import('../server/actions.ts')
+const folders = await import('../server/folders.ts')
+const { holdPropertyCommit } = await import('../server/propertyCommit.ts')
 const { store } = await import('../server/store.ts')
 const { runCanvasWrite, wireCanvasWrites } = await import('../server/canvasWrites.ts')
 const { createComponentFromHtml, publishToLibrary, reviewLibraryConsumer, updateComponent } =
@@ -346,6 +348,128 @@ describe('update everywhere, one write per canvas', () => {
       return save(id, ...rest)
     })
   }
+
+  const target = (id: string, from = libraryId) => ({
+    canvas_id: id,
+    revision: reviewLibraryConsumer(store.getCanvas(from)!, store.getCanvas(id)!)!.revision,
+  })
+
+  async function nestedPublication() {
+    const cards = await workspaceCanvas('Cards')
+    await runCanvasWrite(cards, { type: 'import-component', from: libraryId, component: 'Chip', actor: user })
+    const html = '<article>Plans<tondo-use component="Chip"></tondo-use></article>'
+    createComponentFromHtml(cards, { name: 'Card', html, css: '' }, user)
+    publishToLibrary(cards, undefined, user, OWNER)
+    await runCanvasWrite(consumerId, { type: 'import-component', from: cards, component: 'Card', actor: user })
+    publishNewChip()
+    updateComponent(cards, 'Card', { find: '>Plans', replace: '>New plans' }, user)
+    publishToLibrary(cards, undefined, user, OWNER)
+    return store.getCanvas(cards)!
+  }
+
+  it('reviews the other library’s linked component that the same pull advances', async () => {
+    const cards = await nestedPublication()
+    const standalone = actions.createFrame(
+      consumerId,
+      { name: 'Standalone', html: '<main><tondo-use component="Chip"></tondo-use></main>' },
+      user,
+    )!
+    expect(standalone.html).toContain('>Chip</span>')
+    const before = chipOn(consumerId)!.source!.rev
+    const review = reviewLibraryConsumer(cards, store.getCanvas(consumerId)!)!
+    const report = await runOperation('nested update', cards.id, () =>
+      updateLibraryConsumers(cards.id, user, { ...options, reviewed: [target(consumerId, cards.id)] }),
+    )
+    expect(report.canvases[0]!.updated.sort()).toEqual(['Card', 'Chip'])
+    expect(store.getFrame(standalone.id)!.html).toContain(`>Chip ${edition}</span>`)
+    expect(review.components.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+      { name: 'Card', from: 1, to: 2 },
+      { name: 'Chip', from: before, to: chipOn(consumerId)!.source!.rev },
+    ])
+  })
+
+  it('withholds the whole pull when a nested library stops serving the consumer', async () => {
+    const cards = await nestedPublication()
+    const consumer = store.getCanvas(consumerId)!
+    const reviewed = [target(consumerId, cards.id)]
+    const before = structuredClone(consumer.components)
+    vi.spyOn(folders, 'rootFolder').mockReturnValue({
+      id: 'hidden',
+      name: 'Private',
+      workspaceId,
+      parentId: null,
+      access: 'none',
+      createdAt: 1,
+      updatedAt: 1,
+      createdBy: OWNER,
+    })
+    store.getCanvas(libraryId)!.folderId = 'hidden'
+    const secret = publishNewChip()
+    updateComponent(cards.id, 'Card', { find: '>New plans', replace: '>Today' }, user)
+    publishToLibrary(cards.id, undefined, user, OWNER)
+    expect(reviewLibraryConsumer(cards, consumer)).toBeFalsy()
+    for (const scope of [reviewed, undefined]) {
+      const report = await runOperation('private dependency', cards.id, () =>
+        updateLibraryConsumers(cards.id, user, { ...options, reviewed: scope }),
+      )
+      expect(report.canvases).toEqual([])
+      expect(report.skipped).toMatchObject([{ reason: 'changed' }])
+      expect(JSON.stringify(report)).not.toContain(secret)
+      expect(consumer.components).toEqual(before)
+    }
+    consumer.folderId = 'hidden'
+    expect(reviewLibraryConsumer(cards, consumer)?.components.map((entry) => entry.name)).toContain('Chip')
+  })
+
+  it.each([true, false])('checks access after dispatch waits (reviewed %s)', async (reviewed) => {
+    const before = chipOn(consumerId)!.rev
+    const release = holdPropertyCommit(consumerId)
+    let editable = true
+    try {
+      const pending = runOperation('delayed update', libraryId, () =>
+        updateLibraryConsumers(libraryId, user, {
+          ...options,
+          reviewed: reviewed ? [target(consumerId)] : undefined,
+          canEdit: (id) => id === consumerId && editable,
+        }),
+      )
+      await new Promise((resolve) => setImmediate(resolve))
+      editable = false
+      release()
+      const report = await pending
+      expect(report.skipped).toContainEqual(
+        expect.objectContaining({ canvas_id: consumerId, reason: 'no_edit_access' }),
+      )
+      expect(chipOn(consumerId)!.rev).toBe(before)
+    } finally {
+      release()
+    }
+  })
+
+  it('answers identically for unreadable targets after a budget stop, regardless of membership', async () => {
+    const unrelated = await workspaceCanvas('Other')
+    refuseSavesOn(secondId, budget)
+    const report = await runOperation('private remainder', libraryId, () =>
+      updateLibraryConsumers(libraryId, user, {
+        ...options,
+        canRead: (id) => id !== thirdId && id !== unrelated,
+        reviewed: [
+          target(consumerId),
+          target(secondId),
+          target(thirdId),
+          { canvas_id: unrelated, revision: '0'.repeat(64) },
+        ],
+      }),
+    )
+    expect(report.canvases.map((entry) => entry.canvas_id)).toEqual([consumerId])
+    expect(report.skipped).toMatchObject([
+      { reason: 'failed' },
+      { reason: 'no_edit_access' },
+      { reason: 'no_edit_access' },
+    ])
+    expect(report.skipped[1]).toEqual(report.skipped[2])
+    expect(report.skipped[1]).not.toHaveProperty('canvas_id')
+  })
 
   it('pulls into every canvas using the library', async () => {
     const report = await everywhere()

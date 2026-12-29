@@ -890,27 +890,33 @@ export const unpublishFromLibrary = atomic(function unpublishFromLibrary(
 
 /** Bind a review to this canvas's links and the snapshots a pull would use, including
  *  dependencies from other libraries. A republish after withdrawal can reuse a revision,
- *  so include the publication time too. History and frame contents play no part. */
+ *  so include the publication time too. History and frame contents play no part.
+ *  Undefined means nothing is waiting. Null means the closure cannot be shared. */
 export function reviewLibraryConsumer(library: Canvas, canvas: Canvas) {
   const links = consumerLinks(library, canvas)
   if (!links?.behind.length) return
-  // Key the state by id. Components can return in a different order after a canvas leaves memory.
   const snapshots = new Map<string, [number, number, boolean]>()
-  const involved = new Set(links.linked.map((def) => def.id))
-  const components = links.behind.map((def) => {
+  const involved = new Map<string, LibraryComponent>()
+  const localById = new Map((canvas.components ?? []).map((def) => [def.id, def]))
+  for (const def of links.behind) {
     const origin = originOf(canvas, def)!
-    for (const entry of snapshotClosure(origin)) {
+    const closure = snapshotClosure(origin, canvas)
+    if (!closure) return null
+    for (const entry of closure) {
       snapshots.set(libraryCommands.snapshotKey(entry), [entry.rev, entry.publishedAt, isDeleted(libraryOrigin(entry))])
-      involved.add(entry.id)
+      involved.set(libraryCommands.snapshotKey(entry), entry)
     }
-    return { name: def.name, from: def.source!.rev, to: origin.rev }
+  }
+  const components = [...involved.values()].flatMap((entry) => {
+    const def = localById.get(entry.id)
+    return def && libraryCommands.advancesOnPull(def, entry)
+      ? [{ name: def.name, from: def.source!.rev, to: entry.rev }]
+      : []
   })
-  const local = Object.fromEntries(
-    (canvas.components ?? [])
-      .filter((def) => involved.has(def.id))
-      .map((def) => [def.id, [def.name, def.rev, def.source, def.createdAt, def.updatedAt, isDeleted(def)]]),
-  )
+  const local = libraryCommands.consumerLinkState(canvas.components ?? [], library.id, involved.values())
   const state = [
+    // A previous preview could omit advances from other libraries. Require a fresh review.
+    'library-review-v2',
     library.workspaceId,
     library.id,
     library.name,
@@ -929,8 +935,8 @@ export class LibraryReviewChanged extends Error {}
 
 /** Check after the write entry's waits, when the local pull runs or the actor's snapshots are attached. */
 export function requireCurrentReview(library: Canvas, canvas: Canvas, revision: string | undefined) {
-  if (revision !== undefined && reviewLibraryConsumer(library, canvas)?.revision !== revision)
-    throw new LibraryReviewChanged()
+  const review = reviewLibraryConsumer(library, canvas)
+  if (review === null || (revision !== undefined && review?.revision !== revision)) throw new LibraryReviewChanged()
 }
 
 export interface LibraryUpdateOptions {

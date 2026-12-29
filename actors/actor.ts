@@ -1281,7 +1281,14 @@ export type DryRunLibraryCommand =
     }
   | { type: 'sync-component'; component: string; by: string; ids?: DryRunCommandIds; library: DryRunLibrary }
   | { type: 'sync-library-updates'; by: string; ids?: DryRunCommandIds; library: DryRunLibrary }
-  | { type: 'pull-library'; from: string; fromName: string; by: string; ids?: DryRunCommandIds; library: DryRunLibrary }
+  | {
+      type: 'pull-library'
+      from: string | { canvasId: string; expectedConsumer: string }
+      fromName: string
+      by: string
+      ids?: DryRunCommandIds
+      library: DryRunLibrary
+    }
   | { type: 'carry-library-tokens'; components: string[]; by: string; library: DryRunLibrary }
 
 /** What a command took from the libraries: the definitions it took up (in `saved` too) and the

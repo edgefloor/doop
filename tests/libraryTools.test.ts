@@ -315,6 +315,38 @@ describe('workspace library tools', () => {
     ])
   })
 
+  it('rechecks MCP edit access after loading the consumer and withholds its identity on revocation', async () => {
+    const workspace = createWorkspace('Team', OWNER)
+    const library = await workspaceCanvas('Design system', workspace.id)
+    const consumer = await workspaceCanvas('Landing', workspace.id)
+    await card(library.id)
+    await call('publish_library', { canvas_id: library.id })
+    await call('create_frame', {
+      canvas_id: consumer.id,
+      name: 'Screen',
+      html: '<!doctype html><html><head></head><body><tondo-use component="Card"></tondo-use></body></html>',
+    })
+    await call('update_component', { canvas_id: library.id, component: 'Card', find: 'Title', replace: 'Heading' })
+    await call('publish_library', { canvas_id: library.id })
+    const load = store.load.bind(store)
+    const loading = vi.spyOn(store, 'load').mockImplementation(async (id, ...rest) => {
+      const loaded = await load(id, ...rest)
+      if (id === consumer.id) {
+        consumer.ownerId = 'someone-else'
+        consumer.folderId = 'closed'
+      }
+      return loaded
+    })
+    try {
+      const result = await call('update_library_everywhere', { canvas_id: library.id })
+      expect(result.data.canvases).toEqual([])
+      expect(result.data.skipped).toEqual([{ reason: 'no_edit_access', message: expect.any(String) }])
+      expect(consumer.frames[0]!.html).toContain('Title')
+    } finally {
+      loading.mockRestore()
+    }
+  })
+
   it('refuses to update everywhere from a canvas that has not published', async () => {
     const workspace = createWorkspace('Team', OWNER)
     const plain = await workspaceCanvas('Landing', workspace.id)

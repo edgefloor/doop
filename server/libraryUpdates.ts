@@ -32,6 +32,8 @@ export function requireUpdateLibrary(libraryCanvasId: string, publisherId: strin
   return library
 }
 
+class EditAccessLost extends Error {}
+
 type Target = { canvas_id: string; revision?: string }
 
 function identity(canvas: Canvas) {
@@ -102,19 +104,16 @@ export async function updateLibraryConsumers(
       if (!canvas) continue
       const release = store.hold(canvas.id)
       try {
-        if (revision !== undefined) {
-          await store.loadRevisions(id)
-          if (!(await options.canEdit(id))) {
-            report.skipped.push(noEditAccess((await options.canRead(id)) ? canvas : undefined))
-            continue
-          }
-          requireUpdateLibrary(library.id, options.publisherId, true)
-        }
         const { update, refusal } = await runCanvasWrite(canvas.id, {
           type: 'pull-library',
           library: library.id,
           revision,
           actor,
+          // Both hosts ask after the frame, revision, property commit and seed waits.
+          authorize: async () => {
+            if (!(await options.canEdit(id))) throw new EditAccessLost()
+            requireUpdateLibrary(library.id, options.publisherId, revision !== undefined)
+          },
         })
         /* a sub-commit per canvas, as this always made: the pull is sent and its frames enter
            the queue now, before the wait below (which would otherwise wait on a queue nothing
@@ -140,6 +139,10 @@ export async function updateLibraryConsumers(
         release()
       }
     } catch (error) {
+      if (error instanceof EditAccessLost) {
+        report.skipped.push(noEditAccess((await options.canRead(id)) ? other : undefined))
+        continue
+      }
       if (error instanceof LibraryReviewChanged) {
         report.skipped.push({
           ...identity(other),
@@ -188,8 +191,8 @@ function stopMessage(error: unknown): string | undefined {
   return undefined
 }
 
-/** The canvases the walk did not reach, as they stand now: one that no longer uses the library
- *  (or is gone) is left out. */
+/** Omit visible canvases that no longer use the library. For an unreadable id the
+ *  answer must be the same whether or not the submitted id belonged to a consumer. */
 async function notReached(
   library: Canvas,
   rest: readonly Target[],
@@ -198,11 +201,11 @@ async function notReached(
 ) {
   const using = new Set((await libraryConsumers(library)).map((consumer) => consumer.canvas_id))
   for (const { canvas_id } of rest) {
-    if (!using.has(canvas_id)) continue
     if (!(await options.canRead(canvas_id))) {
       report.skipped.push(noEditAccess())
       continue
     }
+    if (!using.has(canvas_id)) continue
     const canvas = store.canvasIfLoaded(canvas_id)
     if (!canvas) continue
     report.skipped.push(

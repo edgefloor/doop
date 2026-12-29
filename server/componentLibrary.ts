@@ -420,20 +420,30 @@ function publishedElsewhere(entry: LibraryComponent, ref: string): LibraryCompon
 }
 
 /** The snapshot and every published component it is built from, dependencies first. */
-export function snapshotClosure(snapshot: LibraryComponent): LibraryComponent[] {
+export function snapshotClosure(snapshot: LibraryComponent): LibraryComponent[]
+export function snapshotClosure(snapshot: LibraryComponent, consumer: LibraryUser): LibraryComponent[] | undefined
+export function snapshotClosure(snapshot: LibraryComponent, consumer?: LibraryUser) {
   const seen = new Map<string, LibraryComponent>()
-  const visit = (entry: LibraryComponent) => {
-    if (seen.has(entry.id)) return
+  const visit = (entry: LibraryComponent): boolean => {
+    if (seen.has(entry.id)) return true
     seen.set(entry.id, entry)
     for (const ref of nestedRefs(entry.template)) {
+      // A publication can outlive its access to another library. Update everywhere
+      // must refuse the whole closure before reading a now-private dependency.
+      const sourceId = consumer && entry.nested?.[ref]
+      if (consumer && sourceId) {
+        const source = store.canvasIfLoaded(sourceId)
+        if (!source || !serves(source, consumer)) return false
+      }
       const nested =
         publishedOn(entry.canvasId).find((candidate) => snapshotMatches(candidate, ref)) ??
         publishedElsewhere(entry, ref)
-      if (nested) visit(nested)
+      if (sourceId && !nested) return false
+      if (nested && !visit(nested)) return false
     }
+    return true
   }
-  visit(snapshot)
-  return [...seen.values()].reverse()
+  return visit(snapshot) ? [...seen.values()].reverse() : undefined
 }
 
 /** The library's own definition of a published component, when it is in memory: one that is

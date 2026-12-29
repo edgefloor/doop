@@ -559,7 +559,14 @@ export type SyncLibraryUpdatesCommand = {
  *  server/libraryUpdates.ts, sends one per canvas, and commits each before the next). A
  *  refusal part of the way keeps what was pulled before it and is answered as `refusal`;
  *  anything else takes back the whole pull. */
-export type PullLibraryCommand = { type: 'pull-library'; library: string; actor: Actor; revision?: string }
+export type PullLibraryCommand = {
+  type: 'pull-library'
+  library: string
+  actor: Actor
+  revision?: string
+  /** Server-side only. Check the caller immediately before the local pull or actor attachment. */
+  authorize?: () => Promise<void>
+}
 
 /** The library's tokens these linked components name, created where the canvas lacks them
  *  (actions.carryLibraryTokens): what a frame write that took components up sends once it
@@ -614,7 +621,8 @@ const libraryHost = {
     })
     return { waiting: waiting.length, updated, ...(frames ? { frames } : {}) }
   },
-  'pull-library': (canvasId, command) => {
+  'pull-library': async (canvasId, command) => {
+    if (command.authorize) await command.authorize()
     const canvas = store.getCanvas(canvasId)
     const library = store.getCanvas(command.library)
     if (!canvas || !library) return { update: undefined, refusal: undefined }

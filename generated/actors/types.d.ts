@@ -914,7 +914,12 @@ type DryRunLibraryCommand =
       }
     | {
           type: "pull-library"
-          from: string
+          from:
+              | string
+              | {
+                    canvasId: string
+                    expectedConsumer: string
+                }
           fromName: string
           by: string
           ids?: DryRunCommandIds

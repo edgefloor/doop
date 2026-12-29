@@ -18,6 +18,7 @@ import {
   activeComponents,
   findComponent,
   isDeleted,
+  stableJson,
   type ComponentDef,
   type ComponentIssue,
   type LibraryComponent,
@@ -410,6 +411,16 @@ export function adoptIn(
   return requireComponent(store, closure.at(-1)!.id)
 }
 
+/** Frozen definitions keep their design even when a parent is pulled. */
+export function advancesOnPull(local: ComponentDef, snapshot: LibraryComponent) {
+  return (
+    !isDeleted(local) &&
+    local.source?.library &&
+    local.source.canvasId === snapshot.canvasId &&
+    local.source.rev < snapshot.rev
+  )
+}
+
 /**
  * Bring a linked definition up to what its library publishes now (`closure`, the publication
  * itself last; undefined when it no longer publishes it here): the whole tree, since a nested
@@ -449,14 +460,7 @@ export function pullLinked(
         const adopted = adoptOrFail(store, [snapshot], originOf)
         for (const entry of adopted) store.saveComponent(entry)
         added.push(...adopted)
-      } else if (
-        /* a component this canvas deleted is frozen at the design it had: a pull of what is
-           built from it (or of anything else) leaves its template, CSS and revision alone */
-        !isDeleted(local) &&
-        local.source?.library &&
-        local.source.canvasId === snapshot.canvasId &&
-        local.source.rev < snapshot.rev
-      ) {
+      } else if (advancesOnPull(local, snapshot)) {
         const next = relinked(local, snapshot, store.by, store.now())
         store.saveComponent(next)
         changed.push(next)
@@ -698,6 +702,19 @@ export function syncCopy(
 /* them (a canvas actor), with what the server attached                */
 /* ------------------------------------------------------------------ */
 
+/** The consumer side of a review. Include frozen links in the closure so restoring one,
+ *  and missing links so adopting one, invalidate the review inside the actor transaction. */
+export function consumerLinkState(defs: readonly ComponentDef[], from: string, snapshots: Iterable<SnapshotKey>) {
+  const involved = new Set(Array.from(snapshots, (entry) => entry.id))
+  return Object.fromEntries(
+    defs
+      .filter((def) => involved.has(def.id) || (!isDeleted(def) && def.source?.library && def.source.canvasId === from))
+      .map((def) => [def.id, [def.name, def.rev, def.source, def.createdAt, def.updatedAt, isDeleted(def)]]),
+  )
+}
+
+export const STALE_LIBRARY_REVIEW = 'The linked components changed. Review this canvas again before updating.'
+
 /** The library commands of the canvas write entry (server/canvasWrites.ts `LibraryWrite`), as a
  *  host takes them with what the server resolved attached (`library`). `by` is the writer's
  *  name; `ids` what a copy writes under (its mains' frames, a Components page, the seed). */
@@ -706,7 +723,8 @@ export type LibraryCommand = (
   | { type: 'sync-component'; component: string }
   | { type: 'sync-library-updates' }
   /** `from`: the library canvas; `fromName` its name, for the activity line */
-  | { type: 'pull-library'; from: string; fromName: string }
+  // Older actors require a string and must reject pulls they cannot guard.
+  | { type: 'pull-library'; from: string | { canvasId: string; expectedConsumer: string }; fromName: string }
   | { type: 'carry-library-tokens'; components: string[] }
 ) & { by: string; ids?: CommandIds; library: LibraryAttachment }
 
@@ -785,8 +803,14 @@ export function runLibraryCommand(
       return { type: command.type, waiting: waiting.length, updated }
     }
     case 'pull-library': {
-      const waiting = library.waiting(store.components())
-      const pulled = pullLibraryIn(waiting, command.from, (def) =>
+      const defs = store.components()
+      const from = command.from
+      if (typeof from !== 'string') {
+        const current = consumerLinkState(defs, from.canvasId, library.attachment.snapshots ?? [])
+        if (stableJson(current) !== from.expectedConsumer) fail(STALE_LIBRARY_REVIEW)
+      }
+      const waiting = library.waiting(defs)
+      const pulled = pullLibraryIn(waiting, typeof from === 'string' ? from : from.canvasId, (def) =>
         pullLinked(store, def, library.originClosure(def.id), library.origin, true),
       )
       if (pulled.updated.length)
@@ -910,7 +934,10 @@ export function checkLibraryCommand(command: unknown): asserts command is Librar
     case 'sync-library-updates':
       return
     case 'pull-library':
-      if (!isText(command.from) || !command.from) throw new InvalidCommandError('from is not a canvas id')
+      if (isRecord(command.from)) {
+        if (!isText(command.from.canvasId) || !command.from.canvasId || !isText(command.from.expectedConsumer))
+          throw new InvalidCommandError('invalid library review')
+      } else if (!isText(command.from) || !command.from) throw new InvalidCommandError('from is not a canvas id')
       if (!isText(command.fromName)) throw new InvalidCommandError('fromName is not a string')
       return
     case 'carry-library-tokens':

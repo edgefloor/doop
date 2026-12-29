@@ -806,7 +806,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     shape: {},
     async run(_input, { canvas, actor, canEdit, canRead, userId }) {
       const report = await updateLibraryConsumers(canvas.id, actor, {
-        canEdit,
+        canEdit: async (id) => (await canEdit(canvas.id)) && (await canEdit(id)),
         canRead,
         publisherId: userId,
       })
