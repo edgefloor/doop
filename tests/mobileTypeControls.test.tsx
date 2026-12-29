@@ -177,3 +177,38 @@ it('does not propose a single correction for mixed styles', () => {
   act(() => button('Italic').click())
   expect(apply).toHaveBeenCalledWith({ 'font-style': 'italic' })
 })
+
+it('leaves different fallback stacks for the runtime to resolve, even with one primary family', () => {
+  show({ fontFamily: 'Studio, Georgia, serif', mixedFontStacks: true })
+  act(() => {
+    const family = host.querySelector<HTMLSelectElement>('select[aria-label="Font family"]')!
+    family.value = 'system-ui, sans-serif'
+    family.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(apply.mock.calls).toEqual([[{ 'font-family': 'system-ui, sans-serif' }]])
+})
+
+it.each(['font-weight', 'font-style'] as const)('protects a nested %s binding in a suggested correction', (key) => {
+  show({
+    inline: {},
+    fontBindings: [key],
+    fontFamily: 'Studio',
+    fontWeight: '900',
+    fontStyle: 'italic',
+    fontFaces: [{ style: 'normal', weight: '700' }],
+  })
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('900 Italic')
+  expect(host.querySelector('[role="status"] button')).toBeNull()
+})
+
+it('allows a style-only correction beside a nested weight binding', () => {
+  show({
+    inline: {},
+    fontBindings: ['font-weight'],
+    fontFamily: 'Studio',
+    fontStyle: 'italic',
+    fontFaces: [{ style: 'normal', weight: '400' }],
+  })
+  act(() => host.querySelector<HTMLButtonElement>('[role="status"] button')!.click())
+  expect(apply.mock.calls).toEqual([[{ 'font-style': 'normal' }]])
+})

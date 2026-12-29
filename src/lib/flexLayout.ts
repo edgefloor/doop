@@ -45,13 +45,6 @@ export function wrapsInParent(info: ElementInfo) {
   return parent?.flexWrap === 'wrap' || parent?.flexWrap === 'wrap-reverse'
 }
 
-/** Line breaking uses the basis before free space is shared. With an auto
- * basis the authored main size supplies it, never the stretched rectangle. */
-export function flexBaseSize(info: ElementInfo, axis: 'width' | 'height') {
-  const basis = info.inline['flex-basis'] || info.flexBasis
-  return basis === 'auto' ? info.inline[axis] || info[`${axis}Value`] : basis
-}
-
 export function fillFlexItem(info: ElementInfo, axis: 'width' | 'height'): StylePatch {
   const minimum = axis === 'width' ? info.minWidth : info.minHeight
   return {

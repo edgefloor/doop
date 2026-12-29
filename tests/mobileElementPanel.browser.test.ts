@@ -1,7 +1,7 @@
 import type { Page } from 'puppeteer-core'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
-import { frameBarrier, nextFrames, pagePerTest, waitForFrameZoom } from './browser'
+import { frameBarrier, nextFrames, pagePerTest, screenshotPath, waitForFrameZoom } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 
 const board = {
@@ -90,6 +90,26 @@ describe.skipIf(!findBrowserPath())('phone element editing', () => {
     await page.tap(toggle)
     await page.waitForSelector(size)
     expect(await value(size)).toBe('21')
+  })
+
+  it('changes only the primary family of a multilingual label on a phone', async () => {
+    const remote = board.html.replace(
+      'Admission €35',
+      `<span style="font-family: Original, Georgia, serif">Entry</span>
+       <span lang="el" style="font-family: Second, 'DejaVu Sans', sans-serif">Είσοδος</span>`,
+    )
+    await page.evaluate((html) => window.canvasPageHarness.patchFrame('flyer', { html }), remote)
+    const family = panel + ' select[aria-label="Font family"]'
+    await expect.poll(() => value(family)).toBe('')
+    await page.select(family, 'system-ui, sans-serif')
+    const frame = (await (await page.waitForSelector('iframe'))!.contentFrame())!
+    const stacks = () => frame.$$eval('#price span', (runs) => runs.map((el) => getComputedStyle(el).fontFamily))
+    await expect.poll(stacks).toEqual(['system-ui, Georgia, serif', 'system-ui, "DejaVu Sans", sans-serif'])
+    expect(await page.$eval(panel, (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect.poll(() => value(family)).toBe('system-ui, Georgia, serif')
+    await page.screenshot({ path: screenshotPath('inspector-phone.png') })
+    await page.tap('[aria-label="Undo"]:enabled')
+    await expect.poll(stacks).toEqual(['Original, Georgia, serif', 'Second, "DejaVu Sans", sans-serif'])
   })
 
   it('carries a family and italic choice from the narrow phone panel to the desktop', async () => {

@@ -4,7 +4,7 @@ import { findBrowserPath } from '../server/screenshot.ts'
 import { fixtureUrl, pagePerTest } from './browser.ts'
 
 type Inspect = { classes: string[]; backgroundColor: string; padding: number[] } | null
-type Message = { type: string; reqId?: string; info?: Inspect }
+type Message = { type: string; reqId?: string; info?: Inspect; html?: string }
 /* the replay fixture collects every frame message on window.messages; the
    cast is inlined because puppeteer serialises each callback's source */
 type Fixture = { messages: Message[]; testReady: boolean }
@@ -52,6 +52,78 @@ describe.skipIf(!findBrowserPath())('frame runtime body attributes', () => {
   const render = (html: string) => ask({ type: 'tondo:html', html }, 'tondo:html-result')
   const inspectBody = async () =>
     (await ask<Message>({ type: 'tondo:inspect', selector: 'body' }, 'tondo:inspect-result')).info
+
+  const gesture = (phase: 'begin' | 'commit' | 'cancel') =>
+    ask({ type: 'tondo:style-gesture', selector: 'body', phase }, 'tondo:style-gesture-result')
+  const style = (styles: Record<string, string>) =>
+    ask({ type: 'tondo:style', selector: 'body', styles }, 'tondo:style-result')
+
+  async function reopen() {
+    await page.waitForFunction(() => (window as unknown as Fixture).messages.some((m) => m.type === 'tondo:edited'))
+    const html = await page.evaluate(
+      () => (window as unknown as Fixture).messages.find((m) => m.type === 'tondo:edited')!.html!,
+    )
+    await render('<body></body>')
+    await render(html)
+    return html
+  }
+
+  it('keeps logical sides around repeated padding declarations through a scrub and reload', async () => {
+    await render(`<style>:root { --pad: 8px; --other: 3px }</style>
+      <body style="all: unset; padding: var(--other); padding-inline-start: 40px !important;
+        padding: var(--pad) !important; padding-inline-end: 14px !important;
+        padding-bottom: 12px !important; padding: var(--other); /* ;padding-left: 60px !important; */">Box</body>`)
+    const frame = page.frames().find((f) => f !== page.mainFrame())!
+    const inline = () => frame.evaluate(() => document.body.getAttribute('style'))
+    const original = await inline()
+    const padding = async () => (await inspectBody())?.padding
+    expect(await padding()).toEqual([8, 14, 12, 8])
+    await gesture('begin')
+    await style({ 'padding-top': '20px' })
+    expect(await padding()).toEqual([20, 14, 12, 8])
+    await gesture('cancel')
+    expect(await padding()).toEqual([8, 14, 12, 8])
+    expect(await inline()).toBe(original)
+
+    await gesture('begin')
+    await style({ 'padding-top': '18px' })
+    await style({ 'padding-top': '22px' })
+    await gesture('commit')
+    const html = await reopen()
+    expect(html).toContain('padding-top: 22px !important')
+    expect(html).not.toContain('padding-top: 18px')
+    expect(await padding()).toEqual([22, 14, 12, 8])
+    await frame.evaluate(() => document.documentElement.style.setProperty('--pad', '16px'))
+    expect(await padding()).toEqual([22, 14, 12, 16])
+  })
+
+  it('keeps tokenized flex and gap overrides through cancellation and an unrelated edit', async () => {
+    await render(`<style>:root { --size: 2 3 80px; --flow: column nowrap; --gap: 7px 9px }</style>
+      <body style="display: flex; flex: var(--size) !important; flex-shrink: 4 !important;
+        flex: 1; flex-flow: var(--flow); gap: var(--gap) !important; gap: 5px">Box</body>`)
+    const frame = page.frames().find((f) => f !== page.mainFrame())!
+    const layout = () =>
+      frame.evaluate(() => {
+        const cs = getComputedStyle(document.body)
+        return [cs.flex, [cs.flexDirection, cs.flexWrap].join(' '), cs.gap]
+      })
+    const edit = { 'flex-basis': '100px', 'flex-wrap': 'wrap', 'column-gap': '15px' }
+    await gesture('begin')
+    await style(edit)
+    expect(await layout()).toEqual(['2 4 100px', 'column wrap', '7px 15px'])
+    await gesture('cancel')
+    expect(await layout()).toEqual(['2 4 80px', 'column nowrap', '7px 9px'])
+    await gesture('begin')
+    await style(edit)
+    await style({ width: '320px' })
+    await gesture('commit')
+    await reopen()
+    expect(await layout()).toEqual(['2 4 100px', 'column wrap', '7px 15px'])
+    await frame.evaluate(() => {
+      document.documentElement.style.cssText = '--size: 5 6 90px; --flow: row nowrap; --gap: 11px 12px'
+    })
+    expect(await layout()).toEqual(['5 4 100px', 'row wrap', '11px 15px'])
+  })
 
   it('applies styles scoped under a body class', async () => {
     await render(

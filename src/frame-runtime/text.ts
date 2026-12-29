@@ -1,3 +1,4 @@
+import { samePrimaryFamily, withFallbacks } from '../lib/fontFaces'
 import { hasOwnText } from './textCandidate'
 import {
   LAYER_TEXT_PROPERTIES,
@@ -19,7 +20,7 @@ import {
 import { isLocked, LOCKED, styleTarget } from './dom'
 import { cssPath } from './geometry'
 import { dropPendingTextSave, postEdited } from './edit'
-import { patchStyle } from './inlineStyle'
+import { patchStyle, preserveLayoutTokens } from './inlineStyle'
 import type { StylePatch } from './types'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
@@ -57,6 +58,8 @@ export interface TextRunEdit {
 
 export interface TextStyleSummary {
   sample: string
+  mixedFontStacks: boolean
+  fontBindings: ('font-weight' | 'font-style')[]
   values: Partial<Record<TextStyleKey, string>> | null
   mixed: Partial<Record<TextStyleKey, boolean>>
   metricBindings: Record<'line-height' | 'letter-spacing', string>
@@ -84,14 +87,12 @@ function textNodesIn(el: Node, range: Range | null): Text[] {
   const nodes: Text[] = []
   while (walker.nextNode()) {
     const node = walker.currentNode as Text
-    if (!node.nodeValue!.replace(/[\s ]+/g, '')) continue
     if (range && !range.intersectsNode(node)) continue
-    if (range && !range.collapsed) {
-      // A node touching the range only at its boundary is not selected.
-      if (node === range.endContainer && range.endOffset === 0) continue
-      if (node === range.startContainer && range.startOffset === node.nodeValue!.length) continue
-    }
-    nodes.push(node)
+    // Match the nonblank nodes in cloneContents(), even when the selection
+    // begins or ends inside the whitespace of a neighbouring run.
+    const start = node === range?.startContainer ? range.startOffset : 0
+    const end = node === range?.endContainer ? range.endOffset : node.length
+    if (node.data.slice(start, end).trim()) nodes.push(node)
   }
   return nodes
 }
@@ -140,6 +141,7 @@ export function textStyleSummary(el: HTMLElement): TextStyleSummary {
   const range = selectedTextRange(el)
   const nodes = textNodesIn(el, range)
   let sample = ''
+  let mixedFontStacks = false
   const mixed: TextStyleSummary['mixed'] = {}
   const metricBindings = { 'line-height': '', 'letter-spacing': '' }
   let values: TextStyleSummary['values'] = null
@@ -152,6 +154,7 @@ export function textStyleSummary(el: HTMLElement): TextStyleSummary {
     const run = node.parentElement!
     const cs = getComputedStyle(run)
     const first = !values
+    if (values && values.fontFamily !== cs.fontFamily) mixedFontStacks = true
     const seen: Partial<Record<TextStyleKey, string>> = (values ??= {})
     textStyleKeys.forEach((key) => {
       if (mixed[key]) return
@@ -164,14 +167,87 @@ export function textStyleSummary(el: HTMLElement): TextStyleSummary {
         else if (metric.binding !== metricBindings[property] || value !== seen[key]) metricBindings[property] = ''
       }
       if (first) seen[key] = value
-      else if (value !== seen[key]) mixed[key] = true
+      else if (key === 'fontFamily' ? !samePrimaryFamily(value, seen[key]!) : value !== seen[key]) mixed[key] = true
     })
   })
-  return { values, mixed, metricBindings, sample }
+  return { values, mixed, metricBindings, sample, fontBindings: variantBindings(el, range, nodes), mixedFontStacks }
+}
+
+// Computed values hide var(). A range touches only the selected runs and
+// their enclosing styles. A layer edit clears even empty inline wrappers.
+function variantBindings(el: HTMLElement, range: Range | null, nodes: Text[]): TextStyleSummary['fontBindings'] {
+  const bindings: TextStyleSummary['fontBindings'] = []
+  function check(run: HTMLElement) {
+    for (const key of ['font-weight', 'font-style'] as const) {
+      const value = run.style.getPropertyValue(key) || run.style.font
+      if (!/var\(/i.test(value) || bindings.includes(key)) continue
+      if (run === el || range || (!isLocked(run) && getComputedStyle(run).display === 'inline')) bindings.push(key)
+    }
+  }
+  check(el)
+  if (range) {
+    const checked = new Set([el])
+    for (const node of nodes) {
+      for (let run = node.parentElement; run && !checked.has(run); run = run.parentElement) {
+        checked.add(run)
+        check(run)
+      }
+    }
+  } else {
+    for (const run of el.querySelectorAll<HTMLElement>('[style]')) {
+      if (bindings.length === 2) break
+      check(run)
+    }
+  }
+  return bindings
 }
 
 export function isTextPatch(styles: StylePatch): boolean {
   return Object.keys(styles).every((key) => textProps.indexOf(key) !== -1)
+}
+
+// The picker edits the primary name. Token bindings and pasted looks
+// supply a complete declaration and must still replace the entire stack.
+function familyChoice(styles: StylePatch) {
+  const value = styles['font-family']
+  return typeof value === 'string' && value && !/var\(/i.test(value) && Object.keys(styles).length === 1 ? value : null
+}
+
+// Computed stacks expand custom properties. When a named primary has an
+// explicit fallback token, preserve the reference across later theme changes.
+function runFamily(choice: string, run: HTMLElement) {
+  const authored = run.style.fontFamily
+  const computed = getComputedStyle(run).fontFamily
+  const keepTokens = /var\(/i.test(authored) && samePrimaryFamily(authored, computed)
+  return withFallbacks(choice, keepTokens ? authored : computed)
+}
+
+/** Read the original stacks before writing the layer. After it changes,
+ * inherited runs already have the right family. Only override runs whose
+ * own stack or stylesheet still differs, in parent-before-child order. */
+export function prepareFontFamily(el: HTMLElement, styles: StylePatch) {
+  const choice = familyChoice(styles)
+  if (!choice) return null
+  const runs = new Map<HTMLElement, string>()
+  for (const run of el.querySelectorAll<HTMLElement>('*')) {
+    if (isLocked(run)) continue
+    const cs = getComputedStyle(run)
+    if (cs.display === 'inline' || run.tagName === 'LI') runs.set(run, runFamily(choice, run))
+  }
+  return {
+    styles: { 'font-family': runFamily(choice, el) },
+    apply(): TextRunChange {
+      const before: RunStyle[] = []
+      const probe = document.createElement('span').style
+      for (const [run, stack] of runs) {
+        probe.fontFamily = stack
+        if (getComputedStyle(run).fontFamily === probe.fontFamily) continue
+        before.push({ el: run, cssText: run.getAttribute('style') ?? '' })
+        patchStyle(run, { 'font-family': stack })
+      }
+      return { before, created: [] }
+    },
+  }
 }
 
 const INLINE_RUN = /^(SPAN|B|STRONG|I|EM|U|S|STRIKE|DEL|INS|A|MARK|SMALL|SUB|SUP|CODE|FONT|ABBR|Q|CITE|TIME|LABEL)$/
@@ -209,6 +285,10 @@ function coverRuns(range: Range, el: Element): void {
    covers the styled text, so a second edit lands on the same runs. */
 export function styleTextRange(el: HTMLElement, styles: StylePatch): void {
   const range = textRange!.cloneRange()
+  // Read live runs: the detached copy loses inheritance and selectors
+  // such as :nth-child may match a stand-in differently.
+  const choice = familyChoice(styles)
+  const families = choice && textNodesIn(el, range).map((node) => runFamily(choice, node.parentElement!))
   coverRuns(range, el)
   // A space right outside the selection rides along as its own text node:
   // left behind, insertHTML would make it no-break to keep it from collapsing.
@@ -234,16 +314,13 @@ export function styleTextRange(el: HTMLElement, styles: StylePatch): void {
   let host: Node = range.commonAncestorContainer
   if (host.nodeType !== 1) host = host.parentElement!
   const fragment = range.cloneContents()
-  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT)
-  const nodes: Text[] = []
-  while (walker.nextNode())
-    if (walker.currentNode.nodeValue!.replace(/[\s ]+/g, '')) nodes.push(walker.currentNode as Text)
+  const nodes = textNodesIn(fragment, null)
   if (!nodes.length) return
   // The spaces taken along stand apart from the runs, unstyled.
   if (padStart && nodes[0]!.nodeValue![0] === ' ') nodes[0] = nodes[0]!.splitText(1)
   const last = nodes[nodes.length - 1]!
   if (padEnd && last.nodeValue![last.nodeValue!.length - 1] === ' ') last.splitText(last.nodeValue!.length - 1)
-  nodes.forEach((node) => {
+  nodes.forEach((node, index) => {
     let run = node.parentNode as HTMLElement
     if ((run as Node) === fragment || run.childNodes.length !== 1 || !INLINE_RUN.test(run.tagName)) {
       run = document.createElement('span')
@@ -262,7 +339,7 @@ export function styleTextRange(el: HTMLElement, styles: StylePatch): void {
     }
     host.appendChild(chain)
     try {
-      patchStyle(run, styles, null, standIn)
+      patchStyle(run, families ? { 'font-family': families[index]! } : styles, null, standIn)
     } finally {
       host.removeChild(chain)
     }
@@ -339,17 +416,19 @@ export function previewTextRange(el: Element, styles: StylePatch): TextRunChange
     if (end === start) range.setEnd(tail, tail.nodeValue!.length)
   }
   const nodes = textNodesIn(el, range)
+  const choice = familyChoice(styles)
   const before: RunStyle[] = []
   const created: HTMLElement[] = []
   nodes.forEach((node) => {
     let run = node.parentElement!
+    const patch = choice ? { 'font-family': runFamily(choice, run) } : styles
     if (run === el || run.childNodes.length !== 1 || getComputedStyle(run).display !== 'inline') {
       run = document.createElement('span')
       node.parentNode!.insertBefore(run, node)
       run.appendChild(node)
       created.push(run)
-    } else before.push({ el: run, cssText: run.style.cssText })
-    patchStyle(run, styles)
+    } else before.push({ el: run, cssText: run.getAttribute('style') ?? '' })
+    patchStyle(run, patch)
     if (!run.getAttribute('style')) run.removeAttribute('style')
   })
   if (nodes.length) {
@@ -419,9 +498,10 @@ export function clearTextRuns(el: Element, styles: StylePatch): TextRunChange {
   const renamed: RenamedRun[] = []
   Array.prototype.forEach.call(el.querySelectorAll('*'), (run: HTMLElement) => {
     if (isLocked(run) || getComputedStyle(run).display !== 'inline') return
-    const cssText = run.style.cssText
+    const cssText = run.getAttribute('style') ?? ''
     for (const key in styles) if (Object.prototype.hasOwnProperty.call(styles, key)) run.style.removeProperty(key)
-    if (run.style.cssText !== cssText) {
+    if ((run.getAttribute('style') ?? '') !== cssText) {
+      preserveLayoutTokens(run, cssText)
       before.push({ el: run, cssText })
       if (!run.getAttribute('style')) run.removeAttribute('style')
     }
@@ -443,8 +523,8 @@ export function clearTextRuns(el: Element, styles: StylePatch): TextRunChange {
 /* Put back what clearTextRuns and styleTextRange did during a cancelled gesture. */
 export function restoreTextRuns(edit: TextRunEdit): void {
   edit.runs.forEach((run) => {
-    run.el.style.cssText = run.cssText
-    if (!run.el.getAttribute('style')) run.el.removeAttribute('style')
+    if (run.cssText) run.el.setAttribute('style', run.cssText)
+    else run.el.removeAttribute('style')
   })
   edit.created.forEach(unwrapRun)
   // Moving the text nodes out of their spans collapsed the live selection

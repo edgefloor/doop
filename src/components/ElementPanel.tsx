@@ -77,7 +77,8 @@ import { frameHtmlReady } from '../lib/pages'
 import { partSelection, commitPartStyles, previewParts, localStyleRows, type PartSelection } from '../lib/partStyles'
 import { ComponentSection, DraftNotice, ResetPropertyButton } from './ComponentSection'
 import { Tooltip } from './ui/tooltip'
-import { withFallbacks } from '../lib/fontFaces'
+import { samePrimaryFamily } from '../lib/fontFaces'
+import { fontFamilyPatch } from '../lib/richText'
 import { FontNotice, ItalicButton, useFontChoices } from './FontControls'
 import {
   aliasOf,
@@ -1396,9 +1397,12 @@ function DesignTab({
     apply,
   )
   /* runs that disagree show "Mixed", as Figma does for a text layer */
-  const textMixed = (key: 'fontSize' | 'fontWeight' | 'fontStyle' | 'fontFamily' | 'color') =>
+  const mixedFamily = selection.some(
+    (el) => el.textMixed?.fontFamily || !samePrimaryFamily(el.fontFamily, info.fontFamily),
+  )
+  const textMixed = (key: 'fontSize' | 'fontWeight' | 'fontStyle' | 'color') =>
     selection.some((el) => el.textMixed?.[key] || el[key] !== info[key])
-  const fonts = useFontChoices(info, textMixed('fontFamily'), textMixed('fontStyle'))
+  const fonts = useFontChoices(info, mixedFamily, textMixed('fontStyle'))
   const t = useT()
   const multiple = selection.length > 1
   const common = <V,>(read: (el: ElementInfo) => V) => commonValue(selection, read)
@@ -1453,12 +1457,12 @@ function DesignTab({
           <PropertyRow label={t('inspector.rowFont')}>
             <SelectField
               label={t('inspector.fontFamily')}
-              value={textMixed('fontFamily') ? null : info.fontFamily}
+              value={mixedFamily ? null : info.fontFamily}
               placeholder={t('inspector.mixed')}
               options={fonts.options}
               token={chip('font-family', (el) => el.fontFamily)}
               trailing={menu('font-family', ['fontFamily'], (el) => el.fontFamily)}
-              onChange={(v) => apply((el) => ({ 'font-family': withFallbacks(v, el.fontFamily) }))}
+              onChange={(v) => apply((el) => fontFamilyPatch(v, el))}
             />
           </PropertyRow>
           <PropertyRow label={t('inspector.rowSize')}>

@@ -6,6 +6,12 @@ export function fontName(stack: string) {
   return first.replace(/^["']|["']$/g, '').replace(/\\(["'\\])/g, '$1')
 }
 
+/** The menu selects the primary family. Different language-specific
+ * fallbacks need not leave the menu on Mixed after a successful edit. */
+export function samePrimaryFamily(a: string, b: string) {
+  return a === b || fontName(a).toLowerCase() === fontName(b).toLowerCase()
+}
+
 /** When changing the primary family, keep the author's named fallbacks.
  *  A lone generic instead follows the category of the new family. */
 export function withFallbacks(choice: string, stack: string) {
@@ -27,20 +33,32 @@ export function weightRange(value: string) {
   return { min, max }
 }
 
-/** A suggestion, never a rewrite. Prefer the selected style, then the
- *  smallest weight change, keeping off-step variable weights intact. */
+// CSS searches in one direction first. For requests between 400 and 500,
+// it looks up to 500, then below the request, then above 500.
+function weightGroup(request: number, candidate: number) {
+  if (request < 400) return candidate <= request ? 0 : 1
+  if (request > 500) return candidate >= request ? 0 : 1
+  if (candidate > 500) return 2
+  return candidate >= request ? 0 : 1
+}
+
+/** Use the same fallback for the load warning and the optional correction.
+ * A numerically closer weight may belong to a different file entirely. */
 export function nearestFace(faces: readonly Face[], style: string, weight: string): Face | undefined {
+  const match = [style, 'oblique', 'italic', 'normal'].find((s) => faces.some((face) => face.style === s))
+  if (!match) return
   const current = Number(weight)
-  let best: Face | undefined
-  let distance = Infinity
+  let best: number | undefined
+  let group = Infinity
   for (const face of faces) {
+    if (face.style !== match) continue
     const { min, max } = weightRange(face.weight)
     const w = Math.max(min, Math.min(current, max))
-    const delta = Math.abs(w - current) + (face.style === style ? 0 : 1000)
-    if (delta < distance) {
-      best = { weight: String(w), style: face.style }
-      distance = delta
+    const rank = weightGroup(current, w)
+    if (best === undefined || rank < group || (rank === group && Math.abs(w - current) < Math.abs(best - current))) {
+      best = w
+      group = rank
     }
   }
-  return best
+  if (best !== undefined) return { weight: String(best), style: match }
 }

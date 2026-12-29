@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ElementInfo, StylePatch } from '../lib/frameBridge'
 import { useT } from '../lib/i18n'
-import { withFallbacks } from '../lib/fontFaces'
+import { fontFamilyPatch } from '../lib/richText'
 import { FontNotice, ItalicButton, useFontChoices } from './FontControls'
 import { SelectField } from './ui/property-field'
 import { IconButton } from './ui/icon-button'
@@ -71,7 +71,7 @@ export function MobileTypeControls({ info, apply }: { info: ElementInfo; apply: 
         placeholder={t('inspector.mixed')}
         className="h-11 min-h-11 rounded-control px-3 text-copy [&_select]:h-full"
         options={fonts.options}
-        onChange={(value) => apply({ 'font-family': withFallbacks(value, info.fontFamily) })}
+        onChange={(value) => apply(fontFamilyPatch(value, info))}
       />
       <div className="flex items-center gap-1">
         <label className="flex min-w-0 flex-1 items-center gap-2 rounded-control bg-sub px-3 text-label text-ink-soft focus-within:bg-surface focus-within:shadow-elevation-1-focus">

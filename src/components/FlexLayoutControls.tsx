@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ElementInfo, StylePatch } from '../lib/frameBridge'
 import { commonValue, lengthValue } from '../lib/cssValues'
-import { flexAlignmentAt, flexAxes, flexBaseSize, flexSizeAxis, wrapsInParent } from '../lib/flexLayout'
+import { flexAlignmentAt, flexAxes, flexSizeAxis, wrapsInParent } from '../lib/flexLayout'
 import { cn } from '../lib/utils'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { Button } from './ui/button'
@@ -134,7 +134,7 @@ export function GapField({
   const name = commonValue(selection, property)
   const gap = commonValue(selection, (el) => {
     const key = property(el)
-    const value = el.inline[key] || (key === 'row-gap' ? el.rowGap : el.columnGap)
+    const value = key === 'row-gap' ? el.rowGap : el.columnGap
     return value === 'normal' ? '0px' : value
   })
   const commit = (value: string | null) => apply((el) => ({ [property(el)]: value }))
@@ -161,7 +161,7 @@ export function FlexBaseSize({ selection, apply }: { selection: ElementInfo[]; a
   const axis = commonValue(selection, flexSizeAxis)
   if (!axis || !selection.every((el) => (el.flexGrow ?? 0) > 0)) return null
   const label = axis === 'width' ? t('inspector.baseWidth') : t('inspector.baseHeight')
-  const base = commonValue(selection, (el) => flexBaseSize(el, axis))
+  const base = commonValue(selection, (el) => el.flexBase)
   return (
     <>
       <div className="mt-1.5 flex items-center gap-1.5">

@@ -1,4 +1,3 @@
-import { parseStyle } from '../../shared/components'
 import { bleedSheet } from './bleed'
 import { logicalNames } from './cssValues'
 import { protoSheet } from './proto'
@@ -98,29 +97,101 @@ const layoutShorthands = {
 }
 const layoutLonghands = new Set(Object.values(layoutShorthands).flat())
 
-/** CSSOM leaves empty longhands when one part of a var() shorthand is
- * overridden. They still render in memory but disappear on serialization.
- * Keep the original shorthand ahead of the explicit overrides instead. */
-export function preserveLayoutTokens(el: Element & ElementCSSInlineStyle, source: string, patch?: StylePatch) {
-  if (!/(?:flex(?:-flow)?|gap|padding)\s*:[^;]*var\(/i.test(source)) return
-  const declarations = parseStyle(source)
-  const style = el.style
-  let prefix = ''
-  for (const [name, properties] of Object.entries(layoutShorthands)) {
-    if (
-      patch?.[name] !== undefined ||
-      style.getPropertyValue(name) ||
-      properties.every((key) => style.getPropertyValue(key))
-    )
-      continue
-    const shorthand = declarations.get(name)
-    if (!shorthand || !/var\(/i.test(shorthand)) continue
-    prefix += `${name}: ${shorthand}; `
-    for (const key of properties) {
-      if (!style.getPropertyValue(key)) style.removeProperty(key)
+// Unlike a property map, an ordered list keeps repeated declarations and
+// their priorities. Split only at top level, including in custom properties.
+function* inlineDeclarations(source: string) {
+  let start = 0
+  let depth = 0
+  let quote = ''
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i]!
+    if (char === '\\') i++
+    else if (quote) {
+      if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") quote = char
+    else if (char === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2)
+      if (end < 0) break
+      i = end + 1
+    } else if ('([{'.includes(char)) depth++
+    else if (')]}'.includes(char) && depth) depth--
+    else if (char === ';' && !depth) {
+      yield source.slice(start, i)
+      start = i + 1
     }
   }
-  if (prefix) el.setAttribute('style', prefix + style.cssText)
+  yield source.slice(start)
+}
+
+/** Overriding one part of a var() shorthand leaves empty longhands in
+ * cssText. Replay the affected declarations individually: serializing them
+ * together can merge logical sides across a physical shorthand. */
+export function preserveLayoutTokens(el: Element & ElementCSSInlineStyle, source: string, patch?: StylePatch) {
+  if (!/var\(/i.test(source) || !/padding|flex|gap/i.test(source)) return
+  const before = document.createElement('div').style
+  before.cssText = source
+  const names = Array.from(before)
+  const pending = new Set(names.filter((key) => layoutLonghands.has(key) && !before.getPropertyValue(key)))
+  const overrides = new Set<string>()
+  // Two different var() shorthands can have identical empty longhands.
+  for (const [name, keys] of Object.entries(layoutShorthands)) {
+    if (patch?.[name] === undefined) continue
+    for (const key of keys) {
+      pending.delete(key)
+      overrides.add(key)
+    }
+  }
+  if (!pending.size) return
+
+  // Keep the entire declaration order, including resets such as `all`.
+  // On cancel a pending longhand can be absent, with the original shorthand
+  // once again supplying it. Unrelated live changes still belong to the page.
+  const style = el.style
+  const current = new Set(Array.from(style))
+  for (const key of new Set([...names, ...current])) {
+    // After removal getPropertyValue can return the fallback from `all`.
+    const value = current.has(key) ? style.getPropertyValue(key) : ''
+    if (
+      value !== before.getPropertyValue(key) ||
+      (value && style.getPropertyPriority(key) !== before.getPropertyPriority(key))
+    )
+      overrides.add(key)
+  }
+  if (!overrides.size) {
+    el.setAttribute('style', source)
+    return
+  }
+  const declarations: string[] = []
+  const probe = document.createElement('div').style
+  const replayed = new Set<string>()
+  for (const part of inlineDeclarations(source)) {
+    probe.cssText = part
+    const keys = Array.from(probe)
+    if (!keys.length) continue
+    // Keep an affected token shorthand, then append its edited longhands.
+    // Other changed declarations are serialized by CSSOM below.
+    const keep = keys.length > 1 && keys.some((key) => pending.has(key))
+    if (!keep && keys.some((key) => overrides.has(key))) {
+      // A later shorthand can supersede an earlier standalone longhand.
+      for (const key of keys) replayed.delete(key)
+      continue
+    }
+    declarations.push(probe.cssText)
+    for (const key of keys) replayed.add(key)
+  }
+  // Strip replayed declarations off the detached copy, never the live layer.
+  probe.cssText = style.cssText
+  for (const key of replayed) {
+    if (!overrides.has(key)) probe.removeProperty(key)
+  }
+  // With an inline `all` reset Chromium can omit even an explicit override
+  // from cssText. Read the edited longhands directly while they still exist.
+  for (const key of overrides) {
+    if (!current.has(key)) continue
+    const value = style.getPropertyValue(key)
+    if (value) probe.setProperty(key, value, style.getPropertyPriority(key))
+  }
+  el.setAttribute('style', [...declarations, probe.cssText].join(' ').trim())
 }
 
 /* "context" is the element whose place in the document decides which rules

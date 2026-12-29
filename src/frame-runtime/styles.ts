@@ -9,6 +9,7 @@ import {
   clearTextRuns,
   isTextPatch,
   layerTextPatch,
+  prepareFontFamily,
   previewTextRange,
   restoreTextRuns,
   styleTextRange,
@@ -363,16 +364,16 @@ function applyStyleNow(selector: unknown, styles: StylePatch, uniformText?: bool
     postTextState()
     return true
   }
-  if (textPatch && !previewOnly) noteRuns(clearTextRuns(el, styles))
+  const family = textPatch && !previewOnly && !uniformText && prepareFontFamily(el, styles)
+  if (family) styles = family.styles
+  else if (textPatch && !previewOnly) noteRuns(clearTextRuns(el, styles))
   else if (uniformText) noteRuns(clearTextRuns(el, layerTextPatch(styles)))
   if (gesture) {
     Object.assign(gesture.styles, styles)
     previewStyle(gesture, el, styles)
-    if (!el.getAttribute('style')) el.removeAttribute('style')
-    return true
-  }
-  patchStyle(el, styles)
+  } else patchStyle(el, styles)
+  if (family) noteRuns(family.apply())
   if (!el.getAttribute('style')) el.removeAttribute('style')
-  scheduleStyleSave()
+  if (!gesture) scheduleStyleSave()
   return true
 }

@@ -117,7 +117,8 @@ export interface ElementInfo {
   heightValue: string
   flexGrow: number | null
   flexShrink: number
-  flexBasis: string
+  /** Winning basis, or the main size supplying an auto basis, before growth. */
+  flexBase: string
   boxSizing: string
   /** Unrounded computed padding and border sums, for content-box sizing. */
   boxExtras: { width: number; height: number }
@@ -165,9 +166,15 @@ export interface ElementInfo {
   fontWeight: string
   fontStyle: string
   fontFamily: string
+  /** Runs may share a primary family but use different named fallbacks. */
+  mixedFontStacks?: boolean
+  /** Variant properties bound to a variable on any affected text run. */
+  fontBindings?: ('font-weight' | 'font-style')[]
   /** Declarations for the selected family, with subsets folded by variant. */
   fontFaces: Face[]
   fontLoad?: 'loading' | 'error'
+  /** Every subset of the proposed variant failed, even if none was sampled. */
+  fontVariantFailed?: boolean
   /** Scripts with letters outside the advertised ranges, empty if unknown. */
   fontExcluded?: string[]
   /** CSS literals including unitless line heights, relative lengths and normal. */

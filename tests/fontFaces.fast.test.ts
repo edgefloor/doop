@@ -19,3 +19,17 @@ it('preserves intermediate weights and prefers the matching style when suggestin
   expect(nearestFace(faces, 'normal', '475')).toEqual({ style: 'normal', weight: '700' })
   expect(nearestFace([], 'normal', '400')).toBeUndefined()
 })
+
+it('uses CSS weight search order when numeric proximity would check the wrong file', () => {
+  function fallback(weight: string, ...weights: string[]) {
+    return nearestFace(
+      weights.map((weight) => ({ weight, style: 'normal' })),
+      'normal',
+      weight,
+    )?.weight
+  }
+  expect(fallback('600', '500', '800')).toBe('800')
+  expect(fallback('300', '400', '100')).toBe('100')
+  expect(fallback('450', '440', '490 700')).toBe('490')
+  expect(fallback('500', '300 400', '510')).toBe('400')
+})

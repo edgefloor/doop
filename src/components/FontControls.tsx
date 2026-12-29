@@ -106,7 +106,8 @@ export function FontNotice({ info, apply, mobile, missing }: Edit & { missing: b
           : null
   if (!message && !fontExcluded) return null
   // A suggested fix must not silently detach a token.
-  const bound = Object.keys(patch).some((key) => info.inline[key]?.includes('var('))
+  const bound =
+    info.fontBindings?.some((key) => patch[key]) || Object.keys(patch).some((key) => info.inline[key]?.includes('var('))
   return (
     <div
       role="status"
@@ -119,7 +120,7 @@ export function FontNotice({ info, apply, mobile, missing }: Edit & { missing: b
       <div className="min-w-0 wrap-anywhere">
         {message && <p>{message}</p>}
         {fontExcluded && <p>{rangeMessage(t, fontExcluded)}</p>}
-        {alternative && mismatch && !bound && !fontLoad && (
+        {alternative && mismatch && !bound && !fontLoad && !info.fontVariantFailed && (
           <Button
             variant="link"
             size="inline"

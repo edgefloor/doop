@@ -464,6 +464,87 @@ describe.skipIf(!findBrowserPath())('rich text editing', { timeout: 30_000 }, ()
     ).toEqual(['Hello', 'italic', '700', 'normal'])
   })
 
+  it('reports variant tokens on enclosing runs only where the correction would apply', async () => {
+    await render(
+      '<p id="text" style="margin:0;--heavy:900;--slant:italic;font:italic 900 24px Arial">Plain ' +
+        '<span style="font-weight:var(--heavy)"><span style="font-style:var(--slant)"><u>Bound</u></span></span></p>',
+    )
+    expect((await inspect())?.fontBindings?.sort()).toEqual(['font-style', 'font-weight'])
+    await select(0, 5)
+    expect((await inspect())?.fontBindings).toEqual([])
+    await frame.evaluate(() => {
+      const node = document.querySelector('#text u')!.firstChild!
+      getSelection()!.setBaseAndExtent(node, 1, node, 4)
+    })
+    await expect.poll(async () => (await inspect())?.fontBindings?.sort()).toEqual(['font-style', 'font-weight'])
+  })
+
+  it('edits inherited, inline and class stacks separately and restores them on cancel', async () => {
+    await render(`<style>body{font-family:Old, Root, serif} .script{font-family:Old, "Arabic, Face", sans-serif!important}</style>
+      <p id="text" style="margin:0">Root <span class="script"><b>العربية</b></span>
+      <span style="font-family:Old, Georgia, serif">Latin</span><span style="font-family:Old, serif">End</span></p>`)
+    const stacks = () => frame.$$eval('#text, #text *', (runs) => runs.map((run) => getComputedStyle(run).fontFamily))
+    const initial = await stacks()
+    expect(await inspect()).toMatchObject({ mixedFontStacks: true, textMixed: { fontWeight: true } })
+    await ask('tondo:style-gesture' as 'tondo:style', { selector: '#text', phase: 'begin' })
+    const changed = await style({ 'font-family': 'system-ui, sans-serif' })
+    expect(changed?.textMixed?.fontFamily).toBeUndefined()
+    expect(await stacks()).toEqual([
+      'system-ui, Root, serif',
+      'system-ui, "Arabic, Face", sans-serif',
+      'system-ui, "Arabic, Face", sans-serif',
+      'system-ui, Georgia, serif',
+      'system-ui, sans-serif',
+    ])
+    expect(await frame.$eval('#text b', (el) => el.getAttribute('style'))).toBeNull()
+    await ask('tondo:style-gesture' as 'tondo:style', { selector: '#text', phase: 'cancel' })
+    expect(await stacks()).toEqual(initial)
+    expect(await frame.$eval('.script', (el) => el.getAttribute('style'))).toBeNull()
+  })
+
+  it('keeps each selected run’s fallbacks across a partial edit and native undo', async () => {
+    await render(`<style>.second{font-family:Other, "Greek, Text", serif}</style>
+      <p id="text" style="margin:0;font:24px Old, Georgia, serif">First <span class="second">Δεύτερο</span> end</p>`)
+    await page.evaluate(() => {
+      ;(window as unknown as Fixture).messages = []
+    })
+    await frame.evaluate(() => {
+      const el = document.querySelector('#text')!
+      getSelection()!.setBaseAndExtent(el.firstChild!, 1, el.querySelector('span')!.firstChild!, 3)
+    })
+    await page.waitForFunction(() => (window as unknown as Fixture).messages.some((m) => m.type === 'tondo:text-state'))
+    expect((await inspect())?.textMixed?.fontFamily).toBe(true)
+    const stacks = () =>
+      frame.$eval('#text', (el) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        const result = []
+        while (walker.nextNode()) {
+          const node = walker.currentNode
+          if (node.textContent!.trim())
+            result.push([node.textContent!.trim(), getComputedStyle(node.parentElement!).fontFamily])
+        }
+        return result
+      })
+    const initial = await stacks()
+    await style({ 'font-family': 'system-ui, sans-serif' })
+    expect(await frame.evaluate(() => getSelection()!.toString())).toBe('irst Δεύ')
+    const edited = await stacks()
+    expect(edited).toEqual([
+      ['F', 'Old, Georgia, serif'],
+      ['irst', 'system-ui, Georgia, serif'],
+      ['Δεύ', 'system-ui, "Greek, Text", serif'],
+      ['τερο', 'Other, "Greek, Text", serif'],
+      ['end', 'Old, Georgia, serif'],
+    ])
+    await frame.evaluate(() => document.execCommand('undo'))
+    expect(await stacks()).toEqual(initial)
+    await frame.evaluate(() => document.execCommand('redo'))
+    expect(await stacks()).toEqual(edited)
+    await send({ type: 'tondo:edit', on: false })
+    await expect.poll(savedHtml).toContain('system-ui, &quot;Greek, Text&quot;, serif')
+    expect(await savedHtml()).not.toContain('data-tondo-run')
+  })
+
   it('scopes Design panel text styles to the selected run and reports the layer as mixed', async () => {
     await render('<p id="text" style="margin:0;font:24px Arial">Hello world</p>')
     await select(0, 5)
