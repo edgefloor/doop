@@ -424,6 +424,31 @@ describe.skipIf(!findBrowserPath() || !CLIPBOARD_IS_RELIABLE)('canvas clipboard 
     expect(await page.evaluate(() => window.canvasClipboardHarness.picked())).toHaveLength(2)
   })
 
+  it('keeps the variable cascade when pasting from a wide frame into a narrow one', async () => {
+    const source = {
+      ...FRAME,
+      width: 600,
+      html: `<style>
+        :root { --ink: red }
+        @media (max-width: 500px) { :root { --paper: white; --ink: blue } }
+      </style><div class="title" style="background:var(--paper,black);color:var(--ink)">Title</div>`,
+    }
+    const narrow = { ...FRAME, id: 'narrow', name: 'Narrow', x: 640, width: 320, html: '<body></body>' }
+    await seedShapes([source, narrow])
+    const wide = (await (await page.$('iframe[title="Frame"]'))!.contentFrame())!
+    const target = (await (await page.$('iframe[title="Narrow"]'))!.contentFrame())!
+    const colors = async (doc: typeof wide) => {
+      const title = await doc.waitForSelector('.title')
+      return title!.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor])
+    }
+    expect(await colors(wide)).toEqual(['rgb(255, 0, 0)', 'rgb(0, 0, 0)'])
+    await page.evaluate(() => window.canvasClipboardHarness.pick('.title'))
+    await chord('c')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('narrow'))
+    await chord('v')
+    expect(await colors(target)).toEqual(['rgb(0, 0, 255)', 'rgb(255, 255, 255)'])
+  })
+
   it('keeps independently themed layers responsive when their new group crosses canvases', async () => {
     // Let the pending measurement finish before navigating or removing the source.
     async function copyBeforeLeaving() {

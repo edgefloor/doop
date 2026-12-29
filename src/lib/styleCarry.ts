@@ -856,23 +856,26 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
   /* custom properties: what the kept rules and inline styles read, plus
      what those values read in turn; every definition is kept in its own
      group (a dark-mode @media keeps its override), on the moved root */
-  type Definition = { value: string; wrappers: string[] | null }
-  const defined = new Map<string, Definition[]>()
+  const defined = new Map<string, string[]>()
+  const inheritedVars: { name: string; value: string; wrappers: string[] }[] = []
   /* farthest source first, nearest last, so the nearest wins as it did */
   const sources = deferred.variables.map((root, order) => ({ ...root, order }))
   sources.sort((a, b) => b.rank - a.rank || a.order - b.order)
   for (const { body, wrappers } of sources)
     for (const m of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)) {
-      const list = defined.get(m[1]!) ?? []
-      list.push({ value: m[2]!.trim(), wrappers })
-      defined.set(m[1]!, list)
+      const name = m[1]!
+      const value = m[2]!.trim()
+      const list = defined.get(name) ?? []
+      list.push(value)
+      defined.set(name, list)
+      if (wrappers) inheritedVars.push({ name, value, wrappers })
     }
   // Follow each kind of reference independently. A variable seen first
   // as a plain value can still lead to a font or animation through an alias.
   // Set iteration visits newly added names once, including in cyclic chains.
   function follow(names: Set<string>, visit?: (value: string) => void) {
     for (const name of names) {
-      for (const { value } of defined.get(name) ?? []) {
+      for (const value of defined.get(name) ?? []) {
         for (const m of value.matchAll(VAR)) names.add(m[1]!)
         visit?.(value)
       }
@@ -885,16 +888,19 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
   follow(uses.animationVars, (value) => {
     for (const animation of animationNames(value)) uses.animations.add(animation)
   })
-  const byGroup = new Map<string, { wrappers: string[]; lines: string[] }>()
-  for (const name of uses.vars)
-    for (const { value, wrappers } of defined.get(name) ?? []) {
-      if (!wrappers) continue
-      const key = wrappers.join('|')
-      const group = byGroup.get(key) ?? { wrappers, lines: [] }
-      group.lines.push(`  ${name}: ${value};`)
-      byGroup.set(key, group)
+  // References decide which declarations travel, never their cascade order.
+  // Only consecutive declarations from the same enclosing block can merge.
+  const groups: { wrappers: string[]; lines: string[] }[] = []
+  for (const { name, value, wrappers } of inheritedVars) {
+    if (!uses.vars.has(name)) continue
+    let group = groups.at(-1)
+    if (!group || group.wrappers !== wrappers) {
+      group = { wrappers, lines: [] }
+      groups.push(group)
     }
-  const varBlocks = [...byGroup.values()].map(({ wrappers, lines }) =>
+    group.lines.push(`  ${name}: ${value};`)
+  }
+  const varBlocks = groups.map(({ wrappers, lines }) =>
     wrap(wrappers, `[${TONDO_ATTR.carriedScope}="${scope}"] {\n${lines.join('\n')}\n}`),
   )
   out.unshift(...varBlocks)

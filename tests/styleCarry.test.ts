@@ -93,6 +93,28 @@ describe('carriedCss', () => {
     expect(css).not.toContain('.theme')
   })
 
+  it('keeps the variable cascade independent of which property is read first', () => {
+    const head = `<style>
+      :root { --ink: red }
+      @media (max-width: 500px) { :root { --paper: white; --ink: blue } }
+    </style>`
+    const copy = (style: string) => carriedCss(page(head, `<div style="${style}">Title</div>`), 'div', 's')
+    const css = copy('background:var(--paper,black);color:var(--ink)')
+    expect(css).toEqual(copy('color:var(--ink);background:var(--paper,black)'))
+    expect(css).toMatch(/--ink: red;[\s\S]*@media \(max-width: ?500px\)[\s\S]*--paper: white;\s*--ink: blue;/)
+  })
+
+  it('keeps repeated media blocks on either side of an intervening default', () => {
+    const head = `<style>
+      @media (max-width: 500px) { :root { --ink: red } }
+      :root { --ink: green; --unused: gray }
+      @media (max-width: 500px) { :root { --ink: blue } }
+    </style>`
+    const css = carriedCss(page(head, '<p style="color:var(--ink)">Title</p>'), 'p', 's')
+    expect(css.match(/@media|--ink: \w+/g)).toEqual(['@media', '--ink: red', '--ink: green', '@media', '--ink: blue'])
+    expect(css).not.toContain('--unused')
+  })
+
   it('cuts off the ancestors a selector relied on outside the subtree', () => {
     const head = `<style>
       .wrapper .card{padding:8px}
