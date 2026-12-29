@@ -92,6 +92,7 @@ type ShareProps = {
   onCopied: () => void
   /** An open editor keeps its canvas after dismissal. Home fetches a new copy on each open. */
   isCurrentVisit?: () => boolean
+  listingSave?: { pending: boolean; setPending: (pending: boolean) => void }
 }
 export function ShareModal(props: ShareProps) {
   const hosted = useTondo()
@@ -249,6 +250,7 @@ function ShareControls({
   onCopied,
   meId,
   isCurrentVisit,
+  listingSave,
 }: ShareProps & { meId: string }) {
   const t = useT()
   const active = useRef(false)
@@ -298,7 +300,9 @@ function ShareControls({
   }
 
   const run: RunChange = async (target, failure, change) => {
-    if (busy) return
+    const listing = target === 'gallery' ? listingSave : undefined
+    if (busy || listing?.pending) return
+    listing?.setPending(true)
     setBusy(true)
     setError(null)
     setSaved(undefined)
@@ -324,6 +328,7 @@ function ShareControls({
         setError({ target, message: typeof detail === 'string' ? detail : t(failure) })
       }
     } finally {
+      listing?.setPending(false)
       setBusy(false)
     }
   }
@@ -590,7 +595,13 @@ function ShareControls({
       )}
       {creator && sharing.data?.canManage !== false && policyKnown && !sharingOff && (
         <div hidden={!isOwner}>
-          <CommunityListing canvas={canvas} busy={busy || !isOwner} run={run} onChange={onListingChange} />
+          <CommunityListing
+            canvas={canvas}
+            busy={busy || !isOwner}
+            saving={listingSave?.pending}
+            run={run}
+            onChange={onListingChange}
+          />
         </div>
       )}
       {failure('gallery')}
@@ -776,17 +787,23 @@ function FolderAccess({ workspace, folderId }: { workspace: WorkspaceSummary; fo
 function CommunityListing({
   canvas,
   busy,
+  saving,
   run,
   onChange,
 }: {
   canvas: ShareableCanvas
   busy: boolean
+  saving?: boolean
   run: RunChange
   onChange: (patch: SharePatch) => void
 }) {
   const published = canvas.publishedAt !== undefined
-  const [description, setDescription] = useState(canvas.description ?? '')
-  const [category, setCategory] = useState<CommunityCategory>(canvas.category ?? 'website')
+  // A reopened dialog may mount before the previous save supplies the new fields.
+  const [descriptionDraft, setDescription] = useState<string>()
+  const [categoryDraft, setCategory] = useState<CommunityCategory>()
+  const description = descriptionDraft ?? canvas.description ?? ''
+  const category = categoryDraft ?? canvas.category ?? 'website'
+  const disabled = busy || saving
   const dirty = published && (description.trim() !== (canvas.description ?? '') || category !== canvas.category)
   const t = useT()
 
@@ -807,8 +824,13 @@ function CommunityListing({
   return (
     <div className="mt-3.5 border-t border-line-soft pt-3.5">
       <label className="flex cursor-pointer items-center gap-2 text-body font-medium text-ink">
-        <Checkbox checked={published} disabled={busy} onChange={(event) => save(event.target.checked)} />
+        <Checkbox checked={published} disabled={disabled} onChange={(event) => save(event.target.checked)} />
         {t('panels.shareGallery')}
+        {saving && (
+          <span role="status" className="text-label font-normal text-ink-soft">
+            {t('panels.shareSaving')}
+          </span>
+        )}
       </label>
       <p className="mt-1 pl-7 text-label leading-snug text-ink-soft">{t('panels.shareGalleryBlurb')}</p>
       {published && (
@@ -820,7 +842,7 @@ function CommunityListing({
             aria-label={t('panels.shareDescriptionPlaceholder')}
             placeholder={t('panels.shareDescriptionPlaceholder')}
             value={description}
-            disabled={busy}
+            disabled={disabled}
             onChange={(event) => setDescription(event.target.value)}
           />
           <ToggleChipGroup
@@ -830,13 +852,19 @@ function CommunityListing({
             onValueChange={(next) => setCategory(next as CommunityCategory)}
           >
             {COMMUNITY_CATEGORIES.map((value) => (
-              <ToggleChipItem key={value} value={value} size="sm" disabled={busy}>
+              <ToggleChipItem
+                key={value}
+                value={value}
+                size="sm"
+                className="disabled:cursor-default disabled:opacity-50"
+                disabled={disabled}
+              >
                 {t(CATEGORY_LABELS[value])}
               </ToggleChipItem>
             ))}
           </ToggleChipGroup>
           {dirty && (
-            <Button size="sm" className="self-start" disabled={busy} onClick={() => save(true)}>
+            <Button size="sm" className="self-start" disabled={disabled} onClick={() => save(true)}>
               {t('panels.shareUpdateListing')}
             </Button>
           )}

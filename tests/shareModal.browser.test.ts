@@ -524,6 +524,70 @@ describe.skipIf(!findBrowserPath())('canvas sharing', () => {
     }
   })
 
+  it.each([
+    { first: 'DELETE', status: 200, next: 'PUT' },
+    { first: 'PUT', status: 200, next: 'DELETE' },
+    { first: 'DELETE', status: 403, next: 'DELETE' },
+  ])(
+    'blocks a second listing write after reopening Share until $first ($status) settles',
+    async ({ first, status, next }) => {
+      const page = await pages.open()
+      const phone = first === 'PUT'
+      await share(page, 'folder', phone)
+      await page.evaluate((reject) => {
+        const original = window.fetch
+        const methods: string[] = []
+        window.fetch = async (input, init) => {
+          if (String(input) !== '/api/canvases/c/publish') return original(input, init)
+          methods.push(String(init?.method))
+          sessionStorage.setItem('listingWrites', methods.join(','))
+          if (methods.length === 1) {
+            await new Promise<void>((resolve) =>
+              window.addEventListener('release-listing', () => resolve(), { once: true }),
+            )
+            if (reject) return Response.json({ error: 'Rejected' }, { status: 403 })
+          }
+          return Response.json(
+            init?.method === 'PUT' ? { publishedAt: 456, ...JSON.parse(String(init.body)) } : { ok: true },
+          )
+        }
+      }, status === 403)
+      const checkbox = `${modal} input[type=checkbox]`
+      const toggle = `${modal} label:has(input[type=checkbox])`
+      const description = `${modal} textarea`
+      const writes = () => page.evaluate(() => sessionStorage.getItem('listingWrites'))
+      await page.waitForSelector(`${checkbox}:checked:enabled`)
+      if (first === 'PUT') {
+        await page.type(description, 'Autumn lookbook')
+        await page.locator(`${modal} [data-slot=toggle-chip]::-p-text(Mobile)`).click()
+        await page.locator(`${modal} button::-p-text(Update listing)`).click()
+      } else await page.locator(toggle).click()
+      await page.waitForSelector(`${checkbox}:disabled`)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector(modal, { hidden: true })
+      if (phone) await page.click('[data-slot="top-bar"] button[aria-label="Canvas actions"]')
+      await page.locator((phone ? '[role="dialog"]' : '[data-slot="top-bar"]') + ' button::-p-text(Share)').click()
+      await page.waitForSelector(member)
+      await page.waitForSelector(`${checkbox}:disabled`)
+      await page.waitForSelector(`${description}:disabled`)
+      expect(await page.$(`${modal} [data-slot=toggle-chip]:enabled`)).toBeNull()
+      await page.waitForSelector(`${toggle} [role=status]::-p-text(Saving)`)
+      await page.locator(toggle).click()
+      expect(await writes()).toBe(first)
+      await page.evaluate(() => window.dispatchEvent(new Event('release-listing')))
+      await page.waitForSelector(`${checkbox}:enabled`)
+      expect(await page.$eval(checkbox, (el) => (el as HTMLInputElement).checked)).toBe(next === 'DELETE')
+      if (first === 'PUT') {
+        expect(await page.$eval(description, (el) => (el as HTMLTextAreaElement).value)).toBe('Autumn lookbook')
+        await page.waitForSelector(`${modal} [data-slot=toggle-chip][data-state=on]::-p-text(Mobile)`)
+        expect(await page.$(`${modal} button::-p-text(Update listing)`)).toBeNull()
+      }
+      await page.locator(toggle).click()
+      await page.waitForSelector(`${checkbox}:enabled${next === 'PUT' ? ':checked' : ':not(:checked)'}`)
+      expect(await writes()).toBe(`${first},${next}`)
+    },
+  )
+
   it('clears the old folder, public link and gallery when moving to a locked workspace', async () => {
     const page = await pages.open()
     await share(page, 'folder')

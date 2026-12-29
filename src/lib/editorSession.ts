@@ -35,6 +35,8 @@ function createSession(canvasId?: string, userId?: string) {
     disposed: false,
     history: { undo: [] as HistoryEntry[], redo: [] as HistoryEntry[], busy: false },
     saves: new Set<Promise<unknown>>(),
+    // A listing write can outlive the Share dialog that submitted it.
+    listingPending: createStore<boolean>(() => false),
     htmlDrafts: createStore<Record<string, HtmlDraft>>(() => ({})),
     flags: new Map<string, FlagQueue>(),
     // Presence uses localStorage across tabs. Only this visit can safely
