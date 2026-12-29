@@ -154,6 +154,24 @@ describe('getImage', () => {
     expect(mocks.putObject).toHaveBeenCalledWith(`thumb/${f.id}.jpg`, expect.anything(), 'image/jpeg')
   })
 
+  it('shares stage renders by size and revision but never reuses a cropped thumbnail', async () => {
+    const f = frame({ width: 500, height: 2000 })
+    mocks.getObject.mockResolvedValue(Buffer.from('dashboard'))
+    const stage = req({ preview: 256 })
+    const answers = await Promise.all([getImage(f, stage), getImage(f, stage)])
+    expect(answers.map(bytes)).toEqual(['rendered', 'rendered'])
+    expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
+    expect(mocks.renderFrame).toHaveBeenCalledWith(
+      expect.anything(),
+      256 / 2000,
+      expect.objectContaining({ finishAnimations: true, maxHeight: undefined }),
+    )
+    await getImage(f, req({ preview: 128 }))
+    await getImage({ ...f, updatedAt: 2 }, stage)
+    expect(mocks.renderFrame).toHaveBeenCalledTimes(3)
+    expect(mocks.putObject).not.toHaveBeenCalled()
+  })
+
   it('shows current artwork in Export even when Home has cached an earlier thumbnail', async () => {
     const f = frame()
     mocks.getObject.mockResolvedValue(Buffer.from('previous'))

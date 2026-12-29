@@ -1,3 +1,4 @@
+import type { StageEdge } from '../shared/stagePreview.ts'
 import { PREVIEW_MAX_HEIGHT, type Frame } from '../shared/types.ts'
 import * as storage from './storage.ts'
 import { store } from './store.ts'
@@ -45,9 +46,13 @@ const waiting: Array<() => void> = []
 let screenshot: Promise<typeof import('./screenshot.ts')> | undefined
 const loadScreenshot = () => (screenshot ??= import('./screenshot.ts'))
 
-/** The preview render: card-sized, clipped, cheap — matches what /i/?preview
- *  serves, because this IS what /i/?preview serves. */
-export async function render(frame: Frame, stamp: RenderStamp, purpose: 'dashboard' | 'export'): Promise<Buffer> {
+/** Dashboard and export cards share a render queue with full-artboard
+ *  previews. A numeric purpose specifies the longest output edge. */
+export async function render(
+  frame: Frame,
+  stamp: RenderStamp,
+  purpose: 'dashboard' | 'export' | StageEdge,
+): Promise<Buffer> {
   if (active >= MAX_CONCURRENT_RENDERS) await new Promise<void>((r) => waiting.push(r))
   active++
   try {
@@ -55,17 +60,19 @@ export async function render(frame: Frame, stamp: RenderStamp, purpose: 'dashboa
     /* the html is read when the render starts, not when it was queued */
     const source = await store.renderSource(frame)
     stampRender(stamp, source)
-    // Preserve the gallery's full width and top crop. Bound density on tiny
-    // frames and the pixel cost of tall phone screens.
+    // The stage needs the whole design at its original layout dimensions.
+    // Only the dashboard and export cards crop tall documents.
     const scale =
-      purpose === 'export'
-        ? Math.min(1, 320 / source.width, 480 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
-        : Math.min(3, 1200 / source.width, 1800 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
+      typeof purpose === 'number'
+        ? Math.min(1, purpose / Math.max(1, source.width, source.height))
+        : purpose === 'export'
+          ? Math.min(1, 320 / source.width, 480 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
+          : Math.min(3, 1200 / source.width, 1800 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
     return await renderFrame(source, scale, {
       type: 'jpeg',
       quality: 85,
-      finishAnimations: purpose === 'export',
-      maxHeight: PREVIEW_MAX_HEIGHT,
+      finishAnimations: purpose !== 'dashboard',
+      maxHeight: typeof purpose === 'number' ? undefined : PREVIEW_MAX_HEIGHT,
       /* a dashboard tile can wait; an agent's screenshot should not */
       priority: 'background',
     })

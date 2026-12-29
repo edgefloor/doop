@@ -229,7 +229,8 @@ export async function editElementGeometry(
 interface PendingAsk {
   win: Window
   replyType: string
-  resolve: (reply: FrameMessage) => void
+  timer: number
+  resolve: (reply: FrameMessage | null) => void
 }
 
 const REPLY_TIMEOUT_MS = 2000
@@ -306,6 +307,13 @@ function frameMessage(data: unknown): FrameMessage | null {
 function finishRequest(source: MessageEventSource | null, type: string, reqId: number, reply: FrameMessage) {
   const ask = pending.get(reqId)
   if (!ask || ask.replyType !== type || source !== ask.win) return
+  settleRequest(reqId, ask, reply)
+}
+
+// A reply timer can otherwise hold the iframe window and the entire HTML
+// payload until its deadline, even after a successful reply or unmount.
+function settleRequest(reqId: ReqId, ask: PendingAsk, reply: FrameMessage | null) {
+  window.clearTimeout(ask.timer)
   pending.delete(reqId)
   ask.resolve(reply)
 }
@@ -350,6 +358,9 @@ export function registerFrameWindow(frameId: string, win: Window) {
 export function unregisterFrameWindow(frameId: string, win: Window) {
   if (windows.get(frameId) !== win) return
   windows.delete(frameId)
+  for (const [reqId, ask] of pending) {
+    if (ask.win === win) settleRequest(reqId, ask, null)
+  }
   heldWindows.delete(win)
   shownDocuments.delete(frameId)
 }
@@ -441,13 +452,13 @@ export function askFrameWindow<K extends FrameRequestType>(
   const reqId = nextReq
   return new Promise((resolve) => {
     /* resolved only with a message of this request's reply type (finishRequest checks it) */
-    pending.set(reqId, { win, replyType: `${type}-result`, resolve: resolve as (reply: FrameMessage) => void })
+    const timer = window.setTimeout(() => {
+      const ask = pending.get(reqId)
+      if (ask) settleRequest(reqId, ask, null)
+    }, timeoutMs)
+    pending.set(reqId, { win, timer, replyType: `${type}-result`, resolve: resolve as PendingAsk['resolve'] })
     /* TypeScript cannot follow one `K` through the spread; `payload` is K's own fields */
     postToFrame(win, { ...payload, type, reqId } as EditorMessage)
-    /* a frame that unloads mid-request would leave the promise hanging */
-    window.setTimeout(() => {
-      if (pending.delete(reqId)) resolve(null)
-    }, timeoutMs)
   })
 }
 

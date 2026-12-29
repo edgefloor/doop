@@ -84,7 +84,7 @@ import { visibleFrameZoom } from '../lib/visibleFrameZoom'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, layoutZoomFor, MAX_ZOOM, MIN_ZOOM } from '../lib/layoutZoom'
 import { useHoldAnimationsWhileZooming } from '../hooks/use-hold-animations'
 import { useFrameWindow } from '../hooks/use-frame-window'
-import { FramePreview } from './FramePreview'
+import { StagePreview } from './StagePreview'
 import { useParkedFrames } from '../hooks/use-parked-frames'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { NO_INSETS, fitBox, fitColumnStart, type StageInsets } from '../lib/viewFit'
@@ -1542,15 +1542,16 @@ const FrameStack = memo(function FrameStack({
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
   return (
     <div className="absolute top-0 left-0 isolate">
-      {mounted.map((f) =>
-        f.hidden ? (
+      {mounted.map((f) => {
+        const mode = shown?.get(f.id)
+        return f.hidden ? (
           <HiddenFrameView key={f.id} frame={f} stack={rank.get(f.id)} />
-        ) : (pending[f.id] && !f.html) || (shown && shown.get(f.id) !== 'live') ? (
+        ) : (pending[f.id] && !f.html) || typeof mode === 'number' ? (
           <Pressable
             type="button"
             key={f.id}
             data-frame-pending={pending[f.id] ? f.id : undefined}
-            data-frame-preview={shown?.get(f.id) === 'preview' ? f.id : undefined}
+            data-frame-preview={typeof mode === 'number' ? f.id : undefined}
             aria-label={f.name}
             className="absolute overflow-hidden bg-paper-deep/40 text-ink-faint"
             style={{
@@ -1563,7 +1564,7 @@ const FrameStack = memo(function FrameStack({
             }}
             onClick={() => useStore.getState().select(f.id)}
           >
-            {shown?.get(f.id) === 'preview' && f.html ? <DeferredPreview frame={f} /> : f.name}
+            {typeof mode === 'number' ? <StagePreview frame={f} edge={mode} /> : f.name}
           </Pressable>
         ) : (
           /* one frame that fails to draw shows in its own box; the rest of
@@ -1582,18 +1583,8 @@ const FrameStack = memo(function FrameStack({
               onFollowLink={onFollowLink}
             />
           </ErrorBoundary>
-        ),
-      )}
+        )
+      })}
     </div>
   )
 })
-
-// Never issue a server render for each partial version of a streamed ad.
-function DeferredPreview({ frame }: { frame: Frame }) {
-  const streaming = useStore((s) => !!s.streams[frame.id])
-  return streaming ? (
-    frame.name
-  ) : (
-    <FramePreview frameId={frame.id} revision={frame.updatedAt} fit unavailable={frame.name} />
-  )
-}

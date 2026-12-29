@@ -1,18 +1,22 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useState, type RefObject } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { stageEdge, type StageEdge } from '../../shared/stagePreview'
 import type { Frame } from '../../shared/types'
 import { useCamera, type Viewport } from '../lib/camera'
 import { viewportOrder } from '../lib/frameWindow'
 import { useStore } from '../lib/store'
 import { CAN_PARK, farOffscreen } from './use-parked-frames'
 
-type FrameWindow = Map<string, 'live' | 'preview' | 'label'>
+// A number is the maximum long edge of a full-artboard preview in pixels.
+type FrameWindow = Map<string, 'live' | StageEdge>
 const EMPTY: FrameWindow = new Map()
 
 // A fitted page can put every document on screen at once. Limit both the number
 // of runtimes and the number of large backing surfaces when that happens.
 const MAX_LIVE = 8
 const MAX_LARGE = 2
-const MAX_PREVIEWS = 6
+// Estimate the backing pixels of live documents at device density.
+const MAX_LIVE_PIXELS = 16_000_000
 const MAX_IMAGES = 8
 
 // A WebContent process kill skips pagehide. On restoration keep that canvas
@@ -78,50 +82,62 @@ function frameWindow(
   selected: string | null,
   thread: string | undefined,
   recovering: boolean,
+  streams: readonly string[],
 ): FrameWindow {
   const result: FrameWindow = new Map()
   if (!size.width || !size.height) return result
   const visible = new Map<string, Frame>()
+  const density = window.devicePixelRatio || 1
   let large = 0
   let images = 0
-  let previews = 0
+  let pixels = 0
   let live = 0
+  let pageFrames = 0
+  function mount(f: Frame) {
+    result.set(f.id, 'live')
+    if (!mobile) return
+    live++
+    pixels += f.width * f.height * density ** 2
+    if (f.width * f.height >= 500_000) large++
+    images += imageCount(f)
+  }
   for (const f of frames) {
     if (f.hidden) continue
+    pageFrames++
     // Keep an edit and an open comment alive across a pan. Select All must
     // not opt the whole canvas back into live documents.
     if (f.id === selected || f.id === thread) {
-      result.set(f.id, 'live')
-      live++
-      if (f.width * f.height >= 500_000) large++
-      if (mobile) images += imageCount(f)
+      mount(f)
     } else if (!farOffscreen(f, viewport, size, 0, mobile ? 0 : 0.5)) {
       if (mobile) visible.set(f.id, f)
       else result.set(f.id, 'live')
     }
   }
   if (!mobile) return result
-  for (const id of viewportOrder([...visible.values()], viewport, size.width, size.height)) {
+  // Keep the overview stable as an outer row crosses the viewport edge.
+  const crowded = pageFrames > MAX_LIVE
+  const streaming = new Set(streams)
+  const ordered = viewportOrder([...visible.values()], viewport, size.width, size.height)
+  // Prefer a work-in-progress document over a static neighbour. At overview
+  // zoom even a frame with no images can cost an entire iframe and backing
+  // surface to display a few dozen pixels. Never drop a visible design.
+  if (streaming.size) ordered.sort((a, b) => Number(streaming.has(b)) - Number(streaming.has(a)))
+  for (const id of ordered) {
     const f = visible.get(id)!
     const area = f.width * f.height
-    const big = area >= 500_000
-    const count = imageCount(f)
-    // A tall website import can exhaust a phone by itself. Open it as a
-    // preview until explicitly selected, including on a fresh socket join.
+    const edge = Math.max(f.width, f.height) * viewport.zoom
+    const overview = crowded && viewport.zoom < 0.5 && edge < 200 && !streaming.has(id)
     if (
       recovering ||
+      overview ||
       live >= MAX_LIVE ||
-      images + count > MAX_IMAGES ||
       area > 4_000_000 ||
-      (big && large >= MAX_LARGE)
+      pixels + area * density ** 2 > MAX_LIVE_PIXELS ||
+      (area >= 500_000 && large >= MAX_LARGE) ||
+      images + imageCount(f) > MAX_IMAGES
     ) {
-      result.set(id, previews++ < MAX_PREVIEWS ? 'preview' : 'label')
-    } else {
-      result.set(id, 'live')
-      live++
-      if (big) large++
-      images += count
-    }
+      result.set(id, stageEdge(edge, density, visible.size))
+    } else mount(f)
   }
   return result
 }
@@ -135,6 +151,8 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
   const thread = useStore((s) =>
     enabled && s.openCommentThreadId ? s.comments.find((c) => c.id === s.openCommentThreadId)?.frameId : undefined,
   )
+  // Cursor point updates must not replan the entire page.
+  const streams = useStore(useShallow((s) => (mobile ? Object.keys(s.streams) : [])))
   const [shown, setShown] = useState(EMPTY)
   const refresh = useEffectEvent((width: number, height: number) => {
     const next = frameWindow(
@@ -145,6 +163,7 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
       selected,
       thread,
       recovering,
+      streams,
     )
     if (shown.size !== next.size || [...next].some(([id, mode]) => shown.get(id) !== mode)) setShown(next)
   })
@@ -178,6 +197,6 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
     const el = stage.current
     // oxlint-disable-next-line react/set-state-in-effect -- a room update can move a frame under a stationary camera
     if (enabled && el) refresh(el.clientWidth, el.clientHeight)
-  }, [enabled, stage, frames, mobile, selected, thread, recovering])
+  }, [enabled, stage, frames, mobile, selected, thread, recovering, streams])
   return enabled ? shown : null
 }

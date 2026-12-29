@@ -24,7 +24,10 @@ function frame(id: string, x = 0, y = 0): Frame {
     y,
     width: 100,
     height: 100,
-  } as Frame
+    createdAt: 0,
+    updatedAt: 0,
+    updatedBy: 'User',
+  }
 }
 
 function seed(...frames: Frame[]) {

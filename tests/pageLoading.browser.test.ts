@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
@@ -10,6 +11,7 @@ declare global {
     room: { drop: () => void; sent: ClientMessage[]; deliver: (message: ServerMessage) => void }
     openPage: (pageId: string) => void
     flyTo: (frameId: string) => void
+    setTestCamera: (vp: { x: number; y: number; zoom: number }) => void
     camera: () => { x: number; y: number; zoom: number }
     loadingState: () => {
       connected: boolean
@@ -166,6 +168,169 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(await page.$$(cursor)).toHaveLength(1)
     await page.evaluate((clientId) => window.room.deliver({ type: 'presence:leave', clientId }), clientId)
     await page.waitForSelector(cursor, { hidden: true })
+  })
+
+  it('draws every phone artboard at 10% with bounded previews and opens just the tapped document', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
+    // An uneven mobile flow with the longest row spanning the phone.
+    const positions = [7, 4, 4, 5].flatMap((columns, row) =>
+      Array.from({ length: columns }, (_, column) => ({ x: column * 520, y: row * 942 })),
+    )
+    const frames = positions.map((position, i) => ({
+      ...frame('mobile' + i, 'first', '<h1>Mobile</h1>'),
+      width: 432,
+      height: 802,
+      ...position,
+    }))
+    const tile = await sharp({ create: { width: 138, height: 256, channels: 3, background: '#e8a343' } })
+      .jpeg()
+      .toBuffer()
+    let active = 0
+    let peak = 0
+    const requests: string[] = []
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const url = new URL(request.url())
+      if (!url.pathname.startsWith('/i/')) return request.continue()
+      requests.push(request.url())
+      peak = Math.max(peak, ++active)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      active--
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: tile })
+    })
+    await open('', ['first'], frames)
+    const overview = { x: 18, y: 180, zoom: 0.1 }
+    await page.evaluate((vp) => window.setTestCamera(vp), overview)
+    const counts = () =>
+      page.evaluate(() => ({
+        live: document.querySelectorAll('iframe').length,
+        ready: Array.from(document.querySelectorAll<HTMLImageElement>('[data-frame-preview] img')).filter(
+          (el) => el.naturalWidth,
+        ).length,
+      }))
+    await expect.poll(counts, { timeout: 3500 }).toEqual({ live: 0, ready: 20 })
+    expect(peak).toBeLessThanOrEqual(3)
+    expect(requests).toHaveLength(20)
+    expect(requests.every((url) => new URL(url).searchParams.get('edge') === '256')).toBe(true)
+    const pixels = await page.$$eval('[data-frame-preview] img', (images) =>
+      images.reduce(
+        (sum, el) => sum + (el as HTMLImageElement).naturalWidth * (el as HTMLImageElement).naturalHeight,
+        0,
+      ),
+    )
+    expect(pixels).toBeLessThanOrEqual(1_000_000)
+    // Move between opposite corners and the overview. A removed document
+    // must not remain in the parking area or be replaced by a bare name.
+    const profile = process.env.TONDO_PROFILE_MOBILE === '1' ? await page.createCDPSession() : null
+    const samples = []
+    for (const index of profile ? frames.keys() : [18, 0, 7]) {
+      const f = frames[index]!
+      await page.evaluate((vp) => window.setTestCamera(vp), { x: -f.x, y: -f.y, zoom: 1 })
+      await page.waitForFunction((name) => document.querySelector('iframe')?.title === name, {}, f.name)
+      await expect.poll(counts).toEqual({ live: 1, ready: 0 })
+      await page.evaluate((vp) => window.setTestCamera(vp), overview)
+      await expect.poll(counts, { timeout: 3500 }).toEqual({ live: 0, ready: 20 })
+      expect(page.frames()).toHaveLength(1)
+      if (profile) {
+        await profile.send('HeapProfiler.collectGarbage')
+        const { Documents, Nodes, JSHeapUsedSize } = await page.metrics()
+        samples.push({ index, Documents, Nodes, JSHeapUsedSize })
+      }
+    }
+    if (profile) {
+      console.table(samples)
+      await profile.detach()
+    }
+    await page.tap('[data-frame-preview="mobile19"]')
+    await page.waitForSelector('iframe[title="mobile19"]')
+    await expect.poll(counts).toEqual({ live: 1, ready: 19 })
+    expect(await page.$eval('[data-frame-title]', (el) => el.getBoundingClientRect().height)).toBe(0)
+  })
+
+  it('discards obsolete mobile previews when rapidly crossing a 100-frame page', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
+    const frames = Array.from({ length: 100 }, (_, i) => ({
+      ...frame('tile' + i, 'first', '<h1>Artwork</h1>'),
+      width: 300,
+      height: 500,
+      x: (i % 10) * 360,
+      y: Math.floor(i / 10) * 550,
+    }))
+    const tile = await sharp({ create: { width: 77, height: 128, channels: 3, background: '#cda' } })
+      .jpeg()
+      .toBuffer()
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      if (!new URL(request.url()).pathname.startsWith('/i/')) return request.continue()
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: tile })
+    })
+    await open('', ['first'], frames)
+    const overview = { x: 10, y: 120, zoom: 0.1 }
+    await page.evaluate(async (vp) => {
+      for (let i = 0; i < 12; i++) {
+        window.setTestCamera(i % 2 ? vp : { x: -i * 180, y: -i * 275, zoom: 1 })
+        await new Promise(requestAnimationFrame)
+      }
+    }, overview)
+    await page.waitForFunction(() => document.querySelectorAll('[data-frame-preview] img').length === 100)
+    expect(await page.$$('iframe')).toHaveLength(0)
+    await page.tap('[data-frame-preview="tile99"]')
+    await page.waitForSelector('iframe[title="tile99"]')
+    expect(await page.$$('iframe')).toHaveLength(1)
+  })
+
+  it('keeps the previous preview during a stream and until the final revision decodes', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true })
+    const site = { ...home, width: 1440, height: 6000 }
+    const actor = { name: 'Orbit', color: '#308', kind: 'agent' } as const
+    const tile = await sharp({ create: { width: 30, height: 125, channels: 3, background: '#faa' } })
+      .jpeg()
+      .toBuffer()
+    const requests: string[] = []
+    let release!: () => void
+    const ready = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const url = new URL(request.url())
+      if (url.pathname !== '/i/home.jpg') return request.continue()
+      const version = url.searchParams.get('v')!
+      requests.push(version)
+      if (version === '2') {
+        await ready
+        if (requests.length === 2) return request.respond({ status: 429, headers: { 'Retry-After': '1' } })
+      }
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: tile })
+    })
+    await open('', ['first'], [site])
+    const image = '[data-frame-preview="home"] img'
+    await page.waitForSelector(image)
+    const shown = () => page.$eval(image, (el) => (el as HTMLImageElement).src)
+    const previous = await shown()
+    await page.evaluate(
+      (frame, actor) => {
+        window.room.deliver({ type: 'frame:streaming', frameId: frame.id, active: true, actor })
+        window.room.deliver({ type: 'frame:updated', frame: { ...frame, updatedAt: 1, html: '<p>Draft</p>' }, actor })
+      },
+      site,
+      actor,
+    )
+    await page.waitForFunction(() => window.loadingState().frames.home === '<p>Draft</p>')
+    expect(await shown()).toBe(previous)
+    await page.evaluate(
+      (frame, actor) => {
+        window.room.deliver({ type: 'frame:updated', frame: { ...frame, updatedAt: 2, html: '<p>Final</p>' }, actor })
+        window.room.deliver({ type: 'frame:streaming', frameId: frame.id, active: false, actor })
+      },
+      site,
+      actor,
+    )
+    await expect.poll(() => requests).toEqual(['0', '2'])
+    expect(await shown()).toBe(previous)
+    release()
+    await expect.poll(shown, { timeout: 3500 }).not.toBe(previous)
+    expect(requests).toEqual(['0', '2', '2'])
   })
 
   it('reopens a phone canvas mid-stream and renders the latest draft when selected', async () => {

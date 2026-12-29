@@ -52,6 +52,7 @@
       import '/src/styles.css'
       window.openPage = (pageId) => useStore.getState().setActivePage(pageId)
       window.flyTo = (frameId) => useStore.getState().requestFlyTo(frameId)
+      window.setTestCamera = (vp) => useStore.getState().setViewport(vp)
       window.camera = () => useCamera.getState().viewport
       window.loadingState = () => {
         const s = useStore.getState()

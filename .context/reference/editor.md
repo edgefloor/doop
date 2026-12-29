@@ -243,10 +243,15 @@ page: [INDEX.md](INDEX.md).
   Session replay stops recording a parked document (`data-tondo-park`, `src/lib/frameReplay.ts`) and
   records it afresh when it returns.
   Tests include `parkedFrames.fast.test.ts`, `parkedFrames.browser.test.ts` and `frameReplay.browser.test.ts`.
-- On phone layouts and touch devices, `src/hooks/use-frame-window.ts` mounts visible documents in order
-  of proximity to the centre. It limits live documents, large surfaces and image references even at fit zoom.
-  The primary selection and open thread stay live across pans. Overflow frames show a preview or their name
-  until selected. A streaming preview shows the name to avoid rendering a thumbnail for each chunk.
+- On phone layouts and touch devices, `src/hooks/use-frame-window.ts` keeps the primary selection and
+  open comment thread live across pans. Automatic mounts prefer streams and then nearby frames, within
+  limits on document count, large surfaces, estimated backing pixels and image references. At overview
+  scale, small artboards on crowded pages use previews. Every other visible frame outside the live
+  budget also gets a preview. Tapping one opens the live document.
+  `src/components/StagePreview.tsx` loads and decodes up to three previews at once. It keeps the last
+  image during streaming and swaps it once the settled revision decodes. `shared/stagePreview.ts`
+  sizes previews by screen pixels and density with a four-megapixel target across the view.
+  `src/lib/frameBridge.ts` releases request timers on reply and settles outstanding requests on unmount.
   Browsers without `moveBefore` also unmount distant frames on desktop, with half a stage of overscan.
   Remounting starts the design's scripts again with the latest HTML.
   If a mobile tab restores the active canvas marker in session storage after an interrupted visit,

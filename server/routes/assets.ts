@@ -1,3 +1,4 @@
+import { parseStageEdge } from '../../shared/stagePreview.ts'
 import { frameExportSize } from '../../shared/frameRotation.ts'
 import { brandUploadPrefix } from '../tondo/brands/uploads.ts'
 import { ticketOwner } from '../tondo/assets.ts'
@@ -103,6 +104,9 @@ export function mountFrameImageRoutes(app: express.Express): void {
     /* any multiplier the export picker offers; a missing or unreadable one
        is 1x, as before there was a picker */
     const preview = !layer && ext === 'jpg' && req.query.preview !== undefined
+    const stage = preview && req.query.preview === 'stage'
+    const edge = stage ? parseStageEdge(req.query.edge) : undefined
+    if (stage && !edge) return res.status(400).end()
     const currentPreview = preview && req.query.preview === 'current'
     const download = req.query.download !== undefined
     const card = req.query.card !== undefined && !download && !layer && !preview && ext === 'jpg'
@@ -119,7 +123,7 @@ export function mountFrameImageRoutes(app: express.Express): void {
         scale,
         quality: Math.min(100, Math.max(1, Number(req.query.quality) || 90)),
         /* ?preview — the dashboard-card variant; see previews.ts */
-        preview: currentPreview ? 'current' : preview,
+        preview: edge ?? (currentPreview ? 'current' : preview),
         card,
         unrotated,
         reuseStored: redirect,
@@ -157,7 +161,7 @@ export function mountFrameImageRoutes(app: express.Express): void {
     }
 
     res.set('Content-Type', ext === 'jpg' ? 'image/jpeg' : 'image/png')
-    res.set('Cache-Control', currentPreview ? 'private, no-cache' : FRAME_IMAGE_CACHE)
+    res.set('Cache-Control', currentPreview || stage ? 'private, no-cache' : FRAME_IMAGE_CACHE)
     if (download) {
       const safe = frame.name.replace(/[^\w\- ]+/g, '').trim() || 'frame'
       const part = layer ? ` ${'elementId' in layer ? layer.elementId : 'layer'}` : ''

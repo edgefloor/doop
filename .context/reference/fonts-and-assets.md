@@ -108,6 +108,9 @@ page: [INDEX.md](INDEX.md).
 - Export and presentation checklists use `?preview=current&v=<updatedAt>`. Their small JPEGs
   share the thumbnail render queue. They finish entrance animations and reuse the per-revision
   memory cache, separate from dashboard thumbnails that may still be refreshing.
+- Mobile canvas previews use `?preview=stage&edge=<pixels>` with a fixed set of sizes from 16 to 512.
+  They share the thumbnail queue and cache by frame, revision and size. The JPEG includes the full
+  artboard at its original aspect ratio. The stage applies rotation. Responses require revalidation.
 - Frame images from the bucket (`GET /i/<frameId>.<ext>` in `server/routes/assets.ts`, `server/previews.ts`): a
   frame's image is cached in memory per version for five minutes. By default the cache holds the bytes
   and the server sends them. With `ASSET_REDIRECTS=true` and a bucket, a whole-frame render goes under

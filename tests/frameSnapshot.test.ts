@@ -16,6 +16,7 @@ it('has no snapshot of an unmounted frame', async () => {
 })
 
 it('carries the live document a mounted frame answers with', async () => {
+  vi.useFakeTimers()
   registerFrameWindow('mounted', window)
   const posted = vi.spyOn(window, 'postMessage').mockImplementation((data: unknown) => {
     const { reqId } = data as { reqId: number }
@@ -24,6 +25,7 @@ it('carries the live document a mounted frame answers with', async () => {
     )
   })
   expect(await snapshotFrame('mounted')).toEqual({ html: '<html/>' })
+  expect(vi.getTimerCount()).toBe(0)
   expect(posted).toHaveBeenCalledWith(expect.objectContaining({ type: 'tondo:snapshot' }), '*')
 })
 
@@ -44,5 +46,16 @@ it('treats a mounted frame that never answers as unreadable, not unmounted', asy
   vi.spyOn(window, 'postMessage').mockImplementation(() => {})
   const snapshot = snapshotFrame('mounted')
   await vi.advanceTimersByTimeAsync(15_000)
+  expect(await snapshot).toEqual({ html: null })
+})
+
+it('releases pending requests when their document unmounts', async () => {
+  vi.useFakeTimers()
+  registerFrameWindow('mounted', window)
+  vi.spyOn(window, 'postMessage').mockImplementation(() => {})
+  const snapshot = snapshotFrame('mounted')
+  expect(vi.getTimerCount()).toBe(1)
+  unregisterFrameWindow('mounted', window)
+  expect(vi.getTimerCount()).toBe(0)
   expect(await snapshot).toEqual({ html: null })
 })

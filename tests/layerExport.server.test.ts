@@ -35,6 +35,26 @@ it('refuses a malformed layer name before rendering', async () => {
 })
 
 describe.skipIf(!findBrowserPath())('with a renderer', () => {
+  it('serves an uncropped stage thumbnail with a bounded long edge', async () => {
+    const tall: Frame = await (
+      await owner.post(`/api/canvases/${frame.canvasId}/frames`, {
+        name: 'Tall',
+        html: '<body style="margin:0;background:#fff"><footer style="position:fixed;bottom:0;background:#f00;height:200px;width:100%"></footer>',
+        width: 500,
+        height: 2000,
+      })
+    ).json()
+    const url = `/i/${tall.id}.jpg?preview=stage&edge=`
+    expect((await owner.get(url + '8192')).status).toBe(400)
+    const result = await owner.get(url + '256')
+    expect(result.status).toBe(200)
+    const img = sharp(Buffer.from(await result.arrayBuffer()))
+    expect(await img.metadata()).toMatchObject({ width: 64, height: 256 })
+    const pixel = await img.extract({ left: 32, top: 245, width: 1, height: 1 }).raw().toBuffer()
+    expect(pixel[0]).toBeGreaterThan(220)
+    expect(pixel[1]).toBeLessThan(30)
+  }, 60000)
+
   it('serves the same turned image publicly and from the editor, keeping layer crops local', async () => {
     const turned: Frame = await (
       await owner.post(`/api/canvases/${frame.canvasId}/frames`, {
