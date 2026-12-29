@@ -12,6 +12,11 @@ function fold(text: string) {
   return lower.replace(/[\s._/·–—-]+/g, ' ').trim() || lower
 }
 
+/** A direct canvas invite can leave some or all of its location private. */
+export function canvasWorkspacePath(canvas: CanvasMeta, workspace: string) {
+  return [workspace, ...(canvas.folderPath ?? [])].join(' / ')
+}
+
 /** Index only the dashboard's visible list. Names and locations are folded once
  * per list change, not on every keystroke or arrow press. */
 export function indexCanvases(canvases: CanvasMeta[], workspaces: Pick<WorkspaceSummary, 'id' | 'name'>[]) {
@@ -21,7 +26,7 @@ export function indexCanvases(canvases: CanvasMeta[], workspaces: Pick<Workspace
     const workspace = canvas.workspaceId ? spaces.get(canvas.workspaceId) : undefined
     const owner = canvas.people?.find((person) => person.id === canvas.ownerId)?.name
     const title = fold(canvas.name)
-    const context = fold([workspace, owner].filter(Boolean).join(' '))
+    const context = fold([workspace, ...(canvas.folderPath ?? []), owner].filter(Boolean).join(' '))
     const key = title + '\n' + context
     const previous = seen.get(key)
     const item = { canvas, workspace, owner, title, context, duplicate: !!previous }
@@ -33,7 +38,7 @@ export function indexCanvases(canvases: CanvasMeta[], workspaces: Pick<Workspace
 
 export type CanvasHit = ReturnType<typeof indexCanvases>[number]
 
-/** Buckets retain the server's newest-first order within each match quality.
+/** Buckets retain the caller's order within each match quality.
  * Pasting a link only looks up an exact accessible id, never opens a URL. */
 export function searchCanvases(index: CanvasHit[], query: string) {
   const raw = query.trim()

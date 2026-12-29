@@ -296,6 +296,202 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     await action('Unpin from sidebar')
   })
 
+  it('undoes a keyboard removal and cancels a stale deletion when a second tab restores', async () => {
+    await page.goto(web.origin)
+    const item = '[data-home-id="' + canvasId + '"]'
+    const trigger = 'button[aria-label="Actions for Launch"]'
+    await page.waitForSelector(trigger)
+    await page.focus(trigger)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[role=menuitem]:focus')
+    await page.keyboard.press('End')
+    await page.waitForSelector('[role=menuitem][aria-label="Move to Trash"]:focus')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-slot=toast-action]:focus')
+    expect(await page.$(item)).toBeNull()
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(item + ':focus')
+
+    await click('Actions for Launch')
+    await page.locator('[role="menuitem"] ::-p-text(Move to Trash)').click()
+    await click('Trash')
+    await click('Actions for Launch')
+    await page.locator('[role="menuitem"] ::-p-text(Delete permanently)').click()
+    const dialog = '[role="alertdialog"]'
+    await page.waitForSelector(dialog)
+    const warning = await page.$eval(dialog, (el) => el.textContent)
+    expect(warning).toContain('Studio / Marketing')
+    expect(warning).toContain('for everyone')
+    const second = await page.browserContext().newPage()
+    try {
+      await second.goto(page.url())
+      await second.locator('::-p-aria(Restore[role="button"])').click()
+      await page.waitForSelector(dialog, { hidden: true })
+      await page.waitForSelector('::-p-text(Trash is empty)')
+    } finally {
+      await second.close()
+    }
+    await page.reload()
+    await page.waitForSelector('::-p-text(Trash is empty)')
+    expect((await owner.get('/api/canvases/' + canvasId)).ok).toBe(true)
+  })
+
+  it('carries a keyboard search into local Trash, distinguishes folders and restores the right duplicate by touch', async () => {
+    const other = await (await owner.post('/api/canvases', { name: 'Launch', workspaceId })).json()
+    try {
+      await page.goto(web.origin)
+      await page.waitForSelector('[data-home-id="' + canvasId + '"]')
+      const key = 'tondo.trash.' + other.ownerId
+      await page.evaluate((key, ids) => localStorage.setItem(key, JSON.stringify(ids)), key, [other.id, canvasId])
+      await page.reload()
+      await page.waitForSelector('button[aria-label^="Search canvases ("]')
+      await page.keyboard.down('Control')
+      await page.keyboard.press('k')
+      await page.keyboard.up('Control')
+      await page.waitForSelector('[role=combobox]:focus')
+      await page.keyboard.type('Launch')
+      await page.waitForSelector('[role=dialog] button ::-p-text(View in Trash)')
+      expect(await page.$('[role=option]')).toBeNull()
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Enter')
+      const field = 'input[aria-label="Search Trash"]'
+      await page.waitForSelector(field + ':focus')
+      expect(await page.$eval(field, (el) => (el as HTMLInputElement).value)).toBe('Launch')
+      expect(await page.$$eval('[data-home-id]', (els) => els.map((el) => el.getAttribute('data-home-id')))).toEqual([
+        canvasId,
+        other.id,
+      ])
+      await page.setViewport({ width: 320, height: 640, isMobile: true, hasTouch: true })
+      await page.waitForSelector(field)
+      await page.tap('[aria-label="List view"]')
+      await page.locator(field).fill('launch marketing')
+      await page.waitForSelector('[data-home-id="' + other.id + '"]', { hidden: true })
+      expect(await page.$eval('[data-slot=dash-content]', (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await page.tap('::-p-aria(Restore[role="button"])')
+      await page.waitForSelector('[data-slot=toast-action]')
+      expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), key)).toEqual([other.id])
+      await page.tap('[data-slot=toast-action]')
+      await page.waitForSelector('[data-title-input]')
+      expect(new URL(page.url()).pathname).toBe('/c/' + canvasId)
+    } finally {
+      await owner.delete('/api/canvases/' + other.id)
+    }
+  })
+
+  it('explains temporary changes and keeps the canvas recoverable after a failed delete', async () => {
+    const item = '[data-home-id="' + canvasId + '"]'
+    await page.evaluateOnNewDocument(() => {
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith('tondo.trash.')) throw new DOMException('No space', 'QuotaExceededError')
+        write.call(this, key, value)
+      }
+    })
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      if (request.method() === 'DELETE' && new URL(request.url()).pathname === '/api/canvases/' + canvasId)
+        void request.respond({ status: 503, contentType: 'application/json', body: '{}' })
+      else void request.continue()
+    })
+    await page.setViewport({ width: 375, height: 760, isMobile: true, hasTouch: true })
+    await page.goto(web.origin)
+    await click('Actions for Launch')
+    const hide = '[role=menuitem][aria-label="Move to Trash"]'
+    await page.waitForSelector(hide)
+    expect(
+      await page.$eval(hide, async (item) => {
+        const menu = item.closest('[role=menu]')!
+        await Promise.all(menu.getAnimations().map((anim) => anim.finished))
+        const box = item.getBoundingClientRect()
+        const bounds = menu.getBoundingClientRect()
+        return box.bottom <= bounds.bottom && bounds.bottom <= innerHeight && bounds.left >= 0
+      }),
+    ).toBe(true)
+    await page.tap(hide)
+    await page.waitForSelector('[data-slot=toast] ::-p-text(Only until this page reloads)')
+    await click('Show sidebar')
+    await click('Trash')
+    await click('Actions for Launch')
+    await page.locator('[role="menuitem"] ::-p-text(Delete permanently)').click()
+    await page.locator('[role=alertdialog] button ::-p-text(Delete permanently)').click()
+    await page.waitForSelector('[data-slot=toast] ::-p-text(Couldn’t delete the canvas)')
+    await page.waitForSelector(item)
+    await page.setViewport({ width: 1280, height: 900 })
+    await page.reload()
+    await page.waitForSelector('::-p-text(Trash is empty)')
+    await page.locator('[data-slot="dash-sidebar"] button ::-p-text(All canvases)').click()
+    await page.waitForSelector(item)
+  })
+
+  it('keeps shared Trash local to the recipient and drops a revoked canvas from the open view', async () => {
+    const email = 'trash-recipient@test.dev'
+    const sender = await new Client(server).signUp('trash-owner@test.dev', 'Sender')
+    const recipient = await new Client(server).signUp(email, 'Recipient')
+    for (const user of [sender, recipient]) await user.put('/api/me/onboarding', { role: null, intent: null })
+    const { id } = await (await sender.post('/api/canvases', { name: 'Shared sketch' })).json()
+    const canvasPath = '/api/canvases/' + id
+    const members = canvasPath + '/members'
+    const invite = await sender.post(members, { email, role: 'view' })
+    expect(invite.ok).toBe(true)
+    const { userId } = await invite.json()
+    const item = `[data-home-id="${id}"]`
+    const trashKey = 'tondo.trash.' + userId
+    const trashIds = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '[]'), trashKey)
+    const deletes: string[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'DELETE' && new URL(request.url()).pathname === canvasPath) deletes.push(request.url())
+    })
+
+    // Change the session while keeping the same browser's local preferences.
+    async function enter(user: Client, scope: string) {
+      const context = page.browserContext()
+      await context.deleteCookie(...(await context.cookies()))
+      await context.setCookie(...Array.from(user.cookies, ([name, value]) => ({ name, value, domain: 'localhost' })))
+      await page.goto(web.origin + '/?scope=' + scope)
+      await page.waitForSelector(item)
+    }
+
+    async function moveToTrash() {
+      await click('Actions for Shared sketch')
+      await page.waitForSelector('[role="menuitem"] ::-p-text(Move to Trash)')
+      expect(await page.$('::-p-aria(Delete permanently)')).toBeNull()
+      await page.locator('::-p-aria(Move to Trash[role="menuitem"])').click()
+      await page.waitForSelector(item, { hidden: true })
+      await click('Trash')
+      await active('Trash')
+      await page.waitForSelector(item)
+    }
+
+    await enter(recipient, 'shared')
+    await moveToTrash()
+    expect(await trashIds()).toEqual([id])
+    await enter(sender, 'mine')
+    await active('Owned by me')
+    await enter(recipient, 'trash')
+    await active('Trash')
+    await page.waitForSelector('::-p-aria(Restore[role="button"])')
+    expect(await page.$('::-p-aria(Delete permanently)')).toBeNull()
+    if (await page.$('::-p-aria(Actions for Shared sketch[role="button"])')) {
+      await click('Actions for Shared sketch')
+      await page.waitForSelector('[role="menu"]')
+      expect(await page.$('::-p-aria(Delete permanently)')).toBeNull()
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[role="menu"]', { hidden: true })
+    }
+    await click('Restore')
+    await page.waitForSelector(item, { hidden: true })
+    expect(await trashIds()).toEqual([])
+    await click('Shared with me')
+    await page.waitForSelector(item)
+
+    await moveToTrash()
+    expect((await sender.delete(members + '/' + userId)).ok).toBe(true)
+    await page.waitForSelector(item, { hidden: true })
+    await active('Trash')
+    expect(deletes).toEqual([])
+    expect((await sender.get(canvasPath)).ok).toBe(true)
+  })
+
   async function openWithOrbitClosed() {
     await page.evaluateOnNewDocument((key) => localStorage.removeItem(key), PROMPT_BOX_STORAGE_KEY)
     await page.goto(web.origin)

@@ -50,7 +50,7 @@ function useCanvasIds(key: string) {
     const next = new Set(parse(read(key)))
     if (included) next.add(id)
     else next.delete(id)
-    write(key, [...next])
+    return write(key, [...next])
   }
   return { ids, set }
 }
@@ -72,6 +72,7 @@ function write(key: string, ids: string[]) {
     unsaved.set(key, value)
   }
   localChanges.dispatchEvent(new Event(key))
+  return !unsaved.has(key)
 }
 
 /** Only IDs, newest first. Always intersect with a fresh listing before displaying. */

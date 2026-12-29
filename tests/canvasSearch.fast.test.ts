@@ -63,6 +63,21 @@ describe('canvas search', () => {
     expect(searchCanvases(items, '·')).toEqual(items.slice(0, 1))
   })
 
+  it('distinguishes identical titles by visible folder paths and short ids', () => {
+    const items = indexCanvases(
+      [
+        { ...canvas('canvas-12345', 'Launch', 'b'), folderPath: ['Editorial', 'Print'] },
+        { ...canvas('canvas-54321', 'Launch', 'b'), folderPath: ['Editorial', 'Print'] },
+        { ...canvas('canvas-56789', 'Launch', 'b'), folderPath: ['Editorial', 'Web'] },
+        canvas('invite', 'Launch', 'b'),
+      ],
+      spaces,
+    )
+    expect(searchCanvases(items, 'studio editorial launch print')).toEqual(items.slice(0, 2))
+    expect(searchCanvases(items, '#54321')).toEqual(items.slice(1, 2))
+    expect(searchCanvases(items, 'launch web')).toEqual(items.slice(2, 3))
+  })
+
   it('looks up links only within the given list, using case-sensitive canvas ids', () => {
     const items = indexCanvases([canvas('ab_C-7', 'Proof'), canvas('other', 'ab_C-7 proposal')], [])
     expect(searchCanvases(items, 'https://tondo.test/c/ab_C-7?page=2#frame')).toEqual(items.slice(0, 1))

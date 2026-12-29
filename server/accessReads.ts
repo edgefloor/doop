@@ -34,6 +34,7 @@ import { mustSave, NotSaved } from './notSaved.ts'
 
 export interface FolderNode {
   id: string
+  name: string
   workspaceId: string
   parentId: string | null
   access: FolderAccess
@@ -182,6 +183,7 @@ export async function readPeopleAccess(userIds: readonly string[]): Promise<Map<
     db
       .select({
         id: t.folders.id,
+        name: t.folders.name,
         workspaceId: t.folders.workspaceId,
         parentId: t.folders.parentId,
         access: t.folders.access,
@@ -217,6 +219,7 @@ export async function readPeopleAccess(userIds: readonly string[]): Promise<Map<
       f.id,
       {
         id: f.id,
+        name: f.name,
         workspaceId: f.workspaceId,
         parentId: f.parentId,
         access: isFolderAccess(f.access) ? f.access : 'edit',

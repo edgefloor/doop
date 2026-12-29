@@ -105,7 +105,7 @@ export function mountCanvasRoutes(app: express.Express): void {
   })
 
   app.get('/api/canvases', async (req, res) => {
-    const list = await listedCanvasesFor(req.user!.id)
+    const list = await listedCanvasesFor(req.user!.id, { forHome: true })
     /* the people on each canvas (owner first, then invited members) resolve
        to names in one query — the home tiles wear them as an avatar stack */
     const peopleIds = new Set(list.flatMap(({ people }) => people))

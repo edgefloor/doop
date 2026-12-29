@@ -82,15 +82,21 @@ export const home: Catalog['home'] = {
 
   /* delete */
   moveToTrash: '移至回收站',
+  trashHint: '仅对当前账号在此浏览器中隐藏，其他人仍可访问。',
   trashed: '已移至此浏览器的回收站',
+  restored: '已恢复到首页',
+  temporaryChange: '仅在重新加载此页面前有效',
+  sortHidden: '最近隐藏',
+  onlyInTrash: '仅在此浏览器的回收站中找到匹配项。',
+  viewInTrash: '在回收站中查看',
+  searchTrash: '搜索回收站',
+  searchTrashHint: '按画布、文件夹或所有者搜索',
   restoreCanvas: '恢复',
   deleteForever: '永久删除',
   trashEmpty: '回收站为空',
-  trashDescription: '回收站只会在此浏览器的控制面板中隐藏画布。共享链接和其他人的访问权限不受影响。',
-  deleteTitle: '删除“{name}”？',
-  deleteFallbackName: '画布',
-  deleteDescription: '这将永久删除该画布及其中所有内容，且无法撤销。',
-  deleteConfirm: '删除画布',
+  trashDescription: '仅在此浏览器中对当前账号隐藏首页上的画布。共享链接仍然有效，其他人仍可访问。',
+  deleteTitle: '永久删除“{name}”？',
+  deleteDescription: '所有人的所有设备上都将删除此画布及其内容。共享链接将失效。此操作无法撤销。',
 
   /* tile meta */
   claimTitle: '此画布创建于账号系统之前，所有人可见。认领后即可归属于你。',

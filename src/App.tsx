@@ -277,7 +277,7 @@ export function App() {
   ) : path.startsWith('/automations') ? (
     <Automations />
   ) : (
-    <Home />
+    <Home key={session.user.id} />
   )
   const page = (
     <>

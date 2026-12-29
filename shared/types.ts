@@ -106,6 +106,10 @@ export interface CanvasMeta {
   workspaceId?: string
   /** the workspace folder it is filed in; unset = the workspace's top level */
   folderId?: string
+  /** Home only: whether this viewer may manage the canvas, including deleting it */
+  canManage?: boolean
+  /** Home only: folder names from the top level down, omitted unless the viewer can see the folder */
+  folderPath?: string[]
   createdAt: number
   updatedAt: number
   /** how many frames it has; the web app no longer shows it, the shipped

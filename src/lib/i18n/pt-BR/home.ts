@@ -83,16 +83,23 @@ export const home: Catalog['home'] = {
 
   /* delete */
   moveToTrash: 'Mover para a lixeira',
+  trashHint: 'Oculta só para sua conta neste navegador. Outras pessoas mantêm o acesso.',
   trashed: 'Movido para a lixeira deste navegador',
+  restored: 'Restaurado na página inicial',
+  temporaryChange: 'Só até recarregar a página',
+  sortHidden: 'Ocultados recentemente',
+  onlyInTrash: 'Só há resultados na lixeira deste navegador.',
+  viewInTrash: 'Ver na lixeira',
+  searchTrash: 'Buscar na lixeira',
+  searchTrashHint: 'Buscar por canvas, pasta ou proprietário',
   restoreCanvas: 'Restaurar',
   deleteForever: 'Excluir permanentemente',
   trashEmpty: 'A lixeira está vazia',
   trashDescription:
-    'A lixeira oculta os canvases no painel deste navegador. Os links compartilhados e o acesso de outras pessoas continuam iguais.',
-  deleteTitle: 'Excluir “{name}”?',
-  deleteFallbackName: 'canvas',
-  deleteDescription: 'Isso exclui permanentemente o canvas e tudo o que há nele. Não dá para desfazer.',
-  deleteConfirm: 'Excluir canvas',
+    'Ocultos na página inicial desta conta e deste navegador. Os links compartilhados continuam funcionando e outras pessoas mantêm o acesso.',
+  deleteTitle: 'Excluir “{name}” permanentemente?',
+  deleteDescription:
+    'O canvas e seu conteúdo serão excluídos para todos em todos os dispositivos. Os links compartilhados deixarão de funcionar. Não dá para desfazer.',
 
   /* tile meta */
   claimTitle: 'Este canvas é anterior às contas e fica visível para todos. Reivindique-o para torná-lo seu.',

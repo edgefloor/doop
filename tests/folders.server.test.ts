@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
+import type { CanvasMeta } from '../shared/types.ts'
 import { Client, startServer, type Server } from './harness.ts'
 
 /**
@@ -98,8 +99,9 @@ describe('folders and groups', () => {
   let groupId: string
 
   const ws = (path = '') => `/api/workspaces/${workspaceId}${path}`
-  const listed = async (client: Client) =>
-    ((await (await client.get('/api/canvases')).json()) as { id: string }[]).map((c) => c.id)
+  const home = async (client: Client): Promise<CanvasMeta[]> => (await client.get('/api/canvases')).json()
+  const listed = async (client: Client) => (await home(client)).map((c) => c.id)
+  const homeCanvas = async (client: Client, id: string) => (await home(client)).find((c) => c.id === id)
   const roleOn = async (client: Client, canvasId: string) => {
     const res = await client.get(`/api/canvases/${canvasId}`)
     return res.status === 200 ? ((await res.json()) as { role: string }).role : res.status
@@ -213,10 +215,37 @@ describe('folders and groups', () => {
     expect(folder).toMatchObject({ parentId: boardId, access: 'none', role: 'edit', manage: true })
     const deck = (await (await exec.post('/api/canvases', { name: 'Q3 deck', folderId: folder.id })).json()).id
     expect(await roleOn(marketer, deck)).toBe(403)
+    expect(await homeCanvas(exec, deck)).toMatchObject({ canManage: true, folderPath: ['Board', 'Q3'] })
+    expect(await homeCanvas(admin, deck)).toMatchObject({ canManage: true, folderPath: ['Board', 'Q3'] })
     /* sharing is set on the top folder only */
     expect((await admin.patch(ws(`/folders/${folder.id}`), { access: 'edit' })).status).toBe(400)
     /* a folder with something in it is not deleted */
     expect((await exec.delete(ws(`/folders/${folder.id}`))).status).toBe(409)
+  })
+
+  it('Home hides a private folder from direct canvas invitees inside and outside the workspace', async () => {
+    const members = `/api/canvases/${boardCanvas}/members`
+    for (const [name, client] of Object.entries({ seller, outsider })) {
+      expect((await exec.post(members, { email: `f-${name}@test.dev`, role: 'edit' })).status).toBe(200)
+      const canvas = await homeCanvas(client, boardCanvas)
+      expect(canvas).toMatchObject({ canManage: false })
+      expect(canvas).not.toHaveProperty('folderPath')
+      expect((await exec.delete(`${members}/${ids[name]}`)).status).toBe(200)
+    }
+  })
+
+  it('Home omits a mismatched folder even for an admin of both workspaces', async () => {
+    const other = (await (await admin.post('/api/workspaces', { name: 'Other' })).json()).id
+    const canvas = await (await admin.post('/api/canvases', { name: 'Loose', workspaceId: other })).json()
+    await server.settleWrites()
+    await server.sql(`update canvases set folder_id = '${boardId}' where id = '${canvas.id}'`)
+    try {
+      const row = await homeCanvas(admin, canvas.id)
+      expect(row).toMatchObject({ workspaceId: other, folderId: boardId, canManage: true })
+      expect(row).not.toHaveProperty('folderPath')
+    } finally {
+      await server.sql(`update canvases set folder_id = null where id = '${canvas.id}'`)
+    }
   })
 
   it('comments on a private canvas reach and mention only the people inside', async () => {
@@ -322,7 +351,10 @@ describe('folders and groups', () => {
     expect(filed.isError, filed.text).toBe(false)
     expect(JSON.parse(filed.text)).toMatchObject({ id: deck, folder_id: spring.id, folder_name: 'Spring launch' })
     const rows = JSON.parse((await mcpCall(marketerKey, 'list_canvases', {})).text) as { id: string }[]
-    expect(rows.find((row) => row.id === deck)).toMatchObject({ folder_id: spring.id, folder_name: 'Spring launch' })
+    const listedDeck = rows.find((row) => row.id === deck)
+    expect(listedDeck).toMatchObject({ folder_id: spring.id, folder_name: 'Spring launch' })
+    expect(listedDeck).not.toHaveProperty('folderPath')
+    expect(listedDeck).not.toHaveProperty('canManage')
     const own = (await (await marketer.post('/api/canvases', { name: 'Private notes' })).json()).id
     expect((await mcpCall(marketerKey, 'move_canvas', { canvas_id: own, folder_id: spring.id })).text).toContain(
       'personal',
@@ -441,11 +473,14 @@ describe('folders and groups', () => {
     /* out of the group, the folder leaves them at view; the edit link still lets them edit */
     await admin.delete(ws(`/groups/${groupId}/members/${ids.marketer}`))
     expect(await roleOn(marketer, own)).toBe('edit')
+    expect(await homeCanvas(marketer, own)).toMatchObject({ canManage: false, folderPath: ['Marketing'] })
+    expect((await marketer.delete(`/api/canvases/${own}`)).status).toBe(403)
     expect((await marketer.patch(`/api/canvases/${own}`, { linkAccess: 'none' })).status).toBe(403)
     expect((await marketer.put(`/api/canvases/${own}/publish`, {})).status).toBe(403)
     expect((await marketer.delete(`/api/canvases/${own}/publish`)).status).toBe(403)
     expect((await marketer.delete(`/api/canvases/${own}/members/${ids.seller}`)).status).toBe(403)
     await admin.put(ws(`/groups/${groupId}/members/${ids.marketer}`), {})
+    expect(await homeCanvas(marketer, own)).toMatchObject({ canManage: true })
     expect((await marketer.patch(`/api/canvases/${own}`, { linkAccess: 'none' })).status).toBe(200)
     /* a workspace admin takes back an invite to anyone's canvas */
     expect((await admin.delete(`/api/canvases/${own}/members/${ids.seller}`)).status).toBe(200)
