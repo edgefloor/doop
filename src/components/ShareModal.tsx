@@ -1,5 +1,5 @@
 import { useTondo } from '../lib/tondo'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { COMMUNITY_CATEGORIES, type ClientCanvas, type CommunityCategory } from '../../shared/types'
 import { roleAllows, toLinkAccess, type CanvasRole, type LinkAccess } from '../../shared/canvasRole'
 import { navigate } from '../lib/navigate'
@@ -125,13 +125,17 @@ function useShareResource<T>(load: () => Promise<T>) {
   return { data, setData, failed, retry }
 }
 
-function LoadError({ message, retry }: { message: string; retry: () => void }) {
+function LoadError({ message, retry, refresh }: { message: string; retry: () => void; refresh?: boolean }) {
   const t = useT()
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (refresh) button.current?.focus()
+  }, [refresh])
   return (
     <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-label text-accent-ink">
       {message}
-      <Button size="sm" onClick={retry}>
-        {t('common.retry')}
+      <Button size="sm" className="phone:h-10" ref={button} onClick={retry}>
+        {refresh ? t('panels.shareRefresh') : t('common.retry')}
       </Button>
     </div>
   )
@@ -219,13 +223,36 @@ function OrganizationShare({
   )
 }
 
-type ChangeTarget = 'invite' | 'workspace' | 'link' | 'gallery' | `member-${string}`
+type ChangeTarget = 'people' | 'invite' | 'workspace' | 'link' | 'gallery' | `member-${string}`
 type RunChange = (target: ChangeTarget, failure: PlainMessageKey, change: () => Promise<void>) => Promise<void>
 
-function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
+function SelfHostedShare(props: ShareProps) {
   const { data: session } = authClient.useSession()
-  const meId = session?.user?.id
+  const meId = session?.user.id
   const t = useT()
+  // Keep the modal itself mounted so its exit animation never copies the previous account's details.
+  return (
+    <Modal onClose={props.onClose} className="max-xs:p-4">
+      <ModalTitle className="line-clamp-2 wrap-anywhere" title={props.canvas.name}>
+        {t('panels.shareTitle', { name: props.canvas.name })}
+      </ModalTitle>
+      {meId && <ShareControls key={JSON.stringify([props.canvas.id, meId])} {...props} meId={meId} />}
+    </Modal>
+  )
+}
+
+function ShareControls({ canvas, onChange: applyChange, onCopied, meId }: ShareProps & { meId: string }) {
+  const t = useT()
+  const active = useRef(false)
+  useLayoutEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
+  function onChange(patch: SharePatch) {
+    if (active.current) applyChange(patch)
+  }
   const sharing = useShareResource(useCallback(() => api.canvasSharing(canvas.id), [canvas.id]))
   const members = sharing.data?.members
   const teams = useShareResource(api.listWorkspaces)
@@ -244,10 +271,13 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
   const isOwner = creator && canInvite
   const policyKnown = !canvas.workspaceId || !!workspace
   const sharingOff = workspace?.linkSharing === 'off'
-  const linkAccess = sharingOff ? 'none' : toLinkAccess(sharing.data?.linkAccess)
+  // The sharing response already applies policy. A separate workspace read can be stale.
+  const linkAccess = sharing.data?.linkAccess ?? 'none'
+  const policyConflict = sharingOff && linkAccess !== 'none'
+  const peopleError = error?.target === 'people' ? error.message : sharing.failed ? t('panels.shareLoadPeople') : null
 
   function strongerLink(role: CanvasRole) {
-    if (!sharing.data || !policyKnown || linkAccess === 'none' || roleAllows(role, linkAccess)) return null
+    if (!sharing.data || linkAccess === 'none' || roleAllows(role, linkAccess)) return null
     return (
       <p role="status" className="col-span-full pb-1 text-label text-warning-ink">
         {linkAccess === 'edit' ? t('panels.shareLinkEdits') : t('panels.shareLinkComments')}
@@ -267,6 +297,7 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
       if (walled) setUpgrade(walled)
       else if (caught instanceof ApiError && caught.body.code === 'link_sharing_off' && workspace) {
         /* The workspace policy changed while the dialog was open. */
+        sharing.retry()
         teams.setData(
           (current) =>
             current && {
@@ -327,11 +358,14 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
     })
   }
 
+  function memberRemoved(userId: string) {
+    onChange({ memberIds: canvas.memberIds?.filter((id) => id !== userId) })
+    if (active.current && userId === meId) navigate('/')
+  }
+
   async function leave() {
-    if (!meId) return
     await api.removeMember(canvas.id, meId)
-    onChange({ memberIds: canvas.memberIds?.filter((id) => id !== meId) })
-    navigate('/')
+    memberRemoved(meId)
   }
 
   async function saveMember(person: CanvasMember, role: CanvasRole | null) {
@@ -340,27 +374,40 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
     setBusy(true)
     setSaved(undefined)
     setError(null)
+    let receipt = person
     try {
-      if (role) {
-        await api.setMemberRole(canvas.id, userId, role)
-        sharing.setData({
-          ...sharing.data,
-          members: sharing.data.members.map((row) => (row.userId === userId ? { ...row, role } : row)),
-        })
-      } else if (userId === meId) {
-        return await leave()
-      } else {
-        await api.removeMember(canvas.id, userId)
-        sharing.setData({
-          ...sharing.data,
-          members: sharing.data.members.filter((row) => row.userId !== userId),
-        })
-        onChange({ memberIds: canvas.memberIds?.filter((id) => id !== userId) })
+      if (role) await api.setMemberRole(canvas.id, userId, role)
+      else await api.removeMember(canvas.id, userId)
+      sharing.setData({
+        ...sharing.data,
+        members: role
+          ? sharing.data.members.map((row) => (row.userId === userId ? { ...row, role } : row))
+          : sharing.data.members.filter((row) => row.userId !== userId),
+      })
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status < 500 && caught.status !== 408) throw caught
+      if (!active.current) return
+      // A timeout or a lost response can follow a committed change. Never replay it automatically.
+      const latest = await api.canvasSharing(canvas.id).catch(() => undefined)
+      sharing.setData(latest)
+      if (!latest) {
+        setError({ target: 'people', message: t('panels.shareUnconfirmed') })
+        return
       }
-      setSaved({ person, role })
+      const current = latest.members.find((row) => row.userId === userId)
+      if (!latest.canManage || (role && !current)) {
+        setError({ target: 'people', message: t('panels.shareAccessChanged') })
+        return
+      }
+      const confirmed = role ? current?.role === role : !current
+      if (!confirmed) throw caught
+      // A removed person no longer has a row to verify their inherited access against.
+      receipt = current ?? { ...person, inherited: undefined }
     } finally {
       setBusy(false)
     }
+    if (!role) memberRemoved(userId)
+    setSaved({ person: receipt, role })
   }
 
   function setLink(next: LinkAccess) {
@@ -373,17 +420,14 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
   }
 
   return (
-    <Modal onClose={onClose} className="max-xs:p-4">
-      <ModalTitle className="line-clamp-2 wrap-anywhere" title={canvas.name}>
-        {t('panels.shareTitle', { name: canvas.name })}
-      </ModalTitle>
+    <>
       <CanvasLink
         canvasId={canvas.id}
         access={linkAccess}
-        editable={isOwner && policyKnown}
-        lockedBy={sharingOff ? workspace.name : undefined}
-        loading={!sharing.data || (!!canvas.workspaceId && !teams.data)}
-        failed={sharing.failed || teams.failed}
+        editable={isOwner && policyKnown && !policyConflict}
+        lockedBy={sharingOff && linkAccess === 'none' ? workspace.name : undefined}
+        loading={!sharing.data}
+        failed={!!peopleError}
         busy={busy}
         onPick={setLink}
         onCopied={onCopied}
@@ -437,10 +481,17 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
         </form>
       )}
       {failure('invite')}
-      {saved && <SavedAccess change={saved} link={policyKnown ? linkAccess : undefined} />}
+      {saved && <SavedAccess change={saved} link={linkAccess} />}
       <div className="-mx-1 mt-2 max-h-[36vh] overflow-y-auto px-1 py-0.5">
-        {sharing.failed ? (
-          <LoadError message={t('panels.shareLoadPeople')} retry={sharing.retry} />
+        {peopleError ? (
+          <LoadError
+            message={peopleError}
+            refresh={error?.target === 'people'}
+            retry={() => {
+              setError(null)
+              sharing.retry()
+            }}
+          />
         ) : (
           !members && <p className="text-label text-ink-soft">{t('common.loading')}</p>
         )}
@@ -455,7 +506,7 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
                 canInvite && !person.owner ? (
                   <MemberAccess
                     person={person}
-                    link={policyKnown ? linkAccess : undefined}
+                    link={linkAccess}
                     busy={busy}
                     onOpen={() => setSaved(undefined)}
                     onSave={(role) => saveMember(person, role)}
@@ -534,7 +585,7 @@ function SelfHostedShare({ canvas, onChange, onClose, onCopied }: ShareProps) {
       {upgrade && (
         <UpgradeModal workspaceId={upgrade} reason={t('panels.shareUpgradeReason')} onClose={() => setUpgrade(null)} />
       )}
-    </Modal>
+    </>
   )
 }
 

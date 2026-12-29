@@ -26,6 +26,11 @@ type Scenario =
   | 'stale'
   | 'linkOnly'
   | 'legacy'
+  | 'policyFailed'
+  | 'policyConflict'
+  | 'stalled'
+  | 'lost'
+  | 'unconfirmed'
 
 async function share(page: Page, scenario: Scenario, phone = false) {
   const ownerId = scenario === 'admin' || scenario === 'member' ? 'a' : 'u'
@@ -41,6 +46,7 @@ async function share(page: Page, scenario: Scenario, phone = false) {
       workspaceId: 'w',
       role: scenario === 'member' ? 'view' : 'edit',
       name: 'Winter_collection_without_breaks_'.repeat(3),
+      ...(scenario === 'policyFailed' ? { folderId: 'f' } : {}),
       ...(scenario === 'folder' ? { folderId: 'f', linkAccess: 'edit', publishedAt: 123, category: 'website' } : {}),
     },
   )
@@ -53,23 +59,31 @@ async function share(page: Page, scenario: Scenario, phone = false) {
         role: scenario === 'admin' ? 'admin' : 'member',
         active: true,
         memberCount: 12,
-        linkSharing: scenario === 'locked' ? 'off' : 'allowed',
+        linkSharing: scenario === 'locked' || scenario === 'policyConflict' ? 'off' : 'allowed',
       }
+      if (scenario === 'stalled' || scenario === 'unconfirmed') {
+        const timeout = AbortSignal.timeout.bind(AbortSignal)
+        AbortSignal.timeout = (ms) => timeout(Math.min(100, ms))
+      }
+      const stall = (signal?: AbortSignal | null) =>
+        new Promise<Response>((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
       let peopleFailed = false
       let workspaceFailed = false
       let linkFailed = false
       let inviteFailed = false
       let invited: object | undefined
+      let linkAccess = scenario === 'folder' || scenario === 'linkOnly' || scenario === 'policyFailed' ? 'edit' : 'none'
       let direct = 'view'
       let removed = false
       let moved = false
       let failedChange = false
       let failedRemoval = false
+      let writes = 0
       const failure = () => Response.json({ error: 'Please retry' }, { status: 503 })
       window.fetch = async (input, init) => {
         const url = String(input)
         if (url === '/api/workspaces') {
-          if (scenario === 'offline' && !workspaceFailed) {
+          if ((scenario === 'offline' || scenario === 'policyFailed') && !workspaceFailed) {
             workspaceFailed = true
             return failure()
           }
@@ -78,6 +92,16 @@ async function share(page: Page, scenario: Scenario, phone = false) {
         if (url === '/api/workspaces/w/folders')
           return Response.json({ folders: [{ id: 'f', name: 'Campaign', access: 'view' }] })
         if (url === '/api/canvases/c/members/m') {
+          if (scenario === 'policyConflict' && !failedChange) {
+            failedChange = true
+            linkAccess = 'edit'
+            return Response.json({}, { status: 403 })
+          }
+          if ((scenario === 'stalled' || scenario === 'unconfirmed') && !failedChange) {
+            failedChange = true
+            if (scenario === 'stalled') linkAccess = 'edit'
+            return stall(init?.signal)
+          }
           if (scenario === 'stale') {
             removed = true
             return Response.json({ error: 'not a collaborator' }, { status: 404 })
@@ -95,6 +119,11 @@ async function share(page: Page, scenario: Scenario, phone = false) {
             }
             removed = true
           }
+          if (scenario === 'lost') {
+            if (removed) linkAccess = 'edit'
+            sessionStorage.setItem('writes', String(++writes))
+            throw new TypeError('Response lost after persistence')
+          }
           return Response.json({ ok: true })
         }
         if (url === '/api/canvases/c/members' || url === '/api/canvases/c/members?access=1') {
@@ -106,6 +135,10 @@ async function share(page: Page, scenario: Scenario, phone = false) {
             invited = { userId: 'new', name: 'Avery', owner: false, inherited: null, ...JSON.parse(String(init.body)) }
             return Response.json(invited)
           }
+          if (scenario === 'unconfirmed' && failedChange && !peopleFailed) {
+            peopleFailed = true
+            return stall(init?.signal)
+          }
           if (scenario === 'legacy') return Response.json([])
           if (scenario === 'offline' && !peopleFailed) {
             peopleFailed = true
@@ -114,7 +147,7 @@ async function share(page: Page, scenario: Scenario, phone = false) {
           const inherited =
             scenario === 'overlap'
               ? { source: 'workspace', role: 'edit' }
-              : scenario === 'folder' && !moved
+              : (scenario === 'folder' || scenario === 'policyFailed') && !moved
                 ? { source: 'folder', role: 'comment' }
                 : null
           const mateo = {
@@ -127,7 +160,7 @@ async function share(page: Page, scenario: Scenario, phone = false) {
           }
           return Response.json({
             canManage: scenario !== 'linkOnly' && scenario !== 'member',
-            linkAccess: !moved && (scenario === 'folder' || scenario === 'linkOnly') ? 'edit' : 'none',
+            linkAccess,
             members: [
               { userId: ownerId, name: 'Mia Chen', email: 'mia@northwind.test', owner: true },
               ...(removed ? [] : [mateo]),
@@ -145,6 +178,7 @@ async function share(page: Page, scenario: Scenario, phone = false) {
         }
         if (url === '/api/canvases/c/workspace' && init?.method === 'PUT') {
           moved = true
+          linkAccess = 'none'
           return Response.json({ ok: true })
         }
         if (url === '/api/canvases/c' && init?.method === 'PATCH') {
@@ -383,6 +417,82 @@ describe.skipIf(!findBrowserPath())('canvas sharing', () => {
     await page.waitForSelector(`${modal} button[aria-label^="What Clara"]`)
     expect(await page.$(member)).toBeNull()
     expect(await page.$eval(email, (el) => (el as HTMLInputElement).value)).toBe('devon@northwind.test')
+  })
+
+  it.each(['policyFailed', 'policyConflict'] as const)(
+    'uses the effective link through %s for the preview and removal receipt',
+    async (scenario) => {
+      const page = await pages.open()
+      await share(page, scenario, scenario === 'policyFailed')
+      if (scenario === 'policyConflict') {
+        await page.waitForSelector(`${link}:disabled`)
+        await page.locator(member).click()
+        await page.locator(choice('Edit')).click()
+        await page.locator(save).click()
+        await page.locator(`${editor} button::-p-text(Refresh people)`).click()
+      } else {
+        await page.waitForSelector(`${modal} [role=alert] button`)
+      }
+      await page.waitForSelector(member)
+      expect(await page.$eval(member, (el) => el.getAttribute('aria-label'))).toContain('Can edit · via link')
+      expect(await page.$eval(modal, (el) => el.textContent)).toContain('Sign in to edit')
+      expect(await page.$(link)).toBeNull()
+      await page.locator(member).click()
+      await page.locator(choice('None')).click()
+      await page.waitForSelector(`${editor} [role=status] ::-p-text(Can edit)`)
+      await page.locator(remove).click()
+      await page.waitForSelector(`${modal} [role=status] ::-p-text(Can edit · via link)`)
+      expect(await page.$(member)).toBeNull()
+    },
+  )
+
+  it('bounds a stalled save, refreshes the link and keeps the unsaved role for retry', async () => {
+    const page = await pages.open()
+    await share(page, 'stalled')
+    await page.locator(member).click()
+    await page.locator(choice('Comment')).click()
+    await page.locator(save).click()
+    await page.waitForSelector(`${editor} [role=alert]`, { timeout: 3000 })
+    await page.waitForSelector(`${editor} [role=status] ::-p-text(Can edit)`)
+    await page.waitForSelector(`${editor} [data-state=on]::-p-text(Comment)`)
+    await page.locator(`${editor} button::-p-text(Try again)`).click()
+    await page.waitForSelector(`${modal} [role=status] ::-p-text(Direct access for Mateo García set to “Can comment”)`)
+  })
+
+  it('checks a lost response after persistence for both a role change and removal', async () => {
+    const page = await pages.open()
+    await share(page, 'lost')
+    await page.locator(member).click()
+    await page.locator(choice('Comment')).click()
+    await page.locator(save).click()
+    await page.waitForSelector(
+      `${modal} [role=status] ::-p-text(Direct access for Mateo García set to “Can comment”)`,
+      { timeout: 3000 },
+    )
+    await page.locator(member).click()
+    await page.waitForSelector(`${editor} [data-state=on]::-p-text(Comment)`)
+    await page.locator(choice('None')).click()
+    await page.locator(remove).click()
+    await page.waitForSelector(`${modal} [role=status] ::-p-text(Can edit · via link)`)
+    expect(await page.$(member)).toBeNull()
+    expect(await page.evaluate(() => sessionStorage.getItem('writes'))).toBe('2')
+  })
+
+  it('withholds stale grants if both removal and its confirmation stall, then lets the owner reload', async () => {
+    const page = await pages.open()
+    await share(page, 'unconfirmed', true)
+    await page.locator(member).click()
+    await page.locator(choice('None')).click()
+    await page.locator(remove).click()
+    await page.waitForSelector(`${modal} [role=alert]::-p-text(confirm)`, { timeout: 3000 })
+    expect(await page.$(member)).toBeNull()
+    expect(await page.$(editor)).toBeNull()
+    expect(await page.$eval(modal, (el) => el.textContent)).not.toContain('Direct access removed')
+    await page.waitForSelector(`${modal} [role=alert] button:focus::-p-text(Refresh people)`)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`${member}[aria-label$="Can view"]`)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(modal, { hidden: true })
   })
 
   it('clears the old folder, public link and gallery when moving to a locked workspace', async () => {

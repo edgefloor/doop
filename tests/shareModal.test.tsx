@@ -5,7 +5,8 @@ import { expect, it, vi } from 'vitest'
 import { ShareModal } from '../src/components/ShareModal'
 import { Hosted } from '../src/lib/tondo'
 
-vi.mock('../src/lib/auth', () => ({ authClient: { useSession: () => ({ data: { user: { id: 'mia' } } }) } }))
+const session = vi.hoisted(() => ({ id: 'mia' }))
+vi.mock('../src/lib/auth', () => ({ authClient: { useSession: () => ({ data: { user: session } }) } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 it('retries hosted membership without exposing a share action before the owner knows the current state', async () => {
@@ -42,6 +43,57 @@ it('retries hosted membership without exposing a share action before the owner k
       }),
     )
   } finally {
+    await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('discards manager controls and late responses when the account changes on the same canvas', async () => {
+  const canvas = { id: 'c', name: 'Winter', workspaceId: 'w', ownerId: 'mia' }
+  const member = { userId: 'm', name: 'Mateo', email: 'm@example.test', owner: false, role: 'view' }
+  const manager = () =>
+    Response.json({
+      linkAccess: 'none',
+      canManage: true,
+      members: [{ ...member, inherited: { source: 'workspace', role: 'edit' } }],
+    })
+  let finishManagerRead!: (value: Response) => void
+  const delayed = new Promise<Response>((resolve) => {
+    finishManagerRead = resolve
+  })
+  const reads = vi
+    .fn()
+    .mockResolvedValueOnce(manager())
+    .mockReturnValueOnce(delayed)
+    .mockResolvedValueOnce(Response.json({ linkAccess: 'view', canManage: false, members: [member] }))
+  vi.stubGlobal('fetch', (url: string) =>
+    url === '/api/canvases/c/members?access=1' ? reads(url) : Promise.resolve(Response.json({ workspaces: [] })),
+  )
+  const root = createRoot(document.createElement('div'))
+  const render = async (id: string) => {
+    session.id = id
+    await act(async () =>
+      root.render(<ShareModal canvas={canvas} onChange={() => {}} onClose={() => {}} onCopied={() => {}} />),
+    )
+  }
+  const dialog = () => document.querySelector('[data-slot=modal]')!
+  const invite = () => dialog().querySelector('input[type=email]')
+  try {
+    await render('mia')
+    expect(dialog().textContent).toContain('via workspace')
+    expect(invite()).not.toBeNull()
+    await render('another-manager')
+    expect(dialog().textContent).not.toContain('Mateo')
+    expect(invite()).toBeNull()
+    await render('ordinary')
+    expect(dialog().textContent).toContain('Mateo')
+    await act(async () => finishManagerRead(manager()))
+    expect(dialog().textContent).not.toContain('via workspace')
+    expect(dialog().querySelector('button[aria-label^="What Mateo"]')).toBeNull()
+    expect(invite()).toBeNull()
+    expect(reads).toHaveBeenCalledTimes(3)
+  } finally {
+    session.id = 'mia'
     await act(async () => root.unmount())
     vi.unstubAllGlobals()
   }

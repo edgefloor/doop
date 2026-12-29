@@ -276,6 +276,7 @@ export const panels = {
   shareCurrent: 'Current access',
   shareAfterSave: 'After saving',
   shareAccessChanged: 'Access has changed. Check the latest list before trying again.',
+  shareUnconfirmed: 'Couldn’t confirm the access change.',
   shareRefresh: 'Refresh people',
   shareSaving: 'Saving…',
   shareRemoveDirect: 'Remove direct access',

@@ -276,6 +276,7 @@ export const panels: Catalog['panels'] = {
   shareCurrent: 'Acesso atual',
   shareAfterSave: 'Após salvar',
   shareAccessChanged: 'O acesso mudou. Confira a lista atualizada antes de tentar de novo.',
+  shareUnconfirmed: 'Não foi possível confirmar a alteração. Atualize a lista para verificar o acesso.',
   shareRefresh: 'Atualizar lista',
   shareSaving: 'Salvando…',
   shareRemoveDirect: 'Remover acesso direto',

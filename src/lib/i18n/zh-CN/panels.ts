@@ -274,6 +274,7 @@ export const panels: Catalog['panels'] = {
   shareCurrent: '当前权限',
   shareAfterSave: '保存后',
   shareAccessChanged: '权限已更改。请先刷新名单再重试。',
+  shareUnconfirmed: '无法确认更改是否已生效。请刷新名单以核实权限。',
   shareRefresh: '刷新名单',
   shareSaving: '正在保存…',
   shareRemoveDirect: '移除直接权限',

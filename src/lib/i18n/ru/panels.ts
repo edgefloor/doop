@@ -274,6 +274,7 @@ export const panels: Catalog['panels'] = {
   shareCurrent: 'Текущий доступ',
   shareAfterSave: 'После сохранения',
   shareAccessChanged: 'Права изменились. Обновите список перед повторной попыткой.',
+  shareUnconfirmed: 'Не удалось подтвердить изменение. Обновите список, чтобы проверить права.',
   shareRefresh: 'Обновить список',
   shareSaving: 'Сохранение…',
   shareRemoveDirect: 'Убрать прямой доступ',

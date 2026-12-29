@@ -622,6 +622,9 @@ const sendUnderRequestId = <T>(send: () => Promise<T>) => sendAgain(send, RETRY.
 const sendWhileBusy = <T>(send: () => Promise<T>, stands?: () => boolean) =>
   sendAgain(send, RETRY.whileBusy, ({ retryAfterS }) => retryAfterS !== undefined, stands)
 
+// Give the member write and any follow-up check their own bounded request.
+const MEMBER_REQUEST_MS = 10_000
+
 export const api = {
   listWebhooks: () => req<WebhookInfo[]>('/api/webhooks'),
   createWebhook: (input: { url: string; events: WebhookEventType[] }) =>
@@ -779,7 +782,10 @@ export const api = {
     req<Pick<ClientCanvas, 'id' | 'name'>>(`/api/community/${id}/copy`, { method: 'POST' }),
   /* collaborators: the owner plus invited members */
   canvasSharing: async (canvasId: string) => {
-    const data = await req<CanvasSharing>(`/api/canvases/${canvasId}/members?access=1`)
+    const data = await req<CanvasSharing>(`/api/canvases/${canvasId}/members?access=1`, {
+      signal: AbortSignal.timeout(MEMBER_REQUEST_MS),
+      cache: 'no-store',
+    })
     // An older server may return a plain member list. It cannot confirm that a link is restricted.
     if (!Array.isArray(data.members) || !isLinkAccess(data.linkAccess) || typeof data.canManage !== 'boolean')
       throw new Error('Missing canvas access details')
@@ -788,9 +794,16 @@ export const api = {
   inviteMember: (canvasId: string, email: string, role: CanvasRole = 'edit') =>
     req<CanvasMember>(`/api/canvases/${canvasId}/members`, { method: 'POST', body: JSON.stringify({ email, role }) }),
   setMemberRole: (canvasId: string, userId: string, role: CanvasRole) =>
-    req(`/api/canvases/${canvasId}/members/${userId}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+    req(`/api/canvases/${canvasId}/members/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+      signal: AbortSignal.timeout(MEMBER_REQUEST_MS),
+    }),
   removeMember: (canvasId: string, userId: string) =>
-    req(`/api/canvases/${canvasId}/members/${userId}`, { method: 'DELETE' }),
+    req(`/api/canvases/${canvasId}/members/${userId}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(MEMBER_REQUEST_MS),
+    }),
   /* design-sync keys for the embeddable snippet */
   listSyncKeys: (canvasId: string) => req<SyncKeyInfo[]>(`/api/canvases/${canvasId}/sync-keys`),
   createSyncKey: (canvasId: string, name: string) =>

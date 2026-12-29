@@ -43,8 +43,8 @@ function AccessSource({ source, role }: Grant) {
   )
 }
 
-function byLink(link: LinkAccess | undefined): Grant | null {
-  return link && link !== 'none' ? { source: 'link', role: link } : null
+function byLink(link: LinkAccess): Grant | null {
+  return link !== 'none' ? { source: 'link', role: link } : null
 }
 
 function strongestOther(inherited: CanvasMember['inherited'], link: Grant | null) {
@@ -53,10 +53,14 @@ function strongestOther(inherited: CanvasMember['inherited'], link: Grant | null
 
 export type MemberChange = { person: CanvasMember; role: CanvasRole | null }
 
-export function SavedAccess({ change, link }: { change: MemberChange; link: LinkAccess | undefined }) {
+export function SavedAccess({ change, link }: { change: MemberChange; link: LinkAccess }) {
   const t = useT()
   const { person, role } = change
   const remaining = strongestOther(person.inherited, byLink(link))
+  const detail =
+    person.inherited === undefined && link !== 'edit'
+      ? t('panels.shareOtherAccess')
+      : remaining && `${t(ROLE_LABELS[remaining.role])} · ${t(SOURCES[remaining.source].via)}`
   const receipt = useRef<HTMLDivElement>(null)
   // After removal the trigger no longer exists for the popover to restore focus to.
   useEffect(() => {
@@ -74,18 +78,14 @@ export function SavedAccess({ change, link }: { change: MemberChange; link: Link
           ? t('panels.shareRoleSaved', { name: person.name, role: t(ROLE_LABELS[role]) })
           : t('panels.shareRemoved', { name: person.name })}
       </Note>
-      {!role && remaining && (
-        <span className="text-label text-ink-soft">
-          {t(ROLE_LABELS[remaining.role])} · {t(SOURCES[remaining.source].via)}
-        </span>
-      )}
+      {!role && detail && <span className="text-label text-ink-soft">{detail}</span>}
     </div>
   )
 }
 
 type MemberAccessProps = {
   person: CanvasMember
-  link: LinkAccess | undefined
+  link: LinkAccess
   busy: boolean
   onOpen: () => void
   onSave: (role: CanvasRole | null) => Promise<void>
@@ -93,7 +93,7 @@ type MemberAccessProps = {
 }
 
 /* The trigger reports what the person can do. Only their direct grant is editable.
-   Only preview the result when both inheritance and link policy are known. */
+   Only preview the result when the server also disclosed inheritance. */
 export function MemberAccess({ person, link, busy, onOpen, onSave, onRefresh }: MemberAccessProps) {
   const t = useT()
   const direct = person.role ?? 'edit'
@@ -103,7 +103,7 @@ export function MemberAccess({ person, link, busy, onOpen, onSave, onRefresh }: 
   const inherited = person.inherited
   const linkGrant = byLink(link)
   const other = strongestOther(inherited, linkGrant)
-  const known = inherited !== undefined && link !== undefined
+  const known = inherited !== undefined
   const stronger = other && !roleAllows(direct, other.role) ? other : null
   const via = stronger ? t(SOURCES[stronger.source].via) : !known ? t('panels.shareDirect') : undefined
   const label = t(ROLE_LABELS[stronger?.role ?? direct])
