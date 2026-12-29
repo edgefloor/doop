@@ -11,9 +11,10 @@ const frame = {
 }
 const prior = { ...frame, width: 1440, height: 900, html: '<h1>June</h1>' }
 
-async function history(page: Page, role: 'edit' | 'comment' = 'edit') {
+async function history(page: Page, mode: 'edit' | 'comment' | 'inspect' = 'edit') {
   await page.setViewport({ width: 950, height: 900, hasTouch: true })
-  await openCanvasPage(page, [frame], '', { role })
+  await openCanvasPage(page, [frame], '', { role: mode === 'comment' ? 'comment' : 'edit' })
+  if (mode === 'inspect') await page.keyboard.press('KeyI')
   await page.evaluate(
     (prior, frame) => {
       const original = window.fetch
@@ -95,14 +96,17 @@ describe.skipIf(!findBrowserPath())('frame version history', () => {
     expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('poster'))).toBe(frame.html)
   })
 
-  it('lets a commenter inspect both designs without editing or opening an agent task', async () => {
-    const page = await pages.open()
-    await history(page, 'comment')
-    const actions = await page.$eval(modal, (el) => el.textContent)
-    expect(actions).toContain('Compare')
-    expect(actions).not.toContain('Restore')
-    expect(actions).not.toContain('Use as reference')
-  })
+  it.each(['inspect', 'comment'] as const)(
+    'compares without restoring or opening an agent task in %s',
+    async (mode) => {
+      const page = await pages.open()
+      await history(page, mode)
+      const actions = await page.$eval(modal, (el) => el.textContent)
+      expect(actions).toContain('Compare')
+      expect(actions).not.toContain('Restore')
+      expect(actions).not.toContain('Use as reference')
+    },
+  )
 
   it('keeps the original when a restore is cancelled or another writer has changed it', async () => {
     const page = await pages.open()

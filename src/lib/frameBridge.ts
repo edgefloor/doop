@@ -492,14 +492,40 @@ export async function measureElement(
   selector: string,
   at: { x: number; y: number },
   selected: string[],
+  handoff = false,
 ): Promise<ElementMeasure | null> {
-  const reply = await requestFrame(frameId, 'tondo:measure', { selector, x: at.x, y: at.y, selected })
+  const reply = await requestFrame(frameId, 'tondo:measure', { selector, x: at.x, y: at.y, selected, handoff })
   return reply?.measure ?? null
 }
 
 /** Computed properties of the element, or null when the selector no longer resolves. */
 export async function inspectElement(frameId: string, selector: string): Promise<ElementInfo | null> {
   return infoOf(await requestFrame(frameId, 'tondo:inspect', { selector }))
+}
+
+/** A computed CSS property in stylesheet spelling, ready for `property: value;`. */
+export interface CssDeclaration {
+  property: string
+  value: string
+}
+
+export interface HandoffInfo {
+  parent: string | null
+  tag: string
+  id: string
+  classes: string[]
+  rect: ElementInfo['rect']
+  locked: boolean
+  layout: CssDeclaration[]
+  spacing: CssDeclaration[]
+  appearance: CssDeclaration[]
+  typography: CssDeclaration[]
+}
+
+/** A read-only snapshot of a rendered layer, including one inside a lock. */
+export async function inspectHandoff(frameId: string, selector: string): Promise<HandoffInfo | null> {
+  const reply = await requestFrame(frameId, 'tondo:handoff', { selector })
+  return reply?.info ?? null
 }
 
 export interface InspectedLayer {

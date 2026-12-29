@@ -11,7 +11,7 @@ import { getLocale, useT } from '../lib/i18n'
 import { askOrbit, versionReference } from '../lib/orbitContext'
 import { frameHtmlReady } from '../lib/pages'
 import { agentDisplayName } from '../lib/roleDisplayName'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { noteTheirSave } from '../lib/theirSaves'
 import { timeAgo } from '../lib/time'
 import { FrameHistoryPreview, type HistoryView } from './FrameHistoryPreview'
@@ -51,7 +51,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const handoff = useRef(false)
   const opener = useRef<HTMLElement | null>(null)
-  const canEdit = useStore(canEditOpenCanvas)
+  const canEdit = useStore(canEditSelection)
   const sending = useStore((s) => s.composerSend?.status === 'busy')
   const reply = useReplyDraft(frame.canvasId)
   const ready = useStore((s) => !s.streams[frame.id] && frameHtmlReady(s, frame.id))
@@ -106,7 +106,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
       !canRestore ||
       !target ||
       live.canvas?.id !== frame.canvasId ||
-      !canEditOpenCanvas(live) ||
+      !canEditSelection(live) ||
       target.locked ||
       live.streams[frame.id] ||
       !frameHtmlReady(live, frame.id) ||

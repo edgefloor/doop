@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { actionById } from '../lib/actions/registry'
 import { matchesChord } from '../lib/actions/chords'
-import { saveFramesHtml } from '../lib/actions/edits'
+import { canEdit, saveFramesHtml } from '../lib/actions/edits'
 import { findInRuns, replaceInHtml, textRuns, type FindOptions } from '../lib/actions/findText'
 import {
   FIND_TYPES,
@@ -18,7 +18,7 @@ import {
 } from '../lib/find'
 import { saveFrameHtml } from '../lib/layerEdits'
 import { useCanvasFramesIgnoringBoxes, usePageFramesIgnoringBoxes, usePageLoading } from '../lib/pages'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { useT, type PlainMessageKey } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { ActionHint } from './ActionMenuItem'
@@ -91,7 +91,7 @@ export function FindPanel({ canvasId, onReveal }: { canvasId: string; onReveal?:
   const query = useStore((s) => s.findQuery)
   const setQuery = useStore((s) => s.setFindQuery)
   const close = useStore((s) => s.closeFind)
-  const canEdit = useStore((s) => canEditOpenCanvas(s))
+  const editable = useStore(canEditSelection)
   const pages = useStore((s) => (s.canvas?.id === canvasId ? s.canvas.pages : undefined))
   const components = useStore((s) => (s.canvas?.id === canvasId ? s.canvas.components : undefined))
   const activePageId = useStore((s) => s.activePageId)
@@ -100,7 +100,7 @@ export function FindPanel({ canvasId, onReveal }: { canvasId: string; onReveal?:
   const loading = usePageLoading()
 
   const [mode, setMode] = useState(request?.mode ?? 'find')
-  const replacing = canEdit && mode === 'replace'
+  const replacing = editable && mode === 'replace'
   const [type, setType] = useState<FindType | 'all'>('all')
   const [matchCase, setMatchCase] = useState(false)
   const [wholeWords, setWholeWords] = useState(false)
@@ -186,6 +186,7 @@ export function FindPanel({ canvasId, onReveal }: { canvasId: string; onReveal?:
 
   /** Replaces the current match and goes to the next one; with none current yet, goes to the first. */
   function replaceOne() {
+    if (!canEdit()) return
     const row = results[at]
     let later = results.slice(at + 1)
     const earlier = results.slice(0, Math.max(at, 0))
@@ -205,6 +206,7 @@ export function FindPanel({ canvasId, onReveal }: { canvasId: string; onReveal?:
   }
 
   function replaceAll() {
+    if (!canEdit()) return
     const byFrame = new Map(results.filter(canReplace).map((row) => [row.frame.id, row.frame]))
     let count = 0
     const changes = [...byFrame.values()].flatMap((frame) => {
@@ -229,7 +231,7 @@ export function FindPanel({ canvasId, onReveal }: { canvasId: string; onReveal?:
     else if (e.key === 'ArrowDown') step(1)
     else if (e.key === 'ArrowUp') step(-1)
     else if (pressed('find')) useStore.getState().openFind('find')
-    else if (pressed('find-replace') && canEdit) useStore.getState().openFind('replace')
+    else if (pressed('find-replace') && canEdit()) useStore.getState().openFind('replace')
     else return
     e.preventDefault()
     e.stopPropagation()
@@ -279,7 +281,7 @@ export function FindPanel({ canvasId, onReveal }: { canvasId: string; onReveal?:
           />
           <FindOptionsMenu
             found={found.here}
-            canReplace={canEdit}
+            canReplace={editable}
             replacing={replacing}
             type={replacing ? 'text' : type}
             options={options}

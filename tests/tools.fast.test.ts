@@ -24,6 +24,14 @@ describe('resolvePointerAction', () => {
     expect(resolvePointerAction(mouse({ target: 'frame' }))).toBe('frame-drag')
   })
 
+  it('Inspect: a press on a frame reads it, and the background pans', () => {
+    expect(toolForKey('i')).toBe('inspect')
+    for (const pointerType of ['mouse', 'pen', 'touch']) {
+      expect(resolvePointerAction(mouse({ tool: 'inspect', target: 'frame', pointerType }))).toBe('inspect')
+      expect(resolvePointerAction(mouse({ tool: 'inspect', pointerType }))).toBe('pan')
+    }
+  })
+
   it('Hand: pans wherever the press lands, frames included', () => {
     expect(resolvePointerAction(mouse({ tool: 'hand', target: 'background' }))).toBe('pan')
     expect(resolvePointerAction(mouse({ tool: 'hand', target: 'frame' }))).toBe('pan')

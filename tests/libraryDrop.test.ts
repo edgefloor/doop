@@ -145,6 +145,9 @@ it('never redirects a reviewed placement to a new frame after changes or loss of
   const placement = { frame: frame('a'), props: { tone: 'ghost' } }
   expect(await placeComponent(button, { ...placement, frame: frame('gone') })).toBe(false)
   expect(await placeComponent({ ...button, rev: 0 }, placement)).toBe(false)
+  useStore.getState().setTool('inspect')
+  expect(await placeComponent(button, placement)).toBe(false)
+  useStore.getState().setTool('select')
   useStore.setState((s) => ({ canvas: { ...s.canvas!, role: 'view' } }))
   expect(await placeComponent(button, placement)).toBe(false)
   expect(api.insertInstance).not.toHaveBeenCalled()

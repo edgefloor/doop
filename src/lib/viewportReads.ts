@@ -7,7 +7,7 @@ import { FrameRenderer } from './frameRenderer'
 import { useFrameSaves } from './frameSaves'
 import { readWindow, viewportOrder } from './frameWindow'
 import { hasLocalEdit, onLocalEditSettled } from './localEdits'
-import { useStore } from './store'
+import { confirmRendering, useStore } from './store'
 
 type Demand = { pages: ReadonlyMap<string, number>; shown: ReadonlyMap<number, readonly string[]> }
 const empty = [] as const
@@ -169,7 +169,9 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
         accepted = true
         if (view.references) session.references.set(id, view.references)
         else session.references.delete(id)
-        return { ...frame, html: sourceOf(view.html, canvas.components ?? empty) }
+        const received = { ...frame, html: sourceOf(view.html, canvas.components ?? empty) }
+        if (view.kind !== 'fallback') confirmRendering(received)
+        return received
       })
       if (accepted) {
         misses = 0

@@ -22,7 +22,7 @@ import { t } from './i18n'
 import { navigate } from './navigate'
 import { elementPath, readDocument, rootPartKey } from './layers'
 import { isLayerLocked, linkedLayers, replaceLayerHtml } from './layerEdits'
-import { canEditOpenCanvas, useStore } from './store'
+import { canEditOpenCanvas, canEditSelection, useStore } from './store'
 import { actorHtmlCurrent, noteRoomHtml } from './actorReads'
 import { whenFrameSaved } from './frameSaves'
 import { frameHtmlReady } from './pages'
@@ -412,7 +412,7 @@ interface ComponentPlacement {
 /** After the selected element, at the end of a frame, or in a new frame. */
 export async function placeComponent(def: WireComponentDef, placement?: ComponentPlacement): Promise<boolean> {
   const s = useStore.getState()
-  if (!s.canvas || !canEditOpenCanvas(s)) return false
+  if (!s.canvas || !canEditSelection(s)) return false
   const canvasId = s.canvas.id
   const frameId = placement ? placement.frame?.id : s.selectedId
   const frame = frameId ? s.canvas.frames.find((candidate) => candidate.id === frameId) : undefined

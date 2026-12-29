@@ -10,6 +10,7 @@ import { openUpgrade } from '../upgrade'
 import { offersFeedback, openFeedback } from '../feedback'
 import { currentPageCanvas } from '../pages'
 import { comparisonIds } from '../frameComparison'
+import type { Frame } from '../../../shared/types'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
 import { runViewCommand } from '../viewMenu'
@@ -25,11 +26,11 @@ import {
   toggleSelectionHidden,
 } from '../layerEdits'
 import { enterSelection, exitSelection, reorderSelection, selectAll } from '../selectionKeys'
-import { copyElementLink } from '../elementLink'
+import { copyElementLink, type LinkTarget } from '../elementLink'
 import { copyElementPng, copyFramePng } from '../frameExport'
 import { getExportSettings } from '../exportSettings'
 import { trackPngCopy } from '../exportEvents'
-import { elementExportTarget, isElementLocked } from '../layers'
+import { elementIdAt, elementExportTarget, isElementLocked } from '../layers'
 import type { Chord } from './chords'
 import { IS_MAC, matchesChord, type KeyInput } from './chords'
 import {
@@ -198,19 +199,32 @@ function duplicate(): boolean {
   return true
 }
 
+/** A layer link normally stamps a missing id. Inspect only reads existing
+ *  ids, including when a menu opened before the tool changed. */
+export function copyLayerLink(frame: Frame, target: LinkTarget) {
+  if (store().tool !== 'inspect' || target.elementId) return void copyElementLink(frame, target)
+  const elementId = elementIdAt(frame.html, target.selector)
+  if (elementId) void copyElementLink(frame, { ...target, elementId })
+  else copyFrameLink(frame.id, frame.canvasId)
+}
+
 /** ⌘L: a link to the picked layer, else to the one selected frame. */
 function copyLink(): boolean {
   const p = pickedLayers()
   const selector = p?.selectors[p.selectors.length - 1]
   if (p && selector) {
-    void copyElementLink(p.frame, { selector })
+    copyLayerLink(p.frame, { selector })
     return true
   }
   const frames = selectedFrames()
   const frame = frames.length === 1 ? frames[0] : undefined
   if (!frame) return false
+  return copyFrameLink(frame.id, frame.canvasId)
+}
+
+function copyFrameLink(frameId: string, canvasId: string) {
   navigator.clipboard
-    .writeText(`${location.origin}/c/${frame.canvasId}?frame=${frame.id}`)
+    .writeText(`${location.origin}/c/${canvasId}?frame=${frameId}`)
     .then(() => store().pushNotice(t('stage.linkCopied')))
     .catch(console.error)
   return true

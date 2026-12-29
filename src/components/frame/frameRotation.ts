@@ -110,6 +110,7 @@ export function startFrameRotation(
   unsubscribe = useStore.subscribe((state) => {
     const live = state.canvas?.frames.find((f) => f.id === frame.id)
     if (
+      state.tool === 'inspect' ||
       state.activePageId !== pageId ||
       state.canvas?.id !== frame.canvasId ||
       !live ||

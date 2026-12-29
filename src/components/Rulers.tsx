@@ -8,7 +8,7 @@ import { commitGuide, newGuide, visibleGuides } from '../lib/guides'
 import { isModalTarget, isTypingTarget } from '../lib/keys'
 import { boundsOf, formatRulerValue, rulerTicks } from '../lib/rulers'
 import { snapFrame } from '../lib/snap'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditOpenCanvas, canEditSelection, useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { useCanvasLayout } from '../hooks/use-mobile'
 import { cn } from '../lib/utils'
@@ -112,7 +112,11 @@ function trackGuide(
     moved = true
     place(ev)
   }
+  const unsubscribe = useStore.subscribe((state) => {
+    if (!canEditSelection(state)) revert()
+  })
   function finish() {
+    unsubscribe()
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
     window.removeEventListener('pointercancel', onCancel)
@@ -417,6 +421,7 @@ export const GuideLines = memo(function GuideLines({ stage }: { stage: RefObject
      not draw them again */
   const guides = useStoreWithEqualityFn(useStore, (s) => visibleGuides({ ...s, phone }), shallow)
   const selectedId = useStore((s) => s.selectedGuideId)
+  const inspecting = useStore((s) => s.tool === 'inspect')
   const dragging = useGuideDrag((s) => s.drag !== null)
 
   /* Delete removes the selected guide before the canvas's own handler can
@@ -435,7 +440,7 @@ export const GuideLines = memo(function GuideLines({ stage }: { stage: RefObject
       e.preventDefault()
       e.stopImmediatePropagation()
       s.selectGuide(null)
-      if (s.canvas) void commitGuide(s.canvas.id, guide, null)
+      if (s.canvas && canEditSelection(s)) void commitGuide(s.canvas.id, guide, null)
     }
     function onDown(e: PointerEvent) {
       if (!(e.target as Element | null)?.closest?.('[data-guide]')) useStore.getState().selectGuide(null)
@@ -463,7 +468,7 @@ export const GuideLines = memo(function GuideLines({ stage }: { stage: RefObject
             className={cn(
               'group/guide absolute z-[2] flex touch-none justify-center',
               vertical ? 'cursor-col-resize' : 'cursor-row-resize flex-col',
-              dragging && 'pointer-events-none',
+              (dragging || inspecting) && 'pointer-events-none',
             )}
             style={
               vertical

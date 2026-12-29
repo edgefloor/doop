@@ -5,7 +5,7 @@
 import type { PlainMessageKey } from './i18n'
 
 export type DrawingTool = 'rectangle' | 'circle' | 'path' | 'text' | 'frame'
-export type Tool = 'select' | 'hand' | 'zoom' | 'comment' | DrawingTool
+export type Tool = 'select' | 'hand' | 'inspect' | 'zoom' | 'comment' | DrawingTool
 
 export function isDrawingTool(tool: Tool): tool is DrawingTool {
   return tool === 'rectangle' || tool === 'circle' || tool === 'path' || tool === 'text' || tool === 'frame'
@@ -20,6 +20,7 @@ export const TOOLS: { id: Tool; label: PlainMessageKey; key: string }[] = [
   { id: 'circle', label: 'canvas.toolCircle', key: 'O' },
   { id: 'path', label: 'canvas.toolPath', key: 'P' },
   { id: 'text', label: 'canvas.toolText', key: 'T' },
+  { id: 'inspect', label: 'inspector.inspect', key: 'I' },
   { id: 'comment', label: 'canvas.toolComment', key: 'C' },
   /* only while Z is held, no rail button (Stage.tsx) */
   { id: 'zoom', label: 'canvas.toolZoom', key: 'Z' },
@@ -32,6 +33,8 @@ export type PointerAction =
   | 'marquee'
   /** select and move/resize the frame under the pointer (current behaviour) */
   | 'frame-drag'
+  /** inspect a rendered layer, without beginning an edit gesture */
+  | 'inspect'
   /** start a comment on the element under the pointer */
   | 'comment'
   /** start a comment pinned to the canvas at the pointer */
@@ -58,6 +61,7 @@ export function resolvePointerAction({ tool, target, button, pointerType, spaceH
   if (button === 1) return 'pan'
   if (button !== 0) return 'none'
   if (tool === 'hand' || spaceHeld) return 'pan'
+  if (tool === 'inspect') return target === 'frame' ? 'inspect' : 'pan'
   if (tool === 'zoom') return 'zoom'
   if (isDrawingTool(tool)) return 'draw'
   /* a finger on the background pans: touch has no space bar, and one-finger

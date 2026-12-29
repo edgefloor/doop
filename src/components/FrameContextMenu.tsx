@@ -10,7 +10,7 @@ import { copyFramePng } from '../lib/frameExport'
 import { getExportSettings } from '../lib/exportSettings'
 import { deleteFramesTracked } from '../lib/history'
 import { cutFrames, setFramesHidden, setFramesLocked } from '../lib/layerEdits'
-import { canApproveOpenCanvas, canEditOpenCanvas, useStore } from '../lib/store'
+import { canApproveOpenCanvas, canEditSelection, useStore } from '../lib/store'
 import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
 import { frameStatusOf, isSignOff, type FrameStatus } from '../../shared/frameStatuses'
 import { StatusDot } from './FrameApproval'
@@ -29,12 +29,13 @@ import {
 import { CheckIcon } from './ui/icons'
 import { MenuHint } from './ui/menu'
 import { comparisonIds } from '../lib/frameComparison'
-import { ActionHint, ActionMenuItem, MoveToPageMenu } from './ActionMenuItem'
+import { ActionHint, ActionMenuItem, EditMenuItem, MoveToPageMenu } from './ActionMenuItem'
 import { FrameExportModal } from './FrameExportModal'
 import { clientIntegrations } from '../integrations'
 import { openVersionHistory } from '../lib/actions/registry'
 import { trackPngCopy } from '../lib/exportEvents'
-import { copyElementLink, type LinkTarget } from '../lib/elementLink'
+import type { LinkTarget } from '../lib/elementLink'
+import { copyLayerLink } from '../lib/actions/registry'
 
 async function copyImageUrl(frame: Frame) {
   const notify = useStore.getState().pushNotice
@@ -137,7 +138,8 @@ function FrameMenuItems({
   /* a right-click inside a multi-selection acts on the whole group */
   const selectedIds = useStore((s) => s.selectedIds)
   /* a view or comment link keeps the items that only read the frame */
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = useStore((s) => !canEditSelection(s))
+  const inspecting = useStore((s) => s.tool === 'inspect')
   const approver = useStore(canApproveOpenCanvas)
   const isThumbnail = useStore((s) => s.canvas?.thumbnailFrameId === frame.id)
   const groupIds = selectedIds.includes(frame.id) ? selectedIds : [frame.id]
@@ -174,6 +176,7 @@ function FrameMenuItems({
     return ids.size === 1 ? [...ids][0] : undefined
   })
   async function changeStatus(status: FrameStatus) {
+    if (!canApproveOpenCanvas(useStore.getState()) || savingApproval) return
     setSavingApproval(true)
     try {
       await setFramesStatus(groupFrames(), status)
@@ -184,10 +187,10 @@ function FrameMenuItems({
   return (
     <>
       {!readOnly && (
-        <ContextMenuItem disabled={allLocked} onSelect={() => cutFrames(groupFrames())}>
+        <EditMenuItem disabled={allLocked} onSelect={() => cutFrames(groupFrames())}>
           {groupSize > 1 ? t('stage.cutFrames', { count: groupSize }) : t('common.cut')}
           <MenuHint>{MOD_KEY}X</MenuHint>
-        </ContextMenuItem>
+        </EditMenuItem>
       )}
       <ContextMenuItem
         onSelect={() => {
@@ -200,23 +203,23 @@ function FrameMenuItems({
       </ContextMenuItem>
       {!readOnly && (
         <>
-          <ContextMenuItem
+          <EditMenuItem
             disabled={!hasFrameClip()}
             onSelect={() => pasteFrameClip(frame.canvasId, groupSize === 1 ? frame : undefined, at.current)}
           >
             {t('stage.paste')}
             <MenuHint>{MOD_KEY}V</MenuHint>
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={() => duplicateFrames(groupFrames())}>
+          </EditMenuItem>
+          <EditMenuItem onSelect={() => duplicateFrames(groupFrames())}>
             {groupSize > 1 ? t('stage.duplicateFrames', { count: groupSize }) : t('stage.duplicate')}
             <MenuHint>{MOD_KEY}D</MenuHint>
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={() => setFramesHidden(groupFrames(), !allHidden)}>
+          </EditMenuItem>
+          <EditMenuItem onSelect={() => setFramesHidden(groupFrames(), !allHidden)}>
             {groupSize > 1
               ? t(allHidden ? 'stage.showFrames' : 'stage.hideFrames', { count: groupSize })
               : t(allHidden ? 'stage.show' : 'stage.hide')}
             <MenuHint>{MOD_KEY}⇧H</MenuHint>
-          </ContextMenuItem>
+          </EditMenuItem>
         </>
       )}
       <ContextMenuSeparator />
@@ -237,10 +240,8 @@ function FrameMenuItems({
         readOnly={readOnly}
         scope={scopeFromTargets(groupIds.map((frameId) => ({ frameId })))!}
       />
-      {element && (
-        <ContextMenuItem onSelect={() => void copyElementLink(frame, element)}>
-          {t('stage.copyLinkToElement')}
-        </ContextMenuItem>
+      {element && (element.elementId || !inspecting) && (
+        <ContextMenuItem onSelect={() => copyLayerLink(frame, element)}>{t('stage.copyLinkToElement')}</ContextMenuItem>
       )}
       <ContextMenuItem
         onSelect={() => {
@@ -256,9 +257,9 @@ function FrameMenuItems({
       <ContextMenuItem onSelect={onHistory}>{t('stage.versionHistory')}</ContextMenuItem>
       {clientIntegrations.map(({ id, FrameMenuItem }) => FrameMenuItem && <FrameMenuItem key={id} frame={frame} />)}
       {!readOnly && groupSize === 1 && (
-        <ContextMenuItem onSelect={() => void setThumbnail(frame, !isThumbnail)}>
+        <EditMenuItem onSelect={() => void setThumbnail(frame, !isThumbnail)}>
           {isThumbnail ? t('stage.removeThumbnail') : t('stage.setAsThumbnail')}
-        </ContextMenuItem>
+        </EditMenuItem>
       )}
       {!readOnly && (
         <>
@@ -269,32 +270,37 @@ function FrameMenuItems({
             </ContextMenuSubTrigger>
             <ContextMenuSubContent>
               {statuses.map((status) => (
-                <ContextMenuItem
+                <EditMenuItem
                   key={status.id}
                   data-status={status.id}
-                  disabled={status.id === sharedStatus || (isSignOff(status.category) && (pendingSave || streaming))}
+                  disabled={
+                    !approver ||
+                    savingApproval ||
+                    status.id === sharedStatus ||
+                    (isSignOff(status.category) && (pendingSave || streaming))
+                  }
                   onSelect={() => void changeStatus(status)}
                 >
                   <StatusDot status={status} />
                   {status.name}
                   {status.id === sharedStatus && <CheckIcon width={14} height={14} className="ml-auto" aria-hidden />}
-                </ContextMenuItem>
+                </EditMenuItem>
               ))}
             </ContextMenuSubContent>
           </ContextMenuSub>
           <ContextMenuSeparator />
           <MoveToPageMenu frames={groupFrames()} />
-          <ContextMenuItem onSelect={() => setFramesLocked(groupFrames(), !allLocked)}>
+          <EditMenuItem onSelect={() => setFramesLocked(groupFrames(), !allLocked)}>
             {groupSize > 1
               ? t(allLocked ? 'stage.unlockFrames' : 'stage.lockFrames', { count: groupSize })
               : t(allLocked ? 'stage.unlock' : 'stage.lock')}
             <MenuHint>{MOD_KEY}⇧L</MenuHint>
-          </ContextMenuItem>
+          </EditMenuItem>
           <ContextMenuSeparator />
-          <ContextMenuItem tone="danger" disabled={allLocked} onSelect={deleteSelection}>
+          <EditMenuItem tone="danger" disabled={allLocked} onSelect={deleteSelection}>
             {groupSize > 1 ? t('stage.deleteFrames', { count: groupSize }) : t('stage.deleteFrame')}
             <MenuHint>⌫</MenuHint>
-          </ContextMenuItem>
+          </EditMenuItem>
         </>
       )}
     </>

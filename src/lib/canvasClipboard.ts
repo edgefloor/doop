@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid'
-import { useStore } from './store'
+import { canEditSelection, useStore } from './store'
 import { t } from './i18n'
 
 const TOKEN_KEY = 'tondo:clipboard-token'
@@ -32,7 +32,8 @@ export function writeCanvasClipboard(
       return false
     }
     localStorage.setItem(TOKEN_KEY, token)
-    onWritten?.(token)
+    // A cut may still be measuring its layers when the user enters Inspect.
+    if (onWritten && canEditSelection(useStore.getState())) onWritten(token)
     return true
   }
   try {

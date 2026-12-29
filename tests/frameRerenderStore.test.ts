@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
 
-const { useStore } = await import('../src/lib/store')
+const { hasUnconfirmedDesign, useStore } = await import('../src/lib/store')
 
 /*
  * The server renders a frame again, with no write of it, when a component it uses changes
@@ -52,6 +52,50 @@ describe('a frame rendered again by the server', () => {
     useStore.getState().upsertFrame(frame({ html: '<p>newer still</p>', rendered: 900 }))
     useStore.getState().upsertFrame(frame({ html: '<p>new rendering</p>', rendered: 500 }))
     expect(held().html).toBe('<p>newer still</p>')
+  })
+
+  it('keeps sign-off on a component rerender without approving local edits when the reply is late', () => {
+    const status = frame({
+      approval: {
+        status: 'ready_for_dev',
+        approvedBy: 'Designer',
+        approvedByUserId: 'tester',
+        approvedAt: 123,
+        approvedFrameUpdatedAt: 10,
+      },
+    })
+    const state = useStore.getState()
+    state.upsertFrame(status)
+    const html = '<p>new rendering</p>'
+    state.upsertFrame({ ...status, html, rendered: 500 })
+    state.applyFrameStatus(status)
+    expect(held().html).toBe(html)
+    expect(hasUnconfirmedDesign(held())).toBe(false)
+    state.patchFrameLocal('f1', { html: '<p>draft</p>' })
+    state.applyFrameStatus(status)
+    expect(held().html).toBe('<p>draft</p>')
+    expect(hasUnconfirmedDesign(held())).toBe(true)
+    state.patchFrameLocal('f1', { html })
+    expect(hasUnconfirmedDesign(held())).toBe(false)
+  })
+
+  it('does not mistake metadata carrying a newer rendering counter for confirmed draft HTML', () => {
+    const status = frame({
+      approval: {
+        status: 'ready_for_dev',
+        approvedBy: 'Designer',
+        approvedByUserId: 'tester',
+        approvedAt: 123,
+        approvedFrameUpdatedAt: 10,
+      },
+    })
+    const state = useStore.getState()
+    state.patchFrameLocal('f1', { html: '<p>draft</p>' })
+    state.upsertFrameMeta(status)
+    state.upsertFrameMeta({ ...status, rendered: 500 })
+    state.applyFrameStatus(status)
+    expect(held().html).toBe('<p>draft</p>')
+    expect(hasUnconfirmedDesign(held())).toBe(true)
   })
 
   it('gives way to any write of the frame, and to a copy rendered as late', () => {

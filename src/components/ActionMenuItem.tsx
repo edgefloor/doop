@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import type { CanvasPageInfo, Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { chordHint, firstChord } from '../lib/actions/chords'
@@ -6,7 +6,7 @@ import { actionById, isEnabled, runAction } from '../lib/actions/registry'
 import { useT } from '../lib/i18n'
 import { canMoveFromPage, moveFramesToPage } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { pageDestinations } from '../lib/pageDestinations'
 import { ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from './ui/context-menu'
 import { PageOption } from './PagePicker'
@@ -44,13 +44,26 @@ export function ActionMenuItem({
   )
 }
 
+/** Direct edits, like registry actions, recheck the tool and role at dispatch.
+ *  An open menu may have been drawn before either changed. */
+export function EditMenuItem({ onSelect, ...props }: ComponentProps<typeof ContextMenuItem>) {
+  return (
+    <ContextMenuItem
+      {...props}
+      onSelect={(event) => {
+        if (canEditSelection(useStore.getState())) onSelect?.(event)
+      }}
+    />
+  )
+}
+
 /** "Move to page ▸": every other page of the canvas, as Figma lists them.
  *  Locked frames stay where they are; nothing shows on a one-page canvas or
  *  for a reader. */
 export function MoveToPageMenu({ frames }: { frames: readonly Frame[] }) {
   const t = useT()
   const canvas = useStore((s) => s.canvas)
-  const editable = useStore((s) => canEditOpenCanvas(s))
+  const editable = useStore(canEditSelection)
   const activePageId = useStore((s) => s.activePageId)
   const pendingFrames = useStore((s) => s.pendingFrames)
   const stalePages = useStore((s) => s.stalePages)
@@ -95,9 +108,9 @@ function MoveDestinations({
     const { id } = destination.page
     if (here.size === 1 && here.has(id)) return null
     return (
-      <ContextMenuItem key={id} textValue={destination.page.name} onSelect={() => move(id)}>
+      <EditMenuItem key={id} textValue={destination.page.name} onSelect={() => move(id)}>
         <PageOption destination={destination} />
-      </ContextMenuItem>
+      </EditMenuItem>
     )
   })
 }

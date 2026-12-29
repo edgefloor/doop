@@ -290,6 +290,17 @@ page: [INDEX.md](INDEX.md).
   flag for the shared slot: later name clicks and picks leave it shut until the rail's button opens
   it again. A frame or element link still opens the Inspector, as an explicit ask. Phones have no
   rail, so there a tap on the name opens the slot again. Tests: `layersSelection.test.ts`.
+- Inspect (I) opens the read-only properties rail for any canvas role. A tap or click
+  picks the rendered layer even inside a group or lock. Dragging pans. The parent arrow
+  walks the live DOM. The panel shows the current frame status, bounds and edge offsets
+  in design pixels, and selected computed CSS. Select a value to copy it or the copy
+  icon for a group of declarations. A blocked clipboard offers selectable text.
+  On phones, Inspect on the selected layer opens the details above the tools.
+  `HandoffPanel.tsx` waits for the current frame document and refreshes on runtime
+  changes. `src/frame-runtime/handoff.ts` omits URL-bearing values. Inspect keeps
+  editing gestures and shortcuts off the selection. ⌘L uses an existing element id,
+  falling back to the frame link without stamping. Tests in `handoff.browser.test.ts`
+  and `frameHandoff.test.ts`.
 - On phones, one element selected with Select gives editors a layer menu, Undo, Redo and Edit.
   `MobileElementPanel.tsx` can walk to a parent or child. Edit fits the target above the controls
   and keyboard. Done restores the composition unless the person moved the camera. The temporary
@@ -355,7 +366,7 @@ page: [INDEX.md](INDEX.md).
   what is moved, resized or drawn inside it, rulers on or off (`printSnapGuides`, Print PDF export). Tests: `rulers.fast.test.ts`, `snapGuides.fast.test.ts`,
   `guides.server.test.ts`, `guideEdits.test.ts`, `rulers.browser.test.ts`.
 - Distances (`src/lib/measure.ts`, `src/lib/measureKey.ts`, `src/components/MeasureOverlay.tsx`): holding ⌥
-  with the Select tool and something selected shows, as Figma does, red lines labelled with the distance
+  with Select or Inspect and something selected shows, as Figma does, red lines labelled with the distance
   from the selection to what the pointer is over. The picked elements are measured, as one box, to the
   element under the pointer in their frame (the runtime's `tondo:measure`, `measureElement` in
   `frameBridge.ts`), or to the box around the primary one (its parent, the frame for a root layer) when

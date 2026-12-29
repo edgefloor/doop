@@ -3,7 +3,7 @@ import type { ClientCanvas, CanvasPageInfo, Frame } from '../../shared/types'
 import { canvasPages, framePageId, samePages } from '../../shared/pages'
 import { stackOf } from '../../shared/frameStack'
 import { api, ApiError } from './api'
-import { canEditOpenCanvas, type State, useStore } from './store'
+import { canEditOpenCanvas, canEditSelection, type State, useStore } from './store'
 import { t } from './i18n'
 import { isStackLocked } from './layerEdits'
 import { movedFrameFlags } from './frameMutations'
@@ -101,7 +101,10 @@ function frameAtSource(before: Frame, source: string, destination: string) {
 export function moveFramesToPage(canvas: ClientCanvas, ids: string[], pageId: string) {
   const mutation = beginMutation(canvas.id)
   const task = (async () => {
+    // Check the tool once at dispatch. A move already submitted in Edit
+    // keeps its undo step and finishes the batch while inspecting.
     const initial = useStore.getState()
+    if (!canEditSelection(initial)) return
     const { selectedIds, activePageId: source } = initial
     if (!source || source === pageId) return
     let follow = true

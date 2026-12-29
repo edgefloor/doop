@@ -8,7 +8,7 @@ import { useT } from '../lib/i18n'
 import { isLayerLocked, linkedLayers, takesLayers } from '../lib/layerTargets'
 import { elementExportTarget } from '../lib/layers'
 import { usePageFramesIgnoringBoxes } from '../lib/pages'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { CardPreview } from './ComponentThumb'
 import { Button } from './ui/button'
 import { ComponentIcon, InstanceIcon } from './ui/icons'
@@ -44,7 +44,7 @@ export function ComponentPreviewDialog({
 }) {
   const t = useT()
   const opener = useRef<HTMLElement | null>(null)
-  const canEdit = useStore(canEditOpenCanvas)
+  const canEdit = useStore(canEditSelection)
   const current = useStore((s) => s.canvas?.components?.find((item) => item.id === initial.id))
   const frames = usePageFramesIgnoringBoxes()
   const [picked] = useState(() => {

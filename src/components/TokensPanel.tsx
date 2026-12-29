@@ -18,7 +18,7 @@ import {
   type ThemeRename,
   type TokenType,
 } from '../../shared/designTokens'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { useCanvasFonts } from '../lib/customFonts'
 import { DEVICE_FONTS } from '../lib/deviceFonts'
 import { fontStack, libraryFamilies } from '../../shared/fonts'
@@ -127,7 +127,7 @@ export function TokensSection() {
   const canvasId = useStore((s) => s.canvas?.id)
   const tokens = useStore((s) => s.canvas?.tokens ?? NO_TOKENS)
   const themes = useStore((s) => s.canvas?.tokenThemes ?? NO_THEMES)
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = useStore((s) => !canEditSelection(s))
   /** the open token's name, a type to create one of, or null */
   const [open, setOpen] = useState<{ name: string } | { create: TokenType } | null>(null)
   /* the frames a pick applies to: the selected ones, else every frame on the page */
@@ -157,7 +157,7 @@ export function TokensSection() {
   if (!canvasId) return null
 
   async function saveThemes(next: string[], renames: ThemeRename[] = []) {
-    if (themeBusy || !canvasId) return
+    if (themeBusy || !canvasId || !canEditSelection(useStore.getState())) return
     setThemeBusy(true)
     setThemeError(null)
     try {
@@ -173,7 +173,7 @@ export function TokensSection() {
    *  switch their root to it, one undo step per frame. */
   function showTheme(theme: string | null) {
     setPreview(theme)
-    if (!switching) return
+    if (!switching || !canEditSelection(useStore.getState())) return
     for (const frame of targets) {
       const before = frame.html
       const html = withFrameTheme(before, theme)
@@ -408,7 +408,7 @@ function TokenModal({
   const token = useStore((s) => s.canvas?.tokens?.find((d) => d.name === name) ?? null)
   const tokens = useStore((s) => s.canvas?.tokens ?? NO_TOKENS)
   const themes = useStore((s) => s.canvas?.tokenThemes ?? NO_THEMES)
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = useStore((s) => !canEditSelection(s))
   const references = useTokenReferences(canvasId, name, tokens, themes)
   const creating = name === null
   /** the token as the modal opened: the draft is diffed against this, not the
@@ -427,7 +427,7 @@ function TokenModal({
   const canSave = validName && draft.value.trim() !== '' && !busy && !readOnly
 
   async function save() {
-    if (!canSave) return
+    if (!canSave || !canEditSelection(useStore.getState())) return
     setBusy(true)
     setError(null)
     try {

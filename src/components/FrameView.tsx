@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { Frame } from '../../shared/types'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { isCanvasElement } from '../lib/drawing'
-import { isModalTarget } from '../lib/keys'
+import { isMenuTarget, isModalTarget } from '../lib/keys'
 import { cn } from '../lib/utils'
 import { useElementMove } from './ElementMove'
 import { useFrameEditors } from './frame/useFrameEditors'
@@ -54,7 +54,7 @@ export const FrameView = memo(function FrameView({
   const tool = useStore((s) => s.tool)
   /* a view or comment link: the frame can be selected and looked at, never
      moved, resized or edited — the server refuses those writes anyway */
-  const readOnly = useStore((s) => !canEditOpenCanvas(s) || !!s.pendingFrames[frame.id])
+  const readOnly = useStore((s) => !canEditSelection(s) || !!s.pendingFrames[frame.id])
   const flash = useStore((s) => s.flashes[frame.id])
   const stream = useStore((s) => s.streams[frame.id])
   const editors = useFrameEditors(frame.id)
@@ -127,6 +127,7 @@ export const FrameView = memo(function FrameView({
     runtimeDocument,
     html,
     text: tool === 'text',
+    handoff: tool === 'inspect',
     blocked:
       (tool === 'text' && !edit.canEdit) ||
       editing ||
@@ -135,7 +136,7 @@ export const FrameView = memo(function FrameView({
       dragging ||
       elementMove.moving ||
       resizing ||
-      !!frame.locked ||
+      (!!frame.locked && tool !== 'inspect') ||
       tool === 'hand' ||
       tool === 'zoom',
   })
@@ -174,7 +175,10 @@ export const FrameView = memo(function FrameView({
   useEffect(() => {
     if (!probe) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !isModalTarget(e.target)) closePopovers()
+      if (e.key !== 'Escape' || isModalTarget(e.target)) return
+      // Dismissing a menu must not also discard the layer being measured.
+      if (useStore.getState().tool === 'inspect' && (e.defaultPrevented || isMenuTarget(e.target))) return
+      closePopovers()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

@@ -32,15 +32,7 @@ export function setFramesStatus(frames: Frame[], status: FrameStatus): Promise<v
       try {
         const updated = await api.setFrameStatus(frame.id, status.id, frame.updatedAt)
         if (!mutation.current()) return
-        const current = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
-        // A newer websocket update may arrive before this response. Keep it.
-        if (current && current.updatedAt <= updated.updatedAt) {
-          useStore.getState().patchFrameLocal(frame.id, {
-            approval: updated.approval,
-            updatedAt: updated.updatedAt,
-            updatedBy: updated.updatedBy,
-          })
-        }
+        useStore.getState().applyFrameStatus(updated)
         saved++
       } catch (err) {
         failure = errorMessage(err, 'Couldn’t update the status. Please try again.')

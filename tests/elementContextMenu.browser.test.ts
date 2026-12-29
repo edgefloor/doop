@@ -265,6 +265,8 @@ describe.skipIf(!findBrowserPath())('frame and element context menus', () => {
     expect(await items()).toEqual([
       'Copy',
       'Cut',
+      'Ask Orbit',
+      'Copy Codex prompt',
       'Copy/Paste as',
       'Paste',
       'Paste to replace',

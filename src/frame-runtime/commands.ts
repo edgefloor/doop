@@ -42,6 +42,7 @@ import {
 } from './hit'
 import { setCropEditing } from './cropVisibility'
 import { imageCropTarget, replaceImage } from './images'
+import { handoff } from './handoff'
 import { inspect, rootFill } from './inspect'
 import { repeatStyle } from './repeatStyle'
 import { render } from './morph'
@@ -50,7 +51,7 @@ import { pathInfo, setMovingDrawing, setPathEditing } from './paths'
 import { protoHtmlChanged, type ProtoMessageType } from './proto'
 import type { EditorMessage, EditorMessageOf, FrameRequests, FrameRequestType, ReqId } from './protocol'
 import { exportSnapshot } from './serialize'
-import { setCanvasCursor, setOutlines } from './sheets'
+import { setCanvasCursor, setOutlines, withoutOutlines } from './sheets'
 import {
   applyStyle,
   beginPanelEdit,
@@ -259,6 +260,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   },
   'tondo:repeat-style': (d) => answer('tondo:repeat-style-result', d.reqId, repeatStyle(d)),
   'tondo:inspect': (d) => answer('tondo:inspect-result', d.reqId, { info: inspect(d.selector) }),
+  'tondo:handoff': (d) => answer('tondo:handoff-result', d.reqId, { info: handoff(d.selector) }),
   /* one Design panel edit across every layer picked in this frame: begun,
      previewed and committed as one undo step, then read back per layer */
   'tondo:design-selection': (d) => {
@@ -289,7 +291,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   'tondo:computed': (d) => {
     if (!Array.isArray(d.properties)) return
     answer('tondo:computed-result', d.reqId, {
-      values: computedValues(d.selector, d.properties, d.fromTextRun === true),
+      values: withoutOutlines(() => computedValues(d.selector, d.properties, d.fromTextRun === true)),
     })
   },
   'tondo:settle': (d) => {
@@ -418,7 +420,8 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   'tondo:rename': (d) => answer('tondo:rename-result', d.reqId, { ok: rename(d.selector, d.name, d.elementId) }),
   'tondo:visibility': (d) => answer('tondo:visibility-result', d.reqId, { ok: setVisibility(d.selector, d.hidden) }),
   'tondo:lock': (d) => answer('tondo:lock-result', d.reqId, { ok: setLock(d.selector, d.locked) }),
-  'tondo:probe': (d) => answer('tondo:probe-result', d.reqId, { hit: probe(d.x, d.y, d.grouped === true, d.selected) }),
+  'tondo:probe': (d) =>
+    answer('tondo:probe-result', d.reqId, { hit: probe(d.x, d.y, d.grouped === true, d.selected, d.handoff === true) }),
   'tondo:link-hit': (d) => answer('tondo:link-hit-result', d.reqId, { href: linkHrefAt(d.x, d.y) }),
   'tondo:enter-group': (d) => {
     /* a double-click: the layer one level into a picked group, or null
@@ -454,10 +457,10 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   },
   'tondo:hover': (d) =>
     answer('tondo:hover-result', d.reqId, {
-      hit: d.text ? textHoverProbe(d.x, d.y) : hoverProbe(d.x, d.y, d.selected),
+      hit: d.text ? textHoverProbe(d.x, d.y) : hoverProbe(d.x, d.y, d.selected, d.handoff === true),
     }),
   'tondo:measure': (d) =>
-    answer('tondo:measure-result', d.reqId, { measure: measure(d.selector, d.x, d.y, d.selected) }),
+    answer('tondo:measure-result', d.reqId, { measure: measure(d.selector, d.x, d.y, d.selected, d.handoff) }),
   'tondo:select': (d) => answer('tondo:select-result', d.reqId, { hit: describe(d.selector) }),
   'tondo:snapshot': (d) => {
     /* the document as it stands, script-made elements included, for an

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEven
 import { nanoid } from 'nanoid'
 import { canvasPages } from '../../shared/pages'
 import type { CanvasPageInfo } from '../../shared/types'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { canMoveFromPage, savePages, duplicatePage, moveFramesToPage } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
 import { copyPageLink } from '../lib/pageUrl'
@@ -54,8 +54,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
     }
     return count
   })
-  /* view and comment links switch pages; they add, rename and move none */
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = !useStore(canEditSelection)
   const [busy, setBusy] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -68,7 +67,8 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
   const [drag, setDrag] = useState<{ id: string; targetId: string | null; after: boolean } | null>(null)
   const didDrag = useRef(false)
   const stopDrag = useRef<(() => void) | null>(null)
-  useEffect(() => () => stopDrag.current?.(), [])
+  useLayoutEffect(() => () => stopDrag.current?.(), [readOnly])
+  if (readOnly && renaming !== null) setRenaming(null)
   const t = useT()
   const pages = canvasPages({ id: canvasId, pages: storedPages })
   /* the picker is there to move the selection somewhere else, so it needs a second page */
@@ -87,7 +87,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
   async function moveSelection(pageId: string) {
     const state = useStore.getState()
     const { canvas } = state
-    if (canvas?.id !== canvasId || busy || !canEditOpenCanvas(state) || state.selectedIds !== selectedIds) return
+    if (canvas?.id !== canvasId || busy || !canEditSelection(state) || state.selectedIds !== selectedIds) return
     if (state.activePageId !== activePageId) return
     const movableIds = canvas.frames
       .filter((f) => selected.has(f.id) && canMoveFromPage(canvas, f, activePageId))
@@ -109,6 +109,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
    *  drag must not race the reorder that drag drops. Resolves to whether the
    *  edit saved. */
   function save(edit: (pages: CanvasPageInfo[]) => CanvasPageInfo[] | null, selectId?: string) {
+    if (!canEditSelection(useStore.getState())) return false
     const { current: isCurrent } = beginMutation(canvasId)
     const task = saveQueue.current.then(async () => {
       const current = useStore.getState().canvas
@@ -208,6 +209,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
   }
 
   function duplicate(pageId: string) {
+    if (!canEditSelection(useStore.getState())) return
     const { current: isCurrent } = beginMutation(canvasId)
     const task = saveQueue.current.then(async () => {
       const current = useStore.getState().canvas
@@ -313,7 +315,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
                 <Pressable
                   className={cn(
                     'min-w-0 flex-1 touch-none select-none truncate py-1.5 pl-0.5 text-label',
-                    drag ? 'cursor-grabbing' : 'cursor-grab',
+                    !readOnly && (drag ? 'cursor-grabbing' : 'cursor-grab'),
                     page.id === activePageId && 'font-medium',
                   )}
                   title={page.name}

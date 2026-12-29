@@ -7,7 +7,7 @@ import { isLayerLocked, standaloneSelector } from '../../lib/layerEdits'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../../lib/store'
 import { frameCommentHit, locate, pickedHere, type ProbeHit } from './frameProbe'
 
-type ProbeIntent = 'pick' | 'tap' | 'comment' | 'toggle'
+type ProbeIntent = 'inspect' | 'pick' | 'tap' | 'comment' | 'toggle'
 
 interface SelectionOptions {
   frame: Frame
@@ -72,7 +72,7 @@ export function useFrameSelection({
        element. A probe that hits nothing clears it then. */
     closeElementPopovers()
     const sendProbe = () => void askProbe({ x, y }, intent, selectedIds)
-    if (intent === 'tap') return sendProbe()
+    if (intent === 'tap' || intent === 'inspect') return sendProbe()
     probeTimer.current = window.setTimeout(
       () => {
         probeTimer.current = null
@@ -93,10 +93,12 @@ export function useFrameSelection({
     if (!win) return
     const { selectedElement } = useStore.getState()
     // The iframe may still show the document before undo.
-    if (intent === 'tap' && (!(await frameShows(frame.id, frame.html)) || request !== probeReq.current)) return
+    const immediate = intent === 'tap' || intent === 'inspect'
+    if (immediate && (!(await frameShows(frame.id, frame.html)) || request !== probeReq.current)) return
     const reply = await askFrameWindow(win, 'tondo:probe', {
       ...point,
       grouped: intent !== 'comment',
+      handoff: intent === 'inspect',
       selected: pickedHere(frame.id),
     })
     const live = useStore.getState()
@@ -104,14 +106,14 @@ export function useFrameSelection({
     // An undo, another layer pick or a change of access can leave the
     // same frame selected while the tap's answer is on its way.
     if (
-      intent === 'tap' &&
+      immediate &&
       (live.selectedElement !== selectedElement ||
-        live.tool !== 'select' ||
-        !canEditOpenCanvas(live) ||
+        (intent === 'inspect' ? live.tool !== 'inspect' : live.tool !== 'select' || !canEditOpenCanvas(live)) ||
         live.pendingFrames[frame.id] ||
         !live.canvas?.frames.includes(frame))
     )
       return
+    if (intent === 'inspect' && !reply.hit) live.pickElement(null)
     const hit = reply.hit ? { ...reply.hit, point } : intent === 'comment' ? frameCommentHit(point.x, point.y) : null
     if (intent === 'toggle') {
       if (hit) live.toggleElement({ frameId: frame.id, selector: hit.selector })

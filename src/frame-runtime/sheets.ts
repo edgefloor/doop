@@ -115,3 +115,17 @@ export function setOutlines(on: boolean): void {
   const rest = document.adoptedStyleSheets.filter((s) => s !== vOutlineSheet)
   document.adoptedStyleSheets = on ? rest.concat(vOutlineSheet) : rest
 }
+
+export function withoutOutlines<T>(read: () => T): T {
+  // Read every live CSSOM value before restoring the editor's wireframe.
+  const outlines = vOutlineSheet
+  if (!outlines || outlines.disabled || !document.adoptedStyleSheets.includes(outlines)) return read()
+  holdStill()
+  try {
+    outlines.disabled = true
+    return read()
+  } finally {
+    outlines.disabled = false
+    releaseStill()
+  }
+}

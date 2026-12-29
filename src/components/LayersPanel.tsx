@@ -12,7 +12,7 @@ import {
 } from 'react'
 import type { Frame } from '../../shared/types'
 import type { WireComponentDef } from '../../shared/components'
-import { canEditOpenCanvas, pickedSelectors, useStore, type State } from '../lib/store'
+import { canEditSelection, pickedSelectors, useStore, type State } from '../lib/store'
 import { layerPlacement } from '../lib/frameBridge'
 import { currentPageCanvas, usePageFramesIgnoringBoxes, usePageLoading } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
@@ -257,7 +257,7 @@ export function LayersPanel({
   const tab = useStore((s) => s.layersTab)
   const setTab = useStore((s) => s.setLayersTab)
   /* view and comment links browse the tree; nothing in it moves or changes */
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = useStore((s) => !canEditSelection(s))
   /* the Components tab wears a dot while its library waits on someone: changes
      not yet published, or published updates not yet taken */
   const canvasId = useStore((s) => s.canvas?.id)
@@ -637,7 +637,7 @@ export function LayersPanel({
     const onUp = (ev: PointerEvent) => {
       const wasActive = active
       finish()
-      if (!wasActive) return
+      if (!wasActive || !canEditSelection(useStore.getState())) return
       const target = dropAt(row, group, ev.clientX, ev.clientY)
       const over = target && rowsRef.current.find((r) => r.key === target.key)
       if (!target) return
@@ -1081,7 +1081,7 @@ function FrameRow({
   onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void
 }) {
   const { frame } = row
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = useStore((s) => !canEditSelection(s))
   const { label, startRename } = useItemRename(frame.name, !readOnly && !frame.locked, (value) =>
     renameFrame(frame.id, value),
   )
@@ -1118,8 +1118,7 @@ function FrameRow({
         onClick={(e) => onActivate(e.shiftKey ? 'range' : e.metaKey || e.ctrlKey ? 'toggle' : undefined)}
         onDoubleClick={startRename}
         onContextMenu={(e) => {
-          /* every item in the frame menu is an edit */
-          if (readOnly) return
+          if (readOnly && useStore.getState().tool !== 'inspect') return
           pasteAt.current = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
           if (!useStore.getState().selectedIds.includes(frame.id)) onActivate()
           openMenu(e)
@@ -1188,7 +1187,7 @@ function NodeRow({
   onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void
 }) {
   const { frame, node } = row
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = useStore((s) => !canEditSelection(s))
   const internal = useStore((s) => !!s.canvas?.propertyWriter && !!node.internal)
   const hasChildren = node.children.length > 0
   const component = useStore((s) =>
@@ -1276,7 +1275,7 @@ function NodeRow({
         if (!isLayerLocked(frame, node.selector)) startRename()
       }}
       onContextMenu={(e) => {
-        if (readOnly) return
+        if (readOnly && useStore.getState().tool !== 'inspect') return
         openMenu(e)
         /* a right-click inside a multi-selection keeps the selection, so
                the menu's commands act on all of it, with the clicked layer

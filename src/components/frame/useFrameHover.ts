@@ -12,10 +12,20 @@ interface HoverOptions {
   runtimeDocument: { html: string; request: number } | null
   html: string
   text: boolean
+  handoff: boolean
   blocked: boolean
 }
 
-export function useFrameHover({ frame, iframeRef, runtimeReady, runtimeDocument, html, text, blocked }: HoverOptions) {
+export function useFrameHover({
+  frame,
+  iframeRef,
+  runtimeReady,
+  runtimeDocument,
+  html,
+  text,
+  handoff,
+  blocked,
+}: HoverOptions) {
   /* the design point the latest hover probe was asked at, and the one its
      answer (the `hover` drawn) is for: probes are throttled with no trailing
      one, so the drawn hover can be for a spot the pointer has left */
@@ -42,7 +52,7 @@ export function useFrameHover({ frame, iframeRef, runtimeReady, runtimeDocument,
     hoverAsked.current = { x, y }
     const win = iframeRef.current?.contentWindow
     if (!win) return
-    void askFrameWindow(win, 'tondo:hover', { x, y, text, selected: pickedHere(frame.id) }).then((reply) => {
+    void askFrameWindow(win, 'tondo:hover', { x, y, text, handoff, selected: pickedHere(frame.id) }).then((reply) => {
       /* a newer hover, or a clear, has asked since */
       if (!reply || request !== hoverReq.current) return
       /* A pan can cross many layers. Keep the current one while the pointer
@@ -88,7 +98,7 @@ export function useFrameHover({ frame, iframeRef, runtimeReady, runtimeDocument,
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- discard the old outline when the iframe acknowledges a new document
     if (runtimeDocument) refreshHover()
-  }, [runtimeDocument, text])
+  }, [runtimeDocument, text, handoff])
 
   /* a Layers row under the pointer outlines its element here, the same as a
      hover over the frame: ask the runtime where the element is, and draw the

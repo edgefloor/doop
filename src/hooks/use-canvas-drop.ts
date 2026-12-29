@@ -1,6 +1,6 @@
 import { isModalTarget } from '../lib/keys'
 import { useEffect } from 'react'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { trackComponentInteraction } from '../lib/componentEvents'
 import {
   COMPONENT_DRAG_TYPE,
@@ -49,13 +49,13 @@ export function useCanvasDrop(
     function onDragOver(e: DragEvent) {
       if (!carriesFiles(e) || e.defaultPrevented) return
       e.preventDefault()
-      if (e.dataTransfer) e.dataTransfer.dropEffect = canEditOpenCanvas(useStore.getState()) ? 'copy' : 'none'
+      if (e.dataTransfer) e.dataTransfer.dropEffect = canEditSelection(useStore.getState()) ? 'copy' : 'none'
     }
     function onDrop(e: DragEvent) {
       endDrag()
       if (!carriesFiles(e) || e.defaultPrevented) return
       e.preventDefault()
-      if (isModalTarget(document.body) || !canEditOpenCanvas(useStore.getState())) return
+      if (isModalTarget(document.body) || !canEditSelection(useStore.getState())) return
       const componentId = e.dataTransfer?.getData(COMPONENT_DRAG_TYPE)
       if (componentId) {
         trackComponentInteraction('insert_instance')

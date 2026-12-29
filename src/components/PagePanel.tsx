@@ -1,7 +1,7 @@
 import { useLayoutEffect, type CSSProperties } from 'react'
 import { canvasPages } from '../../shared/pages'
 import { pageBackground } from '../../shared/pageBackground'
-import { useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { setPageBackground } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
 import { cn } from '../lib/utils'
@@ -35,6 +35,7 @@ export function PagePanel({
   if (!canvas || !page) return null
 
   const paint = async (color: string | null) => {
+    if (!canEditSelection(useStore.getState())) return
     const { current: isCurrent } = beginMutation(canvas.id)
     try {
       await setPageBackground(canvas, page.id, color)

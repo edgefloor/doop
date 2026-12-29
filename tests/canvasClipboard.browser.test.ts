@@ -612,6 +612,22 @@ describe.skipIf(!findBrowserPath() || !CLIPBOARD_IS_RELIABLE)('canvas clipboard 
     expect(uploads).toBe(0)
   })
 
+  it('keeps a nested cut as a copy until the editor leaves Inspect', async () => {
+    await page.evaluate(() => window.canvasClipboardHarness.pick('#card > button'))
+    await page.keyboard.press('KeyI')
+    await chord('x')
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('tondo:clipboard-token')))
+      .toMatch(/^tondo:clipboard:/)
+    await chord('v')
+    await page.keyboard.press('Delete')
+    expect(await page.evaluate(() => window.canvasClipboardHarness.frames()[0]!.html)).toBe(HTML)
+    expect(deleted).toEqual([])
+    await page.keyboard.press('KeyV')
+    await chord('v')
+    await expect.poll(() => count('button')).toBe(2)
+  })
+
   it('cuts the picked element and pastes it back as one undo step each', async () => {
     await page.evaluate(() => window.canvasClipboardHarness.pick('#card'))
     await chord('x')

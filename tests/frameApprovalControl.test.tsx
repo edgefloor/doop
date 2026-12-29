@@ -306,7 +306,7 @@ it('blocks context-menu approval from the first HTML keystroke until the debounc
   })
   const sub = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === 'Set status')!
   key(sub, 'ArrowRight')
-  const item = () => document.querySelector('[role="menuitem"][data-status="approved"]')!
+  const item = () => document.querySelector<HTMLElement>('[role="menuitem"][data-status="approved"]')!
   expect(item().hasAttribute('data-disabled')).toBe(true)
   await act(async () => setFramesStatus([frame], APPROVED))
   expect(approve).not.toHaveBeenCalled()
@@ -318,6 +318,23 @@ it('blocks context-menu approval from the first HTML keystroke until the debounc
   await act(async () => finish({ ...frame, updatedAt: 11, html: '<h1>Latest edit</h1>' }))
   expect(useFrameSaves.getState().pending.f).toBeUndefined()
   expect(item().hasAttribute('data-disabled')).toBe(false)
+
+  // A submenu that outlives the permission to edit must not authorize a stale click.
+  act(() => useStore.getState().setRole('edit', false))
+  expect(item().hasAttribute('data-disabled')).toBe(true)
+  act(() => useStore.getState().setRole('edit', true))
+  const ready = item()
+  expect(ready.hasAttribute('data-disabled')).toBe(false)
+  try {
+    act(() => {
+      useStore.getState().setTool('inspect')
+      ready.click()
+    })
+    expect(approve).not.toHaveBeenCalled()
+    expect(sub.isConnected).toBe(false)
+  } finally {
+    act(() => useStore.getState().setTool('select'))
+  }
 })
 
 it('keeps approval disabled until every overlapping design request has settled', async () => {

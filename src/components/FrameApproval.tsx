@@ -4,13 +4,14 @@ import {
   DEFAULT_FRAME_STATUSES,
   FRAME_STATUS_CATEGORIES,
   frameStatusOf,
+  isApproved,
   isReopened,
   isSignOff,
   type FrameStatus,
   type FrameStatusCategory,
 } from '../../shared/frameStatuses'
 import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
-import { canApproveOpenCanvas, useStore } from '../lib/store'
+import { canApproveOpenCanvas, hasUnconfirmedDesign, useStore } from '../lib/store'
 import { getLocale, useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { useFrameSaves } from '../lib/frameSaves'
 import { Badge } from './ui/badge'
@@ -60,9 +61,22 @@ export function StatusDot({ status }: { status: FrameStatus }) {
 
 /** The frame's status as a tag, shown once it has left the first draft status. */
 export function FrameApprovalBadge({ frame, compact = false }: { frame: Frame; compact?: boolean }) {
+  if (!frame.approval) return null
+  return <StatusBadge frame={frame} compact={compact} />
+}
+
+function StatusBadge({ frame, compact }: { frame: Frame; compact: boolean }) {
   const t = useT()
   const statuses = useFrameStatuses()
-  if (!frame.approval) return null
+  const saving = useFrameSaves((s) => !!s.pending[frame.id])
+  const unconfirmed = useStore((s) => {
+    if (s.tool !== 'inspect' || !isApproved(frame.approval)) return false
+    if (saving || s.streams[frame.id]) return true
+    // Layers keeps the pre-resize object so a drag doesn't redraw the tree.
+    const current = s.canvas?.frames.find((f) => f.id === frame.id)
+    return !current || hasUnconfirmedDesign(current)
+  })
+  if (unconfirmed) return null
   const status = frameStatusOf(frame.approval, statuses)
   const reopened = isReopened(frame.approval)
   const label = reopened ? t('stage.changedSinceApproval') : status.name

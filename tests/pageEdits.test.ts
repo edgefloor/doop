@@ -61,6 +61,17 @@ beforeEach(() => {
   api.deleteFrame.mockResolvedValue({})
 })
 
+it('does not start a page move during Inspect', async () => {
+  useStore.getState().setTool('inspect')
+  try {
+    await moveFramesToPage(canvas, ['f'], 'first')
+    expect(api.updateFrame).not.toHaveBeenCalled()
+    expect(useStore.getState().activePageId).toBe('second')
+  } finally {
+    useStore.getState().setTool('select')
+  }
+})
+
 it('ignores a page save that completes after switching canvases', async () => {
   let resolve!: (value: typeof pages) => void
   api.setPages.mockReturnValue(

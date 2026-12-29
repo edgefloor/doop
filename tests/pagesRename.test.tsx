@@ -177,6 +177,28 @@ describe('PagesPanel rename', () => {
     expect(field()).toBeNull()
   })
 
+  it('cancels a pending rename and page drag on Inspect, while page navigation stays available', async () => {
+    startRenaming('Adjust')
+    type('Breakdown')
+    const input = field()!
+    const drag = dragPage('Purchasing', 'p1', false)
+    act(() => {
+      useStore.getState().setTool('inspect')
+      input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(field()).toBeNull()
+    expect(container.querySelector('[aria-label="Add page"]')).toBeNull()
+    act(() => pageButton('Purchasing').click())
+    expect(useStore.getState().activePageId).toBe('p2')
+    startRenaming('Purchasing')
+    expect(field()).toBeNull()
+    act(() => useStore.getState().setTool('select'))
+    drag.drop()
+    await settle()
+    expect(savePages).not.toHaveBeenCalled()
+    expect(field()).toBeNull()
+  })
+
   it('keeps a rename committed by the press that starts a page drag', async () => {
     startRenaming('Adjust')
     type('Breakdown')

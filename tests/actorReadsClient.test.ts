@@ -12,7 +12,7 @@ import { openEditorSession } from '../src/lib/editorSession'
 import { recordFrameAround, undo } from '../src/lib/history'
 import { api } from '../src/lib/api'
 import { frameHtmlReady } from '../src/lib/pages'
-import { useStore } from '../src/lib/store'
+import { hasUnconfirmedDesign, useStore } from '../src/lib/store'
 import { until } from './support/until'
 
 /* A browser that reads frames' HTML from the canvas's actor (src/lib/actorReads.ts, step 7a of
@@ -964,6 +964,41 @@ it('cancels a stale viewport response and keeps a stream snapshot read-only unti
     expect(frameHtmlReady(useStore.getState(), 'a')).toBe(true)
   } finally {
     release()
+    session.dispose()
+  }
+})
+
+it('retains approval when a viewport rerender overtakes the status reply', async () => {
+  const session = openEditorSession('c1')
+  held.delete('b')
+  let rendered = 0
+  const status: Frame = {
+    ...frame('a', 'p1', '<p>a</p>'),
+    approval: {
+      status: 'ready_for_dev',
+      approvedBy: 'Designer',
+      approvedByUserId: 'tester',
+      approvedAt: 123,
+      approvedFrameUpdatedAt: 1,
+    },
+  }
+  vi.stubGlobal('fetch', async () => {
+    const html = rendered ? '<p>new rendering</p>' : status.html
+    return Response.json({ version: 1, views: [{ frameId: 'a', updatedAt: 1, rendered, html, kind: 'expanded' }] })
+  })
+  try {
+    await paged()
+    await until(() => htmlOf('a') === status.html)
+    useStore.getState().upsertFrameMeta(status)
+    rendered = 500
+    const actor = { name: 'agent', kind: 'agent' as const, color: '#000' }
+    roomSays({ type: 'frame:updated', frame: { ...meta(status), rendered }, actor })
+    await until(() => htmlOf('a') === '<p>new rendering</p>')
+    useStore.getState().applyFrameStatus(status)
+    const current = useStore.getState().canvas!.frames.find((each) => each.id === 'a')!
+    expect(current.approval).toEqual(status.approval)
+    expect(hasUnconfirmedDesign(current)).toBe(false)
+  } finally {
     session.dispose()
   }
 })

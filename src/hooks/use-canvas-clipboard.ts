@@ -1,6 +1,6 @@
 import { isWebCapture, pasteWebCapture } from '../lib/webCapture'
 import { useEffect } from 'react'
-import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import { canEditSelection, pickedSelectors, useStore } from '../lib/store'
 import { isMenuTarget, isModalTarget, isTypingTarget } from '../lib/keys'
 import {
   type PdfSource,
@@ -84,13 +84,13 @@ export function useCanvasClipboard(
     /* ⌘X: copy, then remove what ⌫ would. Locked frames and layers stay put,
        as they do on ⌫, so cutting one only copies it; a reader's cut copies. */
     function onCut(e: ClipboardEvent) {
-      const remove = canEditOpenCanvas(useStore.getState()) ? () => void deleteSelection() : undefined
+      const remove = canEditSelection(useStore.getState()) ? () => void deleteSelection() : undefined
       if (writeSelection(e, remove)) e.preventDefault()
     }
     function onPaste(e: ClipboardEvent) {
       if (isTypingTarget(e.target) || isMenuTarget(e.target) || isModalTarget(e.target)) return
       /* every paste lands a frame or a layer */
-      if (!canEditOpenCanvas(useStore.getState())) return
+      if (!canEditSelection(useStore.getState())) return
       const captureText = e.clipboardData?.getData('text/plain') ?? ''
       if (isWebCapture(captureText)) {
         e.preventDefault()
@@ -119,7 +119,7 @@ export function useCanvasClipboard(
         const frame = state.canvas?.frames.find((f) => f.id === (picked?.frameId ?? state.selectedId))
         const paste = () => {
           const live = useStore.getState()
-          if (!active || live.canvas?.id !== canvasId || !canEditOpenCanvas(live)) return
+          if (!active || live.canvas?.id !== canvasId || !canEditSelection(live)) return
           if (live.activePageId !== state.activePageId) return
           if (frame && picked && linkedLayers(frame, pickedSelectors(state)) === 'internal') return
           if (hasElementClip()) {

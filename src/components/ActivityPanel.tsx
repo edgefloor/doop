@@ -1,7 +1,7 @@
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { AgentTask } from '../../shared/types'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditOpenCanvas, canEditSelection, useStore } from '../lib/store'
 import { api } from '../lib/api'
 import { taskAgentKey } from '../../shared/agentIdentity'
 import { authClient } from '../lib/auth'
@@ -60,6 +60,7 @@ export function ActivityPanel({
 }) {
   const setTab = useStore((s) => s.setPanelTab)
   const canEdit = useStore(canEditOpenCanvas)
+  const canPrompt = useStore(canEditSelection)
   /* someone who cannot edit sees the comments only (PanelTabButtons) */
   const tab = useStore((s) => (canEdit ? s.panelTab : 'comments'))
   const [, tick] = useState(0)
@@ -149,7 +150,7 @@ export function ActivityPanel({
             </div>
           )}
           {/* the composer briefs agents to change frames: editors only */}
-          {canEdit && <PromptBar canvasId={canvasId} />}
+          {canPrompt && <PromptBar canvasId={canvasId} />}
         </PanelTabPanel>
         <PanelTabPanel value="comments" className={tabEnter}>
           <CommentsPanel />
