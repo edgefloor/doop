@@ -250,8 +250,8 @@ it('maps filtered live previews to their canvas numbers and never uses the dashb
   })
   expect(result.isError).toBeFalsy()
   expect(render.mock.calls.map(([frame, , purpose]) => [frame.id, purpose])).toEqual([
-    ['home', 'export'],
-    ['pro', 'export'],
+    ['home', 512],
+    ['pro', 512],
   ])
   const [listing, sheet] = result.content as [{ text: string }, { type: string; mimeType: string; data: string }]
   expect(JSON.parse(listing.text)).toMatchObject({
@@ -285,6 +285,9 @@ it('bounds preview work, resumes by offset and drops a sheet if any frame change
   const render = vi.spyOn(thumbs, 'render').mockImplementation(() => swatch('red'))
   onTestFinished(() => render.mockRestore())
   const first = await listResidentFrames(canvas, { previews: true, limit: 50 })
+  expect(first).toMatchObject({
+    reviewHints: [expect.stringContaining('uniform'), expect.stringContaining('nearly identical')],
+  })
   expect(first.next_offset).toBe(6)
   expect(render).toHaveBeenCalledTimes(6)
   const next = await listResidentFrames(canvas, { previews: true, offset: first.next_offset! })

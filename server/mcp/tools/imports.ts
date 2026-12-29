@@ -1,3 +1,4 @@
+import { WEBSITE_DESCRIPTION } from '../../guide.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
@@ -18,8 +19,7 @@ export function registerWebsiteTools(server: McpServer, ctx: ToolContext): void 
     'view_website',
     {
       title: 'View a website',
-      description:
-        'Read-only inspection of a public web page: acquires its current HTML and returns a locally rendered desktop screenshot, visible text and same-origin image candidates with links without changing the canvas. Use it to study real copy, structure and branding. When the page should appear on the canvas as an editable source frame, use import_webpage instead.',
+      description: WEBSITE_DESCRIPTION,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.view_website,

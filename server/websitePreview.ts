@@ -35,26 +35,59 @@ export function readWebsitePreview(finalUrl: string) {
   const site = new URL(finalUrl)
   const seen = new Set<string>()
   const imagePath = /\.(avif|gif|jpe?g|png|svg|webp)$/i
-  const localLink = (raw: string | null) => {
+  // Only surface a foreign host when the guarded preview really loaded an
+  // image from it. Never follow a link to discover a higher resolution.
+  const linkFor = (raw: string | null, kind: 'page' | 'image', cdn?: string) => {
     if (!raw || raw.length > 512 || !URL.canParse(raw, document.baseURI)) return
     const url = new URL(raw, document.baseURI)
-    if (
-      url.protocol !== site.protocol ||
-      url.origin !== site.origin ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash ||
-      url.href.length > 512
-    )
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return
+    if (url.username || url.password || url.hash || url.href.length > 512) return
+    if (url.origin !== site.origin && (url.origin !== cdn || url.protocol !== 'https:')) return
+    if (kind === 'page') return url.origin === site.origin && !url.search ? url.href : undefined
+    if (!imagePath.test(url.pathname)) return
+    // Size and format only. Never return signed links or strip arbitrary
+    // parameters to manufacture an address the page did not supply.
+    for (const [key, value] of url.searchParams) {
+      if (/^(w|h|width|height|q|quality|dpr)$/.test(key) && /^\d{1,5}(\.\d{1,2})?$/.test(value)) continue
+      if (/^(fm|format)$/.test(key) && /^(auto|avif|webp|jpe?g|png)$/.test(value)) continue
+      if (key === 'fit' && /^(crop|cover|contain|fill|max|min|clip)$/.test(value)) continue
+      if (key === 'auto' && /^(format|compress)(,(format|compress))?$/.test(value)) continue
       return
+    }
     return url.href
+  }
+  // Restrict alternatives to the selected picture source. A mobile crop
+  // and a desktop crop in different <source> elements can depict different things.
+  const largerSource = (element: HTMLImageElement, src: string, cdn?: string) => {
+    const picture = element.closest('picture')
+    const sets = picture ? [...picture.querySelectorAll('source'), element] : [element]
+    for (const source of sets) {
+      if (source instanceof HTMLSourceElement && source.media && !matchMedia(source.media).matches) continue
+      const set = source.srcset
+      if (!set || set.length > 8192) continue
+      // Commas inside a URL (e.g. auto=format,compress) are valid.
+      const choices = []
+      for (const match of set.matchAll(/(?:^|,)\s*(\S+)\s+(\d+(?:\.\d+)?)([wx])\s*(?=,|$)/g)) {
+        const url = linkFor(match[1]!, 'image', cdn)
+        if (url) choices.push({ url, size: Number(match[2]), unit: match[3] })
+      }
+      const current =
+        choices.find((item) => item.url === src) ??
+        (source === element && element.src === src ? { url: src, size: 1, unit: 'x' } : undefined)
+      if (!current) continue
+      const largest = choices.reduce(
+        (best, item) => (item.unit === current.unit && item.size > best.size ? item : best),
+        current,
+      )
+      if (largest !== current) return largest.url
+    }
   }
   let remaining = 3600
   for (const element of visualElements) {
     if (!(element instanceof HTMLImageElement)) continue
-    const src = localLink(element.currentSrc || element.getAttribute('src'))
-    if (!src || seen.has(src) || !imagePath.test(src)) continue
+    const cdn = element.naturalWidth && element.currentSrc ? new URL(element.currentSrc).origin : undefined
+    const src = linkFor(element.currentSrc || element.getAttribute('src'), 'image', cdn)
+    if (!src || seen.has(src)) continue
     const width = element.naturalWidth || Number(element.getAttribute('width')) || element.width
     const height = element.naturalHeight || Number(element.getAttribute('height')) || element.height
     if (
@@ -64,10 +97,14 @@ export function readWebsitePreview(finalUrl: string) {
     )
       continue
     const item: WebsiteImage = { src, alt: element.alt.trim().slice(0, 100), width, height }
-    const link = localLink(element.closest('a[href]')?.getAttribute('href') ?? null)
+    const href = element.closest('a[href]')?.getAttribute('href') ?? null
+    const link = linkFor(href, 'page')
     if (link && link !== site.href && !imagePath.test(link)) item.page = link
-    const original = localLink(element.getAttribute('data-large_image')) ?? link
-    if (original && original !== src && imagePath.test(original)) item.original = original
+    const original =
+      [element.getAttribute('data-large_image'), href]
+        .map((raw) => linkFor(raw, 'image', cdn))
+        .find((url) => url && url !== src) ?? largerSource(element, src, cdn)
+    if (original && original !== src) item.original = original
     const size = JSON.stringify(item).length + 1
     if (size > remaining) continue
     remaining -= size

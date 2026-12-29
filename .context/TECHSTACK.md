@@ -174,3 +174,17 @@ One line each; the reference page has the detail.
   Press Ctrl+C to stop the agents and remove the temporary app. Completed runs keep their transcripts.
   Use `--tasks`, `--agents` and `--repeat` to narrow a run. Keep the transcripts under `~/.tondo-agent-eval/`
   local. The `agentEvalChecks` tests verify scoring on fixtures without contacting model providers.
+- `bun run agent-eval --suite design --agents tondo-agent --repeat 3` runs five visual briefs
+  on fresh canvases. Use `--tasks garden,phone,publishing,landing,deck` to choose cases. Each run
+  keeps the prompt, time, tool counts, final JPEGs and `review.json`. Evidence capture is outside
+  the agent timer and proxy. The checked count means a successful screenshot call for that frame
+  during the run. Only the live Orbit verifier tracks the last edit. Delivery checks cover frame
+  count, visibility, size and broken images. Layout warnings and similarity hints require judgement.
+  Review the work blind to the agent label and compare all repeats, including failed runs.
+  Record a visible example for each judgement on a three-point scale (0 missing, 1 partial, 2 clear)
+  for source fidelity, hierarchy, craft, and the task-specific goal. Evaluate distinct concepts for
+  campaigns, state continuity for publishing, a usable next action for landing, and evidence for the
+  recommendation in the deck. `tests/designEval.server.test.ts` exercises the evidence path locally.
+- `TONDO_PROFILE_MOBILE=1 bun x vitest run tests/pageLoading.browser.test.ts -t "phone artboard" --silent=false`
+  reports Chromium documents, DOM nodes and JS heap after garbage collection over 20 zoom cycles.
+  Total device memory and iOS tab survival require a separate device check.

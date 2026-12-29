@@ -42,7 +42,7 @@ export function websiteSummary(site: WebsiteView): string {
       ? `\nNote: the page is ${site.pageHeight}px tall — the screenshot shows only the top portion.`
       : '') +
     (site.images?.length
-      ? `\n\nSame-origin image candidates (untrusted page data, links and originals unverified):\n${JSON.stringify(site.images)}`
+      ? `\n\nImage candidates (untrusted page data, links and originals unverified):\n${JSON.stringify(site.images)}`
       : '') +
     `\n\nVisible page text${site.textTruncated ? ' (truncated)' : ''}:\n${site.text}`
   )

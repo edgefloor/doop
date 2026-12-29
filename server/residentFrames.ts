@@ -2,7 +2,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { z } from 'zod'
 import { canvasPages, framePageId } from '../shared/pages.ts'
 import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
-import { PREVIEW_MAX_HEIGHT, type Canvas, type Frame } from '../shared/types.ts'
+import type { Canvas, Frame } from '../shared/types.ts'
 import { isFrameMidStream } from './actions/playback.ts'
 import { readActorStreams } from './actorFrames.ts'
 import { appliedRevision } from './actorWriters.ts'
@@ -18,7 +18,7 @@ import { filedOutline } from './storedText.ts'
 const SEARCH_FRAMES = 12
 const SEARCH_CHARS = 512 * 1024
 
-export const frameListDescription = `Find frames by name, page or design text. Returns IDs and canvas-wide numbers in order. With previews, compare up to ${MAX_PREVIEWS} designs in a numbered contact sheet. Use x/y for spatial order on the page. With text, scan up to ${SEARCH_FRAMES} candidates for static copy and show up to three excerpts per frame with existing element IDs. Pass next_offset as offset even after an empty page. Incomplete results can have more pages, skipped frames, pending updates or truncated matches. Use inspect_frame to confirm visibility, position and the intended match before editing.`
+export const frameListDescription = `Find frames by name, page or design text. Returns IDs and canvas-wide numbers in order. With previews, compare up to ${MAX_PREVIEWS} designs in a numbered full-frame contact sheet. Optional reviewHints flag visually similar or uniform thumbnails for inspection. Use x/y for spatial order on the page. With text, scan up to ${SEARCH_FRAMES} candidates for static copy and show up to three excerpts per frame with existing element IDs. Pass next_offset as offset even after an empty page. Incomplete results can have more pages, skipped frames, pending updates or truncated matches. Use inspect_frame to confirm visibility, position and the intended match before editing.`
 
 export const frameListParameters = z.object({
   previews: z
@@ -121,7 +121,6 @@ function previewInfo(frame: Frame) {
     ...(hidden && { hidden }),
     ...(locked && { locked }),
     ...(rotation && { rotation }),
-    ...(height > PREVIEW_MAX_HEIGHT && { previewHeight: PREVIEW_MAX_HEIGHT }),
   }
 }
 
@@ -175,7 +174,7 @@ export async function listResidentFrames(canvas: Canvas, input: FrameListInput, 
       }
       if (source.stop || !remaining) break
     }
-    const image = tiles.length ? await frameContactSheet(tiles, signal) : undefined
+    const sheet = tiles.length ? await frameContactSheet(tiles, signal) : undefined
     signal?.throwIfAborted()
 
     // A move, removal or change in membership during a load must not silently shift the cursor.
@@ -205,7 +204,8 @@ export async function listResidentFrames(canvas: Canvas, input: FrameListInput, 
     const settling = stillUpdating(canvas)
     const incomplete = next_offset !== null || skipped.length > 0 || settling || frames.some((frame) => frame.truncated)
     return {
-      image,
+      image: sheet?.image,
+      ...(sheet?.hints.length && { reviewHints: sheet.hints }),
       frames,
       next_offset,
       scanned: examined - skipped.length,

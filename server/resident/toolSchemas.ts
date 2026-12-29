@@ -8,7 +8,7 @@ import { FIT_ON } from '../frameFit.ts'
 import { CHUNK_HINT, DOCUMENT_HINT, LARGE_FRAME_HINT } from './frameHtml.ts'
 import * as imageGen from '../imageGen.ts'
 import { frameListDescription, frameListParameters } from '../residentFrames.ts'
-import { INSPIRATION_DESCRIPTION } from '../guide.ts'
+import { PHOTO_SEARCH_DESCRIPTION, WEBSITE_DESCRIPTION, INSPIRATION_DESCRIPTION } from '../guide.ts'
 import { frameScreenshotParameters, TOOL_SHAPES, type SharedToolName, type ToolShape } from '../agentToolShapes.ts'
 import { z } from 'zod'
 import { plainWording } from '../zodWording.ts'
@@ -339,8 +339,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'search_images',
-    description:
-      'Search free stock photography and get candidate photos WITH visual thumbnails — look at them and pick the one that fits the frame. Use concrete, scene-level queries ("team collaborating loft office", not "business"). Embed the chosen image_url directly in frame HTML with object-fit: cover and a real alt text.',
+    description: PHOTO_SEARCH_DESCRIPTION,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.search_images),
   },
   {
@@ -368,8 +367,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'view_website',
-    description:
-      'Read-only inspection of a public web page: acquires its current HTML and returns a locally rendered desktop screenshot, visible text and same-origin image candidates with links without changing the canvas. Use import_webpage instead when the page needs to land on the canvas as an editable HTML snapshot.',
+    description: WEBSITE_DESCRIPTION,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.view_website),
   },
   {

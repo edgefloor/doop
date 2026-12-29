@@ -148,8 +148,10 @@ page: [INDEX.md](INDEX.md).
 - ChatGPT can request multiple tools in one turn. Orbit checks each call and runs them in order,
   with imports first. Screenshots in a batch carry their call IDs. For social creative,
   `screenshot_frame` with `feed_preview=true` also returns a copy up to 360px wide from the same
-  render. `view_website` reports up to 12 same-origin image candidates and related links without
-  visiting them. Orbit offers `search_images` only with stock search configured. Successful image
+  render. `view_website` reports up to 12 image candidates. It accepts same-origin assets and
+  HTTPS image hosts the guarded page actually loaded, with a limited set of size and format
+  parameters. Larger variants in the selected responsive set and same-origin links are leads.
+  Extraction makes no extra visits. Orbit offers `search_images` only with stock search configured. Successful image
   generation adds a count to the run summary. Run logs separate changed component mains from designs.
 - The default designer starts from the audience, intended action and concrete source material.
   On vision runs the last required screenshot includes a critique of the new or rewritten designs.
@@ -299,9 +301,11 @@ page: [INDEX.md](INDEX.md).
 - Frame discovery (`server/residentFrames.ts`, `server/frameContactSheet.ts`): Orbit and MCP
   `list_frames` can filter by page, name and literal design text. `previews: true` returns a numbered
   contact sheet of up to six current matches, with positions, dimensions and revisions in the listing.
-  Canvas numbers stay stable across filters. Coordinates give page order. Tall frames show the top
-  1200 px and report the crop. These previews use the delivery renderer and do not count as verification
-  of an edit. Text-only and code mode calls use the ordinary listing. Tests in `mcpFrameDiscovery.test.ts`
+  Canvas numbers stay stable across filters. Coordinates give page order. The full composition
+  fits a 512 px edge, including the footer. These previews do not count as verification of an edit.
+  `server/designReview.ts` supplies shared guidance and flags uniform or very similar thumbnail
+  samples in `reviewHints` for inspection. Orbit applies the same checks to its existing screenshots
+  and rejects a capture if the frame or its design dependencies changed while it rendered. Text-only and code mode calls use the ordinary listing. Tests in `mcpFrameDiscovery.test.ts`
   and `residentChecks.test.ts` cover limits, stale results and cancellation.
 - Pages over MCP (`server/mcp/tools/`): `get_canvas` lists `pages` (id, name, `startFrameId`) and
   every frame's `pageId`, and narrows to one page with `page_id`. On both agent surfaces, `query` filters

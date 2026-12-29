@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import sharp from 'sharp'
+import { frameContactSheet } from '../server/frameContactSheet.ts'
 import { frameScreenshot } from '../server/previews.ts'
 import { frameImageBlocks } from '../server/resident/images.ts'
 import { withSettleMarker } from '../server/quickScreenshot.ts'
@@ -31,6 +32,19 @@ function frame(id: string, css: string): Frame {
 }
 
 describe.skipIf(!findBrowserPath())('agent screenshots', () => {
+  it('includes the final action below 1200px in an agent comparison', async () => {
+    const poster = {
+      ...frame('poster', 'div {position:fixed;bottom:0;width:100%;height:100px;background:red}'),
+      width: 1080,
+      height: 1350,
+    }
+    const { image } = await frameContactSheet([{ frame: poster, number: 2 }])
+    const { data, info } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
+    const bottom = ((info.height - 30) * info.width + Math.floor(info.width / 2)) * info.channels
+    expect(data[bottom]).toBeGreaterThan(220)
+    expect(data[bottom + 1]).toBeLessThan(30)
+  }, 30_000)
+
   it('returns a feed-size copy without reflowing the design for a phone viewport', async () => {
     const ad = frame('feed', '@media (min-width: 1000px) { div { height: 100vh; background: red } }')
     const blocks = await frameImageBlocks({ ...ad, width: 1080, height: 1350 }, { feedPreview: true })

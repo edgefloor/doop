@@ -1,3 +1,4 @@
+import { PHOTO_SEARCH_DESCRIPTION } from '../../guide.ts'
 import { photoResults, backgroundResults, logoResults } from '../../visualSearch.ts'
 import { env } from '../../env.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -78,8 +79,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
     'search_images',
     {
       title: 'Search stock photos',
-      description:
-        'Search free stock photography (Pexels) and get back candidate photos WITH visual thumbnails — look at them and pick the one that fits the frame\'s mood, palette and crop. Use concrete, scene-level queries ("team collaborating loft office", not "business"). Embed the returned image_url directly in frame HTML: it is already a permanent copy on this origin, so it needs no upload_asset. Always write a real alt text.',
+      description: PHOTO_SEARCH_DESCRIPTION,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.search_images,
@@ -99,7 +99,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
           return text({ ok: true, photos: [], note: `No results for "${query}" — try a broader or more visual query.` })
         content.push({
           type: 'text' as const,
-          text: 'Embed the chosen image_url directly (<img src> or CSS background, object-fit: cover), or upload_asset with source_url for a permanent copy. Pexels license: free to use and modify, no attribution required.',
+          text: 'Embed the chosen image_url directly (<img src> or CSS background, object-fit: cover), with no separate upload. Pexels license: free to use and modify, no attribution required.',
         })
         return await withSearchNotice({ content }, canvas_id, agent_name)
       } catch (e) {

@@ -151,6 +151,20 @@ it('checks the capture delay before rendering a frame for the agent', async () =
   )
 })
 
+it('does not count a render when the frame advances during capture', async () => {
+  const state = runState()
+  await exec(state, 'edit_frame_html', { frame_id: notesId, old_str: 'Lanes', new_str: 'Pools' })
+  vi.mocked(screenshot.renderFrame).mockImplementationOnce(async () => {
+    store.getFrame(notesId)!.updatedAt++
+    return Buffer.from('old capture')
+  })
+  const stale = await resident.execTool(shot(notesId), canvasId, actor(), state)
+  expect(stale.is_error).toBe(true)
+  expect(text(stale)).toContain('changed during capture')
+  expect(state.verifiedFrames.has(notesId)).toBe(false)
+  expect(await exec(state, 'screenshot_frame', { frame_id: notesId })).toContain(ALL_CHECKED)
+})
+
 it('lets the resident request a fresh screenshot without finishing animations', async () => {
   const state = runState()
   await exec(state, 'screenshot_frame', { frame_id: bookedId })
@@ -868,6 +882,7 @@ describe('finishing a card', () => {
     }
     const last = results.at(-1)!
     expect(text(last)).toContain('Art direction check')
+    expect(text(last)).toContain('nearly identical')
     for (const frame of ads) expect(text(last)).toContain(frame.id)
     const sheet = Array.isArray(last.content) && last.content.filter((block) => block.type === 'image').at(-1)
     if (!sheet || sheet.source.type !== 'base64') throw new Error('Missing comparison sheet')

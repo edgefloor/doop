@@ -1,3 +1,6 @@
+import { reviewSignals } from '../designReview.ts'
+import { stampRender } from '../frameCompose.ts'
+import { RetryLaterError } from '../retryLater.ts'
 import sharp from 'sharp'
 import { composeContactSheet, MAX_PREVIEWS } from '../frameContactSheet.ts'
 import { renderStamp, stampCurrent, type RenderStamp } from '../styleVersion.ts'
@@ -61,13 +64,16 @@ export async function compareDesigns(
   }
   if (!tiles.length) return []
   const review = campaign ? AD_REVIEW : DESIGN_REVIEW
-  const note = `${campaign ? 'Feed review' : 'Design review'} of ${labels.join(', ')}. ${review}`
+  // Both operations use the existing bounded thumbnails. A compositor
+  // failure still leaves the original screenshots available for review.
+  const [hints, sheet] = await Promise.all([
+    reviewSignals(tiles).catch(() => []),
+    tiles.length > 1 ? composeContactSheet(tiles).catch(() => undefined) : undefined,
+  ])
+  const note = [`${campaign ? 'Feed review' : 'Design review'} of ${labels.join(', ')}. ${review}`, ...hints].join('\n')
   if (tiles.length === 1)
     return !campaign || tiles[0]!.shown ? [{ type: 'text', text: note }] : imageBlocks(tiles[0]!.input, true, note)
-  // Comparison is supplementary. Keep successful individual screenshots usable
-  // even when the compositor cannot render a caption.
-  const sheet = await composeContactSheet(tiles).catch(() => undefined)
-  return sheet ? imageBlocks(sheet, true, note) : [{ type: 'text', text: review }]
+  return sheet ? imageBlocks(sheet, true, note) : [{ type: 'text', text: note }]
 }
 
 /** Keep the entire composition, including the footer, within the image budget.
@@ -83,7 +89,8 @@ export async function frameImageBlocks(
   const width = designPx(f.width)
   const height = designPx(f.height)
   const scale = Math.min(1, 7000 / width, MAX_SHOT_HEIGHT / height)
-  const stamp = renderStamp(f)
+  const tracked = !!store.getFrame(f.id)
+  const stamp = stampRender(renderStamp(f), f)
   const image = await frameScreenshot(f, scale, options)
   const note =
     scale < 1
@@ -91,16 +98,13 @@ export async function frameImageBlocks(
       : ''
   const blocks = imageBlocks(image, true, note)
   const shown = !!feedPreview && width * scale > 360
+  let proof: DesignProof | undefined
   if (designProofs || shown) {
     const { data, info } = await sharp(image)
       .resize({ width: 360, height: 720, fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: 90 })
       .toBuffer({ resolveWithObject: true })
-    if (designProofs) {
-      if (!designProofs.has(f.id) && designProofs.size >= MAX_PREVIEWS)
-        designProofs.delete(designProofs.keys().next().value!)
-      designProofs.set(f.id, { shown, stamp, input: data, width: info.width, height: info.height })
-    }
+    if (designProofs) proof = { shown, stamp, input: data, width: info.width, height: info.height }
     if (shown)
       blocks.push(
         ...imageBlocks(
@@ -109,6 +113,14 @@ export async function frameImageBlocks(
           'Feed preview (up to 360px wide). Check the focal point and legibility at a glance.',
         ),
       )
+  }
+  const current = store.getFrame(f.id)
+  if (tracked && (!current || !stampCurrent(current, stamp)))
+    throw new RetryLaterError('The design changed during capture. Check the latest render with screenshot_frame.')
+  if (designProofs && proof) {
+    if (!designProofs.has(f.id) && designProofs.size >= MAX_PREVIEWS)
+      designProofs.delete(designProofs.keys().next().value!)
+    designProofs.set(f.id, proof)
   }
   return blocks
 }

@@ -1,3 +1,4 @@
+import { DESIGN_BRIEF, RENDER_REVIEW } from '../designReview.ts'
 import { store } from '../store.ts'
 import { skillsForCanvas } from '../skills.ts'
 import { skillsBlock } from '../../shared/skills.ts'
@@ -19,13 +20,13 @@ ${CANVAS_CONTEXT}
 - For visual changes, check the latest render of each changed frame with screenshot_frame. For a component, check its preview or an instance. Compare the result to the brief. Check the focal point, reading order, legibility, image crops and edges. Use inspect_frame to investigate missing images, clipping or overlap. Fix confirmed issues in scope and recheck the result.
 - Use set_status when focus shifts and before slow work such as image generation. Finish with a brief account of the result and anything unresolved.`
 
-const DESIGN_DIRECTION = `For original designs and substantial redesigns, work out a point of view before composing. Keep this thinking private. For small edits, faithful reproductions and controlled variants, preserve the existing design and change only what was asked.
+const DESIGN_DIRECTION = `${DESIGN_BRIEF} Keep the planning private.
 - Identify who will use this, what they need to understand or do first, and one concrete detail from the source that changes your design. If replacing the name and picture makes it fit a competitor, reconsider the structure. Use the actual language, data, products and constraints.
 - Make that detail visible in the composition. Decide what dominates, what rewards a second look and what to remove. Set a type scale and spacing rhythm. Check the line endings, optical alignment, density, image edges and contrast. Depth can come from scale, overlap, light or the order in which information appears. Avoid decoration that competes with the content.
 - For a product interface, design around a real task and its most consequential state. Show meaningful values, priorities and feedback. For a page, let the opening promise lead into evidence and a clear next action. For editorial work and decks, pace the argument with changes in scale and density. For a series, choose what stays consistent and what each piece contributes.
 - Get the first useful design on canvas once the necessary facts and assets are available. Where several frames are requested, send the first complete frame without waiting to author the rest. Reuse shared decisions. Do not add a research phase, extra drafts or a review round the brief does not need.`
 
-export const DESIGN_REVIEW = `Look at the rendered work as its intended audience. What catches your eye first? Can you find the next action or follow the argument? Which visible decision could only have come from this brief? Identify the weakest specific detail at full size. Check the type, spacing, crop and alignment. Across screens check continuity of the task and states. Across alternatives check that the ideas genuinely differ. Preserve intentional constants and exact references. Correct a real weakness within scope and recheck the change. If it holds up, finish.`
+export const DESIGN_REVIEW = `${RENDER_REVIEW} Which visible decision could only have come from this brief? Check continuity across screens, including the labels and values that carry through. Identify the weakest detail at full size. If the work holds up, finish.`
 
 // Apply campaign guidance to the designer only. Follow-ups may refer to a
 // campaign without repeating the original brief.

@@ -9,14 +9,14 @@ type ParentNode = DefaultTreeAdapterMap['parentNode']
 
 const SEED_AGENT = 'Agent eval'
 
-/** One stateless MCP tools/call with a bearer key, as agents send them; the parsed JSON of its text. */
-export async function mcp<T = Record<string, unknown>>(
+/** One stateless MCP tools/call with a bearer key, as agents send them. */
+export async function mcpBlocks(
   base: string,
   key: string,
   name: string,
   args: Record<string, unknown>,
   signal?: AbortSignal,
-): Promise<T> {
+) {
   const res = await fetch(`${base}/mcp`, {
     method: 'POST',
     signal,
@@ -28,9 +28,24 @@ export async function mcp<T = Record<string, unknown>>(
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
   })
   if (res.status !== 200) throw new Error(`${name}: HTTP ${res.status} ${await res.text()}`)
-  const body = (await res.json()) as { result: { isError?: boolean; content: { text?: string }[] } }
+  const body = (await res.json()) as {
+    result: { isError?: boolean; content: { type: string; text?: string; data?: string }[] }
+  }
   const text = body.result.content[0]?.text ?? ''
   if (body.result.isError) throw new Error(`${name}: ${text}`)
+  return body.result.content
+}
+
+/** One stateless MCP tools/call with a bearer key, as agents send them; the parsed JSON of its text. */
+export async function mcp<T = Record<string, unknown>>(
+  base: string,
+  key: string,
+  name: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const blocks = await mcpBlocks(base, key, name, args, signal)
+  const text = blocks[0]?.text ?? ''
   /* a result is its JSON, then any notes on lines of their own */
   return JSON.parse(text.slice(0, jsonEnd(text))) as T
 }
@@ -144,8 +159,15 @@ const FRAMES = [
 ]
 
 /** A new canvas holding the seed; its id. */
-export async function seedCanvas(base: string, key: string, name: string, signal: AbortSignal): Promise<string> {
+export async function seedCanvas(
+  base: string,
+  key: string,
+  name: string,
+  signal: AbortSignal,
+  empty = false,
+): Promise<string> {
   const canvas = await mcp<{ id: string }>(base, key, 'create_canvas', { name, agent_name: SEED_AGENT }, signal)
+  if (empty) return canvas.id
   await mcp(
     base,
     key,

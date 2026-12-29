@@ -90,6 +90,32 @@ beforeEach(() => {
 })
 
 describe('human feedback on read-only MCP tools', () => {
+  it('rechecks canvas access before attaching a visual search notice and never claims feedback', async () => {
+    const images = await import('../server/imageSearch.ts')
+    vi.spyOn(images, 'searchIcons').mockResolvedValue([])
+    const role = vi.spyOn(await import('../server/access.ts'), 'canvasRole')
+    const open = vi.spyOn(actions, 'openFeedbackFor').mockResolvedValue([FEEDBACK])
+    const take = vi.spyOn(actions, 'takeFeedbackFor')
+    const { client, close } = await connect()
+    try {
+      const search = (canvas_id?: string) =>
+        callText(client, 'search_icons', { query: 'arrow', agent_name: 'Claude', canvas_id })
+      expect(await search()).not.toContain('HUMAN FEEDBACK')
+      role.mockResolvedValue('edit')
+      expect(await search(CANVAS.id)).toContain('HUMAN FEEDBACK')
+      for (const access of ['view', 'comment', null] as const) {
+        role.mockResolvedValue(access)
+        const result = await search(CANVAS.id)
+        expect(result).toContain('icons')
+        expect(result).not.toContain('HUMAN FEEDBACK')
+      }
+      expect(open).toHaveBeenCalledOnce()
+      expect(take).not.toHaveBeenCalled()
+    } finally {
+      await close()
+    }
+  })
+
   it.each([
     ['get_canvas', { canvas_id: CANVAS.id, agent_name: 'Claude' }],
     ['get_frame', { frame_id: FRAME.id, agent_name: 'Claude' }],

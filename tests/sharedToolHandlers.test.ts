@@ -430,6 +430,65 @@ describe('visual searches over MCP and in Orbit', () => {
     return { mcp: mcp.content, run: run.content }
   }
 
+  it('returns the same background CSS and placement guidance across both surfaces', async () => {
+    const backgrounds = await import('../server/backgrounds.ts')
+    vi.spyOn(backgrounds, 'backgroundsEnabled').mockReturnValue(true)
+    vi.spyOn(backgrounds, 'browseBackgrounds').mockReturnValue({
+      total: 1,
+      hinted: true,
+      results: [
+        {
+          id: 'sunset',
+          source: 'sunset',
+          enabled: true,
+          created_at: 1,
+          width: 1400,
+          height: 900,
+          tone: 'dark',
+          style: 'glow',
+          avg_color: '#222222',
+          palette: ['#222222', '#443322'],
+          tags: ['sunset'],
+          slots: ['hero'],
+          text_zone: 'left',
+          description: 'Sunset glow',
+          image_url: '/bg/sunset.webp',
+          thumb_url: '/bg/sunset-sm.webp',
+          css: 'background: url(/bg/sunset.webp)',
+        },
+      ],
+    })
+    vi.spyOn(backgrounds, 'fetchThumb').mockResolvedValue(null)
+    const { mcp, run } = await search('list_backgrounds', 'sunset')
+    expect(mcp).toEqual(run)
+    expect(JSON.stringify(mcp)).toContain('background: url(/bg/sunset.webp)')
+  })
+
+  it('preserves inspiration credits and usage restrictions even if the preview fails', async () => {
+    const catalog = await import('../server/inspiration.ts')
+    vi.spyOn(catalog, 'inspirationSearchEnabled').mockReturnValue(true)
+    vi.spyOn(catalog, 'searchInspiration').mockResolvedValue([
+      {
+        site: 'Studio',
+        source_url: null,
+        opl_url: 'https://onepagelove.com/studio',
+        thumb_url: '/missing',
+        style: ['editorial'],
+        color: [],
+        fonts: [],
+        genre: [],
+        sections: [],
+        authors: [],
+        headline: null,
+      },
+    ])
+    vi.spyOn(await import('../server/imageSearch.ts'), 'fetchThumb').mockResolvedValue(null)
+    const { mcp, run } = await search('search_inspiration', 'editorial')
+    expect(mcp).toEqual(run)
+    expect(JSON.stringify(mcp)).toContain('onepagelove.com/studio')
+    expect(mcp).toContainEqual({ type: 'text', text: catalog.INSPIRATION_USAGE_NOTE })
+  })
+
   it('keeps captions in order when one photo has no thumbnail', async () => {
     const images = await import('../server/imageSearch.ts')
     vi.spyOn(images, 'photoSearchEnabled').mockReturnValue(true)

@@ -1,4 +1,4 @@
-/* `bun run agent-eval [--tasks a,b] [--agents x,y] [--repeat n]`: real agents doing real requests on a canvas with
+/* `bun run agent-eval [--suite design] [--tasks a,b] [--agents x,y] [--repeat n]`: real agents doing real requests on a canvas with
    components, scored by what the canvas holds afterwards. Not part of `bun run test` or CI: it runs models, costs
    their subscriptions and takes a while (about an hour for every task and agent once).
 
@@ -36,6 +36,7 @@ import { readCanvas, seedCanvas, type CanvasState } from './canvas.ts'
 import { launchBrowser } from '../../server/screenshot.ts'
 import { startProxy, tally } from './proxy.ts'
 import { lookIn } from './look.ts'
+import { DESIGN_TASKS, designEvidence } from './design.ts'
 import { TASKS, type Task } from './tasks.ts'
 
 const APP = `agent-eval-${randomUUID().slice(0, 18)}`
@@ -43,7 +44,12 @@ const EMAIL = 'dev@tondo.test'
 const PASSWORD = 'password12345'
 
 const { values } = parseArgs({
-  options: { tasks: { type: 'string' }, agents: { type: 'string' }, repeat: { type: 'string', default: '1' } },
+  options: {
+    suite: { type: 'string' },
+    tasks: { type: 'string' },
+    agents: { type: 'string' },
+    repeat: { type: 'string', default: '1' },
+  },
 })
 
 function pick<T extends { id: string }>(all: T[], list: string | undefined, what: string): T[] {
@@ -55,7 +61,10 @@ function pick<T extends { id: string }>(all: T[], list: string | undefined, what
   })
 }
 
-const tasks = pick(TASKS, values.tasks, 'task')
+if (values.suite !== undefined && !['design', 'components'].includes(values.suite))
+  throw new Error('Choose --suite design or --suite components')
+const design = values.suite === 'design'
+const tasks = pick(design ? DESIGN_TASKS : TASKS, values.tasks, 'task')
 const agents = pick(AGENTS, values.agents, 'agent')
 const repeat = Number(values.repeat)
 if (!Number.isSafeInteger(repeat) || repeat < 1)
@@ -125,6 +134,7 @@ interface Result {
   reason?: string
   ms: number
   costUsd?: number
+  review?: Awaited<ReturnType<typeof designEvidence>>['metrics']
   counts: ReturnType<typeof tally>
 }
 
@@ -148,7 +158,7 @@ async function run(task: Task, agent: Agent, n: number): Promise<Result> {
   const name = `${task.id}-${agent.id}-${n}`
   const dir = path.join(out, name)
   mkdirSync(dir, { recursive: true })
-  const canvasId = await seedCanvas(base, key.secret, `${task.id} · ${agent.label} · ${n}`, signal)
+  const canvasId = await seedCanvas(base, key.secret, `${task.id} · ${agent.label} · ${n}`, signal, design)
   const before = await readCanvas(base, key.secret, canvasId, signal)
   const prompt = `My Tondo canvas: ${app.url}/c/${canvasId}\n\n${task.prompt}`
   const started = performance.now()
@@ -160,9 +170,16 @@ async function run(task: Task, agent: Agent, n: number): Promise<Result> {
   const calls = proxy.calls(name)
   let after: CanvasState | undefined
   let reason: string | undefined
+  let review: Result['review']
   try {
     after = await readCanvas(base, key.secret, canvasId, signal)
     reason = await task.check(before, after, look)
+    if (design) {
+      const evidence = await designEvidence(base, key.secret, after, calls, dir, signal)
+      review = evidence.metrics
+      if (evidence.broken) reason ??= 'A visible image failed to load'
+      if (!output.ok) reason ??= 'Agent failed before finishing'
+    }
   } catch (error) {
     reason = `the check could not read the canvas: ${error instanceof Error ? error.message : String(error)}`
   }
@@ -177,6 +194,7 @@ async function run(task: Task, agent: Agent, n: number): Promise<Result> {
     ms,
     costUsd: output.costUsd,
     counts: tally(calls),
+    review,
   }
   writeFileSync(path.join(dir, 'prompt.txt'), prompt)
   writeFileSync(path.join(dir, 'calls.json'), JSON.stringify(calls, null, 2))
@@ -235,6 +253,23 @@ function table(results: Result[]): string {
         results.filter((r) => r.agent === agent.id),
       ),
     )
+  if (design) {
+    lines.push(
+      '',
+      '## Render checks',
+      '',
+      'Delivery and layout diagnostics only. Review each run’s frame images against the prompt for creative quality.',
+      '',
+      '| Task | Agent | Run | Frames checked by agent / captured | Layout candidates | Visual hints |',
+      '| ---- | ----- | --- | ---------------------------------- | ----------------- | ------------ |',
+    )
+    for (const { task, agent, run, review } of results) {
+      if (review)
+        lines.push(
+          `| ${task} | ${agent} | ${run} | ${review.checked}/${review.captured} | ${review.problemCount} | ${review.hints} |`,
+        )
+    }
+  }
   const failed = results.filter((r) => !r.done)
   if (failed.length) {
     lines.push('', 'Not done:', '')
