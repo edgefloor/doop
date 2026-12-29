@@ -126,6 +126,36 @@ describe.skipIf(!findBrowserPath())('text paint in the color picker', () => {
     expect(await reading()).not.toContain('Use #')
   })
 
+  it.each(['::first-line', '::first-letter'])(
+    'keeps the reading without suggesting an ineffective edit for %s',
+    async (pseudo) => {
+      const { page, frame, reading } = await open(
+        `<style>body{background:white}p,p${pseudo}{color:#777}</style><p id="copy">Trail notes</p>`,
+      )
+      const initial = await reading()
+      if (pseudo === '::first-line') await page.screenshot({ path: screenshotPath('tondo-first-line.png') })
+      // Changing only the ordinary color cannot fix this run.
+      const ink = await frame.$eval(
+        '#copy',
+        (el, pseudo) => {
+          ;(el as HTMLElement).style.color = '#767676'
+          return getComputedStyle(el, pseudo).color
+        },
+        pseudo,
+      )
+      expect(ink).toBe('rgb(119, 119, 119)')
+      expect(initial).toContain('4.48:1')
+      expect(initial).not.toContain('Use #')
+    },
+  )
+
+  it('still suggests an edit when a fixed first line belongs to an unrelated element', async () => {
+    const { reading } = await open(
+      '<style>body{background:white}p,aside::first-line{color:#777}</style><p id="copy">Trail notes</p>',
+    )
+    expect(await reading()).toContain('Use #767676')
+  })
+
   it('keeps inherited ink when the opacity arrow cannot increase the value', async () => {
     const { page, frame, saved } = await open(
       '<style>body{background:white;color:#777}.night{color:white;background:black}</style><p id="copy">Trail notes</p>',

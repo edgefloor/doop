@@ -22,9 +22,9 @@ function plainInk(cs: CSSStyleDeclaration): boolean {
   )
 }
 
-// Computed style resolves currentColor and a fixed fill to identical RGB
-// when they happen to agree. Keep the current reading in that case, but
-// only predict a color edit if the glyphs are known to follow it.
+// A fixed glyph fill or first-line/letter color can agree with the ordinary
+// color now without following the next edit. Keep the current reading, but
+// only predict a change when all the glyphs are known to follow it.
 function followsColor(el: HTMLElement): boolean {
   function fixed(style: CSSStyleDeclaration) {
     const fill = style.webkitTextFillColor
@@ -33,16 +33,31 @@ function followsColor(el: HTMLElement): boolean {
   for (let box: HTMLElement | null = el; box; box = box.parentElement) {
     if (fixed(box.style)) return false
   }
+  function targetsRun(selector: string): boolean {
+    const pseudo = /::?first-(?:line|letter)\b/i
+    if (!pseudo.test(selector)) return false
+    // A selector list can mix ordinary and pseudo-element rules. Check only
+    // the originating boxes of the latter. Avoid splitting nested or escaped lists.
+    if (selector.includes('&') || (selector.includes(',') && /[([\\]/.test(selector))) return true
+    return selector.split(',').some((part) => {
+      const index = part.search(pseudo)
+      if (index < 0) return false
+      const origin = part.slice(0, index).trimStart()
+      return !!el.closest(!origin || /[\s>+~]$/.test(origin) ? origin + '*' : origin)
+    })
+  }
   let remaining = 1024
-  function clear(rules: CSSRuleList): boolean {
+  function clear(rules: CSSRuleList, onRun = false): boolean {
     for (const rule of rules) {
       if (--remaining < 0 || rule instanceof CSSImportRule) return false
       const { style, selectorText, cssRules } = rule as CSSStyleRule
+      const run = onRun || (!!selectorText && targetsRun(selectorText))
+      if (run && style?.color) return false
       if (style && fixed(style)) {
         // Nested selectors and pseudo-elements cannot be tested with closest.
         if (!selectorText || /&|::|:first-(line|letter)/i.test(selectorText) || el.closest(selectorText)) return false
       }
-      if (cssRules && !clear(cssRules)) return false
+      if (cssRules && !clear(cssRules, run)) return false
     }
     return true
   }
