@@ -194,6 +194,21 @@ function conflictFrame(error: unknown) {
 export const changedNotice = (direction: Direction) =>
   useStore.getState().pushNotice(t(direction === 'undo' ? 'actions.undoChanged' : 'actions.redoChanged'))
 
+/* A snapshot doesn't earn a new history entry. Older HTML edits can now
+   be reached across that gap, so check their source before replay and
+   don't merge the next typing burst into one of them. */
+export function guardEarlierHtml(frameId: string) {
+  function guard(entry: Entry) {
+    if (entry.type === 'group') entry.entries.forEach(guard)
+    if (entry.type !== 'update' || entry.frameId !== frameId || entry.after.html === undefined) return
+    entry.recoveredHtml ??= 'confirmed'
+    entry.discrete = true
+  }
+  const { undo, redo } = editorSession().history
+  undo.forEach(guard)
+  redo.forEach(guard)
+}
+
 /* Replaying a recovered draft replaces the entire document. Wait for the
    conditional write before showing it, just as when applying the draft. */
 async function applyRecoveredHtml(e: Command<'update'>, direction: Direction) {
@@ -221,6 +236,7 @@ async function applyRecoveredHtml(e: Command<'update'>, direction: Direction) {
       hasLocalEdit(e.frameId)
     )
       throw new Error('Cannot compare recovered HTML yet')
+    guardEarlierHtml(e.frameId)
     if (current.html !== e.after.html) {
       if (session.htmlDrafts.getState()[e.frameId]?.state === 'dirty') throw new Error('Draft already in review')
       const remote = { html: current.html, updatedAt: current.updatedAt }

@@ -9,7 +9,7 @@ import { resetActorReads, setActorReadDeadline } from '../src/lib/actorReads'
 import { resetActorConnection } from '../src/lib/actorFrames'
 import { changeInstance } from '../src/lib/components'
 import { openEditorSession } from '../src/lib/editorSession'
-import { recordFrameAround, undo } from '../src/lib/history'
+import { recordFrameAround, recordUpdate, undo } from '../src/lib/history'
 import { saveHtmlDraft } from '../src/hooks/use-frame-html-editor'
 import { api } from '../src/lib/api'
 import { frameHtmlReady } from '../src/lib/pages'
@@ -391,6 +391,52 @@ it.each(['matching', 'metadata'])('treats a %s repeat as a snapshot without clai
     session.dispose()
   }
 })
+
+it.each(['socket', 'fallback'])(
+  'guards older HTML after a matching %s retry without losing unrelated Undo',
+  async (path) => {
+    const { session, draft } = await openDraft()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      recordUpdate('b', { x: 10 }, { x: 0 })
+      recordUpdate('a', { html: '<p>earlier</p>' }, { html: draft.base.html })
+      const saved = frame('a', 'p1', draft.html, 2)
+      const fetchTicket = fetch
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) =>
+        init?.method === 'PATCH' ? Response.json(saved) : fetchTicket(url, init),
+      )
+      const requests: Sent[] = []
+      editAnswer = (command) => {
+        requests.push(command)
+        held.set('a', saved)
+        if (requests.length === 1 || path === 'fallback') return editSockets.at(-1)!.close()
+        return { type: 'edited', requestId: command.requestId, revision: 2, repeated: true, frame: saved }
+      }
+      await saveHtmlDraft('a', draft)
+      expect(requests).toHaveLength(2)
+      expect(requests[1]!.requestId).toBe(requests[0]!.requestId)
+      expect(session.htmlDrafts.getState().a).toEqual({ state: 'saved' })
+      expect(htmlOf('a')).toBe(draft.html)
+      const peer = frame('a', 'p1', '<p>peer</p>', 3)
+      held.set('a', peer)
+      actor!.deliver(event([{ id: 'a', change: 'updated', updatedAt: 3, htmlChanged: true }], 'peer'))
+      await until(() => htmlOf('a') === peer.html)
+      editAnswer = (command) => {
+        requests.push(command)
+        return { type: 'edited', requestId: command.requestId, revision: 4, frame: held.get(String(command.frameId)) }
+      }
+      await undo()
+      expect(requests).toHaveLength(2)
+      expect(htmlOf('a')).toBe(peer.html)
+      expect(session.history.redo).toHaveLength(0)
+      await undo()
+      expect(requests[2]).toMatchObject({ frameId: 'b', patch: { x: 10 } })
+    } finally {
+      warn.mockRestore()
+      session.dispose()
+    }
+  },
+)
 
 it('never makes a Redo from the peer frame in a repeated Undo answer', async () => {
   const { session, draft } = await openDraft()

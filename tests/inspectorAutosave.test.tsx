@@ -290,6 +290,67 @@ async function failedDraft() {
   return draft
 }
 
+it('starts a new typing burst after a matching receipt and leaves older Undo conditional', async () => {
+  recordUpdate('a', { html: 'old' }, { html: a.html })
+  const draft = await failedDraft()
+  const saved = { ...a, html: draft.html, updatedAt: 2 }
+  vi.mocked(api.updateFrame).mockRejectedValueOnce(
+    new ApiError(409, JSON.stringify({ frame: saved, currentOnly: true })),
+  )
+  await saveHtmlDraft('a', draft)
+  show(saved)
+  type('new burst')
+  vi.mocked(api.updateFrame).mockResolvedValueOnce({ ...saved, html: 'new burst', updatedAt: 3 })
+  await tick()
+  show(null)
+  expect(editorSession().history.undo).toMatchObject([
+    { before: { html: 'old' }, after: { html: 'first' } },
+    { before: { html: draft.html }, after: { html: 'new burst' } },
+  ])
+})
+
+it('protects an earlier Redo when a retry matches without claiming a new step', async () => {
+  show(null)
+  recordUpdate('a', { html: a.html }, { html: 'earlier edit' })
+  await undo()
+  resetLocalEdits()
+  show(a)
+  const draft = await failedDraft()
+  const saved = { ...a, html: draft.html, updatedAt: 2 }
+  vi.mocked(api.updateFrame).mockRejectedValueOnce(new ApiError(409, JSON.stringify({ frame: saved })))
+  await saveHtmlDraft('a', draft)
+  const peer = { ...a, html: 'peer', updatedAt: 3 }
+  useStore.getState().upsertFrame(peer)
+  vi.mocked(api.updateFrame).mockClear()
+  await redo()
+  expect(api.updateFrame).not.toHaveBeenCalled()
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject(peer)
+  expect(editorSession().history).toMatchObject({ undo: [], redo: [] })
+})
+
+it('pins an older compatible Undo even if more typing overtook the matching receipt', async () => {
+  recordUpdate('a', { html: 'old' }, { html: a.html })
+  const draft = await failedDraft()
+  const pending = holdSave()
+  const saving = saveHtmlDraft('a', draft)
+  show(a)
+  type('next draft')
+  const matched = { ...a, html: draft.html, updatedAt: 2 }
+  await act(async () => {
+    pending.reject(new ApiError(409, JSON.stringify({ frame: matched, currentOnly: true })))
+    await saving
+  })
+  vi.mocked(api.updateFrame).mockRejectedValueOnce(new TypeError('offline'))
+  await tick()
+  show(null)
+  const peer = { ...a, html: 'peer', updatedAt: 3 }
+  vi.mocked(api.updateFrame).mockRejectedValueOnce(new ApiError(409, JSON.stringify({ frame: peer })))
+  await undo()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'old' }, 1, { requireCommit: true })
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject(peer)
+  expect(editorSession().htmlDrafts.getState().a).toMatchObject({ html: 'next draft', failure: 'retry' })
+})
+
 it('guards the autosave after editing a draft whose confirmed Apply was interrupted', async () => {
   const remote = { ...a, html: 'Friday', updatedAt: 2 }
   vi.mocked(api.updateFrame)

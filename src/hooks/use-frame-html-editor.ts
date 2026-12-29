@@ -6,6 +6,7 @@ import { api, ApiError, errorMessage } from '../lib/api'
 import { editorSession, type EditorSession, type HtmlChange, type HtmlSource } from '../lib/editorSession'
 import { beginFrameSave } from '../lib/frameSaves'
 import { recordUpdate, trackSave } from '../lib/history'
+import { guardEarlierHtml } from '../lib/history/frameCommands'
 import { t } from '../lib/i18n'
 import { frameHtmlReady } from '../lib/pages'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -83,9 +84,12 @@ function submit(session: EditorSession, id: string, change: HtmlChange & { base:
       }
       markSaved()
     } catch (err) {
-      if (htmlDrafts.getState()[id] !== change || useStore.getState().canvasNotFound) return
+      if (session.disposed || useStore.getState().canvasNotFound) return
       const conflict = err instanceof ApiError && err.status === 409
       const frame = frameConflict(err)
+      // Further typing can supersede this draft while its receipt is in flight.
+      if (conflict && (err.body.currentOnly || frame?.html === value)) guardEarlierHtml(id)
+      if (htmlDrafts.getState()[id] !== change) return
       const remote =
         frame &&
         typeof frame.html === 'string' &&

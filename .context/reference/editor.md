@@ -307,8 +307,10 @@ page: [INDEX.md](INDEX.md).
   a failed Apply through further typing. A peer change stops the step. If an Undo reply is lost
   and the inverse is already present on retry, review keeps a copy without claiming Redo.
   Actor retries and their HTTP fallback return the current frame. The Inspector can compare
-  that snapshot but cannot use it to advance the save base or claim history. An interrupted
-  Undo requests fresh actor HTML and keeps its step while only metadata is available.
+  that snapshot but cannot use it to advance the save base or claim history. Earlier HTML
+  edits on this frame then require a source and revision check on Undo and Redo, and new
+  typing starts a separate step. An interrupted Undo requests fresh actor HTML and keeps
+  its step while only metadata is available.
   A late save cannot clear the draft of a frame that has disappeared.
   Closing a review leaves a pending retry running without dismissing another review. If the
   canvas disappears, the not-found screen offers a read-only copy of each remaining draft.
