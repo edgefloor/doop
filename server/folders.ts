@@ -32,8 +32,8 @@ import {
  * a grant, a group made or gone, a member in or out of one) is stored before
  * memory changes and before it answers (accessReads.ts `accessWrite`): access is
  * read from the database, and the database refusing it changes nothing, the
- * caller hearing AccessNotSaved. Renames are written through once the operation
- * commits.
+ * caller hearing AccessNotSaved. Folder names also feed cached Home paths and
+ * follow the same rule. Group renames are written through at commit.
  */
 
 export interface FolderRecord {
@@ -256,13 +256,11 @@ function storedAccess(access: FolderAccess): string | null {
   return access === 'edit' ? null : access
 }
 
-export function renameFolder(folder: FolderRecord, name: string) {
-  const before = { name: folder.name, updatedAt: folder.updatedAt }
+export async function renameFolder(folder: FolderRecord, name: string) {
+  const updatedAt = Date.now()
+  await accessWrite(db.update(t.folders).set({ name, updatedAt }).where(eq(t.folders.id, folder.id)))
   folder.name = name
-  folder.updatedAt = Date.now()
-  recordUndo(() => Object.assign(folder, before))
-  const updatedAt = folder.updatedAt
-  afterCommit(() => swallow(db.update(t.folders).set({ name, updatedAt }).where(eq(t.folders.id, folder.id))))
+  folder.updatedAt = updatedAt
 }
 
 /** Saved before it answers: see the header. */

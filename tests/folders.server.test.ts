@@ -217,6 +217,8 @@ describe('folders and groups', () => {
     expect(await roleOn(marketer, deck)).toBe(403)
     expect(await homeCanvas(exec, deck)).toMatchObject({ canManage: true, folderPath: ['Board', 'Q3'] })
     expect(await homeCanvas(admin, deck)).toMatchObject({ canManage: true, folderPath: ['Board', 'Q3'] })
+    expect((await exec.patch(ws(`/folders/${folder.id}`), { name: 'Quarterly' })).ok).toBe(true)
+    expect(await homeCanvas(admin, deck)).toMatchObject({ folderPath: ['Board', 'Quarterly'] })
     /* sharing is set on the top folder only */
     expect((await admin.patch(ws(`/folders/${folder.id}`), { access: 'edit' })).status).toBe(400)
     /* a folder with something in it is not deleted */

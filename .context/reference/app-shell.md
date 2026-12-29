@@ -110,7 +110,9 @@ page: [INDEX.md](INDEX.md).
   first. Moving offers Undo. Restore leaves folder, sharing and pins alone and offers Open canvas.
   Home search can carry a query into Trash when there are hidden matches, never opening one from
   the palette. The listing gives the viewer only folder names they may see and the server's
-  management decision. Permanent deletion needs a separate confirmation and a fresh server check.
+  management decision. Home sends the reviewed `updatedAt` with permanent deletion. The server
+  rechecks management rights and refuses a changed version with 409. Successful deletion and
+  folder renames tell affected Home sessions to refetch through the existing canvases event.
   Home keeps the selected view in `/?scope=` (`mine`, `shared`, `trash`, `ws:<id>` or `ws:<id>/<folderId>`, with
   `/` for All canvases). Signing in returns to the Home link. Creating an account there still opens the
   first canvas. A missing folder falls back to its workspace, a missing workspace to All canvases.

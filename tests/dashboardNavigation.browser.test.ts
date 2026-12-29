@@ -336,6 +336,97 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     expect((await owner.get('/api/canvases/' + canvasId)).ok).toBe(true)
   })
 
+  async function trashFromHome(name: string) {
+    await click('Actions for ' + name)
+    await page.locator('[role=menuitem] ::-p-text(Move to Trash)').click()
+    await click('Trash')
+  }
+
+  async function reviewDeletion(name: string) {
+    await click('Actions for ' + name)
+    await page.locator('[role=menuitem] ::-p-text(Delete permanently)').click()
+    await page.waitForSelector('[role=alertdialog]')
+  }
+
+  const confirmDeletion = () => page.locator('[role=alertdialog] button ::-p-text(Delete permanently)').click()
+
+  it('requires a new Trash confirmation after a collaborator adds work', async () => {
+    const email = 'revision@test.dev'
+    const editor = await new Client(server).signUp(email, 'Editor')
+    const name = 'Shared proof'
+    const { id } = await (await owner.post('/api/canvases', { name })).json()
+    const path = '/api/canvases/' + id
+    expect((await owner.post(path + '/members', { email, role: 'edit' })).ok).toBe(true)
+    await page.goto(web.origin)
+    await trashFromHome(name)
+    await reviewDeletion(name)
+    const addition = await editor.post(path + '/frames', { name: 'New artwork', html: '<main>New artwork</main>' })
+    expect(addition.ok).toBe(true)
+    const [response] = await Promise.all([
+      page.waitForResponse((res) => res.request().method() === 'DELETE' && new URL(res.url()).pathname === path),
+      confirmDeletion(),
+    ])
+    expect(response.status()).toBe(409)
+    await page.waitForSelector('[data-slot=toast] ::-p-text(This canvas changed)')
+    await page.waitForSelector('[role=alertdialog]', { hidden: true })
+    await page.waitForSelector('[data-home-id="' + id + '"] ::-p-text(1 frame)')
+    expect((await (await editor.get(path)).json()).frames).toMatchObject([{ name: 'New artwork' }])
+    await reviewDeletion(name)
+    await confirmDeletion()
+    await page.waitForSelector('[data-home-id="' + id + '"]', { hidden: true })
+    expect((await owner.get(path)).status).toBe(404)
+  })
+
+  it('removes Restore from another open Trash tab after permanent deletion', async () => {
+    const name = 'Archived proof'
+    const { id } = await (await owner.post('/api/canvases', { name })).json()
+    await page.goto(web.origin)
+    await trashFromHome(name)
+    await reviewDeletion(name)
+    const second = await page.browserContext().newPage()
+    try {
+      await second.goto(page.url())
+      const item = '[data-home-id="' + id + '"]'
+      await second.waitForSelector(item)
+      await page.bringToFront()
+      await confirmDeletion()
+      await page.waitForSelector(item, { hidden: true })
+      await second.bringToFront()
+      await second.waitForSelector(item, { hidden: true, timeout: 5000 })
+      expect(await second.$('[aria-describedby="trash-' + id + '"]')).toBeNull()
+    } finally {
+      await second.close()
+    }
+  })
+
+  it('refreshes Trash search and deletion details immediately after a folder rename', async () => {
+    const folders = '/api/workspaces/' + workspaceId + '/folders'
+    const folder = await (await owner.post(folders, { name: 'Preflight' })).json()
+    const name = 'Print proof'
+    const { id } = await (await owner.post('/api/canvases', { name, workspaceId, folderId: folder.id })).json()
+    try {
+      await page.goto(web.origin + '/?scope=ws:' + workspaceId + '/' + folder.id)
+      await click('Actions for ' + name)
+      await page.locator('[role=menuitem] ::-p-text(Move to Trash)').click()
+      await click('Actions for the folder Preflight')
+      await page.locator('[role=menuitem] ::-p-text(Rename)').click()
+      await page.locator('input[aria-label="Folder name"]').fill('Bindery')
+      await page.keyboard.press('Enter')
+      await page.waitForSelector('nav h2 ::-p-text(Bindery)')
+      await click('Trash')
+      await page.locator('input[aria-label="Search Trash"]').fill('Bindery')
+      await page.waitForSelector('[data-home-id="' + id + '"] ::-p-text(Bindery)', { timeout: 5000 })
+      await reviewDeletion(name)
+      expect(await page.$eval('[role=alertdialog]', (el) => el.textContent)).toContain('Studio / Bindery')
+      expect((await owner.patch(folders + '/' + folder.id, { name: 'Bindery Annex' })).ok).toBe(true)
+      await page.waitForSelector('[role=alertdialog]', { hidden: true })
+      await page.waitForSelector('[data-home-id="' + id + '"] ::-p-text(Bindery Annex)')
+    } finally {
+      await owner.delete('/api/canvases/' + id)
+      await owner.delete(folders + '/' + folder.id)
+    }
+  })
+
   it('carries a keyboard search into local Trash, distinguishes folders and restores the right duplicate by touch', async () => {
     const other = await (await owner.post('/api/canvases', { name: 'Launch', workspaceId })).json()
     try {

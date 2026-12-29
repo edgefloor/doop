@@ -6,8 +6,9 @@ import * as authSchema from './db/auth-schema.ts'
 import { countFolderCanvases } from './canvasRows.ts'
 import * as folders from './folders.ts'
 import { canManageFolder, folderAccess, folderRoleFor } from './access.ts'
-import { checkpoint } from './journal.ts'
-import { hasRole, isWorkspaceMember, requireWorkspace } from './workspaces.ts'
+import { afterCommit, checkpoint } from './journal.ts'
+import { notifyUsers } from './userEvents.ts'
+import { hasRole, isWorkspaceMember, requireWorkspace, workspaceMemberIds } from './workspaces.ts'
 import { avatarUrl } from '../shared/avatar.ts'
 import {
   MAX_FOLDER_DEPTH,
@@ -213,7 +214,10 @@ folderRouter.patch('/:id/folders/:folderId', async (req, res) => {
       }
     }
   }
-  if (name !== undefined && name !== folder.name) folders.renameFolder(folder, name)
+  if (name !== undefined && name !== folder.name) {
+    await folders.renameFolder(folder, name)
+    afterCommit(() => notifyUsers(workspaceMemberIds(ws.id), { type: 'canvases' }))
+  }
   res.json(await detailOf(folder, req.user!.id))
 })
 

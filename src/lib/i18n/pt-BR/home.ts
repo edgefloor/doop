@@ -224,5 +224,6 @@ export const home: Catalog['home'] = {
   moving: 'Movendo…',
   moveCanvas: 'Mover canvas',
   moveFailed: 'Não foi possível mover o canvas',
+  deleteChanged: 'Este canvas mudou. Confira as alterações antes de excluir.',
   deleteFailed: 'Não foi possível excluir o canvas',
 }

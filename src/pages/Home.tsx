@@ -10,7 +10,7 @@ import type { ClientCanvas, CanvasMeta, WorkspaceSummary } from '../../shared/ty
 import { folderRoleAllows, type FolderSummary } from '../../shared/folders'
 import { colorFor } from '../../shared/types'
 import { MAX_CANVAS_NAME } from '../../shared/pages'
-import { api, errorMessage, paywalledWorkspace } from '../lib/api'
+import { api, ApiError, errorMessage, paywalledWorkspace } from '../lib/api'
 import { authClient } from '../lib/auth'
 import { focusComposerOnClick, useCanvasLayout } from '../hooks/use-mobile'
 import { useUserEvents } from '../hooks/use-user-events'
@@ -467,17 +467,21 @@ export function Home() {
     )
   }
 
-  async function deletePermanently(id: string) {
+  async function deletePermanently(id: string, expectedUpdatedAt: number) {
     if (deletingId) return
     setDeletingId(id)
     try {
-      await api.deleteCanvas(id)
+      await api.deleteCanvas(id, expectedUpdatedAt)
       setCanvases((list) => list?.filter((canvas) => canvas.id !== id) ?? null)
       posthog.capture('canvas_deleted')
       closeTab(id, location.pathname)
     } catch (error) {
-      console.error(error)
-      showToast(t('home.deleteFailed'))
+      if (error instanceof ApiError && error.status === 409) {
+        showToast(t('home.deleteChanged'))
+      } else {
+        console.error(error)
+        showToast(t('home.deleteFailed'))
+      }
     } finally {
       setDeletingId(undefined)
       reload()
@@ -1217,6 +1221,7 @@ export function Home() {
             setRenameCanvas(null)
             setCanvases((list) => list?.map((c) => (c.id === id ? { ...c, name } : c)) ?? list)
             renameTab(id, name)
+            reload()
           }}
         />
       )}
@@ -1251,7 +1256,8 @@ export function Home() {
             /* in the list before the view opens it: a folder the list does not know drops the view */
             keepFolder(folder)
             loadFolders(folder.workspaceId)
-            if (!naming.folder) setScope(`ws:${folder.workspaceId}/${folder.id}`)
+            if (naming.folder) reload()
+            else setScope(`ws:${folder.workspaceId}/${folder.id}`)
           }}
         />
       )}

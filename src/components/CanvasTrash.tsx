@@ -43,7 +43,7 @@ export function CanvasTrash({
   onOpen: (canvas: CanvasMeta, item: HTMLElement) => void
   onRestore: (canvas: CanvasMeta) => void
   deletingId?: string
-  onDelete: (id: string) => void
+  onDelete: (id: string, expectedUpdatedAt: number) => void
   onClear: () => void
 }) {
   const t = useT()
@@ -62,9 +62,18 @@ export function CanvasTrash({
   const index = useMemo(() => indexCanvases(canvases, workspaces), [canvases, workspaces])
   const results = useMemo(() => searchCanvases(index, query), [index, query])
   const unavailable = t('inspector.noImagePreview')
-  const [confirmId, setConfirmId] = useState<string>()
-  const target = confirmId ? results.find(({ canvas }) => canvas.id === confirmId && canvas.canManage) : undefined
-  if (confirmId && !target) setConfirmId(undefined)
+  // A refresh may invalidate the warning, but must never silently change what it authorizes.
+  const [review, setReview] = useState<{ id: string; updatedAt: number; location: string }>()
+  const target =
+    review &&
+    results.find(
+      (hit) =>
+        hit.canvas.id === review.id &&
+        hit.canvas.canManage &&
+        hit.canvas.updatedAt === review.updatedAt &&
+        locationOf(hit, t) === review.location,
+    )
+  if (review && !target) setReview(undefined)
 
   if (!results.length)
     return (
@@ -178,7 +187,10 @@ export function CanvasTrash({
                         <HistoryIcon /> {t('home.restoreCanvas')}
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem tone="danger" onSelect={() => setConfirmId(canvas.id)}>
+                      <DropdownMenuItem
+                        tone="danger"
+                        onSelect={() => setReview({ id: canvas.id, updatedAt: canvas.updatedAt, location })}
+                      >
                         <TrashIcon /> {t('home.deleteForever')}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
@@ -189,10 +201,10 @@ export function CanvasTrash({
           )
         })}
       </div>
-      {target && (
+      {review && target && (
         <ConfirmDialog
           open
-          onOpenChange={(open) => !open && setConfirmId(undefined)}
+          onOpenChange={(open) => !open && setReview(undefined)}
           title={<span className="wrap-anywhere">{t('home.deleteTitle', { name: target.canvas.name })}</span>}
           description={
             <>
@@ -216,7 +228,7 @@ export function CanvasTrash({
           }
           confirmLabel={t('home.deleteForever')}
           destructive
-          onConfirm={() => onDelete(target.canvas.id)}
+          onConfirm={() => onDelete(review.id, review.updatedAt)}
         />
       )}
     </>

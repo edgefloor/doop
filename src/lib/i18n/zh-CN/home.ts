@@ -216,5 +216,6 @@ export const home: Catalog['home'] = {
   moving: '移动中…',
   moveCanvas: '移动画布',
   moveFailed: '无法移动画布',
+  deleteChanged: '画布已更改。请重新查看后再删除。',
   deleteFailed: '无法删除画布',
 }

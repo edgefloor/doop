@@ -424,7 +424,11 @@ export function mountCanvasRoutes(app: express.Express): void {
        before they can be destroyed */
     if (!c.ownerId) return res.status(403).json({ error: 'claim it first' })
     if (!(await canManageCanvas(req.user!.id, c))) return res.status(403).json({ error: 'not yours' })
-    await actions.deleteCanvas(c.id)
+    // Home confirms the version it displayed. Older API clients may omit the precondition.
+    const expectedUpdatedAt: unknown = req.body?.expectedUpdatedAt
+    if (expectedUpdatedAt !== undefined && typeof expectedUpdatedAt !== 'number')
+      return res.status(400).json({ error: 'expectedUpdatedAt must be a number' })
+    if (!(await actions.deleteCanvas(c.id, expectedUpdatedAt))) return res.status(409).json({ error: 'canvas_changed' })
     res.json({ ok: true })
   })
 

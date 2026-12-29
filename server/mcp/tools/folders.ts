@@ -109,7 +109,12 @@ export function registerFolderTools(server: McpServer, ctx: ToolContext): void {
       if (!folder) return noFolder(folder_id)
       if (!(await canManageFolder(ownerId, folder.id)))
         return err(`this account cannot rename the folder "${folder.name}": ${WHO_MANAGES}`)
-      if (name !== folder.name) folders.renameFolder(folder, name)
+      if (name !== folder.name) {
+        await folders.renameFolder(folder, name)
+        afterCommit(() =>
+          userEvents.notifyUsers(workspaces.workspaceMemberIds(folder.workspaceId), { type: 'canvases' }),
+        )
+      }
       return text(await listed(folder))
     },
   )
