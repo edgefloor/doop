@@ -1880,10 +1880,32 @@ function expandOverride(html: string, ctx: EngineContext, depth: number | undefi
   return out
 }
 
-function expandOne(html: string, span: UseSpan, ctx: EngineContext, stack: string[], depth: number): string {
+/** Outermost uses interpreted as in a whole write. Only content assigned to
+ * a slot contributes children, so callers follow those parts separately. */
+export function* useAssignments(html: string, ctx: EngineContext) {
+  if (indexOfAscii(html, `<${USE_TAG}`) === -1) return
+  const opaque = opaqueRanges(html)
+  const insideTag = tagWalker(html, opaque)
+  for (
+    let span = nextUse(html, 0, opaque, insideTag, true);
+    span;
+    span = nextUse(html, span.end, opaque, insideTag, true)
+  ) {
+    const use = parseUse(html, span)
+    const def = use && ctx.find(attrOf(use, 'component') ?? '')
+    const parts = use && def ? overridesFromUseAttrs(use, def, ctx).parts : undefined
+    yield { start: span.start, end: span.end, def, parts }
+  }
+}
+
+function parseUse(html: string, span: UseSpan) {
   const openTag = html.slice(span.start, span.openEnd + 1).replace(/\/>$/, '>')
   const inner = span.selfClosing ? '' : html.slice(span.openEnd + 1, span.closeStart)
-  const use = elementKids(parseFragment(`${openTag}${inner}</${USE_TAG}>`))[0]
+  return elementKids(parseFragment(`${openTag}${inner}</${USE_TAG}>`))[0]
+}
+
+function expandOne(html: string, span: UseSpan, ctx: EngineContext, stack: string[], depth: number): string {
+  const use = parseUse(html, span)
   /* stored HTML being read back: the reference stays, as a placeholder that keeps its text */
   const lost = (ref: string, why: string) => ctx.lost?.(html.slice(span.start, span.end), ref, why) ?? ''
   if (!use) {

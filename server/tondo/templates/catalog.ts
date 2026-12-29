@@ -1,7 +1,12 @@
 import { and, desc, eq, isNull } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
-import type { BrandApplication, ResourceVisibility } from '../../../shared/tondoResources.ts'
-import type { TemplateInstance, TemplatePublish, TemplateSummary } from '../../../shared/tondoTemplates.ts'
+import type { BrandApplication, ResourceVersion, ResourceVisibility } from '../../../shared/tondoResources.ts'
+import type {
+  TemplateInstance,
+  TemplatePreview,
+  TemplatePublish,
+  TemplateSummary,
+} from '../../../shared/tondoTemplates.ts'
 import { canEditCanvas } from '../../access.ts'
 import { placeCanvas } from '../../canvasBackend.ts'
 import { db } from '../../db/index.ts'
@@ -10,9 +15,9 @@ import { assets, canvases, templateCopies as copies, templateVersions as version
 import { transaction } from '../../journal.ts'
 import { store } from '../../store.ts'
 import type { CatalogMember, ResourceCatalog, TemplateCatalog } from '../catalog.ts'
-import { permissions, privateHome, requireSource, TemplateError, visibleTo } from './access.ts'
+import { canCopy, permissions, privateHome, requireSource, TemplateError, visibleTo } from './access.ts'
 import { copyFiles } from './files.ts'
-import { rekey, snapshot } from './snapshot.ts'
+import { rekey, selectDesign, snapshot, sourceChoices } from './snapshot.ts'
 import { instance } from './validation.ts'
 
 const choice = { id: versions.id, version: versions.version, name: versions.name, visibility: versions.visibility }
@@ -30,6 +35,17 @@ export async function list(member: CatalogMember) {
     canPublish: publisher === member.userId && scopes.includes(item.visibility),
   }))
   return { items, scopes }
+}
+
+function visibleVersion(member: CatalogMember, template: ResourceVersion) {
+  return and(visibleTo(member), eq(versions.id, template.id), eq(versions.version, template.version))
+}
+
+export async function preview(member: CatalogMember, template: ResourceVersion): Promise<TemplatePreview> {
+  await permissions(member)
+  const [version] = await db.select({ design: versions.design }).from(versions).where(visibleVersion(member, template))
+  if (!version) throw new TemplateError(404, 'Template version unavailable.')
+  return { ...sourceChoices(version.design), canCopy: canCopy(member) }
 }
 
 async function requireBrand(
@@ -131,14 +147,25 @@ async function restore(catalog: ResourceCatalog, member: CatalogMember, input: T
   const [version] = await db
     .select({ design: versions.design, files: versions.files, details: versions.details })
     .from(versions)
-    .where(and(visibleTo(member), eq(versions.id, template.id), eq(versions.version, template.version)))
+    .where(visibleVersion(member, template))
   if (!version) throw new TemplateError(404, 'Template version unavailable.')
+  const design = input.selection
+    ? { ...version.design, ...(await selectDesign(version.design, input.selection)) }
+    : version.design
   const brand = input.brand ?? version.details.brand
   const provider = brand && (await requireBrand(catalog, member, brand))
   const workspace = workspaceId ?? ''
   const request = and(eq(copies.userId, userId), eq(copies.workspace, workspace), eq(copies.requestId, requestId))
   const canvasId = nanoid(10)
-  const payload = JSON.stringify(input)
+  // The validated subset is already in publication order. A caller retrying
+  // the same request ID may have enumerated its pages or frames differently.
+  const payload = JSON.stringify({
+    ...input,
+    selection: input.selection && {
+      pageIds: design.pages!.map((page) => page.id),
+      frameIds: design.frames.map((frame) => frame.id),
+    },
+  })
   const [claimed] = await db
     .insert(copies)
     .values({ userId, workspace, requestId, canvasId, input: payload })
@@ -160,12 +187,12 @@ async function restore(catalog: ResourceCatalog, member: CatalogMember, input: T
     return { canvasId: prior.canvasId }
   }
 
-  const design = version.design
   let copied: Awaited<ReturnType<typeof copyFiles>> | undefined
   let saved = false
   try {
     const now = Date.now()
-    rekey(design, canvasId, by, now)
+    const sourceFrames = input.selection && new Set(version.design.frames.map((frame) => frame.id))
+    rekey(design, canvasId, by, now, sourceFrames)
     copied = await copyFiles(design, userId, { files: version.files })
     design.name = name
     design.ownerId = userId
