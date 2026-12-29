@@ -1,8 +1,11 @@
 import type { BrandApplication, ResourceChoice, ResourceVersion, ResourceVisibility } from './tondoResources.ts'
 
+type Selection = { pageIds: string[]; frameIds: string[] }
+
 export type TemplatePublish = {
   canvasId: string
-  selection?: { pageIds: string[]; frameIds: string[] }
+  /** Only a fully selected inventory reviewed by the publisher includes unused components. */
+  selection?: Selection & { wholeCanvas?: true }
   /** Present only when publishing a new version of an existing template. */
   id?: string
   name: string
@@ -41,7 +44,7 @@ export type TemplatePreview = TemplateSource & { canCopy: boolean }
 
 export type TemplateInstance = {
   template: ResourceVersion
-  selection?: TemplatePublish['selection']
+  selection?: Selection
   name: string
   requestId: string
   brand?: BrandApplication

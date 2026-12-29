@@ -64,6 +64,7 @@ it('preserves the workspace when browsing and selecting a subset of a source can
   expect(fetch).toHaveBeenCalledWith('/api/tondo/templates/source/mine?workspaceId=ws%2B1', expect.anything())
   const boxes = container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
   expect(boxes).toHaveLength(5)
+  expect(changed).toHaveBeenLastCalledWith({ pageIds: ['a', 'b'], frameIds: ['x', 'y', 'z'], wholeCanvas: true })
   await act(async () => boxes[0]!.click())
   expect(container.textContent).toContain('Includes required components')
   expect(changed).toHaveBeenLastCalledWith({ pageIds: ['b'], frameIds: ['z'] })
@@ -185,6 +186,44 @@ it('retries an interrupted launch with the same request ID and chosen historical
     name: 'First',
     requestId: expect.any(String),
   })
+})
+
+it('retries the original request after restoring the default kit mode', async () => {
+  const posted: TemplateInstance[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === resourceChoices.brands)
+      return Response.json({ items: [{ ...brand.kit, name: 'Studio', visibility: 'platform' }] })
+    if (url.endsWith('/preview'))
+      return Response.json({
+        canCopy: true,
+        pages: [{ id: 'p', name: 'Page' }],
+        frames: [{ id: 'f', pageId: 'p', name: 'Intro', width: 390, height: 844 }],
+      })
+    posted.push(JSON.parse(String(init.body)))
+    throw new TypeError('Response lost')
+  })
+  const selected = { ...item, brand }
+  await act(async () =>
+    root.render(<TemplateDetail workspaceId={null} versions={[selected]} selected={selected} onClose={vi.fn()} />),
+  )
+  const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+  const submit = dialog.querySelector<HTMLButtonElement>('button[type=submit]')!
+  const choose = (label: string) =>
+    act(async () =>
+      Array.from(dialog.querySelectorAll('button'))
+        .find((button) => button.textContent === label)!
+        .click(),
+    )
+  await act(async () => submit.click())
+  await choose('Copy kit')
+  await act(async () => submit.click())
+  await choose('Link kit')
+  await act(async () => submit.click())
+  expect(posted).toHaveLength(3)
+  expect(posted[0]).not.toHaveProperty('brand')
+  expect(posted[1]!.brand).toEqual({ kit: brand.kit, mode: 'copy' })
+  expect(posted[1]!.requestId).not.toBe(posted[0]!.requestId)
+  expect(posted[2]).toEqual(posted[0])
 })
 
 it('reuses a lost copy request only for the same selection and version, regardless of toggle order', async () => {

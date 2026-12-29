@@ -225,6 +225,59 @@ async function revealPart(copy: Canvas): Promise<string> {
   return edited.frames[0].html
 }
 
+it('keeps the reviewed subset private when an excluded main is deleted before publishing', async () => {
+  const source = await ok(owner.post('/api/canvases', { name: 'Plans' }))
+  const url = '/api/canvases/' + source.id
+  const image = await ok(
+    owner.req(url + '/assets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: Buffer.from(png, 'base64'),
+    }),
+  )
+  const frame = await ok(owner.post(url + '/frames', { name: 'Public', html: '<div>Coming soon</div>' }))
+  const draft = await ok(
+    owner.post(url + '/frames', {
+      name: 'Draft',
+      html: `<div data-tondo-id="tagone">Internal rate<img src="${image.url}"></div>`,
+    }),
+  )
+  await ok(owner.post(url + '/components', { name: 'Pricing', frameId: draft.id, element: 'tagone' }))
+  expect((await owner.post(url + '/members', { email: 'templates-student@test.dev' })).status).toBe(200)
+  const reviewed = await ok(owner.get(root + '/source/' + source.id))
+  expect(reviewed.pages).toHaveLength(1)
+  expect(reviewed.frames).toHaveLength(2)
+  const selection = { pageIds: [frame.pageId], frameIds: [frame.id] }
+  expect((await student.delete('/api/frames/' + draft.id)).status).toBe(200)
+
+  const body = { ...publish, canvasId: source.id }
+  const { id } = await ok(owner.post(root, { ...body, selection }))
+  // The main is gone, but the definition and its file still exist in the full canvas.
+  const allReviewed = { ...body, id, selection: { ...selection, wholeCanvas: true } }
+  await ok(owner.post(root, allReviewed))
+  // A new, unseen frame also makes that same full selection a subset.
+  await ok(owner.post(url + '/frames', { name: 'New draft' }))
+  await ok(owner.post(root, allReviewed))
+  await server.settleWrites()
+  const [selected, full, stale] = await server.sql(
+    `SELECT design, files FROM tondo_template_versions WHERE id = '${id}' ORDER BY version`,
+  )
+  expect((full!.design as Canvas).components).toMatchObject([{ name: 'Pricing' }])
+  expect(full!.files).toMatchObject([{ ext: 'png' }])
+  const result = await ok(
+    owner.post(root + '/instantiate', { template: { id, version: 1 }, requestId: id, name: 'Public only' }),
+  )
+  const copy: Canvas = await ok(owner.get('/api/canvases/' + result.canvasId))
+  for (const canvas of [selected!.design as Canvas, stale!.design as Canvas, copy]) {
+    expect(canvas.frames).toMatchObject([{ name: 'Public' }])
+    expect.soft(canvas.components ?? []).toEqual([])
+    expect.soft(JSON.stringify(canvas)).not.toContain('Internal rate')
+  }
+  expect.soft(selected!.files).toEqual([])
+  expect.soft(stale!.files).toEqual([])
+  expect(await server.sql(`SELECT ext FROM assets WHERE canvas_id = '${copy.id}'`)).toEqual([])
+})
+
 it('keeps private definitions and assets out of selections with unrelated HTML attributes', async () => {
   const source = await ok(owner.post('/api/canvases', { name: 'Plans' }))
   const url = '/api/canvases/' + source.id

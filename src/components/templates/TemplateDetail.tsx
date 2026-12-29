@@ -90,10 +90,18 @@ export function TemplateDetail({ versions, selected, initialSearch, workspaceId,
     setBusy(true)
     setError(undefined)
     try {
+      // Returning to the pinned kit and mode is the same request as leaving them untouched.
+      const brand = draft?.brand
+      const usesDefault =
+        brand &&
+        item.brand &&
+        brand.mode === item.brand.mode &&
+        brand.kit.id === item.brand.kit.id &&
+        brand.kit.version === item.brand.kit.version
       const input = {
         template: { id: item.id, version: item.version },
         name: canvasName,
-        brand: draft?.brand,
+        brand: usesDefault ? undefined : brand,
         selection: partial
           ? {
               pageIds: selectedIdsInOrder(preview.pages, selection.pageIds),

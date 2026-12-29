@@ -26,7 +26,11 @@ export function TemplateContents({ canvasId, workspaceId, busy, onBusy, selectio
   // frame while the dialog is open, and it must not be published unseen.
   const sourceLoaded = useEffectEvent((data: TemplateSource) => {
     setSource(data)
-    onChange({ pageIds: data.pages.map((page) => page.id), frameIds: data.frames.map((frame) => frame.id) })
+    onChange({
+      pageIds: data.pages.map((page) => page.id),
+      frameIds: data.frames.map((frame) => frame.id),
+      wholeCanvas: true,
+    })
   })
   useEffect(() => {
     let live = true
@@ -60,10 +64,7 @@ export function TemplateContents({ canvasId, workspaceId, busy, onBusy, selectio
       </div>
     )
 
-  const partial =
-    selection &&
-    selection.frameIds.length > 0 &&
-    (selection.frameIds.length < source.frames.length || selection.pageIds.length < source.pages.length)
+  const partial = selection && selection.frameIds.length > 0 && !selection.wholeCanvas
 
   async function renderCover(frameId: string) {
     setFailed(false)
@@ -88,7 +89,10 @@ export function TemplateContents({ canvasId, workspaceId, busy, onBusy, selectio
         <TemplateSelection
           source={source}
           selection={selection}
-          onChange={onChange}
+          onChange={({ pageIds, frameIds }) => {
+            const all = pageIds.length === source.pages.length && frameIds.length === source.frames.length
+            onChange(all ? { pageIds, frameIds, wholeCanvas: true } : { pageIds, frameIds })
+          }}
           busy={busy}
           rendering={rendering}
           onRenderCover={(frameId) => void renderCover(frameId)}

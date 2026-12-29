@@ -27,7 +27,8 @@ A partial publication or copy keeps all tokens and guidelines. It includes selec
 components used by the selection (including hidden swaps), their nested dependencies and referenced
 assets. Ordinary HTML attributes such as `component` on a `div` do not pull in a definition. Prototype
 links to omitted frames are removed. If a copy response is lost, retry in the same dialog with the
-same settings. Selecting the same pages and frames in a different order recovers the original copy.
+same settings. Selecting the same pages and frames in a different order or switching back to the
+default kit and mode recovers the original copy.
 
 ## Access and storage
 
@@ -38,6 +39,10 @@ same settings. Selecting the same pages and frames in a different order recovers
   On an independent installation, choose the workspace in Templates to see its catalog.
   Copies go to personal space because the workspace root is shared. If workspace policy requires
   a shared destination, the server refuses the copy.
+- The publisher sends the reviewed IDs and sets `selection.wholeCanvas` only when every page and
+  frame is selected. Including unused components requires this flag and a matching live inventory,
+  or omitting `selection` to publish the entire current canvas. Deleting an excluded frame cannot
+  broaden a subset.
 - Each version stores a detached design and its own file manifest. A copy receives fresh
   identifiers and assets. Editing or deleting the source leaves published versions intact.
   Public external resources still depend on their hosts. The hosted Community gallery stays disabled.

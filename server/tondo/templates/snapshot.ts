@@ -79,12 +79,11 @@ export async function selectDesign(source: Canvas, selection?: TemplatePublish['
 
   const guides = source.guides?.filter((guide) => !pageIds || pageIds.has(guide.pageId))
   let components = source.components?.filter((def) => def.status !== 'deleted')
-  if (
-    frameIds &&
-    components?.length &&
-    (frames.length !== source.frames.length || pages.length !== canvasPages(source).length)
-  )
-    components = requiredComponents(components, frames, frameIds)
+  // Deleting an excluded frame leaves its components behind. Matching the
+  // live inventory alone cannot promote a reviewed subset to a full canvas.
+  const wholeCanvas =
+    selection?.wholeCanvas && frames.length === source.frames.length && pages.length === canvasPages(source).length
+  if (frameIds && components?.length && !wholeCanvas) components = requiredComponents(components, frames, frameIds)
   return { pages, frames, guides, components }
 }
 

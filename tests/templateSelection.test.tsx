@@ -142,7 +142,10 @@ it('drops a generated cover when its frame is excluded, even if later reselected
   await act(async () => box('Checkout').click())
   await act(async () => document.querySelector<HTMLButtonElement>('button[type=submit]')!.click())
   expect(submitted).toHaveBeenCalledWith(
-    expect.objectContaining({ cover: null, selection: { pageIds: ['b', 'c', 'a'], frameIds: ['z', 'x', 'y'] } }),
+    expect.objectContaining({
+      cover: null,
+      selection: { pageIds: ['b', 'c', 'a'], frameIds: ['z', 'x', 'y'], wholeCanvas: true },
+    }),
   )
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('source/project'))).toHaveLength(1)
 })

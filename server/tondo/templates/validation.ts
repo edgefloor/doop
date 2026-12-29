@@ -17,7 +17,7 @@ const ids = z
   .array(id)
   .nonempty()
   .refine((values) => new Set(values).size === values.length)
-const selection = z.strictObject({ pageIds: ids, frameIds: ids }).optional()
+const selection = z.strictObject({ pageIds: ids, frameIds: ids })
 const brand = z.strictObject({ kit: version, mode: z.enum(['linked', 'copy']) })
 const name = z.string().trim().min(1).max(MAX_CANVAS_NAME)
 const label = (max: number) => z.string().trim().max(max).transform(catalogText)
@@ -50,12 +50,12 @@ export const publication: z.ZodType<TemplatePublish> = z.strictObject({
   cover: cover.nullable(),
   brand: brand.optional(),
   lesson: version.optional(),
-  selection,
+  selection: selection.extend({ wholeCanvas: z.literal(true).optional() }).optional(),
 })
 
 export const instance: z.ZodType<TemplateInstance> = z.strictObject({
   template: version,
-  selection,
+  selection: selection.optional(),
   name,
   requestId: id,
   brand: brand.optional(),
