@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Frame } from '../../shared/types'
 import { useMobileDetail } from '../hooks/use-mobile-detail'
-import { colorAlpha, colorWithAlpha, rgbToHex } from '../lib/cssValues'
+import { rgbToHex } from '../lib/cssValues'
 import { editorSession } from '../lib/editorSession'
 import type { ElementInfo, StylePatch } from '../lib/frameBridge'
 import { undo, redo } from '../lib/history'
@@ -12,6 +12,7 @@ import { ancestorsOf, findLayer, layerName, layerTreeOf, type LayerNode } from '
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { cn } from '../lib/utils'
 import { fillOf, fillPatch, PickedDesign } from './ElementPanel'
+import { textColor, textPicker } from './TextContrast'
 import { LayerKindIcon } from './LayerKindIcon'
 import { MobileLabel } from './MobileLabel'
 import { MobileTypeControls } from './MobileTypeControls'
@@ -197,14 +198,10 @@ function MobileProperties({
   const text = info.hasText && !appearance
   const { fill, fillAlpha } = fillOf(info)
   const mixed = text && info.textMixed?.color
-  const color = text ? (mixed ? null : rgbToHex(info.color)) : fillAlpha ? fill : null
+  const color = text ? (mixed ? null : rgbToHex(info.color, true)) : fillAlpha ? fill : null
   const label = text ? t('canvas.textColor') : t('inspector.fillColor')
   const commitColor = (value: string | null) =>
-    apply(
-      text
-        ? { color: value ? colorWithAlpha(value, colorAlpha(info.color) || 1) : null }
-        : fillPatch(info, value, fillAlpha || 1),
-    )
+    apply(text ? { color: textColor(info, value) } : fillPatch(info, value, fillAlpha || 1))
   if (picker && (text || canFill))
     return (
       <div className="grid gap-2 [&_[data-field]]:h-11 [&_input]:text-heading [&_[role=combobox]]:h-11 [&_.fill-picker]:h-32! [&_.react-colorful__hue]:h-5!">
@@ -212,7 +209,12 @@ function MobileProperties({
           <ArrowLeftIcon />
           {label}
         </Button>
-        <ColorPicker color={color ?? '#ffffff'} onChange={commitColor} commitOnEnd />
+        <ColorPicker
+          color={color ?? '#ffffff'}
+          onChange={commitColor}
+          commitOnEnd
+          {...(text && textPicker(info, (color) => apply({ color })))}
+        />
       </div>
     )
   return (
