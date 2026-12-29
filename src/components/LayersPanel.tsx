@@ -12,7 +12,7 @@ import {
 } from 'react'
 import type { Frame } from '../../shared/types'
 import type { WireComponentDef } from '../../shared/components'
-import { canEditOpenCanvas, pickedSelectors, useStore, type State } from '../lib/store'
+import { canEditSelection, pickedSelectors, useStore, type State } from '../lib/store'
 import { layerPlacement } from '../lib/frameBridge'
 import { currentPageCanvas, usePageFramesIgnoringBoxes, usePageLoading } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
@@ -257,7 +257,7 @@ export function LayersPanel({
   const tab = useStore((s) => s.layersTab)
   const setTab = useStore((s) => s.setLayersTab)
   /* view and comment links browse the tree; nothing in it moves or changes */
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = useStore((s) => !canEditSelection(s))
   /* the Components tab wears a dot while its library waits on someone: changes
      not yet published, or published updates not yet taken */
   const canvasId = useStore((s) => s.canvas?.id)
@@ -1081,7 +1081,7 @@ function FrameRow({
   onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void
 }) {
   const { frame } = row
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = useStore((s) => !canEditSelection(s))
   const { label, startRename } = useItemRename(frame.name, !readOnly && !frame.locked, (value) =>
     renameFrame(frame.id, value),
   )
@@ -1188,7 +1188,7 @@ function NodeRow({
   onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void
 }) {
   const { frame, node } = row
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = useStore((s) => !canEditSelection(s))
   const internal = useStore((s) => !!s.canvas?.propertyWriter && !!node.internal)
   const hasChildren = node.children.length > 0
   const component = useStore((s) =>

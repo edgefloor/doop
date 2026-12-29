@@ -10,7 +10,7 @@ import { copyFramePng } from '../lib/frameExport'
 import { getExportSettings } from '../lib/exportSettings'
 import { deleteFramesTracked } from '../lib/history'
 import { cutFrames, setFramesHidden, setFramesLocked } from '../lib/layerEdits'
-import { canApproveOpenCanvas, canEditOpenCanvas, useStore } from '../lib/store'
+import { canApproveOpenCanvas, canEditSelection, useStore } from '../lib/store'
 import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
 import { frameStatusOf, isSignOff, type FrameStatus } from '../../shared/frameStatuses'
 import { StatusDot } from './FrameApproval'
@@ -134,8 +134,9 @@ function FrameMenuItems({
   /* a right-click inside a multi-selection acts on the whole group */
   const selectedIds = useStore((s) => s.selectedIds)
   /* a view or comment link keeps the items that only read the frame */
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
-  const approver = useStore(canApproveOpenCanvas)
+  const readOnly = useStore((s) => !canEditSelection(s))
+  const inspecting = useStore((s) => s.tool === 'inspect')
+  const approver = useStore(canApproveOpenCanvas) && !inspecting
   const isThumbnail = useStore((s) => s.canvas?.thumbnailFrameId === frame.id)
   const groupIds = selectedIds.includes(frame.id) ? selectedIds : [frame.id]
   const groupSize = groupIds.length
@@ -234,7 +235,7 @@ function FrameMenuItems({
         readOnly={readOnly}
         scope={scopeFromTargets(groupIds.map((frameId) => ({ frameId })))!}
       />
-      {element && (
+      {element && (element.elementId || !inspecting) && (
         <ContextMenuItem onSelect={() => void copyElementLink(frame, element)}>
           {t('stage.copyLinkToElement')}
         </ContextMenuItem>

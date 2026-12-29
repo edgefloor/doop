@@ -29,7 +29,7 @@ import { copyElementLink } from '../elementLink'
 import { copyElementPng, copyFramePng } from '../frameExport'
 import { getExportSettings } from '../exportSettings'
 import { trackPngCopy } from '../exportEvents'
-import { elementExportTarget, isElementLocked } from '../layers'
+import { elementIdAt, elementExportTarget, isElementLocked } from '../layers'
 import type { Chord } from './chords'
 import { IS_MAC, matchesChord, type KeyInput } from './chords'
 import {
@@ -196,14 +196,21 @@ function copyLink(): boolean {
   const p = pickedLayers()
   const selector = p?.selectors[p.selectors.length - 1]
   if (p && selector) {
-    void copyElementLink(p.frame, { selector })
+    // During inspection a link must never stamp the design.
+    const elementId = store().tool === 'inspect' ? elementIdAt(p.frame.html, selector) : undefined
+    if (elementId === null) return copyFrameLink(p.frame.id, p.frame.canvasId)
+    void copyElementLink(p.frame, { selector, elementId })
     return true
   }
   const frames = selectedFrames()
   const frame = frames.length === 1 ? frames[0] : undefined
   if (!frame) return false
+  return copyFrameLink(frame.id, frame.canvasId)
+}
+
+function copyFrameLink(frameId: string, canvasId: string) {
   navigator.clipboard
-    .writeText(`${location.origin}/c/${frame.canvasId}?frame=${frame.id}`)
+    .writeText(`${location.origin}/c/${canvasId}?frame=${frameId}`)
     .then(() => store().pushNotice(t('stage.linkCopied')))
     .catch(console.error)
   return true

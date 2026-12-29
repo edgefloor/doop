@@ -308,7 +308,7 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     await resize(page, 901, 'touch')
     await openCanvasPage(page, [board])
     const rail = await measure(901)
-    expect(rail.parts).toHaveLength(11)
+    expect(rail.parts).toHaveLength(12)
     expect(await measure(900)).toEqual(rail)
   })
 
