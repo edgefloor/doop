@@ -20,8 +20,10 @@ page: [INDEX.md](INDEX.md).
   the frame to the server, since it would be a hole in the picture),
   and the SVG is drawn onto a canvas at 2x from a data: URL (a blob: URL taints the canvas in
   Chromium) and encoded. For local PNG and JPEG, a scriptless, offline iframe resolves the document
-  background after inlining. It paints once across the frame, keeping the root box as the origin and
-  size for tiled fills, even with a short body. Ordinary frames sit on white as in the editor.
+  background after inlining. It paints once across the frame, even with a short body. Each image
+  uses the root’s border, padding or content box for positioning and tiling. Elements and generated
+  content that explicitly inherit the background keep their own paint. Cancelling during font loading
+  releases the measurement iframe. Ordinary frames sit on white as in the editor.
   Local PNGs of standalone canvas elements retain transparent pixels. If a resource cannot be fetched
   (an image host without CORS), the render rejects and export falls back to `/i/<id>.<ext>`.
   An element inside a frame exports

@@ -120,6 +120,89 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
     expect(out.block).toEqual([0, 0, 255, 255])
   })
 
+  it('keeps the translucent root coat inherited by the short body', async () => {
+    const html = `<style>
+      html { background: #ff000080 }
+      body { margin: 0; height: 100px; background: inherit }
+    </style><body></body>`
+    const out = await render({ html })
+    expect(out.block).toEqual([255, 63, 63, 255])
+    expect(out.paper).toEqual([255, 127, 127, 255])
+  })
+
+  it('keeps a translucent image inherited from the propagated body', async () => {
+    const html = `<style>
+      body { margin: 0; background: linear-gradient(#ff000080, #ff000080) }
+      main { height: 100px; background-image: inherit }
+    </style><main></main>`
+    const out = await render({ html })
+    expect(out.block).toEqual([255, 63, 63, 255])
+    expect(out.paper).toEqual([255, 127, 127, 255])
+  })
+
+  it('positions a content-box gradient inside the root padding', async () => {
+    const html = `<style>
+      html { padding-left: 20px; background: linear-gradient(to right, red 40px, blue 40px) no-repeat;
+             background-origin: content-box }
+      body { margin: 0; height: 100px }
+    </style><body></body>`
+    const out = await render({ html })
+    expect(out.topLeft).toEqual([255, 255, 255, 255])
+    expect(out.block).toEqual([255, 0, 0, 255])
+    expect(out.picked).toEqual([0, 0, 255, 255])
+  })
+
+  it('keeps inherited paint on generated content when the body supplies the canvas', async () => {
+    const html = `<style>
+      body { margin: 0; background: #ff000080 }
+      body::after { content: ""; display: block; height: 100px; background: inherit }
+    </style><body></body>`
+    const out = await render({ html })
+    expect(out.block).toEqual([255, 63, 63, 255])
+    expect(out.paper).toEqual([255, 127, 127, 255])
+  })
+
+  it('keeps the root margin and each layer’s origin in a clipped 2x export', async () => {
+    const html = `<style>
+      html { margin: 10px; padding: 20px; border: 10px solid transparent;
+        background: linear-gradient(90deg, red 40px, transparent 40px) no-repeat content-box,
+                    linear-gradient(blue, blue) no-repeat padding-box,
+                    linear-gradient(green, green) no-repeat border-box }
+      body { margin: 0; height: 100px }
+    </style><body></body>`
+    const out = await render({ html, scale: 2, clip: { x: 10, y: 50, width: 200, height: 100 } })
+    expect(out.topLeft).toEqual([0, 128, 0, 255])
+    expect(out.block).toEqual([255, 0, 0, 255])
+    expect(out.picked).toEqual([0, 0, 255, 255])
+  })
+
+  it('aborts a stalled font wait and removes the measurement frame', async () => {
+    const result = await page.evaluate(async () => {
+      const controller = new AbortController()
+      const observer = new MutationObserver(() => {
+        const fonts = document.querySelector('iframe')?.contentDocument?.fonts
+        if (!fonts) return
+        observer.disconnect()
+        Object.defineProperty(fonts, 'ready', {
+          get() {
+            queueMicrotask(() => controller.abort(new Error('export cancelled')))
+            return new Promise(() => {})
+          },
+        })
+      })
+      observer.observe(document.body, { childList: true })
+      const { render } = window as unknown as { render: (o: unknown) => Promise<unknown> }
+      const outcome = await Promise.race([
+        render({ html: '<body>Text</body>', signal: controller.signal }).catch((error: Error) => error.message),
+        new Promise((resolve) => {
+          controller.signal.addEventListener('abort', () => setTimeout(() => resolve('stalled'), 0))
+        }),
+      ])
+      return { outcome, frames: document.querySelectorAll('iframe').length }
+    })
+    expect(result).toEqual({ outcome: 'export cancelled', frames: 0 })
+  })
+
   it('paints a translucent :root background only once', async () => {
     const out = await render({ html: '<style>:root { background: #ff000080 }</style>Hello' })
     expect(out.chained).toEqual([255, 127, 127, 255])

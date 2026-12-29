@@ -72,8 +72,8 @@
 
       const frameOf = (id, html) => ({ id, canvasId: 'c', name: 'Raster', x: 0, y: 0, width: 300, height: 300, html })
 
-      async function draw(frame, { scale = 1, type = 'png', clip } = {}) {
-        const blob = await rasterizeFrame(frame, { scale, type, clip })
+      async function draw(frame, { scale = 1, type = 'png', clip, signal } = {}) {
+        const blob = await rasterizeFrame(frame, { scale, type, clip, signal })
         const bitmap = await createImageBitmap(blob)
         const canvas = document.createElement('canvas')
         canvas.width = bitmap.width

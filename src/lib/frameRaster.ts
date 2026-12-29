@@ -1,6 +1,7 @@
 import { isCanvasElementHtml } from '../../shared/canvasPreview'
 import type { Frame } from '../../shared/types'
 import { colorAlphaOf } from '../frame-runtime/cssValues'
+import { splitCss } from './fillOpacity'
 import { snapshotFrame } from './frameBridge'
 import { composeFrame } from './frameCompose'
 import { useStore } from './store'
@@ -200,19 +201,72 @@ async function loadRasterDocument(win: Window, source: Document, signal: AbortSi
 
   // A data: stylesheet can supply the background itself. Intrinsic image
   // and font sizes can change its repeat interval even after inlining.
+  const loaded = new Promise<void>((resolve) => {
+    win.onload = () => resolve()
+  })
   await new Promise<void>((resolve, reject) => {
     const abort = () => reject(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
-    win.onload = () => {
-      signal.removeEventListener('abort', abort)
-      resolve()
-    }
+    // Fonts can still be loading after the window load event.
+    void loaded
+      .then(() => doc.fonts.ready)
+      .then(() => resolve(), reject)
+      .finally(() => signal.removeEventListener('abort', abort))
     doc.documentElement.replaceWith(root)
     doc.close()
   })
-  await doc.fonts.ready
   signal.throwIfAborted()
   return root
+}
+
+/** When the owner's paint moves to the canvas, explicit inheritance
+ *  must still see it. Only direct children and generated content read
+ *  from this owner. An inherit further down will see the restored child. */
+function clearCanvasPaint(win: Window, live: HTMLElement, owner: HTMLElement) {
+  // The offline copy omits metadata. Pair the remaining children in order.
+  const children = owner.querySelectorAll(':scope > :not(meta, link)')
+  const subjects = [
+    ...Array.from(live.children, (child, i) => ({ style: win.getComputedStyle(child), target: children[i] })),
+    ...['::before', '::after'].map((pseudo) => ({ style: win.getComputedStyle(live, pseudo), target: pseudo })),
+  ]
+  const properties = ['background-color', 'background-image']
+  const before = subjects.map(({ style }) => properties.map((name) => style.getPropertyValue(name)))
+  const clear = (el: HTMLElement) => {
+    el.style.setProperty('background-color', 'transparent', 'important')
+    el.style.setProperty('background-image', 'none', 'important')
+  }
+  // Computed styles are live. Pin only properties that actually change.
+  live.style.setProperty('transition', 'none', 'important')
+  clear(live)
+  const rules: string[] = []
+  for (const [i, { style, target }] of subjects.entries()) {
+    for (const [key, property] of properties.entries()) {
+      const value = before[i]![key]!
+      if (value === style.getPropertyValue(property)) continue
+      if (typeof target === 'string') rules.push(`${owner.localName}${target}{${property}:${value}!important}`)
+      else if (target instanceof HTMLElement || target instanceof SVGElement)
+        target.style.setProperty(property, value, 'important')
+    }
+  }
+  if (rules.length) {
+    const sheet = owner.ownerDocument.createElement('style')
+    sheet.textContent = rules.join('\n')
+    owner.ownerDocument.head.append(sheet)
+  }
+  clear(owner)
+}
+
+// The CSS canvas paints to the viewport edges but positions each image
+// against the root's border, padding or content box. Padding on the export
+// layer extends the painted area without changing that positioning box.
+function positioningBox(root: DOMRect, style: CSSStyleDeclaration, origin: string) {
+  const inset = (border: string, padding: string) =>
+    origin === 'border-box' ? 0 : parseFloat(border) + (origin === 'content-box' ? parseFloat(padding) : 0)
+  const left = root.left + inset(style.borderLeftWidth, style.paddingLeft)
+  const top = root.top + inset(style.borderTopWidth, style.paddingTop)
+  const right = root.right - inset(style.borderRightWidth, style.paddingRight)
+  const bottom = root.bottom - inset(style.borderBottomWidth, style.paddingBottom)
+  return { left, top, right, bottom }
 }
 
 function hasBackground(style: CSSStyleDeclaration): boolean {
@@ -278,31 +332,37 @@ class FrameViewport {
       return ''
     }
 
-    // Keep percentages and repeat intervals relative to the original root
-    // box. Only the painting area extends to the edges of the viewport.
-    const layer = source.createElement('tondo-background')
-    const width = root.offsetWidth
-    const height = root.offsetHeight
-    const css = `
-      all: initial !important;
-      display: block !important;
-      width: ${width}px !important;
-      height: ${height}px !important;
-      padding-right: ${Math.max(0, this.size.width - width)}px !important;
-      padding-bottom: ${Math.max(0, this.size.height - height)}px !important;
-      background: ${paint.background} !important;
-      background-blend-mode: ${paint.backgroundBlendMode} !important;
-      background-origin: content-box !important;
-      background-clip: border-box !important;
-    `
-    layer.setAttribute('style', css)
-
-    // Clear just the propagated paint in the detached export copy. A second
-    // pass over the body would darken translucent fills.
-    const owner = fromBody ? source.body : source.documentElement
-    owner.style.setProperty('background-color', 'transparent', 'important')
-    owner.style.setProperty('background-image', 'none', 'important')
-    return new XMLSerializer().serializeToString(layer)
+    const bounds = root.getBoundingClientRect()
+    const origins = splitCss(paint.backgroundOrigin)
+    const mixed = new Set(origins).size > 1
+    const layers = mixed ? splitCss(paint.background) : [paint.background]
+    const blends = splitCss(paint.backgroundBlendMode)
+    const result = layers.map((background, index) => {
+      const origin = origins[index % origins.length]!
+      const box = positioningBox(bounds, htmlStyle, origin)
+      const layer = source.createElement('tondo-background')
+      const blend = mixed ? blends[index % blends.length] : paint.backgroundBlendMode
+      const css = `
+        all: initial !important;
+        position: absolute !important;
+        left: ${Math.min(0, box.left)}px !important;
+        top: ${Math.min(0, box.top)}px !important;
+        width: ${Math.max(0, box.right - box.left)}px !important;
+        height: ${Math.max(0, box.bottom - box.top)}px !important;
+        padding-left: ${Math.max(0, box.left)}px !important;
+        padding-top: ${Math.max(0, box.top)}px !important;
+        padding-right: ${Math.max(0, this.size.width - box.right)}px !important;
+        padding-bottom: ${Math.max(0, this.size.height - box.bottom)}px !important;
+        background: ${background} !important;
+        ${index === layers.length - 1 ? 'background-blend-mode' : 'mix-blend-mode'}: ${blend} !important;
+        background-origin: content-box !important;
+        background-clip: border-box !important;
+      `
+      layer.setAttribute('style', css)
+      return new XMLSerializer().serializeToString(layer)
+    })
+    clearCanvasPaint(win, fromBody ? body : root, fromBody ? source.body : source.documentElement)
+    return result.reverse().join('')
   }
 
   dispose(): void {
