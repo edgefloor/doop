@@ -68,6 +68,30 @@ describe.skipIf(!findBrowserPath())('frame runtime body attributes', () => {
     return html
   }
 
+  it('leaves ordinary padding before a logical override when a different shorthand contains tokens', async () => {
+    await render(`<body style="--space: 4px; gap: var(--space); padding: 8px; padding-inline-start: 40px">Box</body>`)
+    const padding = async () => (await inspectBody())?.padding
+    expect(await padding()).toEqual([8, 8, 8, 40])
+    await gesture('begin')
+    await style({ 'padding-top': '20px' })
+    expect(await padding()).toEqual([20, 8, 8, 40])
+    await gesture('cancel')
+    expect(await padding()).toEqual([8, 8, 8, 40])
+    await gesture('begin')
+    await style({ 'padding-top': '18px' })
+    await gesture('commit')
+    const html = await reopen()
+    expect(html).toMatch(/padding:\s*8px;\s*padding-inline-start:\s*40px/)
+    expect(await padding()).toEqual([18, 8, 8, 40])
+    const frame = page.frames().find((f) => f !== page.mainFrame())!
+    await frame.evaluate(() => {
+      document.body.style.setProperty('--space', '12px')
+      document.body.dir = 'rtl'
+    })
+    expect(await padding()).toEqual([18, 40, 8, 8])
+    expect(await frame.evaluate(() => getComputedStyle(document.body).gap)).toBe('12px')
+  })
+
   it('keeps logical sides around repeated padding declarations through a scrub and reload', async () => {
     await render(`<style>:root { --pad: 8px; --other: 3px }</style>
       <body style="all: unset; padding: var(--other); padding-inline-start: 40px !important;

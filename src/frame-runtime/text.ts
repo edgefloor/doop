@@ -1,3 +1,4 @@
+import { splitCss } from '../lib/fillOpacity'
 import { samePrimaryFamily, withFallbacks } from '../lib/fontFaces'
 import { hasOwnText } from './textCandidate'
 import {
@@ -178,9 +179,13 @@ export function textStyleSummary(el: HTMLElement): TextStyleSummary {
 function variantBindings(el: HTMLElement, range: Range | null, nodes: Text[]): TextStyleSummary['fontBindings'] {
   const bindings: TextStyleSummary['fontBindings'] = []
   function check(run: HTMLElement) {
+    if (!run.style.length) return
     for (const key of ['font-weight', 'font-style'] as const) {
-      const value = run.style.getPropertyValue(key) || run.style.font
-      if (!/var\(/i.test(value) || bindings.includes(key)) continue
+      if (bindings.includes(key)) continue
+      // A partially overridden font: var(...) has no serializable shorthand.
+      // Its pending longhands are still enumerated with empty values.
+      const value = run.style.getPropertyValue(key)
+      if (value ? !/var\(/i.test(value) : !Array.from(run.style).includes(key)) continue
       if (run === el || range || (!isLocked(run) && getComputedStyle(run).display === 'inline')) bindings.push(key)
     }
   }
@@ -213,12 +218,12 @@ function familyChoice(styles: StylePatch) {
   return typeof value === 'string' && value && !/var\(/i.test(value) && Object.keys(styles).length === 1 ? value : null
 }
 
-// Computed stacks expand custom properties. When a named primary has an
-// explicit fallback token, preserve the reference across later theme changes.
+// An explicit tail can have its own tokens even if the primary is a
+// variable too. A single token may expand to an entire stack instead.
 function runFamily(choice: string, run: HTMLElement) {
   const authored = run.style.fontFamily
   const computed = getComputedStyle(run).fontFamily
-  const keepTokens = /var\(/i.test(authored) && samePrimaryFamily(authored, computed)
+  const keepTokens = /var\(/i.test(authored) && splitCss(authored).length > 1
   return withFallbacks(choice, keepTokens ? authored : computed)
 }
 
@@ -230,7 +235,8 @@ export function prepareFontFamily(el: HTMLElement, styles: StylePatch) {
   if (!choice) return null
   const runs = new Map<HTMLElement, string>()
   for (const run of el.querySelectorAll<HTMLElement>('*')) {
-    if (isLocked(run)) continue
+    // Generated content such as an icon's ::before has its own typeface.
+    if (!run.textContent?.trim() || isLocked(run)) continue
     const cs = getComputedStyle(run)
     if (cs.display === 'inline' || run.tagName === 'LI') runs.set(run, runFamily(choice, run))
   }

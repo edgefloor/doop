@@ -1,3 +1,4 @@
+import { splitCss } from '../lib/fillOpacity'
 import { bleedSheet } from './bleed'
 import { logicalNames } from './cssValues'
 import { protoSheet } from './proto'
@@ -21,21 +22,45 @@ function longhandsOf(name: string, value: string): string[] {
   return names
 }
 
-function ruleOutranksInline(rules: CSSRuleList, el: Element, names: string[]): boolean {
+// Element.matches has no nesting context. Resolve each branch against its
+// enclosing selector, including implicit descendants and nested media rules.
+function nestedSelector(parent: string, selector: string) {
+  if (!parent || !selector) return selector || parent
+  if (selector === '&') return parent
+  // Repeated & in deeply nested design CSS can expand exponentially.
+  const copies = 1 + (selector.match(/[&,]/g)?.length ?? 0)
+  if (parent.length * copies > 65536) return null
+  const scope = ':is(' + parent + ')'
+  return splitCss(selector)
+    .map((branch) => {
+      let nested = false
+      const resolved = branch.replace(/\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|&/g, (token) => {
+        if (token !== '&') return token
+        nested = true
+        return scope
+      })
+      return nested ? resolved : scope + ' ' + branch
+    })
+    .join(', ')
+}
+
+function ruleOutranksInline(rules: CSSRuleList, el: Element, names: string[], parent = ''): boolean {
   for (const rule of rules) {
     const styled = rule as CSSStyleRule
-    if (styled.selectorText && styled.style) {
+    const selector = nestedSelector(parent, styled.selectorText)
+    if (selector === null) continue
+    if (selector && styled.style) {
       // "all" is its own entry in the CSSOM, never expanded into longhands
       let marked = styled.style.getPropertyPriority('all') === 'important'
       for (let n = 0; n < names.length && !marked; n++)
         marked = styled.style.getPropertyPriority(names[n]!) === 'important'
-      if (!marked) continue
-      try {
-        if (el.matches(styled.selectorText)) return true
-      } catch {
-        /* a selector this engine cannot match */
+      if (marked) {
+        try {
+          if (el.matches(selector)) return true
+        } catch {
+          /* a selector this engine cannot match */
+        }
       }
-      continue
     }
     const grouping = rule as CSSMediaRule & CSSImportRule
     if (grouping.media && grouping.media.mediaText && !matchMedia(grouping.media.mediaText).matches) continue
@@ -45,7 +70,7 @@ function ruleOutranksInline(rules: CSSRuleList, el: Element, names: string[]): b
     } catch {
       /* cross-origin import */
     }
-    if (inner && ruleOutranksInline(inner, el, names)) return true
+    if (inner?.length && ruleOutranksInline(inner, el, names, selector)) return true
   }
   return false
 }
@@ -168,11 +193,14 @@ export function preserveLayoutTokens(el: Element & ElementCSSInlineStyle, source
     probe.cssText = part
     const keys = Array.from(probe)
     if (!keys.length) continue
-    // Keep an affected token shorthand, then append its edited longhands.
-    // Other changed declarations are serialized by CSSOM below.
-    const keep = keys.length > 1 && keys.some((key) => pending.has(key))
+    // A plain padding shorthand can precede a logical override even when
+    // the pending token is in gap. Keep both shorthands in their original
+    // positions and append only the edited side. A removal must still win.
+    const keep =
+      keys.length > 1 &&
+      (keys.some((key) => pending.has(key)) ||
+        (keys.every((key) => current.has(key) && layoutLonghands.has(key)) && keys.some((key) => !overrides.has(key))))
     if (!keep && keys.some((key) => overrides.has(key))) {
-      // A later shorthand can supersede an earlier standalone longhand.
       for (const key of keys) replayed.delete(key)
       continue
     }
