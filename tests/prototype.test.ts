@@ -26,7 +26,7 @@ import {
   slidePlace,
 } from '../src/lib/prototypePlayer'
 import { MAX_PDF_FRAMES } from '../shared/pdfLimits'
-import { presentationPath, presentationSlides } from '../src/lib/presentation'
+import { presentationPath, presentationSlide, presentationSlides } from '../src/lib/presentation'
 import { elementInteractions, withElementInteractions } from '../src/lib/prototype'
 
 const click = (action: string, extra: Partial<Interaction> = {}): Interaction => ({
@@ -552,6 +552,34 @@ describe('pagerPlace', () => {
     expect(slides.map((slide) => slide.id)).toEqual(['s2', 's1'])
     expect(slidePlace(slides, 's2')).toEqual({ index: 1, total: 2, prev: null, next: 's1' })
     expect(slidePlace(slides, 's3')).toBeNull()
+  })
+
+  it('recovers in link order from the original position, skipping repeated, hidden and missing slides', () => {
+    const ids = ['s2', 'gone', 's2', 'hidden', 's3', 's1', 'last']
+    const query = new URL(presentationPath('c', ids), 'https://tondo.test').searchParams
+    const slides = presentationSlides(query, canvas.frames)!
+    const resolve = (requested: string | null) => presentationSlide(ids, slides, requested)?.id
+    expect(resolve(null)).toBe('s2')
+    expect(resolve('elsewhere')).toBe('s2')
+    expect(resolve('gone')).toBe('s3')
+    expect(resolve('hidden')).toBe('s3')
+    expect(resolve('s1')).toBe('s1')
+    expect(resolve('last')).toBe('s1')
+  })
+
+  it('keeps the recovered visit when earlier slides return and retains the original link through an empty deck', () => {
+    const ids = ['s2', 'hidden', 's1', 's3']
+    const url = new URL(presentationPath('c', ids, 'hidden'), 'https://tondo.test')
+    const resume = (frames: Frame[]) => {
+      const slides = presentationSlides(url.searchParams, frames)!
+      return presentationSlide(ids, slides, url.searchParams.get('frame'))?.id
+    }
+    const replacement = resume(canvas.frames)
+    expect(replacement).toBe('s1')
+    url.href = new URL(presentationPath('c', ids, replacement), url).href
+    expect(url.searchParams.getAll('slide')).toEqual(ids)
+    expect(resume([at('elsewhere', 0, 0)])).toBeUndefined()
+    expect(resume(canvas.frames.map((frame) => ({ ...frame, hidden: false })))).toBe('s1')
   })
 
   it('distinguishes an ordinary prototype from an empty or oversized presentation', () => {

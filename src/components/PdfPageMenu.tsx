@@ -16,10 +16,12 @@ import { FrameThumb } from './FramePreview'
 /** A page number doubles as a direct move, even from the last page to the cover.
  * The menu shows only the pages that will reach the recipient. */
 export function PdfPageMenu({
+  presentation = false,
   pages,
   index,
   onMove,
 }: {
+  presentation?: boolean
   pages: Frame[]
   index: number
   onMove: (frame: Frame, target: Frame) => void
@@ -27,7 +29,8 @@ export function PdfPageMenu({
   const t = useT()
   const trigger = useRef<HTMLButtonElement>(null)
   const frame = pages[index]!
-  const page = t('panels.exportPageNumber', { number: index + 1 })
+  const moveLabel = t(presentation ? 'panels.presentationMove' : 'panels.exportMoveToPage')
+  const page = t(presentation ? 'panels.presentationSlide' : 'panels.exportPageNumber', { number: index + 1 })
   if (pages.length === 1 || pages.length > MAX_PDF_FRAMES) {
     return <span className="px-1.5 text-label text-ink-soft tabular-nums">{page}</span>
   }
@@ -38,7 +41,7 @@ export function PdfPageMenu({
         <MenuButton
           ref={trigger}
           variant="quiet"
-          title={t('panels.exportMoveToPage')}
+          title={moveLabel}
           aria-label={t('panels.exportMoveFrame', { name, page })}
           className="h-8 tabular-nums data-[state=open]:bg-paper-deep phone:h-11"
         >
@@ -50,7 +53,7 @@ export function PdfPageMenu({
         className="max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))]"
         onCloseAutoFocus={() => trigger.current?.scrollIntoView({ block: 'nearest' })}
       >
-        <DropdownMenuCaption>{t('panels.exportMoveToPage')}</DropdownMenuCaption>
+        <DropdownMenuCaption>{moveLabel}</DropdownMenuCaption>
         <DropdownMenuRadioGroup
           value={frame.id}
           onValueChange={(id) => {

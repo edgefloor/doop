@@ -26,3 +26,11 @@ export function presentationSlides(query: URLSearchParams, frames: readonly Fram
   }
   return slides
 }
+
+/** The link keeps all ids, while slides contains their first visible occurrences
+ *  in link order. If a visit vanished, look ahead from its original position,
+ *  then back to the last survivor. An unknown id starts at the beginning. */
+export function presentationSlide(ids: readonly string[], slides: readonly Frame[], requested: string | null) {
+  const at = requested === null ? -1 : ids.indexOf(requested)
+  return slides.find((slide) => ids.indexOf(slide.id) >= at) ?? slides.at(-1)
+}

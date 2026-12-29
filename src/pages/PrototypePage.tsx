@@ -4,7 +4,7 @@ import { flowStartFrame } from '../../shared/prototype'
 import { connect, disconnect } from '../lib/ws'
 import { useStore } from '../lib/store'
 import { navigate } from '../lib/navigate'
-import { presentationSlides } from '../lib/presentation'
+import { presentationSlide, presentationSlides } from '../lib/presentation'
 import { PrototypePlayer } from '../components/PrototypePlayer'
 import { Button } from '../components/ui/button'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
@@ -24,6 +24,7 @@ export function PrototypePage({ canvasId, guest = false }: { canvasId: string; g
   const notFound = useStore((s) => s.canvasNotFound)
   /* read once: later navigations rewrite ?frame= as the flow moves on */
   const [query] = useState(() => new URLSearchParams(location.search))
+  const slideIds = useMemo(() => query.getAll('slide'), [query])
   const frames = canvas?.frames
   const slides = useMemo(() => frames && presentationSlides(query, frames), [query, frames])
   const t = useT()
@@ -50,14 +51,17 @@ export function PrototypePage({ canvasId, guest = false }: { canvasId: string; g
     )
   if (canvas?.id !== canvasId) return <div className="fixed inset-0 bg-code" aria-busy />
 
-  const requested = query.get('frame')
-  const pageId = query.get('page') ?? canvasPages(canvas)[0]!.id
-  const start =
-    (slides ?? canvas.frames).find((f) => f.id === requested) ?? (slides ? slides[0] : flowStartFrame(canvas, pageId))
+  /* When the last slide disappears the player unmounts. Resume the visit
+     in the address bar when slides return, including any intervening Back. */
+  const requested = (slides ? new URLSearchParams(location.search) : query).get('frame')
+  const start = slides
+    ? presentationSlide(slideIds, slides, requested)
+    : (canvas.frames.find((f) => f.id === requested) ??
+      flowStartFrame(canvas, query.get('page') ?? canvasPages(canvas)[0]!.id))
   if (!start)
     return (
       <AuthScreen>
-        <AuthCard title={t('panels.protoNothing')} align="center">
+        <AuthCard title={t(slides ? 'panels.presentationUnavailableTitle' : 'panels.protoNothing')} align="center">
           <AuthCardText>{t(slides ? 'panels.presentationEmpty' : 'panels.protoNothingText')}</AuthCardText>
           <Button className="self-center" onClick={() => navigate(`/c/${canvasId}`)}>
             {t('panels.protoOpenCanvas')}
@@ -65,5 +69,5 @@ export function PrototypePage({ canvasId, guest = false }: { canvasId: string; g
         </AuthCard>
       </AuthScreen>
     )
-  return <PrototypePlayer startFrameId={start.id} slides={slides} syncUrl />
+  return <PrototypePlayer startFrameId={start.id} presentation={slides && { ids: slideIds, slides }} syncUrl />
 }

@@ -124,16 +124,18 @@ describe.skipIf(!findBrowserPath())('shared canvas guest authentication', () => 
       '1Ticket',
       '2Hero',
     ])
-    await page.locator('[role="menuitem"] ::-p-text(Restart prototype)').click()
+    await page.locator('[role="menuitem"] ::-p-text(Restart presentation)').click()
     await shown('Ticket')
     expect(page.url()).toBe(deckUrl)
     const ticket = new URL(deckUrl).searchParams.get('slide')
     await owner.patch(`/api/frames/${ticket}`, { hidden: true })
     try {
-      await page.waitForSelector('[data-proto-screen] [role="status"] button')
-      await page.tap('[data-proto-screen] [role="status"] button')
       await shown('Hero')
-      expect(await page.$eval('[data-proto-count]', (el) => el.textContent)).toBe('1 / 1')
+      expect(await page.$eval('[data-proto-count]', (el) => el.textContent)).toBe('2 / 2')
+      await page.tap('[data-proto-frame-menu]')
+      const missing = await page.waitForSelector('[data-proto-menu] [role="menuitemradio"][aria-disabled="true"]')
+      expect(await missing!.evaluate((row) => row.textContent)).toBe('1Unavailable')
+      expect(await missing!.$('img')).toBeNull()
     } finally {
       await owner.patch(`/api/frames/${ticket}`, { hidden: false })
     }

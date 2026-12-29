@@ -83,7 +83,10 @@ page: [INDEX.md](INDEX.md).
   color list intact. The direct Export frames to PDF command uses the same visible defaults
   and reading order. Tests in `exportModal.test.tsx`, `exportModal.browser.test.ts` and `actionRegistry.test.ts`.
 - Presentation link previews and copies the same sequence of up to `MAX_PDF_FRAMES` visible
-  frames. Uncheck any explicitly selected hidden frames first. A blocked clipboard leaves the
+  frames. The opening slide defaults to the first. Picking a slide in the thumbnail menu
+  sets the opening for both actions without changing slide order. The choice follows that frame
+  through reordering and refresh until it leaves the selection.
+  Uncheck any explicitly selected hidden frames first. A blocked clipboard leaves the
   URL available to copy by hand. The URL fixes the order while the designs remain live. It grants
   no access and does not restrict access to other frames on the canvas. See Prototypes in
   `editor.md` and the handoff test in `presentation.browser.test.ts`.
