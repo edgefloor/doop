@@ -1,6 +1,7 @@
+import { frameWorldPoint, rotatedBounds, rotateVector } from '../../shared/frameRotation'
 import type { CanvasGuide } from '../../shared/types'
 import type { ResizeHandle } from './elementResize'
-import { MIN_FRAME_SIZE, movingEdges } from './frameResize'
+import { MIN_FRAME_SIZE, movingEdges, keepAnchorTurned } from './frameResize'
 
 /**
  * Alignment snapping: while a frame moves or resizes, its edges and centers
@@ -23,6 +24,7 @@ export interface SnapGuide {
 }
 
 export interface Rect {
+  rotation?: number
   x: number
   y: number
   width: number
@@ -72,6 +74,64 @@ function closest(ownOffsets: number[], base: number, targets: readonly Target[],
   return hit
 }
 
+function boundsOf(rect: Rect) {
+  return rect.rotation ? rotatedBounds(rect, rect.rotation) : rect
+}
+
+/** A turned edge has no single world x or y. Align the grip under the
+ * pointer, then convert the correction back to local size changes. */
+function snapTurnedGrip(rect: Rect, handle: ResizeHandle, keepRatio: boolean, xs: Target[], ys: Target[], tol: number) {
+  const turn = rect.rotation!
+  const edges = movingEdges(handle)
+  const direction = (edge: typeof edges.x) => (edge === 'start' ? -1 : edge === 'end' ? 1 : 0)
+  const sx = direction(edges.x)
+  const sy = direction(edges.y)
+  const grip = frameWorldPoint({ x: ((1 + sx) * rect.width) / 2, y: ((1 + sy) * rect.height) / 2 }, rect)
+  let gx = closest([0], grip.x, xs, tol)
+  let gy = closest([0], grip.y, ys, tol)
+  const unchanged = { x: rect.x, y: rect.y, width: rect.width, height: rect.height, guides: [] as SnapGuide[] }
+  if (!gx && !gy) return unchanged
+  let width = rect.width
+  let height = rect.height
+  if (keepRatio || !sx || !sy) {
+    // An edge or a proportional corner has only one degree of freedom.
+    // Pick the reachable guide requiring the least travel along that line.
+    const axis = rotateVector({ x: sx * width, y: sy * height }, turn)
+    const tx = gx && Math.abs(axis.x) > 1e-8 ? gx.delta / axis.x : Infinity
+    const ty = gy && Math.abs(axis.y) > 1e-8 ? gy.delta / axis.y : Infinity
+    const t = Math.abs(tx) <= Math.abs(ty) ? tx : ty
+    if (Math.abs(t) * Math.hypot(axis.x, axis.y) > tol) return unchanged
+    if (t !== tx) gx = null
+    if (t !== ty) gy = null
+    if (sx || keepRatio) width *= 1 + t
+    if (sy || keepRatio) height *= 1 + t
+  } else {
+    const delta = rotateVector({ x: gx?.delta ?? 0, y: gy?.delta ?? 0 }, -turn)
+    width += sx * delta.x
+    height += sy * delta.y
+  }
+  width = Math.round(width)
+  height = Math.round(height)
+  if (width < MIN_FRAME_SIZE || height < MIN_FRAME_SIZE) return unchanged
+  const next = keepAnchorTurned(handle, rect, { x: rect.x, y: rect.y, width, height }, turn)
+  const bounds = rotatedBounds(next, turn)
+  return { ...next, guides: alignmentGuides(bounds, gx?.target, gy?.target) }
+}
+
+function alignmentGuides({ x, y, width, height }: Rect, vertical?: Target, horizontal?: Target) {
+  const guides: SnapGuide[] = []
+  if (vertical)
+    guides.push({ axis: 'v', at: vertical.at, from: Math.min(y, vertical.from), to: Math.max(y + height, vertical.to) })
+  if (horizontal)
+    guides.push({
+      axis: 'h',
+      at: horizontal.at,
+      from: Math.min(x, horizontal.from),
+      to: Math.max(x + width, horizontal.to),
+    })
+  return guides
+}
+
 /** Snap a dragged rect against the other frames and the ruler guides.
  *  Moving considers the frame's start/center/end on both axes; resizing only
  *  the edges the handle drags (the right/bottom ones by default). `zoom`
@@ -83,11 +143,15 @@ export function snapFrame(
   zoom: number,
   guides: readonly CanvasGuide[] = [],
   handle: ResizeHandle = 'se',
+  keepRatio = false,
 ): Rect & { guides: SnapGuide[] } {
   const tol = SNAP_PX / zoom
-  let { x, y, width, height } = rect
-  const xTargets = [...frameTargets(others, 'x'), ...guideTargets(guides, 'v')]
-  const yTargets = [...frameTargets(others, 'y'), ...guideTargets(guides, 'h')]
+  const targets = others.map(boundsOf)
+  const xTargets = [...frameTargets(targets, 'x'), ...guideTargets(guides, 'v')]
+  const yTargets = [...frameTargets(targets, 'y'), ...guideTargets(guides, 'h')]
+  if (rect.rotation && mode === 'resize') return snapTurnedGrip(rect, handle, keepRatio, xTargets, yTargets, tol)
+  const bounds = boundsOf(rect)
+  let { x, y, width, height } = bounds
   const edges = movingEdges(handle)
   let gx = closest(mode === 'move' ? lines(0, width) : edgeOffset(edges.x, width), x, xTargets, tol)
   let gy = closest(mode === 'move' ? lines(0, height) : edgeOffset(edges.y, height), y, yTargets, tol)
@@ -108,21 +172,17 @@ export function snapFrame(
       height = h
     } else gy = null
   }
-  const shown: SnapGuide[] = []
-  if (gx)
-    shown.push({
-      axis: 'v',
-      at: gx.target.at,
-      from: Math.min(y, gx.target.from),
-      to: Math.max(y + height, gx.target.to),
-    })
-  if (gy)
-    shown.push({
-      axis: 'h',
-      at: gy.target.at,
-      from: Math.min(x, gy.target.from),
-      to: Math.max(x + width, gy.target.to),
-    })
+  const shown = alignmentGuides({ x, y, width, height }, gx?.target, gy?.target)
+  // Only the translation belongs in the model. The projected width and
+  // height are for hit testing and drawing the guides.
+  if (rect.rotation)
+    return {
+      x: rect.x + (x - bounds.x),
+      y: rect.y + (y - bounds.y),
+      width: rect.width,
+      height: rect.height,
+      guides: shown,
+    }
   return { x, y, width, height, guides: shown }
 }
 

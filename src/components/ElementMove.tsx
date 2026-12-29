@@ -283,10 +283,21 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     /* the frame and, once the hit test names the element, its parent and
        siblings, in world px */
     let snapTargets: DrawingRect[] = [frame]
-    const toSnapTargets = (rects: DrawingRect[] | undefined) => [
-      frame,
-      ...(rects ?? []).map((r) => ({ ...r, x: frame.x + r.x, y: frame.y + r.y })),
-    ]
+    const snapBox = (r: DrawingRect) => {
+      if (!frame.rotation) return { ...r, x: frame.x + r.x, y: frame.y + r.y }
+      const centre = frameWorldPoint(
+        { x: r.x + r.width / 2 + contentOffset.x, y: r.y + r.height / 2 + contentOffset.y },
+        frame,
+      )
+      return {
+        x: centre.x - r.width / 2,
+        y: centre.y - r.height / 2,
+        width: r.width,
+        height: r.height,
+        rotation: frame.rotation,
+      }
+    }
+    const toSnapTargets = (rects: DrawingRect[] | undefined) => [frame, ...(rects ?? []).map(snapBox)]
 
     /* while ⌥ is held a copy of every dragged layer shows at its origin, each
        a floating copy of its own — the document itself is never touched for
@@ -629,14 +640,23 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
          held mid-drag moves freely; ⌥ is the duplicate chord now,
          so the bypass is no longer its); an axis Shift holds still stays
          held */
+      // Keep drop and duplicate coordinates in design space. Only the
+      // alignment calculation needs the transformed centre and extents.
+      const source = layer?.rect ?? hit?.rect
+      const visual = !outside && frame.rotation && source ? snapBox(source) : null
+      const moving = visual ? { ...visual, x: visual.x + point.x - origin.x, y: visual.y + point.y - origin.y } : rect
       const snapped = snapBypassHeld(ev)
         ? null
-        : snapFrame('move', rect, targets, useCamera.getState().viewport.zoom, [
+        : snapFrame('move', moving, targets, useCamera.getState().viewport.zoom, [
             ...visibleGuides(),
             ...printSnapGuides(frame),
           ])
       if (snapped) {
-        rect = { ...rect, x: locked === 'x' ? rect.x : snapped.x, y: locked === 'y' ? rect.y : snapped.y }
+        rect = {
+          ...rect,
+          x: locked === 'x' ? rect.x : rect.x + (snapped.x - moving.x),
+          y: locked === 'y' ? rect.y : rect.y + (snapped.y - moving.y),
+        }
         useStore.getState().setSnapGuides(snapped.guides.filter((g) => (g.axis === 'v' ? 'x' : 'y') !== locked))
       } else useStore.getState().setSnapGuides([])
       if (layer && outside) {

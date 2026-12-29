@@ -1,3 +1,4 @@
+import { frameExportSize } from '../shared/frameRotation.ts'
 import {
   DEFAULT_EXPORT_SCALE,
   exportPixelSize,
@@ -42,9 +43,10 @@ export async function uploadImage(
 export function exportFrameImage(f: Frame, format?: 'jpg' | 'png', quality?: number, scale?: number) {
   const ext = format === 'jpg' ? 'jpg' : 'png'
   const q = ext === 'jpg' ? `&quality=${quality ?? 90}` : ''
-  const requested = fitExportScale(f, parseExportScale(scale ?? DEFAULT_EXPORT_SCALE) ?? DEFAULT_EXPORT_SCALE)
-  const density = fullFrameRenderScale(f, requested)
-  const pixels = exportPixelSize({ width: Math.round(f.width), height: Math.round(f.height) }, density)
+  const size = frameExportSize(f)
+  const requested = fitExportScale(size, parseExportScale(scale ?? DEFAULT_EXPORT_SCALE) ?? DEFAULT_EXPORT_SCALE)
+  const density = fullFrameRenderScale(size, requested)
+  const pixels = exportPixelSize(size, density)
   return {
     image_url: `${env.BETTER_AUTH_URL}/i/${f.id}.${ext}?scale=${requested}${q}`,
     download_url: `${env.BETTER_AUTH_URL}/i/${f.id}.${ext}?scale=${requested}${q}&download`,

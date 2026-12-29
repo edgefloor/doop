@@ -75,7 +75,14 @@ export function isMenuTarget(target: EventTarget | null): boolean {
 const MODAL = '[data-slot="modal"], [data-slot="confirm-dialog"], [data-slot="select-content"]'
 
 export function isModalTarget(target: EventTarget | null): boolean {
+  // Presenting leaves the editor mounted. Clipboard events and file drops
+  // can target the body even while the player owns keyboard input.
+  if (document.getElementById('prototype-player')) return true
   if (target instanceof Element && target.closest(MODAL)) return true
+  return isPortalModalOpen()
+}
+
+export function isPortalModalOpen(): boolean {
   return document.body.style.pointerEvents === 'none' && !!document.querySelector(`:is(${MODAL})[data-state="open"]`)
 }
 

@@ -14,9 +14,9 @@ import {
   deleteLayers,
   linkedLayers,
   setFramesHidden,
-  setFramesLocked,
+  isStackLocked,
+  setStackLocked,
   setLayerHidden,
-  setLayerLocked,
   standaloneSelector,
 } from '../lib/layerEdits'
 import { elementExportTarget, elementHtml, isElementHidden, isElementLocked } from '../lib/layers'
@@ -372,9 +372,8 @@ function ShapeVisibilityItems({ frames }: { frames: Frame[] }) {
     return !!selector && !!read(frame.html, selector)
   }
   const ownHidden = (f: Frame) => own(f, isElementHidden)
-  const ownLocked = (f: Frame) => own(f, (html, s) => isElementLocked(html, s, true))
   const allHidden = frames.every((f) => f.hidden || ownHidden(f))
-  const allLocked = frames.every((f) => f.locked || ownLocked(f))
+  const allLocked = frames.every(isStackLocked)
   return (
     <>
       <EditMenuItem
@@ -394,19 +393,7 @@ function ShapeVisibilityItems({ frames }: { frames: Frame[] }) {
         {allHidden ? t('stage.show') : t('stage.hide')}
         <ActionHint id="toggle-hidden" />
       </EditMenuItem>
-      <EditMenuItem
-        onSelect={() => {
-          if (!allLocked) return setFramesLocked(frames, true)
-          for (const f of frames) {
-            const selector = standaloneSelector(f)
-            if (selector && ownLocked(f)) setLayerLocked(f, selector, false)
-          }
-          setFramesLocked(
-            frames.filter((f) => f.locked),
-            false,
-          )
-        }}
-      >
+      <EditMenuItem onSelect={() => setStackLocked(frames, !allLocked)}>
         {allLocked ? t('stage.unlock') : t('stage.lock')}
         <ActionHint id="toggle-locked" />
       </EditMenuItem>

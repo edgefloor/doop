@@ -12,7 +12,13 @@ import {
   turnedDropRect,
   unrotatePoint,
 } from '../shared/frameRotation'
-import { ROTATE_CORNERS, rotateCursor, rotateCursorAngle, rotateZoneSide } from '../src/lib/frameRotate'
+import {
+  intersectsMarquee,
+  ROTATE_CORNERS,
+  rotateCursor,
+  rotateCursorAngle,
+  rotateZoneSide,
+} from '../src/lib/frameRotate'
 
 describe('normalizeRotation', () => {
   it('keeps a turn in (-180, 180] and drops zero', () => {
@@ -214,4 +220,17 @@ describe('turnedDropRect', () => {
     expect(drop.x - target.x + drop.width / 2).toBeCloseTo(180)
     expect(drop.y - target.y + drop.height / 2).toBeCloseTo(80)
   })
+})
+
+it('selects the turned rectangle, excluding its old footprint and empty corners', () => {
+  const frame = { x: 0, y: 40, width: 100, height: 20, rotation: 90 }
+  const hit = (x: number, y: number) => intersectsMarquee(frame, { x, y, width: 3, height: 3 })
+  expect(hit(50, 4)).toBe(true)
+  expect(hit(60, 90)).toBe(false)
+  expect(hit(4, 50)).toBe(false)
+  frame.rotation = 45
+  expect(hit(84, 12)).toBe(false)
+  expect(hit(50, 50)).toBe(true)
+  frame.rotation = 0
+  expect(hit(0, 37)).toBe(false)
 })

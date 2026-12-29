@@ -9,12 +9,14 @@ import { writeCanvasClipboard } from '../lib/canvasClipboard'
 import { copyFramePng } from '../lib/frameExport'
 import { getExportSettings } from '../lib/exportSettings'
 import { deleteFramesTracked } from '../lib/history'
-import { cutFrames, setFramesHidden, setFramesLocked } from '../lib/layerEdits'
+import { cutFrames, isStackLocked, setFramesHidden, setStackLocked } from '../lib/layerEdits'
 import { canApproveOpenCanvas, canEditSelection, useStore } from '../lib/store'
 import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
 import { frameStatusOf, isSignOff, type FrameStatus } from '../../shared/frameStatuses'
 import { StatusDot } from './FrameApproval'
 
+import { useStore as useDraftStore } from 'zustand'
+import { editorSession } from '../lib/editorSession'
 import { useFrameSaves } from '../lib/frameSaves'
 import { MOD_KEY } from '../lib/keys'
 import { t as translate, useT } from '../lib/i18n'
@@ -146,6 +148,9 @@ function FrameMenuItems({
   const groupSize = groupIds.length
   const compare = useStore(comparisonIds)
   const pendingSave = useFrameSaves((s) => groupIds.some((id) => !!s.pending[id]))
+  const unsaved = useDraftStore(editorSession().htmlDrafts, (drafts) =>
+    groupIds.some((id) => drafts[id]?.state === 'dirty'),
+  )
   const streaming = useStore((s) => groupIds.some((id) => !!s.streams[id]))
   /* Hide/Show reads as one item: the group shows when every frame in it is hidden */
   const allHidden = useStore((s) => {
@@ -162,11 +167,11 @@ function FrameMenuItems({
   const allLocked = useStore((s) => {
     const ids = s.selectedIds.includes(frame.id) ? s.selectedIds : [frame.id]
     const group = s.canvas?.frames.filter((f) => ids.includes(f.id)) ?? [frame]
-    return group.every((f) => f.locked)
+    return group.every(isStackLocked)
   })
   function deleteSelection() {
     /* locked frames stay, as they do on ⌫ */
-    deleteFramesTracked(groupFrames().filter((f) => !f.locked))
+    deleteFramesTracked(groupFrames().filter((f) => !isStackLocked(f)))
   }
   const statuses = useFrameStatuses()
   /* the status every frame in the group shares, if they share one */
@@ -277,7 +282,7 @@ function FrameMenuItems({
                     !approver ||
                     savingApproval ||
                     status.id === sharedStatus ||
-                    (isSignOff(status.category) && (pendingSave || streaming))
+                    (isSignOff(status.category) && (pendingSave || streaming || unsaved))
                   }
                   onSelect={() => void changeStatus(status)}
                 >
@@ -290,7 +295,7 @@ function FrameMenuItems({
           </ContextMenuSub>
           <ContextMenuSeparator />
           <MoveToPageMenu frames={groupFrames()} />
-          <EditMenuItem onSelect={() => setFramesLocked(groupFrames(), !allLocked)}>
+          <EditMenuItem onSelect={() => setStackLocked(groupFrames(), !allLocked)}>
             {groupSize > 1
               ? t(allLocked ? 'stage.unlockFrames' : 'stage.lockFrames', { count: groupSize })
               : t(allLocked ? 'stage.unlock' : 'stage.lock')}

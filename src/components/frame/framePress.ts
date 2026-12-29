@@ -83,7 +83,7 @@ export function framePress({
     }
     /* a locked frame is not the stage's to select, move or resize: the press
        falls through to the Stage, which treats it as empty canvas */
-    if (action !== 'frame-drag' || frame.locked) return
+    if (action !== 'frame-drag' || frame.locked || selection.shellLocked) return
     /* On touch, drag a selection deliberately. Over the rest of the board
        let the stage pan, picking under the finger only if it was a tap. */
     if (e.pointerType === 'touch' && !skipElement && (probeOnClick || target === 'title')) {

@@ -1,3 +1,4 @@
+import { frameExportSize } from '../../shared/frameRotation.ts'
 import { brandUploadPrefix } from '../tondo/brands/uploads.ts'
 import { ticketOwner } from '../tondo/assets.ts'
 import { db } from '../db/index.ts'
@@ -101,11 +102,15 @@ export function mountFrameImageRoutes(app: express.Express): void {
       return res.status(400).json({ error: 'element must be a data-tondo-id; selector a CSS selector' })
     /* any multiplier the export picker offers; a missing or unreadable one
        is 1x, as before there was a picker */
-    const requested = fitExportScale(frame, parseExportScale(req.query.scale) ?? 1)
     const preview = !layer && ext === 'jpg' && req.query.preview !== undefined
     const currentPreview = preview && req.query.preview === 'current'
-    const scale = layer || preview ? requested : fullFrameRenderScale(frame, requested)
     const download = req.query.download !== undefined
+    const card = req.query.card !== undefined && !download && !layer && !preview && ext === 'jpg'
+    // The client crops layer exports in the source document's coordinates.
+    const unrotated = download && req.query.unrotated !== undefined
+    const size = layer || preview || card || unrotated ? frame : frameExportSize(frame)
+    const requested = fitExportScale(size, parseExportScale(req.query.scale) ?? 1)
+    const scale = layer || preview ? requested : fullFrameRenderScale(size, requested)
     const redirect = !env.TONDO_HOSTED && req.method === 'GET' && !download && req.query.card === undefined
     let result: Awaited<ReturnType<typeof getImage>>
     try {
@@ -115,7 +120,8 @@ export function mountFrameImageRoutes(app: express.Express): void {
         quality: Math.min(100, Math.max(1, Number(req.query.quality) || 90)),
         /* ?preview — the dashboard-card variant; see previews.ts */
         preview: currentPreview ? 'current' : preview,
-        card: req.query.card !== undefined && !download && !layer && !preview && ext === 'jpg',
+        card,
+        unrotated,
         reuseStored: redirect,
         layer: layer ? layerSelector(layer) : undefined,
         ip: req.ip ?? 'unknown',

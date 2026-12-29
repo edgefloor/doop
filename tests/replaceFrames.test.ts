@@ -88,6 +88,30 @@ function expectFlow(start: string, end: string) {
   expect(db.get(end)?.html).toBe(`<b data-tondo-action="overlay:${start}"></b>`)
 }
 
+it('replaces only editable members of a mixed shape selection', async () => {
+  const locked = {
+    ...db.get('a')!,
+    html: '<body data-tondo-canvas-element="true"><div data-tondo-locked="">Card</div></body>',
+  }
+  db.set('a', locked)
+  useStore.getState().upsertFrame(locked)
+  copyFrames([db.get('copied')!])
+  expect(replaceFramesWithClip('c', [locked, db.get('b')!])).toBe(true)
+  await settleSaves(editorSession())
+  expect(api.createFrame).toHaveBeenCalledTimes(1)
+  expect(db.get('a')).toBe(locked)
+  expect(db.has('b')).toBe(false)
+})
+
+it('keeps a target locked locally while the replacement was being created', async () => {
+  copyFrames([db.get('copied')!])
+  expect(replaceFramesWithClip('c', [db.get('a')!])).toBe(true)
+  useStore.getState().patchFrameLocal('a', { locked: true })
+  await settleSaves(editorSession())
+  expect(db.has('a')).toBe(true)
+  expect(db.has('new-1')).toBe(false)
+})
+
 async function undoReplacement() {
   copyFrames(flow())
   replaceFramesWithClip('c', [db.get('a')!])

@@ -54,6 +54,23 @@ export function standaloneSelector(frame: Pick<Frame, 'html'>): string | null {
   return only && !more.length ? only.selector : null
 }
 
+// A marquee visits the same frames on every pointer move. Parse each
+// standalone drawing once while its HTML stays the same.
+const shapeLocks = new WeakMap<Frame, { html: string; locked: boolean }>()
+
+/** A frame, or a standalone element, locked against moving in the stack:
+ *  the frame's lock, or the shape's own (⌘⇧L sets that one). */
+export function isStackLocked(frame: Frame): boolean {
+  if (frame.locked) return true
+  const last = shapeLocks.get(frame)
+  if (last?.html === frame.html) return last.locked
+  const shape = standaloneSelector(frame)
+  if (!shape) return false
+  const locked = isElementLocked(frame.html, shape)
+  shapeLocks.set(frame, { html: frame.html, locked })
+  return locked
+}
+
 /** The pick is a standalone element's one shape, and nothing else. */
 export function isStandalonePick(frame: Frame, selectors: string[]): boolean {
   const shape = standaloneSelector(frame)

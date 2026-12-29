@@ -9,7 +9,7 @@ import { canEditOpenCanvas, canEditSelection, pickedSelectors, roleOf, useStore 
 import { followPageInUrl } from '../lib/pageUrl'
 import { useCanvasDocumentTitle } from '../lib/canvasDocumentTitle'
 import { takeSideButtons } from '../lib/sideButtons'
-import { isModalTarget, MOD_KEY } from '../lib/keys'
+import { isPortalModalOpen, MOD_KEY } from '../lib/keys'
 import { setActionHost, type ActionHost } from '../lib/actions/registry'
 import { presentStartFrame } from '../lib/present'
 import { canHideUi, hideUiHinted } from '../lib/hideUi'
@@ -141,11 +141,11 @@ function focusEditorSheet(event: Event) {
    finish before turning desktop panels into sheets. Once mounted, a sheet
    stays put when it opens a dialog of its own. */
 function PhoneSheets({ children }: { children: ReactNode }) {
-  const [waiting, setWaiting] = useState(() => isModalTarget(document.body))
+  const [waiting, setWaiting] = useState(() => isPortalModalOpen())
   useLayoutEffect(() => {
     if (!waiting) return
     const check = () => {
-      if (!isModalTarget(document.body)) setWaiting(false)
+      if (!isPortalModalOpen()) setWaiting(false)
     }
     // Radix portals are direct children of the body.
     const observer = new MutationObserver(check)

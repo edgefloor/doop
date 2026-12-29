@@ -40,16 +40,35 @@ export function rotatedBy(
   return normalizeRotation(deg) ?? 0
 }
 
+/** Exact quarter turns keep touching edges out of marquee hits and avoid
+ * an extra pixel when output dimensions are rounded outward. */
+export function rotationAxes(degrees: number) {
+  const rad = (degrees * Math.PI) / 180
+  const cos = Math.cos(rad)
+  const sin = Math.sin(rad)
+  return degrees % 90 === 0 ? { cos: Math.round(cos), sin: Math.round(sin) } : { cos, sin }
+}
+
 /** The axis-aligned box a rotated rect covers, around the same centre. */
 export function rotatedBounds(rect: { x: number; y: number; width: number; height: number }, rotation: number) {
-  const rad = (rotation * Math.PI) / 180
-  const cos = Math.abs(Math.cos(rad))
-  const sin = Math.abs(Math.sin(rad))
+  const axes = rotationAxes(rotation)
+  const cos = Math.abs(axes.cos)
+  const sin = Math.abs(axes.sin)
   const width = rect.width * cos + rect.height * sin
   const height = rect.width * sin + rect.height * cos
   const cx = rect.x + rect.width / 2
   const cy = rect.y + rect.height / 2
   return { x: cx - width / 2, y: cy - height / 2, width, height }
+}
+
+/** Whole design pixels enclosing the turned artwork. Keep layout at the
+ * source dimensions and centre the result in this output rectangle. */
+export function frameExportSize(frame: Pick<TurnedRect, 'width' | 'height' | 'rotation'>) {
+  const width = Math.max(1, Math.round(frame.width))
+  const height = Math.max(1, Math.round(frame.height))
+  if (!frame.rotation) return { width, height }
+  const bounds = rotatedBounds({ x: 0, y: 0, width, height }, frame.rotation)
+  return { width: Math.ceil(bounds.width), height: Math.ceil(bounds.height) }
 }
 
 /** A point measured from the rotated frame's on-screen bounding box,
@@ -76,9 +95,7 @@ export function unrotatePoint(
 /** A vector turned by `deg` degrees clockwise (screen space). */
 export function rotateVector(v: { x: number; y: number }, deg: number): { x: number; y: number } {
   if (!deg) return v
-  const rad = (deg * Math.PI) / 180
-  const cos = Math.cos(rad)
-  const sin = Math.sin(rad)
+  const { cos, sin } = rotationAxes(deg)
   return { x: v.x * cos - v.y * sin, y: v.x * sin + v.y * cos }
 }
 

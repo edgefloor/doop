@@ -1,3 +1,4 @@
+import { frameExportSize } from '../../shared/frameRotation'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Frame } from '../../shared/types'
 import { useStore } from '../lib/store'
@@ -104,7 +105,7 @@ export function Inspector({
   const exporting = useFrameExporting(frame.id)
   const exportSettings = useExportSettings()
   /* what the frame actually renders at: a huge frame caps a large pick */
-  const exportScale = fitExportScale(frame, exportSettings.scale)
+  const exportScale = fitExportScale(frameExportSize(frame), exportSettings.scale)
   /* CanvasPage owns the dialog so a layout switch can replace this Inspector
      without dropping the comparison. */
   const showHistory = () => runAction(actionById('version-history'))
@@ -365,6 +366,7 @@ export function Inspector({
                 variant="bare"
                 className={cn(fillBtn, codeBtn)}
                 title={t('inspector.exportHtmlTitle')}
+                disabled={!htmlReady && saveState !== 'dirty'}
                 onClick={() => downloadFrameHtml(frame, draft)}
               >
                 <DownloadIcon className="size-3.5" />

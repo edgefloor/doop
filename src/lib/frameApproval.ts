@@ -1,6 +1,8 @@
 import type { Frame } from '../../shared/types'
 import { DEFAULT_FRAME_STATUSES, isSignOff, type FrameStatus } from '../../shared/frameStatuses'
 import { api, errorMessage } from './api'
+import { editorSession } from './editorSession'
+import { t } from './i18n'
 import { beginMutation } from './editorMutation'
 import { useStore } from './store'
 import { useFrameSaves } from './frameSaves'
@@ -22,12 +24,16 @@ export function setFramesStatus(frames: Frame[], status: FrameStatus): Promise<v
     let failure: string | undefined
     for (const frame of frames) {
       if (!mutation.current()) return
-      if (
-        isSignOff(status.category) &&
-        (useFrameSaves.getState().pending[frame.id] || useStore.getState().streams[frame.id])
-      ) {
-        failure = 'Wait for changes to finish saving before approving.'
-        continue
+      if (isSignOff(status.category)) {
+        if (useFrameSaves.getState().pending[frame.id] || useStore.getState().streams[frame.id]) {
+          failure = t('stage.approvalWait')
+          continue
+        }
+        // A failed save releases the pending counter but retains the local draft.
+        if (editorSession().htmlDrafts.getState()[frame.id]?.state === 'dirty') {
+          failure = t('stage.approvalUnsaved')
+          continue
+        }
       }
       try {
         const updated = await api.setFrameStatus(frame.id, status.id, frame.updatedAt)

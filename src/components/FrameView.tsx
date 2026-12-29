@@ -139,7 +139,7 @@ export const FrameView = memo(function FrameView({
       dragging ||
       elementMove.moving ||
       resizing ||
-      (!!frame.locked && tool !== 'inspect') ||
+      ((frame.locked || selection.shellLocked) && tool !== 'inspect') ||
       tool === 'hand' ||
       tool === 'zoom',
   })
@@ -222,7 +222,7 @@ export const FrameView = memo(function FrameView({
   return (
     <div
       /* the Stage reads this: a press on a locked frame is a press on the canvas */
-      data-frame-locked={frame.locked ? '' : undefined}
+      data-frame-locked={frame.locked || selection.shellLocked ? '' : undefined}
       /* switched off when more than a stage away (useParkedFrames) */
       data-frame-box=""
       data-mobile-frame={mobile ? '' : undefined}

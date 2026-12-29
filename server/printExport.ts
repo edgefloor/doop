@@ -1,3 +1,4 @@
+import { frameExportSize } from '../shared/frameRotation.ts'
 import { execFile, spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -255,7 +256,7 @@ function setBox(page: PDFPage, key: 'TrimBox' | 'BleedBox', box: Box) {
 
 /** The page's trim inside its media (the frame less the bleed, at the exact paper size it is). */
 function trimBox(heightPt: number, frame: Frame, bleedMm: number): { trim: Box; paper: string | null } {
-  const size = trimSizeMm(frame, bleedMm)
+  const size = trimSizeMm(frameExportSize(frame), bleedMm)
   const width = size.width * PT_PER_MM
   const height = size.height * PT_PER_MM
   /* the trim starts the whole-px bleed in from the frame's top left, where the canvas draws the trim
@@ -433,7 +434,8 @@ export async function renderPrintPdf(
   for (const frame of frames) {
     if (pageSizeFor(frame).scale !== 1)
       throw new PrintFrameSizeError(`“${frame.name}” exceeds the maximum print size. Reduce the frame dimensions.`)
-    if (frame.width <= bleed || frame.height <= bleed)
+    const output = frameExportSize(frame)
+    if (output.width <= bleed || output.height <= bleed)
       throw new PrintFrameSizeError(
         `“${frame.name}” is too small for the selected bleed. Reduce the bleed or enlarge the frame.`,
       )

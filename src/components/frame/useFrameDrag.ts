@@ -25,7 +25,7 @@ import {
   type ImageBox,
 } from '../../lib/imageCrop'
 import { replayWithKeys, snapBypassHeld, swallowAltKeyupOnce } from '../../lib/keys'
-import { standaloneSelector } from '../../lib/layerEdits'
+import { isStackLocked, standaloneSelector } from '../../lib/layerEdits'
 import { framePageId } from '../../../shared/pages'
 import { currentPageCanvas } from '../../lib/pages'
 import { snapFrame } from '../../lib/snap'
@@ -187,7 +187,7 @@ export function useFrameDrag({
     const frames = currentPageCanvas()?.frames ?? []
     const selectedIds = mode === 'move' ? useStore.getState().selectedIds : [frame.id]
     const group = frames
-      .filter((f) => selectedIds.includes(f.id) && !f.locked)
+      .filter((f) => selectedIds.includes(f.id) && !isStackLocked(f))
       .map((f) => ({ id: f.id, orig: { x: f.x, y: f.y, width: f.width, height: f.height } }))
     const groupIds = new Set(group.map((g) => g.id))
     const world = stage?.querySelector('.world') ?? null
@@ -319,11 +319,12 @@ export function useFrameDrag({
          riding along in the group are not neighbours, and neither is a
          hidden frame — there is nothing on the stage to line up with. */
       const others = currentPageCanvas()?.frames.filter((f) => !f.hidden && !groupIds.has(f.id)) ?? []
-      /* a turned frame's edges lie along nothing: no snapping while resizing it */
-      const free = (mode === 'move' ? snapBypassHeld(ev) : ev.altKey || (!imageAtPress && snapBypassHeld(ev))) || !!turn
-      let snapped = free ? { ...raw, guides: [] } : snapFrame(mode, raw, others, zoom, visibleGuides(), handle)
+      const free = mode === 'move' ? snapBypassHeld(ev) : ev.altKey || (!imageAtPress && snapBypassHeld(ev))
+      let snapped = free
+        ? { ...raw, guides: [] }
+        : snapFrame(mode, { ...raw, rotation: frame.rotation }, others, zoom, visibleGuides(), handle, keepRatio)
       /* with Shift the ratio wins: the snapped axis leads, the other follows */
-      if (mode === 'resize' && keepRatio && !free) snapped = keepRatioAfterSnap(handle, orig, raw, snapped)
+      if (mode === 'resize' && keepRatio && !free && !turn) snapped = keepRatioAfterSnap(handle, orig, raw, snapped)
       /* the guides and every frame of the group change in one store update: each one
          has every subscriber on the canvas check again */
       if (mode === 'move') {

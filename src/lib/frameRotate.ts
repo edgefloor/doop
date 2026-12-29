@@ -5,6 +5,7 @@
  * does the angles). The cursor's arrows follow the corner they sit at and
  * the frame's current rotation, so they always curve around the frame.
  */
+import { rotationAxes } from '../../shared/frameRotation'
 import type { ResizeHandle } from './elementResize'
 
 export type RotateCorner = Extract<ResizeHandle, 'nw' | 'ne' | 'se' | 'sw'>
@@ -77,4 +78,30 @@ export function rotateCursor(corner: RotateCorner, rotation: number): string {
     cursorCache.set(angle, cursor)
   }
   return cursor
+}
+
+type Rect = { x: number; y: number; width: number; height: number }
+
+/** A marquee must overlap the artwork on both screen axes and both
+ * frame axes. The bounding box alone includes empty corners after a turn. */
+export function intersectsMarquee(frame: Rect & { rotation?: number }, box: Rect): boolean {
+  if (!frame.rotation)
+    return (
+      frame.x < box.x + box.width &&
+      frame.x + frame.width > box.x &&
+      frame.y < box.y + box.height &&
+      frame.y + frame.height > box.y
+    )
+  const { cos: c, sin: s } = rotationAxes(frame.rotation)
+  const cos = Math.abs(c)
+  const sin = Math.abs(s)
+  // Twice the centre difference, so projections below use full side lengths.
+  const dx = 2 * (box.x - frame.x) + box.width - frame.width
+  const dy = 2 * (box.y - frame.y) + box.height - frame.height
+  return (
+    Math.abs(dx) < box.width + frame.width * cos + frame.height * sin &&
+    Math.abs(dy) < box.height + frame.height * cos + frame.width * sin &&
+    Math.abs(dx * c + dy * s) < frame.width + box.width * cos + box.height * sin &&
+    Math.abs(dy * c - dx * s) < frame.height + box.width * sin + box.height * cos
+  )
 }

@@ -73,6 +73,8 @@ it('keeps the HTML of a frame whose page is loading out of reach, and saves no d
   const textarea = container.querySelector('textarea')!
   expect(textarea.readOnly).toBe(true)
   expect(textarea.value).toBe('')
+  const download = () => container.querySelector<HTMLButtonElement>('button[title="Save the frame’s HTML as a file"]')!
+  expect(download().disabled).toBe(true)
 
   /* typing into it changes nothing, and the page arriving meanwhile saves nothing */
   act(() => {
@@ -88,6 +90,7 @@ it('keeps the HTML of a frame whose page is loading out of reach, and saves no d
   /* once here, the design shows and edits as before */
   const ready = container.querySelector('textarea')!
   expect(ready.readOnly).toBe(false)
+  expect(download().disabled).toBe(false)
   expect(ready.value).toBe('<h1>The actual design</h1>')
 })
 

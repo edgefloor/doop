@@ -214,6 +214,14 @@ describe('renderFramePdfPage', () => {
       expect(red!.right).toBeCloseTo(100, 0)
       expect(red!.top).toBeCloseTo(180, 0)
       expect(red!.bottom).toBeCloseTo(300, 0)
+      const turned = await PDFDocument.load(await renderFramePdfPage({ ...frame, rotation: 90 }))
+      expect(turned.getPage(0).getWidth()).toBeCloseTo(300 * PX_TO_PT, 0)
+      expect(turned.getPage(0).getHeight()).toBeCloseTo(400 * PX_TO_PT, 0)
+      const [moved] = visibleFills(turned, '1 0 0')
+      expect(moved!.left).toBeCloseTo(0, 0)
+      expect(moved!.right).toBeCloseTo(120, 0)
+      expect(moved!.top).toBeCloseTo(0, 0)
+      expect(moved!.bottom).toBeCloseTo(100, 0)
     },
     60_000,
   )

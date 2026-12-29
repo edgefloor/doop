@@ -1,3 +1,4 @@
+import { frameExportSize } from '../shared/frameRotation.ts'
 import { PDFDocument } from 'pdf-lib'
 import type { Frame as PuppeteerFrame } from 'puppeteer-core'
 import type { Canvas, Frame } from '../shared/types.ts'
@@ -50,9 +51,8 @@ interface PageSize {
 
 /** The paper for a frame, in CSS px, and the print scale that lays the
  *  frame out at its own width on it. */
-export function pageSizeFor(frame: Pick<Frame, 'width' | 'height'>): PageSize {
-  const width = designPx(frame.width)
-  const height = designPx(frame.height)
+export function pageSizeFor(frame: Pick<Frame, 'width' | 'height' | 'rotation'>): PageSize {
+  const { width, height } = frameExportSize(frame)
   const scale = Math.max(MIN_PRINT_SCALE, Math.min(1, MAX_PAGE_PX / Math.max(width, height)))
   return { width: Math.round(width * scale), height: Math.round(height * scale), scale }
 }
@@ -70,15 +70,22 @@ function escapeAttribute(value: string): string {
  * units at the frame's size. Relative URLs resolve against the shell's
  * `<base>`, which a srcdoc document inherits.
  */
-export function printShell(frame: Pick<Frame, 'width' | 'height' | 'html' | 'canvasId'>, document?: string): string {
+export function printShell(
+  frame: Pick<Frame, 'width' | 'height' | 'html' | 'canvasId' | 'rotation'>,
+  document?: string,
+): string {
   const width = designPx(frame.width)
   const height = designPx(frame.height)
+  const output = frameExportSize(frame)
+  const turn = frame.rotation
+    ? `;position:absolute;left:${(output.width - width) / 2}px;top:${(output.height - height) / 2}px;transform:rotate(${frame.rotation}deg)`
+    : ''
   /* composed here: the shell is loaded as written, and the design is inside its iframe */
   const html =
     document ?? (frame.html ? composedHtml(frame.canvasId, frame.html) : '<!doctype html><html><body></body></html>')
   return (
     '<!doctype html><html><head><style>html,body{margin:0;overflow:hidden}' +
-    `iframe{display:block;border:0;width:${width}px;height:${height}px}</style></head>` +
+    `iframe{display:block;border:0;width:${width}px;height:${height}px${turn}}</style></head>` +
     `<body><iframe srcdoc="${escapeAttribute(html)}"></iframe></body></html>`
   )
 }
@@ -102,7 +109,8 @@ export async function printFramePage<T = undefined>(
   const { page } = loaded
   try {
     const size = pageSizeFor(frame)
-    await page.setViewport(frameViewport(frame.width, frame.height))
+    const output = frameExportSize(frame)
+    await page.setViewport(frameViewport(output.width, output.height))
     await page.emulateMediaType('screen')
     const [design] = page.mainFrame().childFrames()
     if (!design) throw new Error('The frame disappeared before it could be printed.')

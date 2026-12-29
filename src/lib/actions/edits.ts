@@ -891,7 +891,7 @@ export function selectInverse(): boolean {
     return true
   }
   const frames = currentPageCanvas()?.frames ?? []
-  const others = frames.filter((f) => !s.selectedIds.includes(f.id) && !f.locked).map((f) => f.id)
+  const others = frames.filter((f) => !s.selectedIds.includes(f.id) && !isStackLocked(f)).map((f) => f.id)
   s.pickElement(null)
   if (!others.length) s.select(null)
   else s.selectMany(others)

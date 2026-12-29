@@ -143,6 +143,19 @@ describe('export_frame format print-pdf', () => {
   })
 
   it.skipIf(!canPrint)(
+    'turns the A4 trim and bleed with the artwork',
+    async () => {
+      const result = await renderPrintPdf([{ ...FLYER, rotation: 90 }], DEFAULT_PRINT_OPTIONS, 'Landscape')
+      const page = (await PDFDocument.load(result.pdf)).getPage(0)
+      const trim = page.getTrimBox()
+      expect(trim.width).toBeCloseTo(841.89, 1)
+      expect(trim.height).toBeCloseTo(595.28, 1)
+      expect(page.getBleedBox().width - trim.width).toBeGreaterThanOrEqual(17)
+    },
+    90000,
+  )
+
+  it.skipIf(!canPrint)(
     'returns a CMYK PDF/X-4 with the exact inks, the A4 trim and the bleed',
     async () => {
       const result = await exportFrame({ frame_id: FLYER.id, format: 'print-pdf' })

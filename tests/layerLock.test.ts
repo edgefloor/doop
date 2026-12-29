@@ -148,6 +148,27 @@ describe('⌘⇧L', () => {
     useStore.setState({ canvas, selectedId: 'f1', selectedIds: ['f1'], selectedElement: null })
   })
 
+  it('unlocks a standalone drawing selected by its frame', () => {
+    useStore.getState().patchFrameLocal('f1', {
+      html: '<body data-tondo-canvas-element="true"><div id="rect" data-tondo-locked=""></div></body>',
+    })
+    expect(toggleLockSelection()).toBe(true)
+    expect(isElementLocked(liveHtml(), '#rect')).toBe(false)
+    expect(useStore.getState().canvas?.frames[0]?.locked).toBeFalsy()
+  })
+
+  it('unlocks the frame when its standalone drawing is picked', () => {
+    const s = useStore.getState()
+    s.patchFrameLocal('f1', {
+      locked: true,
+      html: '<body data-tondo-canvas-element="true"><div id="rect"></div></body>',
+    })
+    s.pickElement({ frameId: 'f1', selector: '#rect' })
+    expect(toggleLockSelection()).toBe(true)
+    expect(useStore.getState().canvas?.frames[0]?.locked).toBe(false)
+    expect(isElementLocked(liveHtml(), '#rect')).toBe(false)
+  })
+
   it('toggles the picked layer through the frame HTML', () => {
     useStore.getState().pickElement({ frameId: 'f1', selector: SECTION })
     expect(toggleLockSelection()).toBe(true)

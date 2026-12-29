@@ -7,12 +7,12 @@ import { rateLimiter } from './rateLimit.ts'
  *  shared style edits. Decimal scales and JPEG qualities use "p"
  *  because storage keys allow only one dot, before the extension. */
 export function renderKey(
-  frame: Pick<Frame, 'id' | 'updatedAt'>,
+  frame: Pick<Frame, 'id' | 'updatedAt' | 'rotation'>,
   req: Pick<ImageRequest, 'scale' | 'ext' | 'quality'>,
 ): string {
   const variant = req.ext === 'jpg' ? `${req.scale}x_q${req.quality}` : `${req.scale}x`
   const day = new Date().toISOString().slice(0, 10)
-  return `render/${frame.id}_${frame.updatedAt}_${variant.replaceAll('.', 'p')}_${day}.${req.ext}`
+  return `render/${frame.id}_${frame.updatedAt}_${frame.rotation ? 'turned_' : ''}${variant.replaceAll('.', 'p')}_${day}.${req.ext}`
 }
 
 /* Share hits and misses, including requests that arrive together. These checks run

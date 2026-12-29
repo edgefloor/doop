@@ -1,3 +1,4 @@
+import { orientFrameImage } from './frameImage.ts'
 import { env } from './env.ts'
 import type { Frame } from '../shared/types.ts'
 import { randomBytes } from 'node:crypto'
@@ -63,6 +64,8 @@ export interface ImageRequest {
   reuseStored?: boolean
   /** a layer export: the CSS selector of the element to cut the render to */
   layer?: string
+  /** Keep a full screenshot in design coordinates for a client-side crop. */
+  unrotated?: boolean
   ip: string
   /** consulted only when the render budget is exhausted */
   isAuthenticated: () => Promise<boolean>
@@ -76,7 +79,7 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
   const currentPreview = preview && req.preview === 'current'
   /* Keep public files separate from downloads and agent checks, even in memory.
      Only a public link can tolerate a shared style from earlier today. */
-  const daily = !preview && !req.layer && req.reuseStored && storage.redirectsOn()
+  const daily = !preview && !req.layer && !req.unrotated && req.reuseStored && storage.redirectsOn()
   let key = daily
     ? renderKey(frame, req)
     : imageKey(
@@ -84,7 +87,7 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
         req.ext,
         req.scale,
         req.ext === 'jpg' ? req.quality : '',
-        currentPreview ? 'delivery' : preview ? 'preview' : req.card ? 'card' : 'image',
+        currentPreview ? 'delivery' : preview ? 'preview' : req.card ? 'card' : req.unrotated ? 'unrotated' : 'image',
         req.layer,
       )
   let pending = cachedImage(frame, key)
@@ -129,12 +132,14 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
       : loadScreenshot().then(async ({ renderFrame }) => {
           const source = await store.renderSource(frame)
           stampRender(stamp, source)
-          const buf = await renderFrame(source, req.scale, {
-            type: req.ext === 'jpg' ? 'jpeg' : 'png',
+          const turn = source.rotation && !req.card && !req.layer && !req.unrotated
+          const shot = await renderFrame(source, req.scale, {
+            type: req.ext === 'jpg' && !turn ? 'jpeg' : 'png',
             quality: req.quality,
             layer: req.layer,
             finishAnimations: req.card,
           })
+          const buf = turn ? await orientFrameImage(shot, source, req.scale, req.ext, req.quality) : shot
           if (!stampCurrent(frame, stamp)) {
             if (imgCache.get(key)?.stamp === stamp) imgCache.delete(key)
             return { buf }
@@ -168,7 +173,7 @@ function imageKey(
   ext: 'png' | 'jpg',
   scale: number,
   quality: number | '',
-  variant: 'preview' | 'delivery' | 'card' | 'image',
+  variant: 'preview' | 'delivery' | 'card' | 'unrotated' | 'image',
   layer = '',
   /** the height a taller frame was cut to, when the image is not the whole frame */
   crop: number | '' = '',

@@ -43,6 +43,19 @@ describe.skipIf(!findBrowserPath())('prototype authoring on the canvas', () => {
     await page.focus('[data-test-prototype]')
     await page.keyboard.press('Enter')
     await page.waitForSelector('[data-prototype-player]:focus')
+    const captured = await page.evaluate(() => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData(
+        'text/plain',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100"/></svg>',
+      )
+      return ['copy', 'cut', 'paste'].map((type) => {
+        const event = new ClipboardEvent(type, { bubbles: true, cancelable: true, clipboardData })
+        document.body.dispatchEvent(event)
+        return event.defaultPrevented
+      })
+    })
+    expect(captured).toEqual([false, false, false])
     const screen = await page.waitForSelector('[data-proto-screen="start"] iframe')
     const doc = await screen!.contentFrame()
     await doc!.waitForSelector('button')

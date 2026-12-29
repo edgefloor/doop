@@ -1,3 +1,4 @@
+import { frameExportSize } from '../../shared/frameRotation'
 import { pdfRenderBudgetMs, pdfRevisions } from '../../shared/pdfLimits'
 import {
   DEFAULT_EXPORT_SCALE,
@@ -215,8 +216,8 @@ function serverRasterTarget(
   clip?: ClipRect,
   element?: ElementTarget,
 ) {
-  const url = frameExportUrl(frame, format, scale)
-  const fullScale = fullFrameRenderScale(frame, scale)
+  const url = frameExportUrl(frame, format, scale) + (clip && frame.rotation ? '&unrotated' : '')
+  const fullScale = fullFrameRenderScale(clip ? frame : frameExportSize(frame), scale)
   if (
     fullScale < scale &&
     clip &&
@@ -240,7 +241,7 @@ async function fetchExport(frame: Frame, format: string, wanted: number, element
   const clip = element ? await measureElement(frame, element.selector) : undefined
   if (clip === null) return { ok: false, message: t('panels.exportElementMissing') }
   if (format === 'svg') return svgExport(frame, element, clip)
-  let scale = fitExportScale(frame, wanted)
+  let scale = fitExportScale(clip ? frame : frameExportSize(frame), wanted)
   let blob = await rasterExport(frame, format, scale, clip)
   let fileName = ''
   if (!blob) {
@@ -576,7 +577,7 @@ async function copyPng(frame: Frame, wanted: number, element?: ElementTarget): P
       failure = t('panels.exportElementMissing')
       throw new Error(failure)
     }
-    const scale = fitExportScale(frame, wanted)
+    const scale = fitExportScale(clip ? frame : frameExportSize(frame), wanted)
     const local = await rasterExport(frame, 'png', scale, clip)
     if (local) return local
     try {

@@ -65,6 +65,10 @@ describe.skipIf(!findBrowserPath())('a frame drag step', { timeout: 30_000 }, ()
     await page.setViewport({ width: 1200, height: 800, deviceScaleFactor: 1 })
     await page.goto(fixtureUrl('rulers.html'))
     await page.waitForFunction(() => !!(window as unknown as { rulersHarness?: unknown }).rulersHarness)
+    await seedPair(FRAMES)
+  })
+
+  async function seedPair(pair: Frame[]) {
     await page.evaluate(
       (frames) =>
         (window as unknown as { rulersHarness: Harness }).rulersHarness.seed({
@@ -75,7 +79,7 @@ describe.skipIf(!findBrowserPath())('a frame drag step', { timeout: 30_000 }, ()
           createdAt: 0,
           updatedAt: 0,
         } as unknown as Canvas),
-      FRAMES,
+      pair,
     )
     await page.waitForSelector('[aria-label="Canvas tools"]')
     await page.evaluate((vp) => {
@@ -83,7 +87,7 @@ describe.skipIf(!findBrowserPath())('a frame drag step', { timeout: 30_000 }, ()
       rulers.viewport(vp)
       rulers.select(['a', 'b'])
     }, CAMERA)
-  })
+  }
 
   const twoFrames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
   /** where each frame is, the neighbour left out */
@@ -113,6 +117,44 @@ describe.skipIf(!findBrowserPath())('a frame drag step', { timeout: 30_000 }, ()
     await page.evaluate(twoFrames)
     return (await updates()) - before
   }
+
+  it('keeps a locked drawing in place when dragging its selected neighbour', async () => {
+    const html = '<body data-tondo-canvas-element="true"><div data-tondo-locked="">Card</div></body>'
+    await seedPair(FRAMES.map((f) => (f.id === 'b' ? { ...f, html } : f)))
+    await page.evaluate(twoFrames)
+    const title = screen(70, 40)
+    await page.mouse.move(...title)
+    await page.mouse.down()
+    await page.mouse.move(title[0] + 146, title[1], { steps: 6 })
+    await expect.poll(positions).toEqual([
+      ['a', 200, 50],
+      ['b', 50, 300],
+    ])
+    await page.mouse.up()
+  })
+
+  it('aligns a group to the visible edge of a turned neighbour and releases it on Ctrl', async () => {
+    await seedPair(FRAMES.map((f) => (f.id === 'n' ? { ...f, rotation: 90 } : f)))
+    await page.evaluate(twoFrames)
+    // The neighbour starts at 400 in the model and at 425 after its turn.
+    const title = screen(70, 40)
+    await page.mouse.move(...title)
+    await page.mouse.down()
+    await page.mouse.move(title[0] + 171, title[1], { steps: 6 })
+    await expect.poll(positions).toEqual([
+      ['a', 225, 50],
+      ['b', 225, 300],
+    ])
+    expect((await state()).snapGuides).toContainEqual(expect.objectContaining({ axis: 'v', at: 425 }))
+    await page.keyboard.down('Control')
+    await page.mouse.move(title[0] + 172, title[1])
+    await expect.poll(positions).toEqual([
+      ['a', 222, 50],
+      ['b', 222, 300],
+    ])
+    await page.mouse.up()
+    await page.keyboard.up('Control')
+  })
 
   it('moves the whole group and shows its guides in one store update', async () => {
     const title = await dragToSnap()

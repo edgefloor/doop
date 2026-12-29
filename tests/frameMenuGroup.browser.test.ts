@@ -69,6 +69,21 @@ describe.skipIf(!findBrowserPath())("a frame menu's Hide, Lock and Set status it
     expect(await menuLabels(title('Three'))).toEqual(expect.arrayContaining(['Hide', 'Unlock', 'Set status']))
   })
 
+  it('leaves locked drawings in place when deleting a group from the frame menu', async () => {
+    await selectOneAndTwo()
+    const html = '<body data-tondo-canvas-element="true"><div data-tondo-locked="">Card</div></body>'
+    await page.evaluate((html) => window.canvasPageHarness.patchFrame('two', { html }), html)
+    await page.waitForSelector('[data-frame-locked] iframe[title="Two"]')
+    const deleted: string[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'DELETE') deleted.push(new URL(request.url()).pathname)
+    })
+    await page.click(title('One'), { button: 'right' })
+    await page.locator('[role="menuitem"]::-p-text(Delete 2 frames)').click()
+    await expect.poll(() => deleted).toEqual(['/api/frames/one'])
+    expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('two'))).toBe(html)
+  })
+
   it('acts on the same groups from a Layers row', async () => {
     expect(await menuLabels('[data-row-key="four"]')).toEqual(expect.arrayContaining(['Show', 'Lock']))
     await selectOneAndTwo()

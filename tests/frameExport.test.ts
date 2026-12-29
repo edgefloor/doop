@@ -409,6 +409,17 @@ it("crops the server's render of the frame when the browser cannot draw it", asy
   expect(clicked.map((a) => a.download)).toEqual(['Poster - divhero@2x.jpg'])
 })
 
+it('requests the unturned server bitmap for a layer crop on a rotated frame', async () => {
+  measured({ x: 10, y: 15, width: 20, height: 30 })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('whole-frame', { headers: { 'content-type': 'image/png' } })),
+  )
+  await downloadElementExport({ ...frame, rotation: 90 }, hero, 'png')
+  expect(fetch).toHaveBeenCalledWith('/i/export-frame.png?scale=2&download&unrotated', expect.anything())
+  expect(cropRaster).toHaveBeenCalledWith(expect.any(Blob), { x: 10, y: 15, width: 20, height: 30 }, expect.anything())
+})
+
 it('says when the element cannot be measured instead of exporting the frame', async () => {
   vi.stubGlobal('fetch', vi.fn())
 

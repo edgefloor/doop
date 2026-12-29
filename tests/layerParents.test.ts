@@ -63,6 +63,20 @@ beforeEach(() => {
   useStore.getState().pickElement({ frameId: 'f1', selector: TITLE })
 })
 
+it('skips locked standalone drawings when inverting a frame selection', () => {
+  const s = useStore.getState()
+  s.pickElement(null)
+  s.upsertFrame({
+    ...frame,
+    id: 'locked',
+    html: '<body data-tondo-canvas-element="true"><div data-tondo-locked=""></div></body>',
+  })
+  s.upsertFrame({ ...frame, id: 'free' })
+  s.select('f1')
+  expect(selectInverse()).toBe(true)
+  expect(useStore.getState().selectedIds).toEqual(['free'])
+})
+
 describe('a layer whose path starts at its id', () => {
   it('inverts the pick among its own siblings', () => {
     expect(selectInverse()).toBe(true)

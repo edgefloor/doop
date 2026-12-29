@@ -121,6 +121,12 @@ describe('export_frame scale', () => {
     expect([out.scale, out.width, out.height]).toEqual([3.68, 5299, 9421])
   })
 
+  it('reports the served dimensions after turning the frame', async () => {
+    vi.spyOn(store, 'getFrame').mockReturnValue({ ...POSTER, rotation: 90 })
+    const out = await urls({ scale: 2 })
+    expect([out.width, out.height]).toEqual([1000, 600])
+  })
+
   it('refuses a scale past 4x', async () => {
     const result = await exportFrame(OWNER_ID, { frame_id: POSTER.id, scale: 8 })
     expect(result.isError).toBe(true)

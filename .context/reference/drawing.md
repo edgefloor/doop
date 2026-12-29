@@ -284,13 +284,15 @@ page: [INDEX.md](INDEX.md).
   size badge sits under the turned bounds, and a press inside a turned frame
   is turned back into design px (`unrotatePoint`, `frameDesignPoint` for the element move hook and the
   path editor's `frameTurnMatrix`) before the runtime is probed; the frame's own grips pull along
-  its axes with the far corner held still (`keepAnchorTurned`) and do not snap while turned. MCP `update_frame`
+  its axes with the far corner held still (`keepAnchorTurned`) and snap the moving grip to nearby guides. MCP `update_frame`
   takes `rotation` through `server/pageTools.ts` (normalisation and page validation), and
   `get_canvas` lists it when set; copy, paste and duplicate
   (`frameClipboard.ts`) carry it. A drawing dragged in, out of or between turned frames lands
   through `turnedDropRect` (its centre carried through each frame's turn), and a turn whose frame,
-  page or canvas goes mid-drag ends unsaved. Not yet turned: marquee selection,
-  snapping and exports read the unrotated box. Tests: `frameRotation.fast.test.ts`,
+  page or canvas goes mid-drag ends unsaved. Marquee selection tests the rotated rectangle
+  on both sets of axes (`intersectsMarquee`). Moves snap to the visible edges and centres of
+  turned frames. Whole-frame PNG, JPG, SVG and PDF exports preserve the design viewport and
+  turn the result inside `frameExportSize`; individual layer crops stay in design coordinates. Tests: `frameRotation.fast.test.ts`,
   `frameMutations.server.test.ts`, `frameRotate.browser.test.ts`.
 - Element rotation (`src/lib/elementRotate.ts`): an element inside a frame wears the same rotate
   zones (`data-rotate-handle` in `ElementResizeHandles.tsx`); a drag there turns it about its centre

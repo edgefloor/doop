@@ -1,3 +1,5 @@
+import { orientFrameImage } from '../frameImage.ts'
+import { frameExportSize } from '../../shared/frameRotation.ts'
 import type express from 'express'
 import { extensions } from '../extensions.ts'
 import { fitExportScale, fullFrameRenderScale, parseExportScale } from '../../shared/exportScale.ts'
@@ -19,9 +21,10 @@ export function mountExportRoutes(app: express.Express): void {
     if (!frame) return
     try {
       const { renderFrame } = await import('../screenshot.ts')
-      const scale = fitExportScale(frame, parseExportScale(req.query.scale) ?? 1)
-      const png = await renderFrame(frame, fullFrameRenderScale(frame, scale))
-      res.type('png').send(png)
+      const size = frameExportSize(frame)
+      const scale = fullFrameRenderScale(size, fitExportScale(size, parseExportScale(req.query.scale) ?? 1))
+      const png = await renderFrame(frame, scale)
+      res.type('png').send(await orientFrameImage(png, frame, scale))
     } catch (e) {
       sendRenderFailure(res, e)
     }

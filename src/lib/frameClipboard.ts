@@ -5,6 +5,7 @@ import { api } from './api'
 import { createFrameCopies, discardCopies, type FrameRequest } from './copiedFrames'
 import { canEditOpenCanvas, useStore } from './store'
 import { useCamera } from './camera'
+import { isStackLocked } from './layerTargets'
 import { frameHtmlReady } from './pages'
 import { t } from './i18n'
 import { posthog } from './posthog'
@@ -644,7 +645,7 @@ function liveFrame(id: string): Frame | undefined {
  *  Undo still removes them. */
 export function replaceFramesWithClip(canvasId: string, targets: Frame[]): boolean {
   const frames = readFrameClip()
-  const replaceable = targets.filter((f) => !f.locked)
+  const replaceable = targets.filter((f) => !isStackLocked(f))
   if (!frames.length || !replaceable.length) return false
   /* the canvas and history this replacement belongs to: left behind, it
      must not land in another canvas's history */
@@ -673,7 +674,10 @@ export function replaceFramesWithClip(canvasId: string, targets: Frame[]): boole
     /* a target a teammate edited while its replacements were made keeps that
        edit, and its replacements go; a copy that cannot go stays in the undo
        step, so Undo still takes it back */
-    const stale = finished.filter(({ target }) => liveFrame(target.id)?.updatedAt !== target.updatedAt)
+    const stale = finished.filter(({ target }) => {
+      const current = liveFrame(target.id)
+      return !current || current.updatedAt !== target.updatedAt || isStackLocked(current)
+    })
     const ready = finished.filter((o) => !stale.includes(o))
     const staleCopies = stale.filter(({ target }) => liveFrame(target.id)).flatMap((o) => o.created)
     leftovers.push(...(await discardCopies(staleCopies)))
@@ -685,7 +689,7 @@ export function replaceFramesWithClip(canvasId: string, targets: Frame[]): boole
     const done: { target: Frame; created: Frame[] }[] = []
     for (const { target, created } of ready) {
       const now = liveFrame(target.id)
-      if (now?.updatedAt === target.updatedAt) done.push({ target: now, created })
+      if (now?.updatedAt === target.updatedAt && !isStackLocked(now)) done.push({ target: now, created })
       else leftovers.push(...created)
     }
     const created = [...done.flatMap((o) => o.created), ...leftovers]

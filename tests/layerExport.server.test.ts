@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot.ts'
 import type { Canvas, Frame } from '../shared/types'
@@ -10,12 +11,13 @@ const HTML = `<!doctype html><html><body style="margin:0">
   <p class="tagline" style="position:absolute;left:0;top:100px;margin:0;width:150px;height:24px;background:#11e"></p>
 </body></html>`
 
+let owner: Client
 let server: Server
 let frame: Frame
 
 beforeAll(async () => {
   server = await sharedServer()
-  const owner = new Client(server)
+  owner = new Client(server)
   await owner.signUp('layers@test.dev', 'Layer Owner')
   const canvas: Canvas = await (await owner.post('/api/canvases', { name: 'Layers' })).json()
   frame = await (
@@ -33,6 +35,32 @@ it('refuses a malformed layer name before rendering', async () => {
 })
 
 describe.skipIf(!findBrowserPath())('with a renderer', () => {
+  it('serves the same turned image publicly and from the editor, keeping layer crops local', async () => {
+    const turned: Frame = await (
+      await owner.post(`/api/canvases/${frame.canvasId}/frames`, {
+        name: 'Turn',
+        html: HTML,
+        width: 300,
+        height: 200,
+        rotation: 90,
+      })
+    ).json()
+    expect(turned.rotation).toBe(90)
+    for (const url of [`/i/${turned.id}.png?scale=1`, `/api/frames/${turned.id}/screenshot.png`]) {
+      const response = await owner.get(url)
+      expect(response.status).toBe(200)
+      const image = sharp(Buffer.from(await response.arrayBuffer()))
+      expect(await image.metadata()).toMatchObject({ width: 200, height: 300 })
+      // Centre of the red rectangle at (52,26), turned clockwise.
+      const color = await image.extract({ left: 174, top: 52, width: 1, height: 1 }).removeAlpha().raw().toBuffer()
+      expect([...color]).toEqual([238, 17, 17])
+    }
+    const source = await owner.get(`/i/${turned.id}.png?scale=1&download&unrotated`)
+    expect(await sharp(Buffer.from(await source.arrayBuffer())).metadata()).toMatchObject({ width: 300, height: 200 })
+    const part = await owner.get(`/i/${turned.id}.png?scale=1&element=logo01`)
+    expect(await sharp(Buffer.from(await part.arrayBuffer())).metadata()).toMatchObject({ width: 64, height: 32 })
+  }, 60000)
+
   it('serves the layer cut from the frame, by id or by selector', async () => {
     const byId = await image('scale=2&element=logo01')
     expect(byId.status).toBe(200)

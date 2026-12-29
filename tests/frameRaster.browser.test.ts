@@ -43,6 +43,26 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
     expect(out.paper).toEqual([255, 255, 255, 255])
   })
 
+  it('turns the painted frame without reflowing the document, leaving layer clips local', async () => {
+    const options = {
+      width: 200,
+      height: 100,
+      rotation: 90,
+      html: '<body style="margin:0"><div style="width:50vw;height:100vh;background:red"></div></body>',
+    }
+    const out = await render({ ...options, scale: 2 })
+    expect([out.width, out.height]).toEqual([200, 400])
+    expect(out.block).toEqual([255, 0, 0, 255])
+    expect(out.made).toEqual([255, 255, 255, 255])
+    const layer = await render({ ...options, clip: { x: 120, y: 0, width: 70, height: 60 } })
+    expect([layer.width, layer.height]).toEqual([70, 60])
+    expect(layer.block).toEqual([255, 255, 255, 255])
+    const diagonal = await render({ ...options, rotation: -45 })
+    expect([diagonal.width, diagonal.height]).toEqual([213, 213])
+    expect(diagonal.topLeft[3]).toBe(0)
+    expect(diagonal.made).toEqual([255, 0, 0, 255])
+  })
+
   it('hands WebKit image exports to the server but keeps text and shapes local', async () => {
     await page.evaluate(() => Object.defineProperty(navigator, 'vendor', { value: 'Apple Computer, Inc.' }))
     await expect(render()).rejects.toThrow('WebKit needs the server to render images')
@@ -281,6 +301,14 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
           ).renderSvg(o),
         opts,
       )
+    const turned = await svg({
+      width: 200,
+      height: 100,
+      rotation: -90,
+      html: '<body style="margin:0"><div style="margin-left:100px;width:100px;height:100px;background:red"></div></body>',
+    })
+    expect([turned.width, turned.height]).toEqual([100, 200])
+    expect(turned.block).toEqual([255, 0, 0, 255])
     const whole = await svg({})
     expect(whole.type).toBe('image/svg+xml;charset=utf-8')
     expect([whole.width, whole.height]).toEqual([300, 300])

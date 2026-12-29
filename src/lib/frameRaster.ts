@@ -1,3 +1,5 @@
+import { MAX_EXPORT_PIXELS, MAX_EXPORT_SIDE } from '../../shared/exportScale'
+import { frameExportSize } from '../../shared/frameRotation'
 import { isCanvasElementHtml } from '../../shared/canvasPreview'
 import type { Frame } from '../../shared/types'
 import { colorAlphaOf } from '../frame-runtime/cssValues'
@@ -54,6 +56,16 @@ function hasEmbeddedImage(markup: string) {
 }
 
 export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise<Blob> {
+  if (frame.rotation && !opts.clip) {
+    // A long thin design can become a very large square. Let the server
+    // lower density before allocating an oversized backing canvas.
+    const size = frameExportSize(frame)
+    if (
+      Math.max(size.width, size.height) * opts.scale > MAX_EXPORT_SIDE ||
+      size.width * size.height * opts.scale ** 2 > MAX_EXPORT_PIXELS
+    )
+      throw new Error('Rotated image exceeds the browser render budget')
+  }
   const signal = opts.signal ?? AbortSignal.timeout(RESOURCE_FETCH_MS)
   const snapshot = await snapshotFrame(frame.id)
   /* an unmounted frame renders from its saved HTML; a mounted one whose
@@ -66,11 +78,14 @@ export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise
   // for those exports, including images supplied by canvas components.
   const webkit = isWebKit()
   if (webkit && hasEmbeddedImage(html)) throw new Error('WebKit needs the server to render images')
+  // A layer clip is in the document's own coordinates. A whole-frame
+  // export also includes the turn applied by the stage outside the iframe.
+  const rotation = opts.clip ? undefined : frame.rotation
   const svg = await inlineDocument(html, { width: frame.width, height: frame.height, signal, raster: true })
   // Backgrounds and masks can arrive in an external stylesheet.
   if (webkit && hasEmbeddedImage(svg)) throw new Error('WebKit needs the server to render images')
   const transparent = opts.type === 'png' && isCanvasElementHtml(html)
-  return drawSvg(svg, { width: frame.width, height: frame.height, ...opts, signal, transparent })
+  return drawSvg(svg, { width: frame.width, height: frame.height, rotation, ...opts, signal, transparent })
 }
 
 /** A small backing layer for the live document during a deep zoom out. Never
@@ -110,6 +125,7 @@ export async function frameSvg(frame: Frame, opts: { clip?: ClipRect; signal?: A
     height: frame.height,
     signal,
     clip: opts.clip,
+    rotation: opts.clip ? undefined : frame.rotation,
     background: '#fff',
     standalone: true,
   })
@@ -150,6 +166,7 @@ export async function cropRaster(
 }
 
 interface InlineOptions {
+  rotation?: number
   /** Reproduce the CSS canvas behind a local PNG or JPEG. */
   raster?: boolean
   /** Automatic previews can only fetch public Tondo assets. */
@@ -542,17 +559,19 @@ async function inlineInto(
   }
   /* the XML serializer gives an HTML document's root its xhtml namespace */
   const body = new XMLSerializer().serializeToString(doc.documentElement)
-  const { width, height, clip } = opts
+  const { width, height, clip, rotation } = opts
+  const output = clip ?? (rotation ? frameExportSize(opts) : opts)
   const box = clip ? ` viewBox="${clip.x} ${clip.y} ${clip.width} ${clip.height}"` : ''
   // The document's :root selectors also match the outer SVG.
   const reset = opts.raster ? ' style="background:none!important"' : ''
   // A separate foreignObject stays behind even negative z-index artwork.
   const layer = (html: string) => `<foreignObject width="${width}" height="${height}">${html}</foreignObject>`
   const ground = opts.background ? `<rect width="${width}" height="${height}" fill="${opts.background}"/>` : ''
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${clip?.width ?? width}" height="${clip?.height ?? height}"${box}${reset}>` +
-    `${ground}${background && layer(background)}${layer(body)}</svg>`
-  )
+  const artwork = ground + (background && layer(background)) + layer(body)
+  const content = rotation
+    ? `<g transform="translate(${output.width / 2} ${output.height / 2}) rotate(${rotation}) translate(${-width / 2} ${-height / 2})">${artwork}</g>`
+    : artwork
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${output.width}" height="${output.height}"${box}${reset}>${content}</svg>`
 }
 
 async function inlineAttr(el: Element, attr: string, base: string, resources: ResourceCache): Promise<void> {
@@ -685,6 +704,7 @@ function toDataUrl(blob: Blob): Promise<string> {
 }
 
 interface DrawOptions extends RasterOptions {
+  rotation?: number
   transparent?: boolean
   width: number
   height: number
@@ -697,27 +717,41 @@ async function drawSvg(svg: string, opts: DrawOptions): Promise<Blob> {
   return encode(await paintSvg(svg, opts), opts)
 }
 
-async function paintSvg(svg: string, opts: Omit<DrawOptions, 'type'>): Promise<HTMLCanvasElement> {
+async function paintSvg(
+  svg: string,
+  opts: Omit<DrawOptions, 'type'> & { type?: RasterType },
+): Promise<HTMLCanvasElement> {
   /* a data: URL, not a blob: one — Chromium taints the canvas for a
      foreignObject SVG drawn from a blob URL, and the export needs toBlob */
   const image = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, opts.signal)
-  const clip = opts.clip ?? { x: 0, y: 0, width: opts.width, height: opts.height }
+  const output = opts.clip ?? (opts.rotation ? frameExportSize(opts) : opts)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(clip.width * opts.scale))
-  canvas.height = Math.max(1, Math.round(clip.height * opts.scale))
+  canvas.width = Math.max(1, Math.round(output.width * opts.scale))
+  canvas.height = Math.max(1, Math.round(output.height * opts.scale))
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('no 2d canvas')
-  if (!opts.transparent) {
+  const width = Math.max(1, Math.round(opts.width * opts.scale))
+  const height = Math.max(1, Math.round(opts.height * opts.scale))
+  if (opts.rotation) {
+    // Turn the final bitmap. Changing the SVG viewport first would also
+    // change the document's media queries and viewport-relative units.
+    ctx.fillStyle = '#fff'
+    if (opts.type === 'jpeg') ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.translate(canvas.width / 2, canvas.height / 2)
+    ctx.rotate((opts.rotation * Math.PI) / 180)
+    ctx.translate(-width / 2, -height / 2)
+    if (!opts.transparent) ctx.fillRect(0, 0, width, height)
+  } else if (!opts.transparent) {
     ctx.fillStyle = '#fff'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
   }
   /* the whole frame is drawn at scale, shifted so the clip lands at the origin */
   ctx.drawImage(
     image,
-    -Math.round(clip.x * opts.scale),
-    -Math.round(clip.y * opts.scale),
-    Math.round(opts.width * opts.scale),
-    Math.round(opts.height * opts.scale),
+    -Math.round((opts.clip?.x ?? 0) * opts.scale),
+    -Math.round((opts.clip?.y ?? 0) * opts.scale),
+    width,
+    height,
   )
   return canvas
 }

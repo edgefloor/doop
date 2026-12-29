@@ -10,6 +10,7 @@ import { FrameContextMenu } from '../src/components/FrameContextMenu'
 import { Inspector } from '../src/components/Inspector'
 import { api, ApiError } from '../src/lib/api'
 import { getLocale } from '../src/lib/i18n'
+import { editorSession } from '../src/lib/editorSession'
 import { setFramesStatus } from '../src/lib/frameApproval'
 import { DEFAULT_FRAME_STATUSES } from '../shared/frameStatuses'
 import { useStore } from '../src/lib/store'
@@ -313,10 +314,20 @@ it('blocks context-menu approval from the first HTML keystroke until the debounc
   act(() => {
     vi.advanceTimersByTime(700)
   })
-  expect(update).toHaveBeenCalledWith('f', { html: '<h1>Latest edit</h1>' }, frame.updatedAt)
+  expect(update).toHaveBeenCalledWith('f', { html: '<h1>Latest edit</h1>' }, frame.updatedAt, { requireCommit: true })
   expect(item().hasAttribute('data-disabled')).toBe(true)
   await act(async () => finish({ ...frame, updatedAt: 11, html: '<h1>Latest edit</h1>' }))
   expect(useFrameSaves.getState().pending.f).toBeUndefined()
+  expect(item().hasAttribute('data-disabled')).toBe(false)
+
+  // The pending counter also clears after a failed save, leaving an unresolved draft.
+  const drafts = editorSession().htmlDrafts
+  act(() => drafts.setState({ f: { state: 'dirty', failure: 'conflict', html: '<p>Local</p>' } }))
+  expect(item().hasAttribute('data-disabled')).toBe(true)
+  await act(async () => setFramesStatus([frame], APPROVED))
+  expect(approve).not.toHaveBeenCalled()
+  expect(useStore.getState().notice?.text).toContain('Resolve the unsaved draft')
+  act(() => drafts.setState({}, true))
   expect(item().hasAttribute('data-disabled')).toBe(false)
 
   // A submenu that outlives the permission to edit must not authorize a stale click.

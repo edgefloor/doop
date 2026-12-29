@@ -2,6 +2,7 @@ import {
   linkedLayers,
   linkedDrop,
   isLayerLocked,
+  isStackLocked,
   isStandalonePick,
   standaloneDocument,
   standaloneSelector,
@@ -63,6 +64,7 @@ import { TONDO_ATTR } from '../../shared/tondoAttrs'
 export {
   linkedLayers,
   isLayerLocked,
+  isStackLocked,
   isStandalonePick,
   standaloneDocument,
   standaloneSelector,
@@ -171,6 +173,21 @@ export function setFramesLocked(frames: Frame[], locked: boolean) {
   commitFrameFlag(frames, 'locked', locked, (frame) => `Couldn’t ${locked ? 'lock' : 'unlock'} “${frame.name}”`)
 }
 
+/** An unlocked shell can still hold a locked drawing. Clear both locks
+ * on unlock and leave already locked shapes alone when locking a group. */
+export function setStackLocked(frames: Frame[], locked: boolean) {
+  if (locked)
+    return setFramesLocked(
+      frames.filter((frame) => !isStackLocked(frame)),
+      true,
+    )
+  for (const frame of frames) {
+    const selector = standaloneSelector(frame)
+    if (selector && isElementLocked(frame.html, selector, true)) setLayerLocked(frame, selector, false)
+  }
+  setFramesLocked(frames, false)
+}
+
 /** Set or clear the own lock of every element as one undo step; false when
  *  any selector no longer resolves. */
 function setLayersLocked(frame: Frame, selectors: string[], locked: boolean): boolean {
@@ -200,12 +217,16 @@ export function toggleLockSelection(): boolean {
     const frame = frames.find((f) => f.id === picked.frameId)
     if (!frame) return false
     const selectors = pickedSelectors(s)
+    if (frame.locked && isStandalonePick(frame, selectors)) {
+      setStackLocked([frame], false)
+      return true
+    }
     const allLocked = selectors.every((selector) => isElementLocked(frame.html, selector, true))
     return setLayersLocked(frame, selectors, !allLocked)
   }
   const selected = frames.filter((f) => s.selectedIds.includes(f.id))
   if (!selected.length) return false
-  setFramesLocked(selected, !selected.every((f) => f.locked))
+  setStackLocked(selected, !selected.every(isStackLocked))
   return true
 }
 
@@ -324,13 +345,6 @@ export function duplicateLayers(frame: Frame, selectors: string[]) {
 }
 
 /* ---- stacking: which frame or shape is in front ---- */
-
-/** A frame, or a standalone element, locked against moving in the stack:
- *  the frame's lock, or the shape's own (⌘⇧L sets that one). */
-export function isStackLocked(frame: Frame): boolean {
-  const shape = standaloneSelector(frame)
-  return !!frame.locked || (!!shape && isElementLocked(frame.html, shape))
-}
 
 /** Move a frame (or a standalone element, which is one) to `index` of its
  *  page's back-to-front order, `frames` — the page's frames as the stage

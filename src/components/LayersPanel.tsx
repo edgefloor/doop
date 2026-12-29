@@ -44,6 +44,7 @@ import {
   dropLayers,
   setFrameHidden,
   setFramesLocked,
+  setStackLocked,
   setLayerHidden,
   setLayerLocked,
   detachLayer,
@@ -1264,12 +1265,7 @@ function NodeRow({
         readOnly || (internal && !node.locked)
           ? undefined
           : standalone
-            ? () => {
-                if (frame.locked || node.locked) {
-                  if (node.locked) setLayerLocked(frame, node.selector, false)
-                  if (frame.locked) setFramesLocked([frame], false)
-                } else setFramesLocked([frame], true)
-              }
+            ? () => setStackLocked([frame], !(frame.locked || node.locked))
             : () => setLayerLocked(frame, node.selector, !node.locked)
       }
       className={cn(dragging && 'opacity-40')}

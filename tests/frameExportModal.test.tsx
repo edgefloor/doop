@@ -6,6 +6,7 @@ import type { Frame } from '../shared/types'
 import { setPostHogConnected } from '../src/integrations/posthog/heatmaps'
 import { FrameContextMenu } from '../src/components/FrameContextMenu'
 import { ContextMenu, ContextMenuTrigger } from '../src/components/ui/context-menu'
+import { editorSession } from '../src/lib/editorSession'
 import { useStore } from '../src/lib/store'
 import * as frameExport from '../src/lib/frameExport'
 import { posthog } from '../src/lib/posthog'
@@ -179,6 +180,29 @@ it.each(['file', 'send'])('exports and counts the whole selection for a %s desti
     target: 'frame',
   })
   expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('never downloads a placeholder and can recover an unsaved Code draft', async () => {
+  useStore.getState().setCanvas({ id: 'canvas', name: 'Test', createdAt: 0, updatedAt: 0, frames: [frame] })
+  useStore.setState({ pendingFrames: { [frame.id]: true } })
+  const download = vi.spyOn(frameExport, 'downloadFrameHtml').mockImplementation(() => {})
+  const drafts = editorSession().htmlDrafts
+  try {
+    const dialog = await openExportDialog()
+    const htmlRow = () =>
+      [...dialog.querySelectorAll('button')].find((button) => button.textContent?.includes('Download HTML'))!
+    expect(htmlRow().disabled).toBe(true)
+    act(() => useStore.setState({ pendingFrames: {} }))
+    expect(htmlRow().disabled).toBe(false)
+    act(() => drafts.setState({ [frame.id]: { state: 'dirty', failure: 'retry', html: '<p>Local</p>' } }))
+    await act(async () => htmlRow().click())
+    expect(download).toHaveBeenCalledWith(expect.objectContaining({ id: frame.id }), '<p>Local</p>')
+  } finally {
+    act(() => {
+      drafts.setState({}, true)
+      useStore.setState({ pendingFrames: {} })
+    })
+  }
 })
 
 it('downloads the frame as an HTML file from the export dialog', async () => {

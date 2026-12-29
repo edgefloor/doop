@@ -4,6 +4,8 @@ import { useCamera } from '../../lib/camera'
 import { gesture, frameTaps } from '../../lib/gesture'
 import { placeComposer } from '../../lib/composerPlacement'
 import type { CanvasComposeAt } from '../CanvasComments'
+import { intersectsMarquee } from '../../lib/frameRotate'
+import { isStackLocked } from '../../lib/layerTargets'
 import { currentPageCanvas } from '../../lib/pages'
 import type { StageInsets } from '../../lib/viewFit'
 import { MAX_ZOOM } from '../../lib/layoutZoom'
@@ -215,17 +217,7 @@ export function useStageGestures(
       const frames = currentPageCanvas()?.frames ?? []
       /* a hidden frame is not on the stage to be lassoed, and a locked one is
          not the marquee's to take */
-      const hits = frames
-        .filter(
-          (f) =>
-            !f.hidden &&
-            !f.locked &&
-            f.x < rect.x + rect.width &&
-            f.x + f.width > rect.x &&
-            f.y < rect.y + rect.height &&
-            f.y + f.height > rect.y,
-        )
-        .map((f) => f.id)
+      const hits = frames.filter((f) => !f.hidden && intersectsMarquee(f, rect) && !isStackLocked(f)).map((f) => f.id)
       useStore.getState().selectMany([...keep, ...hits.filter((id) => !keep.includes(id))])
     }
     watch(e.pointerId, {

@@ -11,6 +11,9 @@ import {
   type FrameExportFormat,
 } from '../lib/frameExport'
 import { setExportSettings, useExportSettings } from '../lib/exportSettings'
+import { useStore as useDraftStore } from 'zustand'
+import { editorSession } from '../lib/editorSession'
+import { frameHtmlReady } from '../lib/pages'
 import { useStore } from '../lib/store'
 import { ExportOptions } from './ExportOptions'
 import { Fragment, useState } from 'react'
@@ -44,6 +47,8 @@ export function FrameExportModal({
   /* the live frame: the prop is a snapshot from the menu that opened us, and a
      Layers row hands over the copy it last drew, which a move leaves behind */
   const frame = useStore((s) => s.canvas?.frames.find((f) => f.id === shown.id)) ?? shown
+  const draft = useDraftStore(editorSession().htmlDrafts, (drafts) => drafts[shown.id])
+  const htmlReady = useStore((s) => frameHtmlReady(s, shown.id)) || draft?.state === 'dirty'
   const group = groupFrames ?? [frame]
   const targets = useExportTargets()
   const [dialog, setDialog] = useState<{
@@ -84,7 +89,7 @@ export function FrameExportModal({
      Inspector's image export could start from */
   function downloadHtml() {
     trackExport('html', 1, 'frame_menu')
-    downloadFrameHtml(frame)
+    downloadFrameHtml(frame, draft?.state === 'dirty' ? draft.html : frame.html)
     onClose()
   }
 
@@ -168,7 +173,8 @@ export function FrameExportModal({
           <ChoiceRow
             icon={<AppIcon brand="html" />}
             title={t('panels.frameExportHtml')}
-            description={t('panels.frameExportHtmlHint')}
+            disabled={!htmlReady}
+            description={htmlReady ? t('panels.frameExportHtmlHint') : t('stage.pageLoading')}
             trailing={downloadMark}
             onClick={downloadHtml}
           />

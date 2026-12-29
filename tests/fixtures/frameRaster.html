@@ -98,8 +98,8 @@
         }
       }
 
-      window.render = async ({ html = HTML, live = false, ...opts } = {}) => {
-        if (!live) return draw(frameOf('raster', html), opts)
+      window.render = async ({ html = HTML, live = false, rotation, width = 300, height = 300, ...opts } = {}) => {
+        if (!live) return draw({ ...frameOf('raster', html), rotation, width, height }, opts)
         await mountLive()
         await showLive()
         return draw(frameOf('live', html), opts)
@@ -135,8 +135,8 @@
       }
 
       /* the SVG file as a person opening it would see it: loaded as an image */
-      window.renderSvg = async ({ clip } = {}) => {
-        const frame = { id: 'svg', canvasId: 'c', name: 'Svg', x: 0, y: 0, width: 300, height: 300, html: HTML }
+      window.renderSvg = async ({ clip, rotation, width = 300, height = 300, html = HTML } = {}) => {
+        const frame = { id: 'svg', canvasId: 'c', name: 'Svg', x: 0, y: 0, width, height, html, rotation }
         const blob = await frameSvg(frame, { clip })
         const text = await blob.text()
         const image = new Image()

@@ -921,6 +921,7 @@ export function PrototypePlayer({
       onClick={(e) => {
         if (chromeHidden && e.target === e.currentTarget) setChromeHidden(false)
       }}
+      id="prototype-player"
       data-prototype-player=""
     >
       <CommentThreadLayer.Provider value={threadLayer}>

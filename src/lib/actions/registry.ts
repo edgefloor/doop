@@ -1308,7 +1308,7 @@ export function isEnabled(action: CanvasAction): boolean {
 
 /** The palette and shortcut sheet explain the same decision that gates execution. */
 export function disabledReason(action: CanvasAction): PlainMessageKey | null {
-  if (!host) return 'actions.unavailable'
+  if (!host || host.presenting) return 'actions.unavailable'
   if (action.edit && !canEdit()) return 'actions.needsEdit'
   if (blockedLayerEdit(action)) return 'actions.componentRestricted'
   const draft = editorSession().history.draft

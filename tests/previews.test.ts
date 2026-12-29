@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Frame } from '../shared/types'
 
@@ -77,6 +78,51 @@ const storedAt = (r: Awaited<ReturnType<typeof getImage>>) =>
   r.status === 'ok' && 'stored' in r ? r.stored : undefined
 
 describe('getImage', () => {
+  it('turns the full download and keeps document crops separate in the cache', async () => {
+    const f = frame({ width: 200, height: 100, rotation: 90 })
+    const png = await sharp({ create: { width: 200, height: 100, channels: 3, background: 'red' } })
+      .composite([
+        { input: { create: { width: 100, height: 100, channels: 3, background: 'blue' } }, left: 100, top: 0 },
+      ])
+      .png()
+      .toBuffer()
+    mocks.renderFrame.mockResolvedValue(png)
+    const image = async (over: Partial<Parameters<typeof getImage>[1]>) => {
+      const result = await getImage(f, req({ ext: 'png', ...over }))
+      if (result.status !== 'ok' || !('buf' in result)) throw new Error('Expected rendered bytes')
+      return sharp(result.buf)
+    }
+    const { info, data } = await (await image({})).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    expect([info.width, info.height]).toEqual([100, 200])
+    expect([...data.subarray(0, 3)]).toEqual([255, 0, 0])
+    expect([...data.subarray(-3)]).toEqual([0, 0, 255])
+    expect(await (await image({ unrotated: true })).metadata()).toMatchObject({ width: 200, height: 100 })
+    expect(await (await image({ layer: '#part' })).metadata()).toMatchObject({ width: 200, height: 100 })
+    expect(await (await image({})).metadata()).toMatchObject({ width: 100, height: 200 })
+    expect(mocks.renderFrame).toHaveBeenCalledTimes(3)
+  })
+
+  it('matches outward rounding and transparent PNG or white JPEG corners at fractional turns', async () => {
+    const f = frame({ width: 200, height: 100, rotation: -45 })
+    mocks.renderFrame.mockResolvedValue(
+      await sharp({ create: { width: 400, height: 200, channels: 3, background: 'red' } })
+        .png()
+        .toBuffer(),
+    )
+    for (const ext of ['png', 'jpg'] as const) {
+      const result = await getImage(f, req({ ext, scale: 2 }))
+      if (result.status !== 'ok' || !('buf' in result)) throw new Error('Expected rendered bytes')
+      const output = sharp(result.buf)
+      expect(await output.metadata()).toMatchObject({ width: 426, height: 426, format: ext === 'jpg' ? 'jpeg' : 'png' })
+      const pixels = await output.ensureAlpha().raw().toBuffer()
+      expect(pixels[3]).toBe(ext === 'jpg' ? 255 : 0)
+      if (ext === 'jpg') expect(pixels[1]).toBeGreaterThan(250)
+      const center = 4 * (213 * 426 + 213)
+      expect(pixels[center]).toBeGreaterThan(250)
+      expect(pixels[center + 1]).toBeLessThan(5)
+    }
+  })
+
   it('png?preview does a full png render, never the jpeg thumb path', async () => {
     const r = await getImage(frame(), req({ ext: 'png', preview: true }))
     expect(r.status).toBe('ok')

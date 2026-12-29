@@ -119,3 +119,29 @@ describe('print frame guides', () => {
     expect(printSnapGuides({ ...flyer, rotation: 10 })).toEqual([])
   })
 })
+
+describe('turned frames', () => {
+  const turned = { ...frame(0, 40, 100, 20), rotation: 90 }
+  it('snaps visible edges in both directions without resizing the design', () => {
+    const moving = snapFrame('move', turned, [frame(64, 130, 100, 100)], 1)
+    expect(moving).toMatchObject({
+      x: 4,
+      y: 40,
+      width: 100,
+      height: 20,
+      guides: [{ axis: 'v', at: 64, from: 0, to: 230 }],
+    })
+    const toward = snapFrame('move', frame(17, 130, 20, 20), [turned], 1)
+    expect(toward.x).toBe(20)
+    expect(toward.guides).toEqual([{ axis: 'v', at: 40, from: 0, to: 150 }])
+    expect(snapFrame('move', turned, [], 1, [guide('v', 100)]).guides).toEqual([])
+  })
+  it('keeps the opposite grip fixed and ignores unreachable guides', () => {
+    const size = snapFrame('resize', turned, [], 1, [guide('h', 106), guide('v', 54)], 'e')
+    expect(size).toMatchObject({ width: 106, height: 20, x: -3, y: 43, guides: [{ axis: 'h', at: 106 }] })
+  })
+  it('preserves the ratio when snapping a turned corner', () => {
+    const size = snapFrame('resize', turned, [], 1, [guide('h', 105)], 'se', true)
+    expect(size).toMatchObject({ width: 105, height: 21, guides: [{ axis: 'h', at: 105 }] })
+  })
+})
