@@ -294,6 +294,11 @@ page: [INDEX.md](INDEX.md).
   stylesheet. Drag the icon or use the arrow keys to adjust, with Shift for a larger step
   or Alt for a smaller one. Inline units and token bindings survive inspection. A selection
   inside text scopes the change to its runs. See `tests/textMetrics.browser.test.ts`.
+- Flex layout separates distribution from the gap between items and the gap between lines.
+  With Wrap on, selecting Fill keeps the item's starting size and shares free space on each
+  line. With Wrap off, Fill starts at zero. Base width or Base height edits the starting size
+  of growing items without fixing their rendered dimensions. A zero base allows equal shares.
+  The panel remeasures the selection after a frame resize. See `tests/elementPanel.browser.test.ts`.
 - Repeat style (`RepeatStyle.tsx`, `lib/repeatStyle.ts`) reviews up to 100 other layers of the same
   tag and class set in the frame. The review skips hidden, locked, ambiguous and component
   targets. Plain text shares type and ink. Other groups cover background color, corner radius,

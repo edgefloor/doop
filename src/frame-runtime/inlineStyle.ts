@@ -1,3 +1,4 @@
+import { parseStyle } from '../../shared/components'
 import { bleedSheet } from './bleed'
 import { logicalNames } from './cssValues'
 import { protoSheet } from './proto'
@@ -89,6 +90,39 @@ export function sheetOutranksInline(el: Element, name: string, value: string): b
   return false
 }
 
+const layoutShorthands = {
+  flex: ['flex-grow', 'flex-shrink', 'flex-basis'],
+  'flex-flow': ['flex-direction', 'flex-wrap'],
+  gap: ['row-gap', 'column-gap'],
+  padding: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+}
+const layoutLonghands = new Set(Object.values(layoutShorthands).flat())
+
+/** CSSOM leaves empty longhands when one part of a var() shorthand is
+ * overridden. They still render in memory but disappear on serialization.
+ * Keep the original shorthand ahead of the explicit overrides instead. */
+export function preserveLayoutTokens(el: Element & ElementCSSInlineStyle, source: string, patch?: StylePatch) {
+  if (!/(?:flex(?:-flow)?|gap|padding)\s*:[^;]*var\(/i.test(source)) return
+  const declarations = parseStyle(source)
+  const style = el.style
+  let prefix = ''
+  for (const [name, properties] of Object.entries(layoutShorthands)) {
+    if (
+      patch?.[name] !== undefined ||
+      style.getPropertyValue(name) ||
+      properties.every((key) => style.getPropertyValue(key))
+    )
+      continue
+    const shorthand = declarations.get(name)
+    if (!shorthand || !/var\(/i.test(shorthand)) continue
+    prefix += `${name}: ${shorthand}; `
+    for (const key of properties) {
+      if (!style.getPropertyValue(key)) style.removeProperty(key)
+    }
+  }
+  if (prefix) el.setAttribute('style', prefix + style.cssText)
+}
+
 /* "context" is the element whose place in the document decides which rules
    apply, when el itself is detached (a run in a copied fragment). */
 export function patchStyle(
@@ -98,6 +132,7 @@ export function patchStyle(
   context?: Element,
 ): void {
   const style = el.style
+  const source = el.getAttribute('style') ?? ''
   for (const k in styles) {
     if (!Object.prototype.hasOwnProperty.call(styles, k)) continue
     if (styles[k] === null || styles[k] === '') style.removeProperty(k)
@@ -105,8 +140,10 @@ export function patchStyle(
       const value = String(styles[k])
       // Returning to a gesture's original value must also restore its priority.
       let priority = original && styles[k] === original.getPropertyValue(k) ? original.getPropertyPriority(k) : ''
+      if (!priority && layoutLonghands.has(k)) priority = style.getPropertyPriority(k)
       if (!priority && sheetOutranksInline(context || el, k, value)) priority = 'important'
       style.setProperty(k, value, priority)
     }
   }
+  preserveLayoutTokens(el, source, styles)
 }

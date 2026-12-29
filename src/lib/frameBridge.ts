@@ -78,10 +78,11 @@ export interface ElementInfo {
     className: string
     display: string
     flexDirection: string
+    flexWrap: string
     writingMode: string
   } | null
   /** Nearest ancestor with a layout box, skipping display: contents wrappers. */
-  layoutParent?: { display: string; flexDirection: string; writingMode: string } | null
+  layoutParent?: { display: string; flexDirection: string; flexWrap: string; writingMode: string } | null
   /** 1-based place among the parent's children, and how many there are */
   index: number
   count: number
@@ -115,14 +116,17 @@ export interface ElementInfo {
   widthValue: string
   heightValue: string
   flexGrow: number | null
+  flexShrink: number
+  flexBasis: string
   boxSizing: string
   /** Unrounded computed padding and border sums, for content-box sizing. */
   boxExtras: { width: number; height: number }
   aspectRatio: string
   naturalAspectRatio: number | null
   minWidth: string
-  rowGap: number | null
-  columnGap: number | null
+  minHeight: string
+  rowGap: string
+  columnGap: string
   padding: [number | null, number | null, number | null, number | null]
   opacity: number | null
   visibility: string

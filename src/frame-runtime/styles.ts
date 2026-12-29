@@ -1,6 +1,6 @@
 import { postTextState, selectedTextRange } from './textSelection'
 import { designRect } from './bleed'
-import { patchStyle } from './inlineStyle'
+import { patchStyle, preserveLayoutTokens } from './inlineStyle'
 import { isLocked, styleTarget } from './dom'
 import { elementGeometry } from './geometry'
 import { dropPendingTextSave, postEdited } from './edit'
@@ -101,7 +101,7 @@ export function nudgeLayers(selectors: unknown[], move: () => boolean): boolean 
 
 function previewStyle(edit: StyleEdit, el: HTMLElement, styles: StylePatch): void {
   const before = document.createElement('div').style
-  before.cssText = el.style.cssText
+  before.cssText = el.getAttribute('style') ?? ''
   const original = document.createElement('div').style
   original.cssText = edit.original
   patchStyle(el, styles, original)
@@ -149,7 +149,7 @@ function gestureFollowers(el: HTMLElement, selectors: unknown): Follower[] {
 function newStyleEdit(selector: unknown, el: HTMLElement | null): StyleEdit {
   return {
     selector,
-    original: el?.style.cssText ?? '',
+    original: el?.getAttribute('style') ?? '',
     styles: {},
     touched: {},
     runs: [],
@@ -175,7 +175,7 @@ export function rebaseStyleEdits(): void {
   if (!styleEdit) return
   const target = styleTarget(styleEdit.selector)
   if (!target) return
-  styleEdit.original = target.style.cssText
+  styleEdit.original = target.getAttribute('style') ?? ''
   styleEdit.touched = {}
   previewStyle(styleEdit, target, styleEdit.styles)
   if (Object.keys(styleEdit.paint).length) {
@@ -270,6 +270,7 @@ function finishStyleEdit(edit: StyleEdit, el: HTMLElement | null, cancel: boolea
       if (value) el.style.setProperty(name, value, original.getPropertyPriority(name))
       else el.style.removeProperty(name)
     }
+    preserveLayoutTokens(el, edit.original)
     if (!el.getAttribute('style')) el.removeAttribute('style')
     // A cancelled geometry drag must report its restored coordinates,
     // rather than the first frame of a transition back to them.

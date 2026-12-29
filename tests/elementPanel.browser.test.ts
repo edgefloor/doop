@@ -787,7 +787,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
       'Mixed',
     )
     expect(await page.$eval('[aria-label="Horizontal padding"]', (el) => (el as HTMLInputElement).value)).toBe('')
-    await page.click('[aria-label="Space between"]')
+    await page.select('[aria-label="Flex spacing"]', 'space-between')
     await frame.waitForFunction(
       () => getComputedStyle(document.querySelector('#flex')!).justifyContent === 'space-between',
     )
@@ -1007,6 +1007,139 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     )
     expect(await frame.$eval('#modern', (el) => (el as HTMLElement).style.backgroundColor)).toContain('oklch')
   }, 20_000)
+
+  it('fills each wrapped row from authored widths, remeasures after resizing and restores the group in one undo', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        body { margin: 0 }
+        main { display: flex; flex-wrap: wrap; gap: 12px 15px }
+        section { display: contents }
+        article { width: 180px; padding: 12px; box-sizing: border-box; overflow-wrap: anywhere }
+        #b { min-width: 90px }
+      </style><body><main><section><article id="a">One</article><article id="b">Two</article>
+      <article id="c" style="width: 11.25rem; flex-shrink: 0">Three</article></section></main></body>`,
+      '#a',
+      '180',
+    )
+    await page.evaluate(() => {
+      window.elementPanelHarness.pickAlso('#b')
+      window.elementPanelHarness.pickAlso('#c')
+    })
+    await page.waitForSelector('[aria-label="Width"][placeholder="Mixed"]')
+    await page.select('[aria-label="Width sizing"]', 'fill')
+    const widths = () => frame.$$eval('article', (cards) => cards.map((card) => card.getBoundingClientRect().width))
+    await expect.poll(widths).toEqual([190, 190, 190])
+    await expect.poll(() => saved.html.match(/flex-grow: 1/g)).toHaveLength(3)
+    expect(saved.html).toContain('width: 11.25rem')
+    expect(await frame.$eval('#b', (el) => getComputedStyle(el).minWidth)).toBe('90px')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(widths).toEqual([180, 180, 180])
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(widths).toEqual([190, 190, 190])
+    await expect.poll(() => saved.html.match(/flex-grow: 1/g)).toHaveLength(3)
+    const resize = async (width: number) => {
+      saved = {
+        ...saved,
+        width,
+        html: saved.html.replace('>Two<', '>A much longer description with averylongidentifierthatstillneedstofit.<'),
+      }
+      await page.evaluate((next) => window.elementPanelHarness.remote(next), saved)
+    }
+    await resize(405)
+    await expect.poll(widths).toEqual([195, 195, 405])
+    await frame.waitForFunction(() => document.querySelector('#b')!.textContent!.includes('longer'))
+    await resize(140)
+    await expect.poll(widths).toEqual([140, 140, 140])
+    expect(await frame.$eval('main', (el) => el.scrollWidth)).toBe(140)
+    const readWidth = () => page.$eval('[aria-label="Width"]', (el) => (el as HTMLInputElement).value)
+    await expect.poll(readWidth).toBe('140')
+    await resize(600)
+    await expect.poll(readWidth).toBe('190')
+    await selectLayer('#a')
+    await page.waitForFunction(
+      () => document.querySelector<HTMLInputElement>('[aria-label="Base width"]')?.value === '180',
+    )
+    await resize(405)
+    await expect.poll(readWidth).toBe('195')
+  }, 20_000)
+
+  it('sets one starting height for mixed column items and keeps their individual grow factors', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        main { display: flex; flex-flow: column-reverse wrap; height: 300px; gap: 20px; width: 300px }
+        article { width: 120px; min-height: 0 }
+      </style><body><main><article id="first" style="flex: 1 1 80px">One</article>
+      <article id="next" style="flex: 2 1 100px">Two</article></main></body>`,
+      '#first',
+    )
+    await page.evaluate(() => window.elementPanelHarness.pickAlso('#next'))
+    await page.waitForSelector('[aria-label="Base height"][placeholder="Mixed"]')
+    const sizes = () =>
+      frame.$$eval('article', (els) =>
+        els.map((el) => {
+          const css = getComputedStyle(el)
+          return [css.flexGrow, css.flexBasis, Math.round(el.getBoundingClientRect().height)]
+        }),
+      )
+    await number('Base height', 150)
+    await expect.poll(sizes).toEqual([
+      ['1', '150px', 300],
+      ['2', '150px', 300],
+    ])
+    await expect.poll(() => saved.html.match(/150px/g)).toHaveLength(2)
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(sizes).toEqual([
+      ['1', '80px', 113],
+      ['2', '100px', 167],
+    ])
+  })
+
+  it('edits the base size without flattening flex tokens, including cancel, save and a second edit', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>main { display: flex; flex-wrap: wrap; width: 120px; --card: 2 3 100px }</style>
+      <body><main><article id="card" style="flex: var(--card) !important; min-width: 0">Copy</article></main></body>`,
+      '#card',
+    )
+    const flex = () => frame.$eval('#card', (el) => getComputedStyle(el).flex)
+    const original = saved.html
+    await number('Base width', '-10px')
+    expect(await page.$eval('[aria-label="Base width"]', (el) => (el as HTMLInputElement).value)).toBe('100')
+    const handle = await startScrub('Base width')
+    await page.mouse.move(handle.x + 12, handle.y)
+    await expect.poll(flex).toBe('2 3 112px')
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect.poll(flex).toBe('2 3 100px')
+    expect(saved.html).toBe(original)
+    await number('Base width', '8rem')
+    await expect.poll(flex).toBe('2 3 128px')
+    await expect.poll(() => saved.html).toContain('flex-basis: 8rem')
+    expect(saved.html).toContain('flex: var(--card) !important')
+    await seedPanel(saved.html, '#card')
+    await number('Base width', 9)
+    await expect.poll(() => saved.html).toContain('flex-basis: 9rem')
+    await selectLayer('main')
+    await frame.$eval('main', (el) => (el as HTMLElement).style.setProperty('--card', '4 5 80px'))
+    expect(await flex()).toBe('4 5 144px')
+  }, 15_000)
+
+  it('shows percentage gaps and keeps a tokenized line gap independent from distribution', async () => {
+    const frame = await seedPanel(
+      `<body style="--space: 8px 5%;--flow: row-reverse nowrap"><main id="deck" style="width:120px;display:flex;flex-flow:var(--flow);gap:var(--space);justify-content:space-between"><div>A</div><div>B</div></main></body>`,
+      '#deck',
+    )
+    expect(await page.$eval('label:has([aria-label="Gap"]) [data-unit]', (el) => el.textContent)).toBe('%')
+    await page.click('[aria-label="Wrap children"]')
+    await page.waitForSelector('[aria-label="Line gap"]')
+    await number('Gap', 7)
+    await expect.poll(() => saved.html).toContain('column-gap: 7%')
+    expect(saved.html).toContain('gap: var(--space)')
+    await seedPanel(saved.html, '#deck')
+    expect(await frame.$eval('#deck', (el) => getComputedStyle(el).flexFlow)).toBe('row-reverse wrap')
+    expect(await frame.$eval('#deck', (el) => [getComputedStyle(el).gap, getComputedStyle(el).justifyContent])).toEqual(
+      ['8px 7%', 'space-between'],
+    )
+  })
 
   it('reads stylesheet sizes and switches between flex fill, fixed, and content sizing', async () => {
     const frame = await seedPanel(
@@ -1406,8 +1539,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     await page.keyboard.type('auto')
     await page.keyboard.press('Enter')
     await frame.waitForFunction(() => (document.querySelector('#scrub') as HTMLElement).style.minWidth === 'auto')
-    const unit = (await page.$('label:has(input[aria-label="Minimum width"]) > span'))!
-    expect(await unit.evaluate((el) => getComputedStyle(el).cursor)).not.toBe('ew-resize')
+    expect(await page.$('label:has(input[aria-label="Minimum width"]) [data-unit]')).toBeNull()
     await expect.poll(() => saved.html).toContain('min-width: auto')
   }, 15_000)
 

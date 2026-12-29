@@ -406,6 +406,7 @@ export function TextField({
   label,
   value,
   mixed = false,
+  validate,
   unit: u,
   placeholder,
   className,
@@ -420,6 +421,7 @@ export function TextField({
   label?: string
   value: string
   mixed?: boolean
+  validate?: (value: string) => boolean
   unit?: string
   placeholder?: string
   /** `font-sans` on a field holding prose rather than a value */
@@ -458,7 +460,7 @@ export function TextField({
   function commit() {
     setTyped(false)
     if (scrub.scrubbing) return
-    if (typed && (mixed || draft !== value)) onCommit(draft)
+    if (typed && (mixed || draft !== value) && (!validate || validate(draft))) onCommit(draft)
     else setDraft(value)
   }
   return (
@@ -485,6 +487,12 @@ export function TextField({
         onKeyDown={(e) => {
           if (mixed && !draft && (e.key === 'Backspace' || e.key === 'Delete')) setTyped(true)
           if (e.key === 'Enter') e.currentTarget.blur()
+          if (scrubbable && e.key === 'Escape') {
+            e.stopPropagation()
+            setTyped(false)
+            setDraft(value)
+            e.currentTarget.select()
+          }
         }}
       />
       {u && (
@@ -509,11 +517,13 @@ export function TextField({
 
 /** A CSS length keeps its unit while dragging; keywords remain editable text. */
 export function LengthField({
+  property,
   label,
   value,
   onCommit,
   placeholder,
 }: {
+  property: string
   label?: string
   value: string | null
   onCommit: (v: string) => void
@@ -521,16 +531,18 @@ export function LengthField({
 }) {
   const length = /^(-?(?:\d+\.?\d*|\.\d+))([a-z%]+)?$/.exec(value ?? '')
   const unit = length?.[2] ?? 'px'
+  const css = (v: string) => (/^-?(?:\d+\.?\d*|\.\d+)$/.test(v.trim()) ? `${v.trim()}${unit}` : v.trim())
   return (
     <TextField
       label={label}
       value={length?.[1] ?? value ?? ''}
       mixed={value === null}
-      unit={unit}
+      unit={length || !value ? unit : undefined}
       placeholder={placeholder}
       scrub
       min={0}
-      onCommit={(v) => onCommit(/^-?(?:\d+\.?\d*|\.\d+)$/.test(v.trim()) ? `${v.trim()}${unit}` : v)}
+      validate={(v) => !v.trim() || CSS.supports(property, css(v))}
+      onCommit={(v) => onCommit(css(v))}
     />
   )
 }
