@@ -10,6 +10,7 @@ import { editorSession } from '../editorSession'
 import { requestFrame } from '../frameBridge'
 import { clearElementId, elementIdAt, elementName, setElementName } from '../layers'
 import { useStore } from '../store'
+import { noteTheirSave } from '../theirSaves'
 import { loadFramePages } from '../ws'
 import {
   isConflict,
@@ -228,6 +229,9 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
     const current = s.canvas?.frames.find((f) => f.id === e.frameId)
     const newer = (than: Frame | undefined) => !!current && !!than && current.updatedAt > than.updatedAt
     if (remote?.id === e.frameId) {
+      // The conflict may arrive before the room event. A retry of this
+      // guarded step must not take the winner's revision as its own.
+      if (guarded) noteTheirSave(remote)
       if (!newer(remote)) s.upsertFrame(remote)
     } else if (!newer(frame)) s.patchFrameLocal(e.frameId, rollback)
     throw err

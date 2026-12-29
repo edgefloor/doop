@@ -110,7 +110,8 @@ page: [INDEX.md](INDEX.md).
   Version history loads only the selected revision. Arrows step through revisions while keeping the
   inspection point. Compare pairs it with Current at Fit, 100% or 200%. Changes overlays both
   sandboxed documents and lights up visual differences. Pick a detail at Fit to inspect it in both panes.
-  Drag or scroll to pan them together. The frame menu and Inspector share one dialog across resizes.
+  Drag or scroll to pan them together. Both panes follow the same point in artwork pixels, each
+  stopping at its own edges. The frame menu and Inspector share one dialog across resizes.
   Restore asks for confirmation with author, time and size. A concurrent edit reopens comparison with
   the latest design before another attempt. The server checks the revision again at write time.
   The replaced design and size form one guarded undo step. See `frameHistory.browser.test.ts`,

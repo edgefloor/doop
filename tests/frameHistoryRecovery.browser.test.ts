@@ -1,7 +1,7 @@
 import type { Page } from 'puppeteer-core'
 import { describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
-import { pagePerTest, waitForFrameZoom } from './browser'
+import { nextFrames, pagePerTest, waitForFrameZoom } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 
 const frame = {
@@ -132,6 +132,41 @@ describe.skipIf(!findBrowserPath())('frame history recovery', () => {
       .poll(() => undo.jsonValue())
       .toMatchObject([{ html: peer.html, width: peer.width, height: frame.height, expectedUpdatedAt: 50 }])
     expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('flyer'))).toBe(peer.html)
+  })
+
+  it('does not retry Undo over a peer revision learned only from a 409', async () => {
+    const page = await pages.open()
+    await reviewEarlierVersion(page)
+    await page.locator(restore).click()
+    await page.locator(confirm).click()
+    await page.waitForSelector('[role="dialog"] [role="listbox"]', { hidden: true })
+
+    const winner = { ...frame, updatedAt: 60, updatedBy: 'Kim', html: '<h1>Monday</h1>' }
+    const writes = await page.evaluateHandle((winner) => {
+      const fetch = window.fetch
+      const versions: number[] = []
+      window.fetch = async (input, init) => {
+        if (String(input) !== '/api/frames/flyer' || init?.method !== 'PATCH') return fetch(input, init)
+        const patch = JSON.parse(String(init.body))
+        versions.push(patch.expectedUpdatedAt)
+        // No room message. A retry against revision 60 would now succeed.
+        return patch.expectedUpdatedAt === winner.updatedAt
+          ? Response.json({ ...winner, ...patch, updatedAt: 70 })
+          : Response.json({ frame: winner }, { status: 409 })
+      }
+      return versions
+    }, winner)
+    const undo = async () => {
+      await page.keyboard.down('Control')
+      await page.keyboard.press('z')
+      await page.keyboard.up('Control')
+      await nextFrames(page)
+    }
+    await undo()
+    await page.waitForFunction((html) => window.canvasPageHarness.frameHtml('flyer') === html, {}, winner.html)
+    await undo()
+    expect(await writes.jsonValue()).toEqual([50])
+    expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('flyer'))).toBe(winner.html)
   })
 
   it('leaves a newer room edit in place when the restore response arrives late', async () => {

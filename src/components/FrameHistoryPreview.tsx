@@ -29,10 +29,12 @@ export function FrameHistoryPreview({
   retry?: () => void
 }) {
   const t = useT()
-  const { inspectKey, ...inspection } = useInspection()
   const live = t('panels.historyCurrent')
   const paired = !!title && mode === 'compare'
   const changes = !!title && mode === 'changes'
+  const { inspectKey, ...inspection } = useInspection(
+    extent(selected ?? current, paired || changes ? current : undefined),
+  )
   const same =
     selected &&
     current &&
@@ -112,6 +114,13 @@ export function FrameHistoryPreview({
   )
 }
 
+function extent(design?: Design, overlay?: Design) {
+  return {
+    width: Math.max(design?.width ?? 1, overlay?.width ?? 1),
+    height: Math.max(design?.height ?? 1, overlay?.height ?? 1),
+  }
+}
+
 function Pane({
   title,
   design,
@@ -129,8 +138,10 @@ function Pane({
 }) {
   const t = useT()
   const { area, size } = useArtworkSize()
-  const width = Math.max(design?.width ?? 1, overlay?.width ?? 1)
-  const height = Math.max(design?.height ?? 1, overlay?.height ?? 1)
+  const { width, height } = extent(design, overlay)
+  // The gesture surface works in fractions. Convert only at its boundary,
+  // so clamping a shorter pane never moves the other pane or the saved point.
+  const pixels = ({ x, y }: Inspection['point']) => ({ x: x * width, y: y * height })
   const fit = Math.min(1, size.width / width, size.height / height)
   const ratio = inspection.zoom || fit
   const live = t('panels.historyCurrent')
@@ -150,7 +161,17 @@ function Pane({
       </div>
       <div ref={area} className="relative grid min-h-0 flex-1 place-items-center overflow-clip">
         {design && (!changes || overlay) ? (
-          <ComparisonArtwork size={size} w={width * ratio} h={height * ratio} fit={fit} label={title} {...inspection}>
+          <ComparisonArtwork
+            size={size}
+            w={width * ratio}
+            h={height * ratio}
+            fit={fit}
+            label={title}
+            zoom={inspection.zoom}
+            point={{ x: inspection.point.x / width, y: inspection.point.y / height }}
+            pan={(at) => inspection.pan(pixels(at))}
+            scale={(zoom, at) => inspection.scale(zoom, at && pixels(at))}
+          >
             {/* Blend the opaque papers inside one isolated, scaled plane. A
                 trace of the saved artwork keeps tiny differences in context. */}
             <div className={cn('relative isolate bg-ink-faint', overlay && 'brightness-250')} style={{ width, height }}>

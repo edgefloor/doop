@@ -14,11 +14,14 @@ export type Inspection = {
   pan: (point: Point) => void
 }
 
-export function useInspection() {
+/** Live comparisons use fractions of each design. History measures the
+ *  shared point in artwork pixels from the top left of each revision. */
+export function useInspection({ width, height } = { width: 1, height: 1 }) {
   const [zoom, setZoom] = useState<Scale>(0)
-  const [point, pan] = useState(center)
+  const [target, pan] = useState<Point>()
+  const point = target ?? { x: width / 2, y: height / 2 }
 
-  function scale(next: Scale, at = next ? point : center) {
+  function scale(next: Scale, at = next ? point : undefined) {
     setZoom(next)
     pan(at)
   }
@@ -27,7 +30,10 @@ export function useInspection() {
     if (zoom && shift && key.startsWith('arrow')) {
       const dx = key === 'arrowright' ? 0.1 : key === 'arrowleft' ? -0.1 : 0
       const dy = key === 'arrowdown' ? 0.1 : key === 'arrowup' ? -0.1 : 0
-      pan({ x: clamp(point.x + dx), y: clamp(point.y + dy) })
+      pan({
+        x: dx ? clamp(point.x + dx * width, width) : point.x,
+        y: dy ? clamp(point.y + dy * height, height) : point.y,
+      })
     } else if (key === '=' || key === '+') scale(zoom ? 2 : 1)
     else if (key === '-') scale(zoom === 2 ? 1 : 0)
     else return false
@@ -134,8 +140,8 @@ export function ComparisonArtwork({
   )
 }
 
-function clamp(value: number) {
-  return Math.min(1, Math.max(0, value))
+function clamp(value: number, max = 1) {
+  return Math.min(max, Math.max(0, value))
 }
 
 function offset(at: number, length: number, available: number) {

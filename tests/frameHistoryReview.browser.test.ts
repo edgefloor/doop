@@ -123,4 +123,73 @@ describe.skipIf(!findBrowserPath())('reviewing a previous design', () => {
     await page.waitForSelector(modal, { hidden: true })
     expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('trip'))).toBe(frame.html)
   })
+
+  it('centers a tapped change at the same artwork coordinate in unequal revisions', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1400, height: 900, hasTouch: true })
+    const frame = {
+      ...canvasFrame({ id: 'trip', name: 'Retreat', x: 0, y: 0, width: 1000, height: 3000 }),
+      html: '<body style="margin:0;background:#f6f3eb"><div style="position:absolute;top:770px;left:380px;width:240px;text-align:center;border-radius:32px;background:#193d33;color:white;font:18px/60px Arial">Join the waitlist</div>',
+    }
+    await openCanvasPage(page, [frame])
+    await page.evaluate((frame) => {
+      const fetch = window.fetch
+      const versions = [1000, 600].map((height) => ({
+        id: 'saved' + height,
+        width: frame.width,
+        height,
+        savedAt: height,
+        savedBy: 'Mira',
+      }))
+      window.fetch = async (input, init) => {
+        const path = String(input)
+        if (path.endsWith('/trip/versions')) return Response.json(versions)
+        const version = versions.find((v) => path.endsWith('/trip/versions/' + v.id))
+        return version
+          ? Response.json({ ...version, html: frame.html.replace('Join the waitlist', 'Reserve a place') })
+          : fetch(input, init)
+      }
+    }, frame)
+    const modal = '[data-slot="modal"][data-state="open"]'
+    await page.click('[data-frame-title]', { button: 'right' })
+    await page.locator('[role="menuitem"]::-p-text(Version history)').click()
+    await page.locator(modal + ' [role=option]::-p-text(v2)').click()
+    await page.locator(modal + ' [aria-label="Changes"]').click()
+    await page.setViewport({ width: 375, height: 667, hasTouch: true })
+    await page.waitForFunction(() => {
+      const live = document.querySelector('[data-slot=modal] iframe[title=Current]')?.getBoundingClientRect()
+      return live && live.height > 300 && live.height < 400 && live.left > 0 && live.right < 375
+    })
+    const box = (await (await page.$(modal + ' iframe[title=Current]'))!.boundingBox())!
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + (box.height * 800) / 3000)
+    await page.waitForSelector(modal + ' [aria-label="Compare"][aria-pressed=true]')
+    const centers = () =>
+      page.$$eval('[data-slot=modal] iframe', (frames) =>
+        frames.map((el) => {
+          const rect = el.getBoundingClientRect()
+          const viewport = el.closest('section')!.querySelector('button')!.getBoundingClientRect()
+          return Math.round(viewport.top + viewport.height / 2 - rect.top)
+        }),
+      )
+    await page.waitForFunction(() => {
+      const pair = document.querySelectorAll('[data-slot=modal] iframe')
+      return pair.length === 2 && [...pair].every((el) => el.getBoundingClientRect().width === 1000)
+    })
+    const [saved, live] = await centers()
+    // Touch coordinates are rounded to the nearest screen pixel at Fit.
+    expect(live).toBeGreaterThan(790)
+    expect(live).toBeLessThan(810)
+    expect(saved).toEqual(live)
+
+    // Only the shorter pane clamps at its bottom. Returning restores the same focal point.
+    await page.keyboard.press('ArrowDown')
+    await page.waitForSelector(modal + ' iframe[title=v1]')
+    const [short, unchanged] = await centers()
+    expect(short).toBeGreaterThan(480)
+    expect(short).toBeLessThan(600)
+    expect(unchanged).toEqual(live)
+    await page.keyboard.press('ArrowUp')
+    await page.waitForSelector(modal + ' iframe[title=v2]')
+    expect(await centers()).toEqual([live, live])
+  })
 })
