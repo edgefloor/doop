@@ -146,6 +146,17 @@ export interface CanvasLibrary {
   behind?: { id: string; name: string; components: string[] }[]
 }
 
+export interface LibraryUpdatePreview {
+  library: { canvas_id: string; canvas_name: string }
+  consumers: {
+    canvas_id: string
+    canvas_name: string
+    components: { name: string; from: number; to: number }[]
+    editable: boolean
+    revision: string
+  }[]
+}
+
 /** What "Update everywhere" did, canvas by canvas. */
 export interface LibraryUpdateReport {
   canvases: {
@@ -155,12 +166,11 @@ export interface LibraryUpdateReport {
     frames_changed: number
     approvals_withdrawn: number
   }[]
-  /** canvases left as they were: no edit access there, the pull was refused, or the update
-   *  stopped before it reached them */
+  /** A partially updated canvas can also appear here. */
   skipped: {
     canvas_id?: string
     canvas_name?: string
-    reason: 'no_edit_access' | 'failed' | 'not_reached'
+    reason: 'no_edit_access' | 'failed' | 'not_reached' | 'changed'
     message: string
   }[]
 }
@@ -1034,9 +1044,13 @@ export const api = {
     req<ComponentPreview>(
       `/api/canvases/${canvasId}/components/${componentId}/preview?thumbnail=1&library=${encodeURIComponent(libraryCanvasId)}`,
     ),
-  /** pull the library's latest publication into every canvas of the workspace using it */
-  updateLibraryEverywhere: (canvasId: string) =>
-    req<LibraryUpdateReport>(`/api/canvases/${canvasId}/library/update-consumers`, { method: 'POST' }),
+  previewLibraryUpdate: (canvasId: string) =>
+    req<LibraryUpdatePreview>(`/api/canvases/${canvasId}/library/update-consumers`, { cache: 'no-store' }),
+  updateLibraryEverywhere: (canvasId: string, reviewed: { canvas_id: string; revision: string }[]) =>
+    req<LibraryUpdateReport>(`/api/canvases/${canvasId}/library/update-consumers`, {
+      method: 'POST',
+      body: JSON.stringify({ reviewed }),
+    }),
   workspaceLibraries: (workspaceId: string) =>
     req<{ id: string; name: string; components: number; publishedAt: number; usedBy: number; behind?: number }[]>(
       `/api/workspaces/${workspaceId}/libraries`,

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   importComponent: vi.fn(),
   syncComponent: vi.fn(),
   publishLibrary: vi.fn(),
+  previewLibraryUpdate: vi.fn(),
   updateLibraryEverywhere: vi.fn(),
   libraryPreview: vi.fn(),
   place: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock('../src/lib/api', () => ({
     importComponent: mocks.importComponent,
     syncComponent: mocks.syncComponent,
     publishLibrary: mocks.publishLibrary,
+    previewLibraryUpdate: mocks.previewLibraryUpdate,
     updateLibraryEverywhere: mocks.updateLibraryEverywhere,
     libraryPreview: mocks.libraryPreview,
   },
@@ -339,12 +341,21 @@ it('offers a library with canvases on an older version to update them everywhere
     { id: 'k2', name: 'Pricing', components: ['Button', 'Card'] },
   ]
   const published = status({ library: true, changes: [{ id: 'c1', name: 'Button', change: 'unchanged' }], behind })
-  mocks.updateLibraryEverywhere.mockResolvedValue({
-    canvases: [
-      { canvas_id: 'k1', canvas_name: 'Landing', updated: ['Button'], frames_changed: 2, approvals_withdrawn: 0 },
-    ],
-    skipped: [{ canvas_id: 'k2', canvas_name: 'Pricing', reason: 'no_edit_access', message: 'no' }],
+  mocks.previewLibraryUpdate.mockResolvedValue({
+    library: { canvas_id: 'canvas1', canvas_name: 'Design system' },
+    consumers: behind.map(({ id, name, components }) => ({
+      canvas_id: id,
+      canvas_name: name,
+      components: components.map((name) => ({ name, from: 1, to: 3 })),
+      editable: id === 'k1',
+      revision: 'r1',
+    })),
   })
+  let finish!: (value: unknown) => void
+  const pending = new Promise((resolve) => {
+    finish = resolve
+  })
+  mocks.updateLibraryEverywhere.mockReturnValue(pending)
   await act(async () =>
     root.render(<LibraryNotices canvasId="canvas1" canEdit status={published} onPublish={() => {}} />),
   )
@@ -355,17 +366,32 @@ it('offers a library with canvases on an older version to update them everywhere
   await act(async () => (container.querySelector('[data-library-update-everywhere]') as HTMLButtonElement).click())
   expect(mocks.updateLibraryEverywhere).not.toHaveBeenCalled()
   expect(mocks.capture).not.toHaveBeenCalled()
-  const dialog = document.querySelector('[data-slot="confirm-dialog"]')!
-  expect(dialog.textContent).toContain('Update 2 canvases to the latest version?')
+  const dialog = document.querySelector('[data-library-review]')!
+  expect(dialog.textContent).toContain('Card v1 → v3')
+  expect(dialog.textContent).toContain('View only')
   expect(dialog.textContent).toContain('Approved frames stay approved')
-  await act(async () =>
-    Array.from(dialog.querySelectorAll('button'))
-      .find((b) => b.textContent?.trim() === 'Update everywhere')!
-      .click(),
-  )
-  expect(mocks.updateLibraryEverywhere).toHaveBeenCalledWith('canvas1')
+  expect(dialog.querySelectorAll('input')).toHaveLength(1)
+  await act(async () => button('Update 1 canvas')!.click())
+  expect(mocks.updateLibraryEverywhere).toHaveBeenCalledWith('canvas1', [{ canvas_id: 'k1', revision: 'r1' }])
   expect(mocks.capture).toHaveBeenCalledExactlyOnceWith('component_interacted', { action: 'update_everywhere' })
-  expect(mocks.notices).toEqual(['1 canvas updated · 1 canvas skipped'])
+  expect(button('Updating…')?.disabled).toBe(true)
+  /* A room broadcast can clear the notice before the request returns. */
+  await act(async () =>
+    root.render(
+      <LibraryNotices canvasId="canvas1" canEdit status={{ ...published, behind: [] }} onPublish={() => {}} />,
+    ),
+  )
+  expect(container.querySelector('[data-library-behind]')).toBeNull()
+  await act(async () =>
+    finish({
+      canvases: [
+        { canvas_id: 'k1', canvas_name: 'Landing', updated: ['Button'], frames_changed: 2, approvals_withdrawn: 0 },
+      ],
+      skipped: [],
+    }),
+  )
+  expect(document.querySelector('[data-library-review]')?.textContent).toContain('Button · 2 frames changed')
+  expect(mocks.notices).toEqual([])
 })
 
 it('keeps quiet about older versions while changes are unpublished, on other canvases, and with viewers', async () => {

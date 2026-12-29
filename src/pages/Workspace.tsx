@@ -298,7 +298,7 @@ export function Workspace({ workspaceId }: { workspaceId: string }) {
               <Skills workspaceId={ws.id} />
             </>
           ) : pane === 'libraries' ? (
-            <WorkspaceLibraries workspaceId={ws.id} onToast={showToast} />
+            <WorkspaceLibraries key={ws.id} workspaceId={ws.id} />
           ) : pane === 'billing' ? (
             <BillingPane
               ws={ws}

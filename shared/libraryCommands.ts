@@ -791,7 +791,7 @@ export function runLibraryCommand(
       )
       if (pulled.updated.length)
         store.log(
-          `updated ${pulled.updated.map((name) => `“${name}”`).join(', ')} from the workspace library “${command.fromName}”, which was updated on every canvas using it`,
+          `updated ${pulled.updated.map((name) => `“${name}”`).join(', ')} from the workspace library “${command.fromName}”`,
         )
       return { type: command.type, ...pulled }
     }

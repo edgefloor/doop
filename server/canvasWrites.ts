@@ -24,6 +24,7 @@ import {
   ComponentError,
   importComponent,
   pullIntoConsumer,
+  requireCurrentReview,
   syncComponent,
   waitingLibraryUpdates,
   touchedFrames,
@@ -558,7 +559,7 @@ export type SyncLibraryUpdatesCommand = {
  *  server/libraryUpdates.ts, sends one per canvas, and commits each before the next). A
  *  refusal part of the way keeps what was pulled before it and is answered as `refusal`;
  *  anything else takes back the whole pull. */
-export type PullLibraryCommand = { type: 'pull-library'; library: string; actor: Actor }
+export type PullLibraryCommand = { type: 'pull-library'; library: string; actor: Actor; revision?: string }
 
 /** The library's tokens these linked components name, created where the canvas lacks them
  *  (actions.carryLibraryTokens): what a frame write that took components up sends once it
@@ -617,6 +618,7 @@ const libraryHost = {
     const canvas = store.getCanvas(canvasId)
     const library = store.getCanvas(command.library)
     if (!canvas || !library) return { update: undefined, refusal: undefined }
+    requireCurrentReview(library, canvas, command.revision)
     /* one unit: anything that is not a refusal takes back this canvas's whole pull. Committing
        it is the caller's decision (updateLibraryConsumers commits between canvases) */
     return transaction(() => pullIntoConsumer(canvas, library, command.actor))

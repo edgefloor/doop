@@ -241,7 +241,13 @@ page: [INDEX.md](INDEX.md).
   (`openWorkspaceLibraries`), and stays while a canvas reaching into it is in use. Updates wait until
   `sync_component` pulls them.
   `update_library_everywhere` (`updateLibraryConsumers`) is the one explicit push: it loads each canvas
-  that is behind and pulls there. Which canvases use a library (`libraryConsumers`) is asked of every
+  that is behind and pulls there. In the editor and Workspace, Update everywhere first reads
+  `GET …/library/update-consumers`. It shows current and published versions of each pending
+  component on readable canvases.
+  The POST sends only selected editable canvases and their reviewed revisions. A changed link or
+  publication is skipped. A retry reads the remaining updates before another confirmation. The
+  report can show both an update and a refusal on one canvas. Older empty requests and the tool
+  still target every waiting canvas. Which canvases use a library (`libraryConsumers`) is asked of every
   canvas of its workspace, listed from Postgres and loaded (`workspaceCanvases`); one the person cannot
   open is never named. `workspaces.library_publish` (migration `0054_library_publish_policy`)
   can keep publishing, and that push, to the owner and admins.

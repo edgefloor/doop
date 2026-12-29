@@ -11,7 +11,7 @@ import { rememberLibraryResume } from '../lib/libraryResume'
 import { posthog } from '../lib/posthog'
 import { useStore } from '../lib/store'
 import { ComponentThumb } from './ComponentThumb'
-import { UpdateEverywhereButton } from './LibraryUpdateEverywhere'
+import { UpdateEverywhereDialog } from './LibraryUpdateEverywhere'
 import { CreateWorkspaceModal, MoveCanvasModal, UpgradeModal } from './WorkspaceModals'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
@@ -111,12 +111,15 @@ export function LibraryNotices({
   canEdit,
   status,
   onPublish,
+  onRefresh,
 }: {
   canvasId: string
   canEdit: boolean
   status: CanvasLibrary | null
   onPublish: () => void
+  onRefresh?: () => void
 }) {
+  const [review, setReview] = useState(false)
   const t = useT()
   const [busy, setBusy] = useState(false)
   const attention = libraryAttention(status)
@@ -126,7 +129,7 @@ export function LibraryNotices({
     status?.entitled && status.library && status.canPublish !== false && !attention.unpublished
       ? (status.behind ?? [])
       : []
-  if (!status || !canEdit || (!attention.unpublished && !attention.updates && !behind.length)) return null
+  if (!status || !canEdit) return null
   const updates = status.updates
   const pullAll = async () => {
     trackComponentInteraction('pull_update')
@@ -174,8 +177,26 @@ export function LibraryNotices({
             {t('components.libraryBehind', { count: behind.length })}
           </span>
           <span className="text-caption text-ink-soft">{behind.map((canvas) => canvas.name).join(', ')}</span>
-          <UpdateEverywhereButton canvasId={canvasId} count={behind.length} variant="brand" className="mt-0.5" />
+          <Button
+            size="sm"
+            variant="brand"
+            className="mt-0.5"
+            data-library-update-everywhere
+            onClick={() => setReview(true)}
+          >
+            {t('components.libraryEverywhere')}
+          </Button>
         </div>
+      )}
+      {/* The room can clear the notice before the update report arrives. */}
+      {review && (
+        <UpdateEverywhereDialog
+          canvasId={canvasId}
+          onClose={() => {
+            setReview(false)
+            onRefresh?.()
+          }}
+        />
       )}
     </>
   )

@@ -4,7 +4,7 @@ import { openCanvasTab } from '../lib/desktop'
 import { useT } from '../lib/i18n'
 import { navigate } from '../lib/navigate'
 import { timeAgo } from '../lib/time'
-import { UpdateEverywhereButton } from './LibraryUpdateEverywhere'
+import { UpdateEverywhereDialog } from './LibraryUpdateEverywhere'
 import { Button } from './ui/button'
 import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
 import { EmptyState } from './ui/empty-state'
@@ -15,14 +15,8 @@ type WorkspaceLibrary = Awaited<ReturnType<typeof api.workspaceLibraries>>[numbe
 /** The Workspace page's Libraries pane: the canvases that publish components to
  *  this workspace, how much each offers and how widely it is used. Publishing
  *  itself happens on the canvas, in its Components tab. */
-export function WorkspaceLibraries({
-  workspaceId,
-  onToast,
-}: {
-  workspaceId: string
-  /** the page's toast: what an update-everywhere did, or why it did nothing */
-  onToast: (text: string) => void
-}) {
+export function WorkspaceLibraries({ workspaceId }: { workspaceId: string }) {
+  const [review, setReview] = useState<string>()
   const t = useT()
   const [loaded, setLoaded] = useState<{ workspaceId: string; libraries: WorkspaceLibrary[] | 'failed' } | null>(null)
   /* an update everywhere changes who is behind: read the list again */
@@ -72,14 +66,11 @@ export function WorkspaceLibraries({
             key={library.id}
             label={library.name}
             action={
-              <span className="flex items-center gap-2">
+              <span className="flex flex-wrap items-center gap-2">
                 {!!library.behind && (
-                  <UpdateEverywhereButton
-                    canvasId={library.id}
-                    count={library.behind}
-                    onDone={() => setReloads((count) => count + 1)}
-                    onNotice={onToast}
-                  />
+                  <Button size="sm" data-library-update-everywhere onClick={() => setReview(library.id)}>
+                    {t('components.libraryEverywhere')}
+                  </Button>
                 )}
                 <Button size="sm" onClick={() => open(library.id, library.name)} data-library-open>
                   {t('workspace.librariesOpen')}
@@ -97,6 +88,15 @@ export function WorkspaceLibraries({
             </Note>
           </CardRow>
         ))
+      )}
+      {review && Array.isArray(libraries) && libraries.some((entry) => entry.id === review) && (
+        <UpdateEverywhereDialog
+          canvasId={review}
+          onClose={() => {
+            setReview(undefined)
+            setReloads((count) => count + 1)
+          }}
+        />
       )}
     </SettingsCard>
   )

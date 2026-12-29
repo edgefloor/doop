@@ -15,6 +15,7 @@ import {
   findComponent,
   importedCss,
   librarySnapshotFor,
+  requireCurrentReview,
   waitingLibraryUpdates,
 } from './componentActions.ts'
 import { libraryOrigin, librariesForCanvas, originOf, snapshotClosure } from './componentLibrary.ts'
@@ -200,6 +201,7 @@ export function libraryDryRunCommand(canvasId: string, command: LibraryWrite, id
       const library = store.getCanvas(command.library)
       /* as the local host: a library gone is nothing to pull */
       if (!library) return { type: command.type, from: command.library, fromName: '', by, ...idsOf, library: {} }
+      requireCurrentReview(library, canvas, command.revision)
       const waiting = waitingLibraryUpdates(canvas).filter((def) => def.source?.canvasId === library.id)
       const origins = originsOf(canvas.id, waiting, gathered)
       return {

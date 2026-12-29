@@ -14,6 +14,7 @@ import {
   libraryStatus,
   mayPublishFrom,
   publishToLibrary,
+  reviewLibraryConsumer,
   unpublishFromLibrary,
   waitingLibraryUpdates,
 } from '../componentActions.ts'
@@ -37,13 +38,13 @@ import type express from 'express'
 import { frameMeta, htmlLoaded, loadedHtmlLength, residentDigest } from '../frameHtml.ts'
 import { store } from '../store.ts'
 import { captureFeature } from '../featureEvents.ts'
-import { canEditCanvas, canvasRole, canvasesAllowing, canvasesFor, canvasesHeld } from '../access.ts'
+import { canEditCanvas, canvasRole, canvasesAllowing, canvasesFor, canvasesHeld, connectionsAccess } from '../access.ts'
 import { roleAllows } from '../../shared/canvasRole.ts'
 import * as workspaces from '../workspaces.ts'
 import { transaction } from '../journal.ts'
 import * as billing from '../billing.ts'
 import { readableSources, runCanvasWrite, runPropertyWrite } from '../canvasWrites.ts'
-import { updateLibraryConsumers } from '../libraryUpdates.ts'
+import { requireUpdateLibrary, updateLibraryConsumers } from '../libraryUpdates.ts'
 import type { Canvas } from '../../shared/types.ts'
 import { userActor, requireCanvas, requireFrame } from '../middleware/canvasAccess.ts'
 import { placementsOf } from '../componentPlacements.ts'
@@ -76,6 +77,21 @@ const componentCreateSchema = z.object({
 })
 const libraryPublishSchema = z.object({
   components: z.array(z.string().max(200)).max(500).optional(),
+})
+// Only an empty object requests the original all-canvas update. Reject misspelled
+// fields and duplicate targets before the first canvas can commit.
+const libraryUpdateSchema = z.strictObject({
+  reviewed: z
+    .array(
+      z.strictObject({
+        canvas_id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+        revision: z.string().regex(/^[a-f0-9]{64}$/),
+      }),
+    )
+    .min(1)
+    .max(10_000)
+    .refine((entries) => new Set(entries.map((entry) => entry.canvas_id)).size === entries.length, 'Duplicate canvas')
+    .optional(),
 })
 const componentPatchSchema = z.object({
   name: z.string().max(200).optional(),
@@ -274,21 +290,50 @@ export function mountComponentRoutes(app: express.Express): void {
     })
   })
 
-  /* update everywhere: pull this library's latest publication into every canvas of
-     the workspace using it. Its own request, never part of a publish; it changes only
-     canvases this person may edit and answers with what it did, canvas by canvas */
-  app.post('/api/canvases/:id/library/update-consumers', loadCanvas, async (req, res) => {
+  app.get('/api/canvases/:id/library/update-consumers', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const userId = req.user!.id
+    res.set('Cache-Control', 'no-store')
+    await componentRoute(res, async () => {
+      const library = requireUpdateLibrary(canvas.id, userId)
+      const others = await workspaceCanvases(library.workspaceId!)
+      const access = await connectionsAccess(others.map(({ id }) => ({ canvasId: id, userId })))
+      // The workspace scan can outlast the initial permission check.
+      const source = others.findIndex((other) => other.id === library.id)
+      if (!roleAllows(access[source]?.role, 'edit') || !mayPublishFrom(library, userId))
+        throw new LibraryPublisherError('You need permission to edit and publish this library.')
+      const consumers = others.flatMap((other, index) => {
+        const role = access[index]?.role
+        if (!roleAllows(role, 'view')) return []
+        const review = reviewLibraryConsumer(library, other)
+        if (!review) return []
+        return [{ canvas_id: other.id, canvas_name: other.name, editable: roleAllows(role, 'edit'), ...review }]
+      })
+      return { library: { canvas_id: library.id, canvas_name: library.name }, consumers }
+    })
+  })
+
+  /* The selected uses of the library, or every waiting use for older clients. */
+  app.post('/api/canvases/:id/library/update-consumers', loadCanvas, async (req, res) => {
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
+    if (!canvas) return
+    // emptyBodyByDefault also supplies {} for bodies the JSON parser skipped.
+    if ((Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding']) && !req.is('application/json'))
+      return res.status(400).json({ error: 'Expected a JSON body' })
+    const body = validated(res, libraryUpdateSchema, req.body)
+    if (!body) return
+    const userId = req.user!.id
     const canRead = async (id: string) => roleAllows(await canvasRole(userId, { id }), 'view')
-    /* each canvas's edit right is read as the walk reaches it: access lost meanwhile counts */
     const canEdit = async (id: string) => {
-      const other = store.canvasIfLoaded(id) ?? (await store.open(id))
-      return !!other && (await canEditCanvas(userId, other))
+      if (!body.reviewed) return canEditCanvas(userId, { id })
+      // Read both rows together again after the consumer's frame load.
+      const editable = await canvasesAllowing(userId, [canvas.id, id], 'edit')
+      return editable.has(canvas.id) && editable.has(id)
     }
     try {
       const report = await updateLibraryConsumers(canvas.id, userActor(req), {
+        reviewed: body.reviewed,
         canEdit,
         canRead,
         publisherId: userId,
@@ -298,7 +343,16 @@ export function mountComponentRoutes(app: express.Express): void {
         canvases: report.canvases.length,
         skipped: report.skipped.length,
       })
-      res.json(report)
+      // A long walk can outlast access to an earlier canvas. A refusal may name
+      // its components too, so withhold the whole entry if it has become private.
+      const ids = [...report.canvases, ...report.skipped].flatMap((entry) => entry.canvas_id ?? [])
+      const visible = await canvasesAllowing(userId, [canvas.id, ...ids])
+      if (!visible.has(canvas.id)) return res.status(403).json({ error: 'Access to the library was revoked' })
+      res.json({
+        ...report,
+        canvases: report.canvases.filter((entry) => visible.has(entry.canvas_id)),
+        skipped: report.skipped.filter((entry) => !entry.canvas_id || visible.has(entry.canvas_id)),
+      })
     } catch (error) {
       /* the same answers as its neighbours: 402 for the plan, 400 for a refusal. Anything
          else goes on to `undoRequest`, which undoes what the request changed before the
@@ -330,9 +384,10 @@ export function mountComponentRoutes(app: express.Express): void {
     const libraries = librariesOfWorkspace(req.params.id)
     const held = await canvasesHeld(
       req.user!.id,
-      libraries.map((library) => library.canvasId),
+      inWorkspace.map((other) => other.id),
       'view',
     )
+    const visible = inWorkspace.filter((other) => held.has(other.id))
     res.json(
       libraries.flatMap((library) => {
         const source = store.getCanvas(library.canvasId)
@@ -343,13 +398,13 @@ export function mountComponentRoutes(app: express.Express): void {
             name: library.name,
             components: library.components.length,
             publishedAt: Math.max(...library.components.map((entry) => entry.publishedAt)),
-            usedBy: inWorkspace.filter((other) =>
+            usedBy: visible.filter((other) =>
               (store.componentsIfLoaded(other.id) ?? []).some(
                 (def) => def.source?.library && def.source.canvasId === library.canvasId,
               ),
             ).length,
             /* how many of them are on an older publication: what "Update everywhere" would reach */
-            behind: consumersAmong(source, inWorkspace).filter((consumer) => consumer.update_waiting).length,
+            behind: consumersAmong(source, visible).filter((consumer) => consumer.update_waiting).length,
           },
         ]
       }),

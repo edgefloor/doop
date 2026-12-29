@@ -56,7 +56,8 @@ vi.mock('../server/workspaces.ts', async (original) => ({
 const actions = await import('../server/actions.ts')
 const { store } = await import('../server/store.ts')
 const { runCanvasWrite, wireCanvasWrites } = await import('../server/canvasWrites.ts')
-const { createComponentFromHtml, publishToLibrary, updateComponent } = await import('../server/componentActions.ts')
+const { createComponentFromHtml, publishToLibrary, reviewLibraryConsumer, updateComponent } =
+  await import('../server/componentActions.ts')
 const { unpublishLibrary } = await import('../server/componentLibrary.ts')
 const { updateLibraryConsumers } = await import('../server/libraryUpdates.ts')
 const { openTransaction } = await import('../server/journal.ts')
@@ -351,6 +352,36 @@ describe('update everywhere, one write per canvas', () => {
     expect(report.canvases.map((entry) => entry.canvas_id)).toEqual([consumerId, secondId, thirdId])
     expect(report.skipped).toEqual([])
     for (const id of [consumerId, secondId, thirdId]) expect(chipOn(id)!.template).toContain(edited)
+  })
+
+  it('keeps earlier work but refuses a different publication after review and a late loss of edit access', async () => {
+    const library = store.getCanvas(libraryId)!
+    const reviewed = [consumerId, secondId, thirdId].map((id) => ({
+      canvas_id: id,
+      revision: reviewLibraryConsumer(library, store.getCanvas(id)!)!.revision,
+    }))
+    const before = chipOn(secondId)!.rev
+    let checks = 0
+    const report = await runOperation('reviewed update', libraryId, () =>
+      updateLibraryConsumers(libraryId, user, {
+        ...options,
+        reviewed,
+        canEdit: (id) => {
+          if (id !== secondId || ++checks === 1) return true
+          // The first pull has committed and the second canvas has just loaded.
+          publishNewChip()
+          return false
+        },
+      }),
+    )
+    expect(report.canvases.map((entry) => entry.canvas_id)).toEqual([consumerId])
+    expect(report.skipped).toMatchObject([
+      { canvas_id: secondId, reason: 'no_edit_access' },
+      { canvas_id: thirdId, reason: 'changed' },
+    ])
+    expect(chipOn(consumerId)!.template).toContain(edited)
+    expect(chipOn(secondId)!.rev).toBe(before)
+    expect(chipOn(thirdId)!.rev).toBe(before)
   })
 
   it('says how far it got when a pull runs out of budget after an earlier one was committed', async () => {
