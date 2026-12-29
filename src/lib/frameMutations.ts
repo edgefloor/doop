@@ -70,6 +70,20 @@ export type FlagQueue = {
   writes: FlagWrite[]
 }
 
+/** A page move advances the version without settling an in-flight toggle.
+ * Keep its optimistic value and let its own response commit or revert it. */
+export function movedFrameFlags(before: Frame, local: Frame, moved: Frame): Frame {
+  const result = { ...moved, locked: local.locked, hidden: local.hidden }
+  for (const key of ['locked', 'hidden'] as const) {
+    const queue = editorSession().flags.get(key + ':' + local.id)
+    if (!queue || queue.version !== before.updatedAt) continue
+    queue.version = moved.updatedAt
+    // The room may already have applied this move over the pending toggle.
+    result[key] = queue.writes.at(-1)!.value
+  }
+  return result
+}
+
 /** Send toggles immediately, but reconcile them in click order. A rejected
  *  toggle can have an optimistic predecessor that was also rejected. */
 export function commitFrameFlag(

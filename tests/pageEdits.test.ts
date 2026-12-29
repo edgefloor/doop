@@ -26,6 +26,7 @@ vi.mock('../src/lib/api', () => ({
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 const { ApiError } = await import('../src/lib/api')
 const { useStore } = await import('../src/lib/store')
+const { setFramesLocked } = await import('../src/lib/layerEdits')
 const { savePages, moveFramesToPage, duplicatePage } = await import('../src/lib/pageEdits')
 const { clearHistory, recordCreate, deleteFrameTracked, undo, redo } = await import('../src/lib/history')
 const pages = [
@@ -49,6 +50,8 @@ const frame = {
 const canvas = { id: 'c', name: 'Design', pages, frames: [frame], createdAt: 0, updatedAt: 0 } satisfies Canvas
 beforeEach(() => {
   vi.clearAllMocks()
+  useStore.setState({ pendingFrames: {} })
+  useStore.getState().setOpenCommentThread(null)
   clearHistory()
   useStore.getState().setCanvas(structuredClone(canvas))
   useStore.getState().setActivePage('second')
@@ -113,6 +116,84 @@ it('keeps the move ahead of creation in undo when a peer locks the arrival', asy
   await undo()
   expect(api.deleteFrame).not.toHaveBeenCalled()
   expect(api.updateFrame).toHaveBeenLastCalledWith('f', { pageId: 'second' })
+})
+
+it('waits for the HTML that can carry a standalone shape lock before allowing a move', async () => {
+  useStore.setState({ pendingFrames: { f: true } })
+  await moveFramesToPage(canvas, ['f'], 'first')
+  expect(api.updateFrame).not.toHaveBeenCalled()
+  useStore.getState().upsertFrame(frame)
+  await moveFramesToPage(canvas, ['f'], 'first')
+  expect(api.updateFrame).toHaveBeenCalledTimes(1)
+})
+
+it('does not move a frame that lost its HTML while the previous move was saving', async () => {
+  const batch = { ...canvas, frames: [frame, { ...frame, id: 'g' }] }
+  useStore.getState().setCanvas(batch)
+  const pending = moveFramesToPage(batch, ['f', 'g'], 'first')
+  useStore.setState({ pendingFrames: { g: true } })
+  await pending
+  expect(api.updateFrame).toHaveBeenCalledTimes(1)
+  expect(api.updateFrame).toHaveBeenCalledWith('f', { pageId: 'first' }, frame.updatedAt)
+  expect(useStore.getState().notice?.text).toBe('Could not move all selected frames to the page')
+})
+
+it.each(['room', 'HTTP'])('rolls back a refused lock when the %s move reply arrives first', async (first) => {
+  const state = useStore.getState()
+  state.select('f')
+  let rejectLock!: (error: Error) => void
+  const lock = new Promise<Frame>((_, reject) => {
+    rejectLock = reject
+  })
+  const moved = { ...frame, pageId: 'first', updatedAt: 1 }
+  api.updateFrame.mockResolvedValueOnce(moved).mockReturnValueOnce(lock)
+  const pending = moveFramesToPage(canvas, ['f'], 'first')
+  setFramesLocked([frame], true)
+  if (first === 'room') state.upsertFrameMeta(moved)
+  await pending
+  expect(useStore.getState().canvas!.frames[0]).toMatchObject({ pageId: 'first', locked: true, updatedAt: 1 })
+  expect(useStore.getState()).toMatchObject({ activePageId: 'second', selectedIds: [] })
+  rejectLock(new Error('refused'))
+  await lock.catch(() => {})
+  expect(useStore.getState().canvas!.frames[0]!.locked).toBe(false)
+  expect(useStore.getState().notice?.text).toBe('refused')
+  await undo()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('f', { pageId: 'second' })
+})
+
+it('records a successful move even when its HTML became pending before the reply', async () => {
+  const pending = moveFramesToPage(canvas, ['f'], 'first')
+  useStore.setState({ pendingFrames: { f: true } })
+  await pending
+  expect(useStore.getState().canvas!.frames[0]!.pageId).toBe('first')
+  await undo()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('f', { pageId: 'second' })
+})
+
+it('recovers the remaining primary selection without leaving a new conversation after partial failure', async () => {
+  const state = useStore.getState()
+  state.setCanvas({ ...canvas, frames: [frame, { ...frame, id: 'g' }] })
+  state.selectMany(['f', 'g'])
+  api.updateFrame.mockResolvedValueOnce({ ...frame, pageId: 'first' }).mockRejectedValueOnce(new Error('network'))
+  const pending = moveFramesToPage(useStore.getState().canvas!, ['f', 'g'], 'first')
+  state.setOpenCommentThread('pin')
+  await expect(pending).rejects.toThrow('network')
+  expect(useStore.getState()).toMatchObject({
+    activePageId: 'second',
+    selectedIds: ['g'],
+    selectedId: 'g',
+    openCommentThreadId: 'pin',
+  })
+})
+
+it('keeps a conversation opened while a move was saving on the source page', async () => {
+  const state = useStore.getState()
+  state.select('f')
+  const pending = moveFramesToPage(canvas, ['f'], 'first')
+  state.setOpenCommentThread('pin')
+  await pending
+  expect(useStore.getState()).toMatchObject({ activePageId: 'second', openCommentThreadId: 'pin' })
+  expect(useStore.getState().canvas!.frames[0]!.pageId).toBe('first')
 })
 
 it('does not move a selection that reconnected on another page', async () => {

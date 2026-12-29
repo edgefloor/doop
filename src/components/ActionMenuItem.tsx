@@ -52,8 +52,10 @@ export function MoveToPageMenu({ frames }: { frames: readonly Frame[] }) {
   const canvas = useStore((s) => s.canvas)
   const editable = useStore((s) => canEditOpenCanvas(s))
   const activePageId = useStore((s) => s.activePageId)
+  const pendingFrames = useStore((s) => s.pendingFrames)
+  const stalePages = useStore((s) => s.stalePages)
   if (!canvas || !editable) return null
-  const movable = frames.filter((f) => canMoveFromPage(canvas, f, activePageId))
+  const movable = frames.filter((f) => canMoveFromPage(canvas, f, activePageId, { pendingFrames, stalePages }))
   const here = new Set(frames.map((f) => framePageId(canvas, f)))
   const pages = canvasPages(canvas)
   if (pages.length < 2) return null

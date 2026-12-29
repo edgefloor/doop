@@ -49,7 +49,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
     if (!selected.size || !s.canvas) return 0
     let count = 0
     for (const frame of s.canvas.frames) {
-      if (selected.has(frame.id) && canMoveFromPage(s.canvas, frame, s.activePageId)) count++
+      if (selected.has(frame.id) && canMoveFromPage(s.canvas, frame, s.activePageId, s)) count++
       if (count === selected.size) break
     }
     return count
