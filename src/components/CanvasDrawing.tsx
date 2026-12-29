@@ -226,7 +226,8 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       ) {
         e.preventDefault()
         e.stopImmediatePropagation()
-        finish()
+        // Enter may still be held after choosing a palette command.
+        if (!e.repeat) finish()
       } else if (current.drawing.tool !== 'path' && !current.typing && (e.key === 'Backspace' || e.key === 'Delete')) {
         e.preventDefault()
         e.stopImmediatePropagation()

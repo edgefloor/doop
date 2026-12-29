@@ -7,17 +7,17 @@ import { canvasFrame, openCanvasPage } from './canvasPageFixture'
    selected control should move, even when edit access goes away mid-step. */
 describe.skipIf(!findBrowserPath())('path controls on the canvas page', { timeout: 30_000 }, () => {
   const pages = pagePerTest()
-  it('protects the selection after tabbing past the path toolbar and leaves text editing native', async () => {
+  async function openTriangle() {
     const page = await pages.open()
     await page.setViewport({ width: 1440, height: 860 })
     const frame = canvasFrame({ id: 'mark', name: 'Triangle', x: 0, y: 0, width: 400, height: 300 })
     frame.html = `<body style="margin:0">
       <svg data-tondo-drawing="path" width="400" height="300"><path d="M 200 20 L 380 280 L 20 280 Z"/></svg>
     </body>`
-    const writes: string[] = []
+    const writes: { method: string; body: string }[] = []
     page.on('request', (req) => {
       if (new URL(req.url()).pathname === '/api/frames/mark' && ['DELETE', 'PATCH'].includes(req.method()))
-        writes.push(req.method())
+        writes.push({ method: req.method(), body: req.postData() ?? '' })
     })
     await openCanvasPage(page, [frame])
     await waitForFrameZoom(page, 1)
@@ -31,6 +31,45 @@ describe.skipIf(!findBrowserPath())('path controls on the canvas page', { timeou
     await page.waitForSelector(last, { timeout: 5000 })
     await frameBarrier(page)
     await page.click(last)
+    return { page, frame, last, writes }
+  }
+
+  it('keeps a pending nudge through a peer rename and saves against the renamed revision', async () => {
+    const { page, last, writes } = await openTriangle()
+    const x = () => page.$eval(last, (el) => el.getBoundingClientRect().x)
+    const before = await x()
+    await page.keyboard.press('ArrowRight')
+    const moved = await x()
+    expect(moved).toBeGreaterThan(before)
+    await page.evaluate(() => window.canvasPageHarness.patchFrame('mark', { name: 'Renamed', updatedAt: 7 }))
+    await frameBarrier(page)
+    expect(await x()).toBeCloseTo(moved, 2)
+    await expect.poll(() => writes.length).toBe(1)
+    expect(writes[0]!.method).toBe('PATCH')
+    const patch = JSON.parse(writes[0]!.body)
+    expect(patch.expectedUpdatedAt).toBe(7)
+    expect(patch.html).toContain('L 21 280')
+    expect(patch).not.toHaveProperty('name')
+  })
+
+  it.each(['resize', 'path edit'])('drops a pending nudge on a peer %s', async (change) => {
+    const { page, frame, last, writes } = await openTriangle()
+    const x = () => page.$eval(last, (el) => el.getBoundingClientRect().x)
+    const before = await x()
+    await page.keyboard.press('ArrowRight')
+    expect(await x()).toBeGreaterThan(before)
+    const patch = change === 'resize' ? { width: 440 } : { html: frame.html.replace('200 20', '200 40') }
+    await page.evaluate((patch) => window.canvasPageHarness.patchFrame('mark', patch), patch)
+    await expect.poll(x).toBeCloseTo(before, 2)
+    // Exiting flushes any still-pending nudge.
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-path-editor]', { hidden: true })
+    await nextFrames(page)
+    expect(writes).toEqual([])
+  })
+
+  it('protects the selection after tabbing past the path toolbar and leaves text editing native', async () => {
+    const { page, frame, writes } = await openTriangle()
     const keys = page.keyboard
     await keys.press('Tab')
     expect(await page.$('[data-path-editor] button:focus')).toBeTruthy()

@@ -58,6 +58,33 @@ describe.skipIf(!findBrowserPath())('commands on a changing selection', () => {
     await expect.poll(disabled).toBe('false')
   })
 
+  it('does not finish the draft when Enter repeats after palette Undo', async () => {
+    await openCanvasPage(page, [canvasFrame({ id: 'card', name: 'Cover', x: 50, y: 80, width: 500, height: 310 })])
+    const writes: string[] = []
+    page.on('request', (req) => {
+      if (new URL(req.url()).pathname === '/api/frames/card' && req.method() === 'PATCH') writes.push(req.method())
+    })
+    const points = () => page.$$eval('[data-path-anchor]', (items) => items.length)
+    await page.keyboard.press('p')
+    await page.mouse.click(645, 430)
+    await page.mouse.click(700, 390)
+    await page.mouse.click(760, 420)
+    await page.mouse.click(810, 470)
+    await expect.poll(points).toBe(4)
+    await palette('Undo')
+    await page.keyboard.down('Enter')
+    await page.waitForSelector(modal, { hidden: true })
+    await expect.poll(points).toBe(3)
+    // A second keydown without a keyup is an actual browser repeat.
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    expect(await points()).toBe(3)
+    expect(writes).toEqual([])
+    await page.keyboard.press('Enter')
+    await expect.poll(points).toBe(0)
+    await expect.poll(() => writes).toEqual(['PATCH'])
+  })
+
   it('protects the previous edit through constrained placement, palette history, zoom and cancellation', async () => {
     const requests: string[] = []
     page.on('request', (req) => {

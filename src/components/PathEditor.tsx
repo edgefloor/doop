@@ -118,9 +118,9 @@ export function PathEditor({
   const handle = selected?.handle && current?.point[selected.handle] ? selected.handle : undefined
 
   const refresh = useCallback(
-    async (requested: Frame) => {
+    async (frameId: string) => {
       const current = ++revision.current
-      const latestFrame = () => useStore.getState().canvas?.frames.find((f) => f.id === requested.id)
+      const latestFrame = () => useStore.getState().canvas?.frames.find((f) => f.id === frameId)
       while (alive.current && current === revision.current) {
         const latest = latestFrame()
         if (!latest) return
@@ -158,11 +158,25 @@ export function PathEditor({
     // after the controls re-enable and replace the next gesture.
     if (busy.current) return
     nudges.current?.end(false)
-    // Undo, remote changes and frame resizing all require fresh iframe geometry.
+    // Only invalidate the preview when its geometry or edit context changes.
+    // A rename keeps the nudge timer and savePathEdit reads the latest revision.
     cleanup.current?.()
     cleanup.current = null
-    void refresh(frame)
-  }, [frame, refresh])
+    void refresh(frame.id)
+  }, [
+    frame.id,
+    frame.canvasId,
+    frame.pageId,
+    frame.html,
+    frame.x,
+    frame.y,
+    frame.width,
+    frame.height,
+    frame.rotation,
+    frame.hidden,
+    frame.locked,
+    refresh,
+  ])
 
   useEffect(() => {
     const page = useStore.getState().activePageId
@@ -212,7 +226,7 @@ export function PathEditor({
     setSaving(true)
     await savePathEdit(frame, source, next)
     if (alive.current) {
-      await refresh(frame)
+      await refresh(frame.id)
       setSaving(false)
     }
     busy.current = false
