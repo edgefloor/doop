@@ -27,7 +27,7 @@ import { forgetPendingConnect, isPendingConnect, parseDesktopConnectLink } from 
 import { safeRelativeTarget } from './safeTarget'
 import { NO_CANVAS, isViewCommand, runViewCommand, syncViewMenu } from './viewMenu'
 import { initAppMenu } from './appMenu'
-import { pressedKey } from './keys'
+import { isHandledKey, pressedKey } from './keys'
 import { type Chord, matchesChord } from './actions/chords'
 import { NEW_CANVAS_SHORTCUT } from './actions/registry'
 import { api } from './api'
@@ -421,6 +421,19 @@ export function openExternal(url: string): boolean {
   return true
 }
 
+/* The sheet reads a chord after document capture. Native menu events can
+   also arrive without any keydown. Keep a held chord from acting on repeat
+   once the first press has already switched the sheet to its result. */
+function shortcutLookupOwns(event?: KeyboardEvent): boolean {
+  const sheet = document.querySelector<HTMLElement>('[data-state="open"][data-shortcut-capture]')
+  if (!sheet) return false
+  if (event?.repeat) {
+    event.preventDefault()
+    return true
+  }
+  return sheet.dataset.shortcutCapture === 'waiting'
+}
+
 /** WKWebView silently drops target="_blank" clicks (no popup handler), so
  *  links like Help & docs did nothing in the shell. Route them to the system
  *  browser instead. Runs once from main.tsx; no-op outside the shell. */
@@ -431,7 +444,11 @@ export function initDesktopShell() {
   /* Cmd+W: on macOS the shell's menu owns the shortcut (main.rs) and relays
      it as an event — the page never sees the keystroke. Windows has no menu
      bar, so Ctrl+W arrives as a plain keydown. Both close the active tab. */
-  shellWindow.__TAURI__?.event?.listen?.('close-tab', closeActiveTab).catch(console.error)
+  shellWindow.__TAURI__?.event
+    ?.listen?.('close-tab', () => {
+      if (!shortcutLookupOwns()) closeActiveTab()
+    })
+    .catch(console.error)
   /* the macOS menu bar, built from the action registry (appMenu.ts); a shell
      older than that has only the View menu (view_menu.rs), which a reload
      leaves showing the last canvas until a canvas reports in again, so it
@@ -440,7 +457,7 @@ export function initDesktopShell() {
   syncViewMenu(NO_CANVAS)
   shellWindow.__TAURI__?.event
     ?.listen?.<unknown>('view-command', (e) => {
-      if (isViewCommand(e.payload)) runViewCommand(e.payload)
+      if (isViewCommand(e.payload) && !shortcutLookupOwns()) runViewCommand(e.payload)
     })
     .catch(console.error)
   listenForDesktopLinks()
@@ -451,14 +468,16 @@ export function initDesktopShell() {
   document.addEventListener(
     'keydown',
     (e) => {
+      if (isHandledKey(e)) return
       if (matchesChord(e, NEW_CANVAS_SHORTCUT)) {
+        if (shortcutLookupOwns(e)) return
         e.preventDefault()
         /* a held key makes one canvas */
         if (!e.repeat) newCanvasFromShortcut()
         return
       }
       const target = shellShortcutTarget(e, useTabs.getState().tabs)
-      if (target === null) return
+      if (target === null || shortcutLookupOwns(e)) return
       e.preventDefault()
       if (target !== location.pathname) navigate(target)
     },
@@ -466,6 +485,7 @@ export function initDesktopShell() {
   )
   document.addEventListener('keydown', (e) => {
     if (pressedKey(e) !== 'w' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return
+    if (isHandledKey(e) || shortcutLookupOwns(e)) return
     e.preventDefault()
     closeActiveTab()
   })

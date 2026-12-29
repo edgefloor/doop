@@ -509,6 +509,8 @@ async function relinkRecreations(pending: Recreation[]) {
 async function step(direction: Direction) {
   const session = editorSession()
   const { history } = session
+  // A draft owns both directions even when its own stack is empty.
+  if (history.draft) return history.draft.step(direction)
   if (history.busy) return
   history.busy = true
   historyChanged()

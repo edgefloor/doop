@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -8,7 +9,10 @@ import {
   type RefObject,
 } from 'react'
 import type { Frame } from '../../shared/types'
-import { useStore } from '../lib/store'
+import { canEditOpenCanvas, useStore } from '../lib/store'
+import { editorSession } from '../lib/editorSession'
+import type { Direction } from '../lib/history/entries'
+import { historyChanged } from '../lib/history/push'
 import { useCamera } from '../lib/camera'
 import { currentPageCanvas } from '../lib/pages'
 import { commentsVerdict, htmlVerdict, shapesInside } from '../lib/canvasGroups'
@@ -18,7 +22,9 @@ import { endOpenTextEdit, textEditUnder } from '../lib/textToolTarget'
 import { visibleGuides } from '../lib/guides'
 import { printSnapGuides } from '../lib/printGuides'
 import { snapPointToGuides } from '../lib/snap'
-import { isModalTarget, isTypingTarget } from '../lib/keys'
+import { constrainedVector } from '../lib/pathControls'
+import { matchesChord } from '../lib/actions/chords'
+import { isHandledKey, isMenuTarget, isModalTarget, isPointDelete, isTypingTarget } from '../lib/keys'
 import { useT } from '../lib/i18n'
 import { usePaper } from '../lib/paper'
 import { Textarea } from './ui/textarea'
@@ -34,6 +40,7 @@ import {
   drawingInk,
   type Drawing,
   type DrawingTarget,
+  type PathPoint,
   type Point,
 } from '../lib/drawing'
 
@@ -41,11 +48,41 @@ interface Draft {
   drawing: Drawing
   target: DrawingTarget
   typing?: boolean
+  redo?: PathPoint[]
   /* a frame dragged out takes in the shapes it encloses; a click-placed one does not */
   wrap?: boolean
   /* the shape checks a frame drag asks on every move, cached by frame html
      for the gesture so a move only redoes the cheap geometry */
   verdicts?: Map<string, { html: string; verdict: ReturnType<typeof htmlVerdict> }>
+}
+
+type PenHover = Point & Pick<PointerEvent, 'altKey' | 'shiftKey'>
+
+function drawingPrintGuides(target: DrawingTarget) {
+  if (!target.frameId) return []
+  return printSnapGuides(useStore.getState().canvas?.frames.find((frame) => frame.id === target.frameId))
+}
+
+/* Hit-test the actual pointer first so Shift can still close the path or
+   revisit an anchor. Alt bypasses both kinds of snap but keeps Shift. */
+function penPlacement(points: PathPoint[], at: PenHover, target: DrawingTarget, zoom: number) {
+  const snapped = at.altKey ? null : nearestPathAnchor(points, at, zoom)
+  const last = points.at(-1)
+  let placed: Point
+  if (snapped !== null) {
+    const { x, y } = points[snapped]!
+    placed = { x, y }
+  } else if (at.shiftKey && last) {
+    const delta = constrainedVector(at.x - last.x, at.y - last.y)
+    placed = { x: last.x + delta.x, y: last.y + delta.y }
+  } else if (at.altKey) {
+    placed = { x: at.x, y: at.y }
+  } else {
+    placed = snapPointToGuides(at, [...visibleGuides(), ...drawingPrintGuides(target)], zoom)
+  }
+  const closing = points.length >= 2 && snapped === 0
+  const repeated = last && Math.hypot(placed.x - last.x, placed.y - last.y) * zoom <= 2
+  return { placed, snapped, closing, repeated }
 }
 
 /** Stage owns the pointer capture, including presses over a frame's shield.
@@ -54,10 +91,10 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   const [draft, renderDraft] = useState<Draft | null>(null)
   const draftRef = useRef<Draft | null>(null)
   const cleanup = useRef<(() => void) | null>(null)
-  const lastPathPress = useRef(0)
+  const lastPathPress = useRef<(Point & { time: number }) | null>(null)
   /* the press a Text tool click's question to its frame belongs to */
   const textPress = useRef(0)
-  const [hover, setHover] = useState<(Point & { unsnapped?: boolean }) | null>(null)
+  const [hover, setHover] = useState<PenHover | null>(null)
   const setDraft = useCallback((value: Draft | null) => {
     draftRef.current = value
     renderDraft(value)
@@ -66,7 +103,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     textPress.current += 1
     cleanup.current?.()
     cleanup.current = null
-    lastPathPress.current = 0
+    lastPathPress.current = null
     setDraft(null)
     setHover(null)
   }, [setDraft])
@@ -76,7 +113,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       if (!current) return
       let drawing = current.drawing
       if (drawing.tool === 'path') {
-        if (!drawing.points || drawing.points.length < 2) return
+        if (cleanup.current || !drawing.points || drawing.points.length < 2) return
         drawing = pathDrawing(drawing.points, closed)
       }
       cancel()
@@ -87,22 +124,93 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     [cancel],
   )
 
+  const stepDraft = useCallback(
+    (direction: Direction) => {
+      const current = draftRef.current
+      if (current?.drawing.tool !== 'path' || cleanup.current) return
+      const redo = direction === 'redo'
+      const points = current.drawing.points ?? []
+      const undone = current.redo ?? []
+      const point = (redo ? undone : points).at(-1)
+      if (!point) return
+      lastPathPress.current = null
+      setHover(null)
+      setDraft({
+        target: current.target,
+        drawing: pathDrawing(redo ? [...points, point] : points.slice(0, -1)),
+        redo: redo ? undone.slice(0, -1) : [...undone, point],
+      })
+    },
+    [setDraft],
+  )
+
+  // Menus, the palette and touch controls share the keyboard's point history.
+  // Publish only availability changes, never pointer movement.
+  const pathActive = draft?.drawing.tool === 'path'
+  const canUndo = !!draft?.drawing.points?.length
+  const canRedo = !!draft?.redo?.length
+  useLayoutEffect(() => {
+    if (!pathActive) return
+    const { history } = editorSession()
+    const owner = { undo: canUndo, redo: canRedo, step: stepDraft }
+    history.draft = owner
+    historyChanged()
+    return () => {
+      if (history.draft === owner) {
+        history.draft = null
+        historyChanged()
+      }
+    }
+  }, [pathActive, canUndo, canRedo, stepDraft])
+
   useEffect(() => {
     const unsub = useStore.subscribe((s, prev) => {
-      if (s.tool !== prev.tool || s.activePageId !== prev.activePageId || s.canvas?.id !== prev.canvas?.id) cancel()
+      if (
+        s.activePageId !== prev.activePageId ||
+        s.canvas?.id !== prev.canvas?.id ||
+        (canEditOpenCanvas(prev) && !canEditOpenCanvas(s))
+      )
+        return cancel()
+      if (s.tool === prev.tool) return
+      // Holding Z borrows the tool until keyup, without ending a pen draft.
+      if (draftRef.current?.drawing.tool === 'path' && (s.tool === 'zoom' || s.tool === 'path')) {
+        lastPathPress.current = null
+        setHover(null)
+        return
+      }
+      cancel()
     })
+    function updateModifiers(e: KeyboardEvent) {
+      if (e.key === 'Alt' || e.key === 'Shift')
+        setHover((at) => (at ? { ...at, altKey: e.altKey, shiftKey: e.shiftKey } : null))
+    }
     function onKey(e: KeyboardEvent) {
       const current = draftRef.current
       if (!current) return
       if (
-        e.isComposing ||
+        isHandledKey(e) ||
+        isMenuTarget(e.target) ||
         isModalTarget(e.target) ||
-        (isTypingTarget(e.target) && !e.target.matches('textarea[data-drawing-input]'))
+        (isTypingTarget(e.target) && !(current.typing && e.target.matches('textarea[data-drawing-input]')))
       )
         return
-      if (e.key === 'Alt') {
-        setHover((at) => (at ? { ...at, unsnapped: true } : null))
-      } else if (e.key === 'Escape') {
+      if (current.drawing.tool === 'path') {
+        updateModifiers(e)
+        const undo = matchesChord(e, { mod: true, key: 'z' })
+        const redo =
+          matchesChord(e, { mod: true, key: 'z', shift: true }) ||
+          matchesChord(e, { mod: true, key: 'y', notMac: true })
+        const remove = isPointDelete(e)
+        if (undo || redo || remove) {
+          // The draft owns these keys even at either end of its history.
+          // A live drag still has its own copy of the points until release.
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          if (!e.repeat) stepDraft(redo ? 'redo' : 'undo')
+          return
+        }
+      }
+      if (e.key === 'Escape') {
         e.preventDefault()
         e.stopImmediatePropagation()
         // Esc leaves text editing the way a blur does: what was typed stays
@@ -113,38 +221,39 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
           useStore.getState().setTool('select')
         }
       } else if (
-        e.key === 'Enter' &&
-        (current.drawing.tool === 'path' || (current.typing && (e.metaKey || e.ctrlKey)))
+        (current.drawing.tool === 'path' && matchesChord(e, { key: 'Enter' })) ||
+        (current.typing && e.key === 'Enter' && (e.metaKey || e.ctrlKey))
       ) {
         e.preventDefault()
         e.stopImmediatePropagation()
-        finish()
-      } else if (!current.typing && (e.key === 'Backspace' || e.key === 'Delete')) {
+        // Enter may still be held after choosing a palette command.
+        if (!e.repeat) finish()
+      } else if (current.drawing.tool !== 'path' && !current.typing && (e.key === 'Backspace' || e.key === 'Delete')) {
         e.preventDefault()
         e.stopImmediatePropagation()
-        const points = current.drawing.points
-        if (points && points.length > 1) setDraft({ ...current, drawing: pathDrawing(points.slice(0, -1)) })
-        else cancel()
+        cancel()
       }
     }
     function onBlur() {
-      // Keep a text draft if focus moved to another application.
-      if (!draftRef.current?.typing) cancel()
-    }
-    function onKeyUp(e: KeyboardEvent) {
-      if (e.key === 'Alt') setHover((at) => (at ? { ...at, unsnapped: false } : null))
+      // Leaving the window stops a live gesture. Settled points, like typed
+      // text, stay available when focus returns.
+      const current = draftRef.current
+      if (current?.drawing.tool === 'path' && !cleanup.current) {
+        setHover(null)
+        lastPathPress.current = null
+      } else if (!current?.typing) cancel()
     }
     window.addEventListener('keydown', onKey, true)
-    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('keyup', updateModifiers, true)
     window.addEventListener('blur', onBlur)
     return () => {
       unsub()
       window.removeEventListener('keydown', onKey, true)
-      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('keyup', updateModifiers, true)
       window.removeEventListener('blur', onBlur)
       cleanup.current?.()
     }
-  }, [cancel, finish, setDraft])
+  }, [cancel, finish, stepDraft])
 
   function toWorld(clientX: number, clientY: number): Point {
     const rect = stage.current!.getBoundingClientRect()
@@ -183,34 +292,32 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     }
     /* a press outside the text being edited ends the edit, and nothing more */
     if (tool === 'text' && endOpenTextEdit()) return
+    if (tool === 'path' && cleanup.current) return
     const origin = toWorld(e.clientX, e.clientY)
-    const target = draftRef.current?.target ?? drawingTarget(origin, tool)
+    const current = draftRef.current
+    // Starting over after undoing the first anchor can change the destination frame.
+    const target = current?.drawing.points?.length ? current.target : drawingTarget(origin, tool)
     if (!target) return
-    const printGuides = printSnapGuides(s.canvas?.frames.find((frame) => frame.id === target.frameId))
-    function snappedWorld(ev: { clientX: number; clientY: number; altKey: boolean }): Point {
-      const at = toWorld(ev.clientX, ev.clientY)
-      return ev.altKey
-        ? at
-        : snapPointToGuides(at, [...visibleGuides(), ...printGuides], useCamera.getState().viewport.zoom)
-    }
-    const start = snappedWorld(e)
     s.setFollowing(null)
     if (tool === 'path') {
-      const points = draftRef.current?.drawing.points ?? []
+      const points = current?.drawing.points ?? []
+      const at = { ...origin, altKey: e.altKey, shiftKey: e.shiftKey }
       const zoom = useCamera.getState().viewport.zoom
-      /* the path's own anchors pull harder than the guides do */
-      const snapped = e.altKey ? null : nearestPathAnchor(points, toWorld(e.clientX, e.clientY), zoom)
-      const placed = snapped === null ? start : { x: points[snapped]!.x, y: points[snapped]!.y }
-      const closing = points.length >= 2 && snapped === 0
-      const last = points.at(-1)
-      const repeated = last && Math.hypot(placed.x - last.x, placed.y - last.y) * zoom <= 2
-      // Preventing pointerdown's default suppresses native dblclick in some
-      // browsers. Recognize the second press here, including a double tap.
-      if (repeated && points.length >= 2 && e.timeStamp - lastPathPress.current < 400) {
+      const { placed, closing, repeated } = penPlacement(points, at, target, zoom)
+      // Some browsers suppress dblclick after preventDefault. A second tap
+      // can be at the press itself, far from the point Shift placed.
+      const prev = lastPathPress.current
+      if (
+        !closing &&
+        points.length >= 2 &&
+        prev &&
+        e.timeStamp - prev.time < 400 &&
+        (repeated || Math.hypot(origin.x - prev.x, origin.y - prev.y) * zoom <= 2)
+      ) {
         finish()
         return
       }
-      lastPathPress.current = e.timeStamp
+      lastPathPress.current = { ...origin, time: e.timeStamp }
       if (repeated && !closing) return
       const anchors = closing ? points : [...points, placed]
       const index = closing ? 0 : anchors.length - 1
@@ -224,17 +331,12 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
         if (ev.pointerId !== pointerId) return
         if (gesture.pinching) return cancel()
         const at = toWorld(ev.clientX, ev.clientY)
-        let dx = at.x - start.x
-        let dy = at.y - start.y
+        const dx = at.x - origin.x
+        const dy = at.y - origin.y
         if (Math.hypot(dx, dy) * useCamera.getState().viewport.zoom < 3) return
-        if (ev.shiftKey) {
-          const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
-          const length = Math.hypot(dx, dy)
-          dx = Math.cos(angle) * length
-          dy = Math.sin(angle) * length
-        }
-        lastPathPress.current = 0
-        const next = anchors.map((p, i) => (i === index ? { ...anchor, handle: { x: dx, y: dy } } : p))
+        const handle = ev.shiftKey ? constrainedVector(dx, dy) : { x: dx, y: dy }
+        lastPathPress.current = null
+        const next = anchors.map((p, i) => (i === index ? { ...anchor, handle } : p))
         setDraft({ target: target!, drawing: pathDrawing(next, closing) })
       }
       function upHandle(ev: PointerEvent) {
@@ -261,6 +363,14 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       return
     }
     cancel()
+    const printGuides = drawingPrintGuides(target)
+    function snappedWorld(ev: { clientX: number; clientY: number; altKey: boolean }): Point {
+      const at = toWorld(ev.clientX, ev.clientY)
+      return ev.altKey
+        ? at
+        : snapPointToGuides(at, [...visibleGuides(), ...printGuides], useCamera.getState().viewport.zoom)
+    }
+    const start = snappedWorld(e)
     const drawTool: DrawingTool = tool
     /* the Text tool on a text layer edits it rather than drawing a new text
        over it: the frame under the press is asked what is there now (the
@@ -364,24 +474,26 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   const penPoints = draft?.drawing.tool === 'path' ? (draft.drawing.points ?? []) : []
   const penCursor = useCamera((s) => {
     const snapped =
-      hover && !hover.unsnapped && penPoints.length ? nearestPathAnchor(penPoints, hover, s.viewport.zoom) : null
+      hover && !hover.altKey && penPoints.length ? nearestPathAnchor(penPoints, hover, s.viewport.zoom) : null
     if (snapped === null) return 'pen' as const
     return snapped === 0 && penPoints.length >= 2 ? ('pen-close' as const) : ('pen-anchor' as const)
   })
   return {
     preview,
     penCursor,
-    pathActive: draft?.drawing.tool === 'path',
+    pathActive,
     canFinishPath: (draft?.drawing.points?.length ?? 0) >= 2,
     finish: () => finish(),
     cancel,
     onPointerDown,
     onPointerMove: (e: ReactPointerEvent) => {
-      if (draftRef.current?.drawing.tool === 'path' && !cleanup.current && !useStore.getState().panMode)
-        setHover({ ...toWorld(e.clientX, e.clientY), unsnapped: e.altKey })
+      const { tool, panMode } = useStore.getState()
+      if (draftRef.current?.drawing.points?.length && !cleanup.current && !panMode && tool === 'path')
+        setHover({ ...toWorld(e.clientX, e.clientY), altKey: e.altKey, shiftKey: e.shiftKey })
     },
     onDoubleClick: (e: React.MouseEvent) => {
-      if (draftRef.current?.drawing.tool !== 'path') return
+      const { tool, panMode } = useStore.getState()
+      if (tool !== 'path' || lastPathPress.current === null || panMode) return
       e.preventDefault()
       e.stopPropagation()
       finish()
@@ -399,16 +511,12 @@ function DrawingPreview({
   onFinish,
 }: {
   draft: Draft
-  hover: (Point & { unsnapped?: boolean }) | null
+  hover: PenHover | null
   onText: (text: string, height: number) => void
   onFinish: () => void
 }) {
   const d = draft.drawing
-  /* the anchor the pointer snaps to depends on the zoom, so it is worked out
-     inside the selector: a zoom step renders this only when the anchor changes */
-  const snapped = useCamera((s) =>
-    d.tool === 'path' && hover && !hover.unsnapped ? nearestPathAnchor(d.points ?? [], hover, s.viewport.zoom) : null,
-  )
+  const zoom = useCamera((s) => (hover ? s.viewport.zoom : 1))
   const t = useT()
   const paper = usePaper()
   const ink = drawingInk(draft.target, paper.tone)
@@ -439,9 +547,16 @@ function DrawingPreview({
     )
   if (d.tool === 'path') {
     const points = d.points ?? []
-    const closing = snapped === 0 && points.length >= 2
-    const at = snapped === null ? hover : { x: points[snapped]!.x, y: points[snapped]!.y }
-    const preview = pathDrawing(at && !d.closed && !closing ? [...points, at] : points, d.closed || closing)
+    if (!points.length) return null
+    const placement = hover && !d.closed ? penPlacement(points, hover, draft.target, zoom) : null
+    const snapped = placement?.snapped ?? null
+    const closing = placement?.closing
+    const preview =
+      placement && !closing && !placement.repeated
+        ? pathDrawing([...points, placement.placed])
+        : closing
+          ? pathDrawing(points, true)
+          : d
     return (
       <svg
         data-path-preview
@@ -451,6 +566,17 @@ function DrawingPreview({
         height={preview.height}
       >
         <path d={pathData(preview)} fill="none" stroke={ink} strokeWidth={2} strokeLinejoin="round" />
+        {placement && snapped === null && !placement.repeated && (
+          <circle
+            data-path-placement=""
+            cx={placement.placed.x - preview.x}
+            cy={placement.placed.y - preview.y}
+            r="calc(3px / var(--zoom, 1))"
+            fill="white"
+            stroke="var(--brand)"
+            strokeWidth="calc(1.25px / var(--zoom, 1))"
+          />
+        )}
         {points
           .filter((p) => p.handle)
           .map((p, i) => (

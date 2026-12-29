@@ -5,24 +5,55 @@ import { isCanvasElement, nearestPathAnchor, type PathPoint, type Point } from '
 import { requestFrame } from '../lib/frameBridge'
 import { showFrameHtml } from '../lib/frameCompose'
 import { gesture } from '../lib/gesture'
-import { isModalTarget, isTypingTarget } from '../lib/keys'
+import { beginMutation } from '../lib/editorMutation'
+import { NUDGE_PAUSE_MS } from '../lib/nudgeTiming'
+import { bendSegment, segmentTarget } from '../lib/pathBend'
+import { axisLock, controlPosition, localDelta, moveControl, type Handle } from '../lib/pathControls'
+import { matchesChord } from '../lib/actions/chords'
+import { isControlTarget, isHandledKey, isMenuTarget, isModalTarget, isPointDelete, isTypingTarget } from '../lib/keys'
 import {
   editablePathData,
   loadPathEdit,
   mapPathPoint,
   savePathEdit,
-  unmapPathPoint,
   type EditablePath,
   type PathEditSource,
   type PathMatrix,
 } from '../lib/pathEditing'
-import { multiply, nearestT, segments, splitSegment, subpathsData } from '../lib/svgPath'
+import { multiply, pointOnSegment, segments, splitSegment } from '../lib/svgPath'
 import { frameTurnMatrix } from '../../shared/frameRotation'
 import { screenPx } from '../lib/layoutZoom'
-import { useStore } from '../lib/store'
+import { canEditOpenCanvas, useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { useT } from '../lib/i18n'
-import { Pressable } from './ui/pressable'
+import { Button } from './ui/button'
+import { IconButton } from './ui/icon-button'
+import { TrashIcon, VectorIcon } from './ui/icons'
+
+interface SegmentTarget {
+  subpath: number
+  index: number
+  pair: [PathPoint, PathPoint]
+  at: number
+}
+
+interface Selection {
+  flat: number
+  handle?: Handle
+}
+
+interface BendPreview {
+  point: Point
+  original: [PathPoint, PathPoint]
+  delta: Point
+}
+
+const DIRECTIONS: Record<string, Point> = {
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+}
 
 /** One anchor of the path, addressed by its subpath and its place in it;
  *  `flat` numbers every anchor of the path in order, for the markup. */
@@ -62,7 +93,10 @@ export function PathEditor({
 }) {
   const [source, setSource] = useState(initial)
   const [path, setPath] = useState<EditablePath>(initial)
-  const [selected, setSelected] = useState<number | null>(null)
+  const [selected, setSelected] = useState<Selection | null>(null)
+  const [bend, setBend] = useState<BendPreview | null>(null)
+  const hover = useRef<SVGCircleElement>(null)
+  const nudges = useRef<{ path: EditablePath; timer: number; end: (save?: boolean) => void } | null>(null)
   const [snapped, setSnapped] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const busy = useRef(false)
@@ -80,20 +114,30 @@ export function PathEditor({
   placed[5] += frame.y + border
   const matrix: PathMatrix = multiply(frameTurnMatrix(frame), placed)
   const anchors = anchorsOf(path)
-  const current = selected === null ? undefined : anchors[selected]
+  const current = selected ? anchors[selected.flat] : undefined
+  const handle = selected?.handle && current?.point[selected.handle] ? selected.handle : undefined
 
   const refresh = useCallback(
-    async (requested: Frame) => {
+    async (frameId: string) => {
       const current = ++revision.current
-      const latest = useStore.getState().canvas?.frames.find((f) => f.id === requested.id)
-      if (!latest) return
-      await showFrameHtml(latest.id, latest.html)
-      const next = await loadPathEdit(latest, { selector: initial.selector })
-      if (!alive.current || current !== revision.current) return
-      if (!next) return onClose()
-      setSource(next)
-      setPath(next)
-      setSelected((index) => (index !== null && index < anchorsOf(next).length ? index : null))
+      const latestFrame = () => useStore.getState().canvas?.frames.find((f) => f.id === frameId)
+      while (alive.current && current === revision.current) {
+        const latest = latestFrame()
+        if (!latest) return
+        await showFrameHtml(latest.id, latest.html)
+        const next = await loadPathEdit(latest, { selector: initial.selector })
+        if (!alive.current || current !== revision.current) return
+        // Undo or a room update can land during either round trip.
+        if (latest !== latestFrame()) continue
+        if (!next) return onClose()
+        if (hover.current) hover.current.style.display = 'none'
+        setSnapped(null)
+        setBend(null)
+        setSource(next)
+        setPath(next)
+        setSelected((selection) => (selection && selection.flat < anchorsOf(next).length ? selection : null))
+        return
+      }
     },
     [initial.selector, onClose],
   )
@@ -103,18 +147,36 @@ export function PathEditor({
     void requestFrame(frame.id, 'tondo:path-editing', { selector: initial.selector })
     return () => {
       alive.current = false
+      nudges.current?.end()
       cleanup.current?.()
       void requestFrame(frame.id, 'tondo:path-editing', { selector: null })
     }
   }, [frame.id, initial.selector])
 
   useEffect(() => {
-    // Undo, remote changes and frame resizing all require fresh iframe geometry.
+    // A commit owns its readback. A second request here could finish
+    // after the controls re-enable and replace the next gesture.
+    if (busy.current) return
+    nudges.current?.end(false)
+    // Only invalidate the preview when its geometry or edit context changes.
+    // A rename keeps the nudge timer and savePathEdit reads the latest revision.
     cleanup.current?.()
     cleanup.current = null
-    // oxlint-disable-next-line react/set-state-in-effect -- sync the iframe document, then read its new geometry
-    void refresh(frame)
-  }, [frame, refresh])
+    void refresh(frame.id)
+  }, [
+    frame.id,
+    frame.canvasId,
+    frame.pageId,
+    frame.html,
+    frame.x,
+    frame.y,
+    frame.width,
+    frame.height,
+    frame.rotation,
+    frame.hidden,
+    frame.locked,
+    refresh,
+  ])
 
   useEffect(() => {
     const page = useStore.getState().activePageId
@@ -123,6 +185,7 @@ export function PathEditor({
       if (
         state.canvas?.id !== frame.canvasId ||
         state.activePageId !== page ||
+        !canEditOpenCanvas(state) ||
         state.tool !== 'select' ||
         !state.selectedIds.includes(frame.id) ||
         !current ||
@@ -139,7 +202,10 @@ export function PathEditor({
     const blur = () => {
       cleanup.current?.()
       cleanup.current = null
-      setPath(source)
+      setPath(nudges.current?.path ?? source)
+      nudges.current?.end()
+      if (hover.current) hover.current.style.display = 'none'
+      setBend(null)
       setSnapped(null)
     }
     window.addEventListener('pointerdown', outside, true)
@@ -152,12 +218,15 @@ export function PathEditor({
   }, [frame.id, frame.canvasId, onClose, source])
 
   async function commit(next: EditablePath) {
-    if (busy.current || editablePathData(next) === editablePathData(source)) return
+    nudges.current?.end(false)
+    if (busy.current || !canEditOpenCanvas(useStore.getState()) || editablePathData(next) === editablePathData(source))
+      return
     busy.current = true
+    revision.current++
     setSaving(true)
     await savePathEdit(frame, source, next)
     if (alive.current) {
-      await refresh(frame)
+      await refresh(frame.id)
       setSaving(false)
     }
     busy.current = false
@@ -201,6 +270,7 @@ export function PathEditor({
       next = { ...next, handleOut: tangent, handleIn: { x: -tangent.x, y: -tangent.y } }
     }
     const changed = replacePoint(path, anchor, next)
+    setSelected({ flat })
     setPath(changed)
     void commit(changed)
   }
@@ -214,118 +284,213 @@ export function PathEditor({
     }
   }
 
-  /** A click on the outline adds an anchor there, as the pen does in Figma:
-   *  the segment is split where the pointer is, keeping the curve's shape. */
-  function addPoint(event: ReactPointerEvent<SVGPathElement>, subpathIndex: number, segment: number) {
-    if (busy.current || event.button !== 0 || !event.isPrimary || gesture.pinching || useStore.getState().panMode)
-      return
-    event.preventDefault()
-    event.stopPropagation()
-    const subpath = path.subpaths[subpathIndex]!
-    const [from, to] = segments(subpath)[segment]!
-    const at = unmapPathPoint(worldPoint(event.clientX, event.clientY), matrix)
-    const { t } = nearestT(from, to, at)
-    const [start, mid, end] = splitSegment(from, to, t)
-    const count = subpath.points.length
-    const points = [...subpath.points]
-    points[segment] = start
-    points[(segment + 1) % count] = end
-    points.splice(segment + 1, 0, mid)
-    const next: EditablePath = {
-      subpaths: path.subpaths.map((sp, s) => (s === subpathIndex ? { ...sp, points } : sp)),
+  function changeSegment(target: SegmentTarget, delta?: Point): EditablePath {
+    const { subpath, index, pair, at } = target
+    const points = [...path.subpaths[subpath]!.points]
+    const end = (index + 1) % points.length
+    if (delta) {
+      const [from, to] = bendSegment(...pair, at, localDelta(delta, matrix))
+      points[index] = from
+      points[end] = to
+      const point = mapPathPoint(pointOnSegment(from, to, at), matrix)
+      const before = mapPathPoint(pointOnSegment(...pair, at), matrix)
+      setBend({ point, original: pair, delta: { x: point.x - before.x, y: point.y - before.y } })
+    } else {
+      const [from, mid, to] = splitSegment(...pair, at)
+      points[index] = from
+      points[end] = to
+      points.splice(index + 1, 0, mid)
+      setSelected({ flat: anchors.find((a) => a.subpath === subpath && a.index === index)!.flat + 1 })
     }
+    return { subpaths: path.subpaths.map((sp, s) => (s === subpath ? { ...sp, points } : sp)) }
+  }
+
+  /** Arrow repeats preview locally. History waits for the burst, including
+   *  an undo from a menu before the idle timer has elapsed. */
+  function nudge(delta: Point) {
+    if (!current || busy.current || cleanup.current) return
+    const draft = nudges.current?.path ?? path
+    const point = draft.subpaths[current.subpath]!.points[current.index]!
+    const next = replacePoint(draft, current, moveControl(point, handle, delta, matrix, false, true))
+    if (!nudges.current) {
+      const mutation = beginMutation()
+      void mutation.track(
+        new Promise<void>((resolve) => {
+          nudges.current = {
+            path: next,
+            timer: 0,
+            end(save = true) {
+              const burst = nudges.current!
+              window.clearTimeout(burst.timer)
+              nudges.current = null
+              resolve()
+              if (save && mutation.current()) void commit(burst.path)
+            },
+          }
+        }),
+      )
+    }
+    const burst = nudges.current!
+    burst.path = next
+    window.clearTimeout(burst.timer)
+    burst.timer = window.setTimeout(burst.end, NUDGE_PAUSE_MS)
+    if (hover.current) hover.current.style.display = 'none'
     setPath(next)
-    setSelected(anchors.find((a) => a.subpath === subpathIndex && a.index === segment)!.flat + 1)
-    void commit(next)
   }
 
   useEffect(() => {
     function key(event: KeyboardEvent) {
-      if (event.isComposing || isModalTarget(event.target) || isTypingTarget(event.target)) return
-      if (event.key === 'Escape' || event.key === 'Enter') {
+      if (
+        isHandledKey(event) ||
+        isMenuTarget(event.target) ||
+        isModalTarget(event.target) ||
+        isTypingTarget(event.target)
+      )
+        return
+      // Walk even overlapping handles. At the ends, pass focus to the
+      // toolbar so Tab can still leave the editor normally.
+      if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey && !isControlTarget(event.target)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (cleanup.current) return
+        const controls: Selection[] = []
+        for (const { flat, point } of anchors) {
+          controls.push({ flat })
+          if (point.handleIn) controls.push({ flat, handle: 'handleIn' })
+          if (point.handleOut) controls.push({ flat, handle: 'handleOut' })
+        }
+        const index = controls.findIndex((c) => c.flat === current?.flat && c.handle === handle)
+        const next =
+          index < 0 ? controls[event.shiftKey ? controls.length - 1 : 0] : controls[index + (event.shiftKey ? -1 : 1)]
+        if (next) setSelected(next)
+        else stage?.querySelector<HTMLButtonElement>('[data-path-editor] button:enabled')?.focus()
+        return
+      }
+      if (isControlTarget(event.target) && !(event.target as Element).closest('[data-path-editor]')) {
+        // Tab can leave the toolbar without ending the edit. Keep the canvas
+        // from deleting the whole selection while the control has focus.
+        if (isPointDelete(event)) event.preventDefault()
+        return
+      }
+      const step = event.altKey ? 0.1 : event.shiftKey ? 10 : 1
+      const direction = DIRECTIONS[event.key]
+      if (direction && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        nudge({ x: direction.x * step, y: direction.y * step })
+        return
+      }
+      const undoDrag = cleanup.current && matchesChord(event, { key: 'z', mod: true })
+      if (event.key === 'Escape' || event.key === 'Enter' || undoDrag) {
+        if (
+          event.key === 'Enter' &&
+          event.target instanceof HTMLButtonElement &&
+          event.target.closest('[data-path-editor]')
+        )
+          return
         event.preventDefault()
         event.stopImmediatePropagation()
         if (cleanup.current) {
           cleanup.current()
           cleanup.current = null
-          setPath(source)
+          setPath(nudges.current?.path ?? source)
           setSnapped(null)
-        } else onClose()
-      } else if (event.key === 'Backspace' || event.key === 'Delete') {
+          setBend(null)
+          nudges.current?.end()
+        } else if (event.key === 'Escape' && nudges.current) {
+          nudges.current.end(false)
+          setPath(source)
+        } else {
+          nudges.current?.end()
+          onClose()
+        }
+      } else if (isPointDelete(event)) {
         event.preventDefault()
         event.stopImmediatePropagation()
-        removePoint()
-      }
+        if (!event.repeat && !cleanup.current) removePoint()
+      } else if ((event.ctrlKey || event.metaKey) && !cleanup.current) nudges.current?.end()
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
   })
 
-  function start(event: ReactPointerEvent<SVGCircleElement>, anchor: Anchor, handle?: 'handleIn' | 'handleOut') {
-    if (busy.current || event.button !== 0 || !event.isPrimary || gesture.pinching || useStore.getState().panMode)
-      return
+  function project(event: ReactPointerEvent, pair: [PathPoint, PathPoint]) {
+    return segmentTarget(...pair, matrix, worldPoint(event.clientX, event.clientY))
+  }
+
+  function start(event: ReactPointerEvent<SVGElement>, target: SegmentTarget | { anchor: Anchor; handle?: Handle }) {
+    if (event.button !== 0 || !event.isPrimary || gesture.pinching || useStore.getState().panMode) return
     event.preventDefault()
     event.stopPropagation()
-    setSelected(anchor.flat)
-    cleanup.current?.()
+    if (busy.current || cleanup.current) return
+    if (hover.current) hover.current.style.display = 'none'
+    if (nudges.current) window.clearTimeout(nudges.current.timer)
+    if ('anchor' in target) setSelected({ flat: target.anchor.flat, handle: target.handle })
+    else setSelected(null)
+    setBend(null)
     const surface = event.currentTarget
     const pointerId = event.pointerId
     surface.setPointerCapture(pointerId)
-    const original = path
-    const others = anchorsOf(original)
+    const others = anchors.map((a) => mapPathPoint(a.point, matrix))
     let next = path
     let moved = false
     const startX = event.clientX
     const startY = event.clientY
-    const press = unmapPathPoint(worldPoint(event.clientX, event.clientY), matrix)
-    const point = anchor.point
-    function cancel() {
+    const press = worldPoint(startX, startY)
+    function stop() {
       cleanup.current?.()
       cleanup.current = null
-      setPath(original)
       setSnapped(null)
+      setBend(null)
+    }
+    function cancel() {
+      stop()
+      setPath(path)
+      nudges.current?.end()
     }
     function move(ev: PointerEvent) {
       if (ev.pointerId !== pointerId) return
       if (gesture.pinching) return cancel()
-      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 2) return
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < ('anchor' in target ? 2 : 4)) return
       moved = true
-      const at = unmapPathPoint(worldPoint(ev.clientX, ev.clientY), matrix)
+      const at = worldPoint(ev.clientX, ev.clientY)
       const delta = { x: at.x - press.x, y: at.y - press.y }
-      let changed: PathPoint
-      if (handle) {
-        let vector = { x: (point[handle]?.x ?? 0) + delta.x, y: (point[handle]?.y ?? 0) + delta.y }
-        if (ev.shiftKey) {
-          const angle = Math.round(Math.atan2(vector.y, vector.x) / (Math.PI / 4)) * (Math.PI / 4)
-          const length = Math.hypot(vector.x, vector.y)
-          vector = { x: Math.cos(angle) * length, y: Math.sin(angle) * length }
-        }
-        changed = { ...point, [handle]: vector }
-        if (!ev.altKey) changed[handle === 'handleIn' ? 'handleOut' : 'handleIn'] = { x: -vector.x, y: -vector.y }
+      if ('pair' in target) {
+        next = changeSegment(target, ev.shiftKey ? axisLock(delta) : delta)
       } else {
-        const desired = { x: point.x + delta.x, y: point.y + delta.y }
-        const snap = ev.altKey
-          ? null
-          : nearestPathAnchor(
-              others.map((a) => mapPathPoint(a.point, matrix)),
-              mapPathPoint(desired, matrix),
-              useCamera.getState().viewport.zoom,
-              anchor.flat,
-            )
-        setSnapped(snap)
-        const target = snap === null ? desired : { x: others[snap]!.point.x, y: others[snap]!.point.y }
-        changed = { ...point, ...target }
+        const { anchor, handle } = target
+        const changed = moveControl(anchor.point, handle, delta, matrix, ev.shiftKey, ev.altKey)
+        if (!handle) {
+          const snap =
+            ev.altKey || ev.shiftKey
+              ? null
+              : nearestPathAnchor(
+                  others,
+                  mapPathPoint(changed, matrix),
+                  useCamera.getState().viewport.zoom,
+                  anchor.flat,
+                )
+          setSnapped(snap)
+          if (snap !== null) {
+            changed.x = anchors[snap]!.point.x
+            changed.y = anchors[snap]!.point.y
+          }
+        }
+        next = replacePoint(path, anchor, changed)
       }
-      next = replacePoint(original, anchor, changed)
       setPath(next)
     }
     function up(ev: PointerEvent) {
       if (ev.pointerId !== pointerId) return
+      if (gesture.pinching) return cancel()
       move(ev)
-      cleanup.current?.()
-      cleanup.current = null
-      setSnapped(null)
-      if (moved && !gesture.pinching) void commit(next)
+      stop()
+      if (!moved && 'pair' in target) {
+        next = changeSegment(target)
+        setPath(next)
+      }
+      if (next !== path) void commit(next)
+      else nudges.current?.end()
     }
     function cancelled(ev: PointerEvent) {
       if (ev.pointerId === pointerId) cancel()
@@ -344,7 +509,15 @@ export function PathEditor({
   }
 
   if (!stage || !world) return null
-  const segmentData = ([from, to]: [PathPoint, PathPoint]) => subpathsData([{ points: [from, to], closed: false }])
+  const segmentData = ([from, to]: [PathPoint, PathPoint]) =>
+    editablePathData({ subpaths: [{ points: [from, to], closed: false }] })
+  const coordinates = bend?.delta ?? (current && controlPosition(current.point, matrix, handle))
+  const label =
+    handle === 'handleIn'
+      ? 'stage.pathHandleIncoming'
+      : handle === 'handleOut'
+        ? 'stage.pathHandleOutgoing'
+        : 'stage.pathPoint'
   return (
     <>
       {createPortal(
@@ -363,23 +536,60 @@ export function PathEditor({
               strokeLinecap="round"
               strokeLinejoin="round"
             />
-            {/* the outline's own hit area: a press here adds an anchor */}
+            {bend?.original && (
+              <path
+                d={segmentData(bend.original)}
+                fill="none"
+                stroke="var(--brand)"
+                style={{ strokeWidth: screenPx(1), strokeDasharray: `${screenPx(4)} ${screenPx(3)}` }}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
             {path.subpaths.map((subpath, s) =>
               segments(subpath).map((segment, i) => (
                 <path
                   key={`${s}-${i}`}
                   data-path-segment={`${s}-${i}`}
-                  className="pointer-events-auto cursor-pen-add"
+                  className="pointer-events-auto cursor-pen-add active:cursor-grabbing"
                   d={segmentData(segment)}
                   fill="none"
                   stroke="transparent"
                   style={{ strokeWidth: screenPx(10) }}
                   vectorEffect="non-scaling-stroke"
-                  onPointerDown={(e) => addPoint(e, s, i)}
+                  onPointerMove={(e) => {
+                    // Only the target moves. A glyph can have hundreds of other nodes.
+                    const marker = hover.current
+                    if (!marker || cleanup.current || busy.current || e.buttons || useStore.getState().panMode) return
+                    const { point } = project(e, segment)
+                    marker.setAttribute('cx', String(point.x))
+                    marker.setAttribute('cy', String(point.y))
+                    marker.style.display = 'block'
+                  }}
+                  onPointerLeave={() => {
+                    if (hover.current) hover.current.style.display = 'none'
+                  }}
+                  onPointerDown={(e) => start(e, { subpath: s, index: i, pair: segment, at: project(e, segment).t })}
                 />
               )),
             )}
           </g>
+          <circle
+            ref={hover}
+            data-path-hover=""
+            fill="white"
+            stroke="var(--brand)"
+            style={{ display: 'none', r: screenPx(4), strokeWidth: screenPx(1.5) }}
+          />
+          {bend && (
+            <circle
+              data-path-target=""
+              cx={bend.point.x}
+              cy={bend.point.y}
+              fill="var(--brand)"
+              stroke="var(--brand)"
+              style={{ r: screenPx(4), strokeWidth: screenPx(1.5) }}
+            />
+          )}
           {anchors.map((anchor) => {
             const { point, flat } = anchor
             const at = mapPathPoint(point, matrix)
@@ -388,7 +598,8 @@ export function PathEditor({
                 {(['handleIn', 'handleOut'] as const).map((handle) => {
                   const vector = point[handle]
                   if (!vector || (!vector.x && !vector.y)) return null
-                  const end = mapPathPoint({ x: point.x + vector.x, y: point.y + vector.y }, matrix)
+                  const end = controlPosition(point, matrix, handle)
+                  const active = selected?.flat === flat && selected.handle === handle
                   return (
                     <g key={handle}>
                       <line
@@ -402,21 +613,21 @@ export function PathEditor({
                       <circle
                         cx={end.x}
                         cy={end.y}
-                        fill="white"
+                        fill={active ? 'var(--brand)' : 'white'}
                         stroke="var(--brand)"
-                        style={{ r: screenPx(2), strokeWidth: screenPx(0.75) }}
+                        style={{ r: screenPx(active ? 4 : 2.5), strokeWidth: screenPx(1) }}
                       />
                       <circle
                         data-path-handle={`${flat}-${handle}`}
                         aria-label={t(handle === 'handleIn' ? 'stage.pathHandleIncoming' : 'stage.pathHandleOutgoing', {
                           n: flat + 1,
                         })}
-                        className="pointer-events-auto cursor-handle"
+                        className="pointer-events-auto cursor-handle hover:fill-brand/15"
                         cx={end.x}
                         cy={end.y}
                         style={{ r: screenPx(9) }}
                         fill="transparent"
-                        onPointerDown={(e) => start(e, anchor, handle)}
+                        onPointerDown={(e) => start(e, { anchor, handle })}
                       />
                     </g>
                   )
@@ -424,19 +635,19 @@ export function PathEditor({
                 <circle
                   cx={at.x}
                   cy={at.y}
-                  fill={selected === flat ? 'var(--brand)' : 'white'}
+                  fill={current === anchor && !handle ? 'var(--brand)' : 'white'}
                   stroke="var(--brand)"
-                  style={{ r: screenPx(2.5), strokeWidth: screenPx(0.75) }}
+                  style={{ r: screenPx(current === anchor ? 4 : 3), strokeWidth: screenPx(1.25) }}
                 />
                 <circle
                   data-path-edit-anchor={flat}
                   aria-label={t('stage.pathPoint', { n: flat + 1 })}
-                  className="pointer-events-auto cursor-node"
+                  className="pointer-events-auto cursor-node hover:fill-brand/15"
                   cx={at.x}
                   cy={at.y}
                   style={{ r: screenPx(9) }}
                   fill="transparent"
-                  onPointerDown={(e) => start(e, anchor)}
+                  onPointerDown={(e) => start(e, { anchor })}
                   onDoubleClick={(e) => {
                     e.stopPropagation()
                     toggleCurve(flat)
@@ -461,35 +672,65 @@ export function PathEditor({
       {createPortal(
         <div
           data-path-editor
-          className="absolute bottom-24 left-1/2 z-40 flex max-w-[90%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-control border border-line bg-surface px-3 py-2 text-label text-ink shadow-pop"
+          aria-busy={saving}
+          className="absolute bottom-24 left-1/2 z-40 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-card bg-surface p-1.5 text-label text-ink shadow-float"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <span>{saving ? t('stage.savingPath') : t('stage.pathHint')}</span>
-          {current && (
-            <>
-              <Pressable
-                layout="inline"
-                focus="ring"
-                disabled={saving}
-                className="font-semibold text-brand disabled:opacity-40"
-                onClick={() => toggleCurve(current.flat)}
-              >
-                {current.point.handleIn || current.point.handleOut ? t('stage.makeCorner') : t('stage.makeCurve')}
-              </Pressable>
-              <Pressable
-                layout="inline"
-                focus="ring"
-                disabled={saving || !canRemove(current)}
-                className="disabled:opacity-40"
-                onClick={removePoint}
-              >
-                {t('stage.deletePoint')}
-              </Pressable>
-            </>
+          <div className="flex min-w-0 items-center justify-center gap-2 px-2">
+            {coordinates ? (
+              <>
+                <div className="flex flex-col">
+                  <span className="font-medium" aria-live="polite">
+                    {bend?.delta ? t('stage.bendPath') : current && t(label, { n: current.flat + 1 })}
+                  </span>
+                  {current && (
+                    <span className="hidden text-caption text-ink-soft desktop:block">{t('stage.nudgePath')}</span>
+                  )}
+                </div>
+                <span className="flex flex-wrap items-center justify-center gap-x-3 rounded-row bg-sub px-2 py-1 font-mono tabular-nums">
+                  {(['x', 'y'] as const).map((axis) => (
+                    <span key={axis} className="whitespace-nowrap">
+                      <span className="mr-1 text-ink-soft">
+                        {bend?.delta && 'Δ'}
+                        {axis.toUpperCase()}
+                      </span>
+                      {Math.round(coordinates[axis] * 100) / 100}
+                    </span>
+                  ))}
+                </span>
+              </>
+            ) : (
+              <>
+                <VectorIcon size="rail" className="shrink-0 text-brand" />
+                <span className="text-ink-soft">{t('stage.pathHint')}</span>
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            {current && (
+              <>
+                <Button variant="bare" size="sm" disabled={saving} onClick={() => toggleCurve(current.flat)}>
+                  {current.point.handleIn || current.point.handleOut ? t('stage.makeCorner') : t('stage.makeCurve')}
+                </Button>
+                <IconButton
+                  variant="danger"
+                  disabled={saving || !canRemove(current)}
+                  aria-label={t('stage.deletePoint')}
+                  onClick={removePoint}
+                >
+                  <TrashIcon />
+                </IconButton>
+              </>
+            )}
+            <Button variant="primary" size="sm" onClick={onClose}>
+              {t('stage.done')}
+            </Button>
+          </div>
+          {saving && (
+            <span role="status" className="sr-only">
+              {t('stage.savingPath')}
+            </span>
           )}
-          <Pressable layout="inline" focus="ring" className="font-semibold text-brand" onClick={onClose}>
-            {t('stage.done')}
-          </Pressable>
         </div>,
         stage,
       )}

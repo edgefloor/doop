@@ -13,6 +13,7 @@ import {
 import type { Frame } from '../../shared/types'
 import type { WireComponentDef } from '../../shared/components'
 import { canEditSelection, pickedSelectors, useStore, type State } from '../lib/store'
+import { isHandledKey, isTypingTarget } from '../lib/keys'
 import { layerPlacement } from '../lib/frameBridge'
 import { currentPageCanvas, usePageFramesIgnoringBoxes, usePageLoading } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
@@ -717,7 +718,7 @@ export function LayersPanel({
      siblings, ←→ close and open rows, ⌫ deletes what is selected, ↵ focuses
      the selected layer — the panel is a tree, so it drives like one */
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if ((e.target as HTMLElement).tagName === 'INPUT') return
+    if (isHandledKey(e.nativeEvent) || isTypingTarget(e.target)) return
     const index = rows.findIndex((r) => r.key === currentKey)
     const row = index >= 0 ? rows[index] : undefined
     const step = (dir: 1 | -1) => {
@@ -759,6 +760,8 @@ export function LayersPanel({
         break
       case 'Backspace':
       case 'Delete':
+        // Modified commands such as Ungroup belong to the action registry.
+        if (e.ctrlKey || e.metaKey || e.altKey) return
         /* a held key repeats: once the element is gone the frame row would
            be next, so only the first press deletes */
         if (e.repeat || readOnly) break

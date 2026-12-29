@@ -1,10 +1,14 @@
+import { frameWorldPoint } from '../../shared/frameRotation'
+import { localDelta } from './pathControls'
 import type { Frame } from '../../shared/types'
 import { api } from './api'
 import { isCanvasElement, queueDrawingSave, type Point } from './drawing'
 import {
   apply,
+  multiply,
   paddedBounds,
   parsePathData,
+  scaling,
   strokePad,
   subpathsData,
   type Box,
@@ -14,7 +18,8 @@ import {
 import { commitVersionedFrame } from './frameMutations'
 import { requestFrame } from './frameBridge'
 import type { FrameRequests } from '../frame-runtime/protocol'
-import { useStore } from './store'
+import { t } from './i18n'
+import { canEditOpenCanvas, useStore } from './store'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
 
 export type PathMatrix = Matrix
@@ -62,19 +67,17 @@ export function parseEditablePath(data: string): EditablePath | null {
 }
 
 export function editablePathData(path: EditablePath): string {
-  return subpathsData(path.subpaths)
+  // In a scaled SVG a tenth of a canvas pixel can be far smaller than
+  // a hundredth of a local unit. Preview, change detection and save agree.
+  return subpathsData(path.subpaths, undefined, 6)
 }
 
 export function mapPathPoint(point: Point, matrix: PathMatrix): Point {
   return apply(matrix, point)
 }
 
-export function unmapPathPoint(point: Point, [a, b, c, d, e, f]: PathMatrix): Point {
-  const determinant = a * d - b * c
-  return {
-    x: (d * (point.x - e) - c * (point.y - f)) / determinant,
-    y: (a * (point.y - f) - b * (point.x - e)) / determinant,
-  }
+export function unmapPathPoint(point: Point, matrix: PathMatrix): Point {
+  return localDelta({ x: point.x - matrix[4], y: point.y - matrix[5] }, matrix)
 }
 
 /** A matrix that only scales along the axes (and, once shifted to the
@@ -216,6 +219,11 @@ export function updatePathFrame(frame: Frame, source: PathEditSource, path: Edit
        ones a standalone's root wears) keep resizing the path. A rotated or
        skewed one needs its own box and transform. */
     const fillsShell = standalone && !nested && isAxisAligned(matrix)
+    // Layout rounds fractional CSS sizes before the transform magnifies
+    // them. Use whole pixels and carry the exact ratio in the matrix.
+    const width = Math.ceil(bounds.width)
+    const height = Math.ceil(bounds.height)
+    const transform = multiply(matrix, scaling(bounds.width / width, bounds.height / height))
     svg.setAttribute('viewBox', `${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`)
     svg.setAttribute('preserveAspectRatio', 'none')
     Object.assign(svg.style, {
@@ -223,17 +231,27 @@ export function updatePathFrame(frame: Frame, source: PathEditSource, path: Edit
       left: '0px',
       top: '0px',
       margin: '0',
-      width: fillsShell ? '100%' : `${bounds.width}px`,
-      height: fillsShell ? '100%' : `${bounds.height}px`,
+      width: fillsShell ? '100%' : `${width}px`,
+      height: fillsShell ? '100%' : `${height}px`,
       boxSizing: 'border-box',
       padding: '0',
       border: '0',
       transformOrigin: '0 0',
-      transform: fillsShell ? 'none' : `matrix(${matrix.join(',')})`,
+      transform: fillsShell ? 'none' : `matrix(${transform.join(',')})`,
       translate: 'none',
       rotate: 'none',
       scale: 'none',
     })
+  }
+  // A turned shell rotates about its centre. Place the new centre through
+  // the old rotation so rebounding one side leaves every other point still.
+  if (frame.rotation && patch.x !== undefined && patch.y !== undefined && patch.width && patch.height) {
+    const center = frameWorldPoint(
+      { x: patch.x - frame.x + patch.width / 2, y: patch.y - frame.y + patch.height / 2 },
+      frame,
+    )
+    patch.x = center.x - patch.width / 2
+    patch.y = center.y - patch.height / 2
   }
   // The measured matrix already includes the path's own SVG transform.
   element.removeAttribute('transform')
@@ -252,12 +270,13 @@ export async function savePathEdit(frame: Frame, source: PathEditSource, path: E
       const canvas =
         !session.disposed && state.canvas?.id === frame.canvasId ? state.canvas : await api.getCanvas(frame.canvasId)
       const latest = canvas.frames.find((f) => f.id === frame.id)
-      if (!latest || latest.locked || latest.hidden) throw new Error('The path is no longer editable.')
+      if (!canEditOpenCanvas({ canvas }) || !latest || latest.locked || latest.hidden)
+        throw new Error(t('stage.pathReadOnly'))
       const patch = updatePathFrame(latest, source, path)
-      if (!patch) throw new Error('The path changed while you were editing. Reopen it to continue.')
+      if (!patch) throw new Error(t('stage.pathChanged'))
       saved = await commitVersionedFrame(latest, patch, session)
     },
-    'Couldn’t save the path. Please try again.',
+    t('stage.pathSaveFailed'),
   )
   return saved
 }

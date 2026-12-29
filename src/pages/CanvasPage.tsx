@@ -1296,7 +1296,9 @@ export function CanvasPage({
             !canChangeDesign
               ? null
               : (prompt) => {
-                  useStore.getState().setComposerDraft(canvasId, prompt)
+                  const state = useStore.getState()
+                  const draft = state.composerDrafts[canvasId]
+                  state.setComposerDraft(canvasId, draft ? `${draft}\n${prompt}` : prompt)
                   openAgent()
                 }
           }

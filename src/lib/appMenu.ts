@@ -25,6 +25,7 @@ import {
   type CanvasAction,
   type MenuId,
 } from './actions/registry'
+import { subscribeHistory } from './history/push'
 import { onLocaleChange, t } from './i18n'
 import { isModalTarget, isTypingTarget } from './keys'
 import { useStore } from './store'
@@ -254,6 +255,7 @@ export function initAppMenu() {
   onLocaleChange(buildAppMenu)
   onActionHostChange(scheduleSync)
   useStore.subscribe(scheduleSync)
+  subscribeHistory(scheduleSync)
   /* what Paste can take changes outside the store */
   for (const event of ['copy', 'cut', 'focus'] as const) window.addEventListener(event, scheduleSync)
   /* capture phase: a field that stops its keys is still heard */

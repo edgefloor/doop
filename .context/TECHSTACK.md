@@ -23,7 +23,7 @@ everything else goes: [INDEX.md](INDEX.md#where-new-documentation-goes).
 - react-colorful 5.9 - the shared color spectrum in `src/components/ui/property-field.tsx`.
 - Zustand 5.1 - client-side state management.
 - Radix UI primitives (`@radix-ui/react-*`, ^1.x-2.x) + shadcn 4.24.1 - accessible UI primitives
-  generated into `src/components/ui`; `cmdk` 1.x behind the ⌘K palette.
+  generated into `src/components/ui`; `cmdk` 1.x for searchable lists such as the prototype destination picker.
 - `@anthropic-ai/sdk` 1.19.0 and `@modelcontextprotocol/sdk` 1.32.2 - power the built-in Tondo
   Agent and the MCP server that lets external agents (e.g. Claude Code) design on a canvas.
 - `@punch-bot/codemode` 1.10.2 runs QuickJS WASM in a Node worker for optional local Code Mode in `packages/orbit/src/code.ts`.

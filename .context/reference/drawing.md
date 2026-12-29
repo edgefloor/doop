@@ -91,14 +91,27 @@ page: [INDEX.md](INDEX.md).
 
 - The pen snaps to the nearest anchor on its unfinished path within eight screen pixels,
   highlights the target, and previews a closed curve when approaching the first anchor.
-  Alt bypasses snapping. Double-clicking a native path opens `PathEditor.tsx`: anchors and
-  Bézier handles can be dragged, and points can switch between corners and curves or be deleted.
+  Shift places the next anchor in 45° steps from the previous one, with existing anchors
+  taking priority. Alt bypasses anchor and guide snapping. The preview uses the same placement.
+  Keyboard, menu and palette Undo and Redo step through unfinished points and their handles.
+  Even at zero points the draft keeps document history protected. Delete and Backspace, with
+  or without Shift, undo a point. A new point clears redo. Holding Z to zoom or leaving the
+  window between points preserves the draft. Changing tools or pages, losing edit access,
+  finishing or cancelling the path returns Undo to the document. Double-clicking a native path
+  opens `PathEditor.tsx`. Drag anchors and Bézier handles, switch points between corners and
+  curves or delete them.
   Inside an unselected frame the path waits for the double-click's own layer hit test to select
   the frame, even when the mouse is already up. A newer selection cancels that pending click.
-  Drawing and editing use 0.75px guide strokes, 5px anchor markers and 4px handle markers at every
-  zoom. Invisible 18px editing targets keep the smaller markers easy to grab.
-  Each completed edit is one undo step. Alt moves a handle independently; Shift constrains
-  its angle. `pathEditing.ts` reads existing line/cubic SVGs, preserves their affine transforms,
+  Drawing and editing keep their guides and markers the same size at every zoom, with 18px hit
+  targets for the editor. Shift locks a point or bend to one canvas axis and a tangent to 45°
+  steps. Dragging a smooth handle turns its opposite, keeping unequal arms unequal. Alt moves a
+  handle independently. A broken tangent stays independent.
+  Tab and Shift+Tab walk the anchors and handles, including overlapping ones. The bar shows the
+  selected control’s canvas coordinates. Arrows move just that control by one canvas pixel, Shift
+  by ten and Alt by a tenth, including on scaled SVGs. Tabbing out of the editor toolbar keeps
+  Delete and Backspace from removing the whole object. A burst of steps previews locally and
+  saves as one undo step after the usual nudge pause. Escape cancels a preview. Each completed drag is one undo step.
+  `pathEditing.ts` reads existing line/cubic SVGs, preserves their affine transforms,
   resizes standalone bounds, and refuses to overwrite a concurrently changed path. The editor
   overlays the world canvas while the iframe hides the original through a transient marker.
   It refreshes geometry from the latest store state after saves, undo/redo, and remote changes,
@@ -111,8 +124,11 @@ page: [INDEX.md](INDEX.md).
   Delayed HTTP save responses cannot replace a newer frame received through the room.
 - The path editor (`PathEditor.tsx`, `src/lib/pathEditing.ts`) edits any `d` the parser reads,
   compound paths included (`EditablePath.subpaths`; anchors are numbered flat across strokes);
-  clicking the outline splits the segment there (`splitSegment`, a line stays linear in `t`);
-  deleting the last-but-one anchor of a stroke removes the stroke when others remain. The runtime's
+  a click splits the segment at the projected point on release (`splitSegment`). Dragging four
+  screen pixels instead bends the line or curve directly, showing its old outline and the delta.
+  `pathBend.ts` keeps both endpoints and the adjoining segments fixed, tapering the response close
+  to a fixed endpoint. A rotated standalone shell compensates for its changing centre as it grows.
+  Deleting the last-but-one anchor of a stroke removes the stroke when others remain. The runtime's
   `tondo:path` probe finds a shape inside an imported group (no standalone-root collapse) and
   reports `parentBox`; `updatePathFrame` keeps a grouped shape in percentages of its group and
   grows the group (the standalone's frame, or the root's px box inside a frame) around a point
@@ -121,6 +137,8 @@ page: [INDEX.md](INDEX.md).
   Path tool wears the nib, with a ring over the first anchor (close) and a square over one it
   already placed (`penCursor` from `useCanvasDrawing`, forced over frames by `Stage`); the editor
   shows a node badge on anchors, a dot badge on handles and the pen with + on the outline.
+  Tests include `penDraft.test.tsx`, `penCommands.browser.test.ts`, `pathBend.fast.test.ts`, `pathControls.fast.test.ts`,
+  `pathEditing.test.ts`, `drawingShapes.browser.test.ts` and `svgImport.browser.test.ts`.
 
 ## Moving, resizing and rotating
 

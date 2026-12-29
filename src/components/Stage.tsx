@@ -51,7 +51,7 @@ import { MeasureOverlay } from './MeasureOverlay'
 import { SnapGuides } from './SnapGuides'
 import { GuideLines, Rulers } from './Rulers'
 import { useCanvasLayout } from '../hooks/use-mobile'
-import { isMenuTarget, isModalTarget, isTypingTarget, MOD_KEY, pressedKey } from '../lib/keys'
+import { isHandledKey, isMenuTarget, isModalTarget, isTypingTarget, MOD_KEY, pressedKey } from '../lib/keys'
 import { cn } from '../lib/utils'
 import { commentCursorStyle } from '../lib/commentCursor'
 import { hasFrameClip, pasteFrameAtScreen } from '../lib/frameClipboard'
@@ -996,9 +996,8 @@ export function Stage({
      marquee, and frames let the press fall through to it. Held-space repeats
      must not re-trigger, and typing in a field is never a pan. */
   useEffect(() => {
-    function isTyping(e: KeyboardEvent) {
-      const t = e.target as HTMLElement
-      return t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable
+    function canPan(e: KeyboardEvent) {
+      return !isHandledKey(e) && !isTypingTarget(e.target) && !isMenuTarget(e.target) && !isModalTarget(e.target)
     }
     /* WebKit hides the pointer after every key the page handles, held-space
        repeats included (spaceScroll.ts), so with nothing focused the key is
@@ -1028,13 +1027,7 @@ export function Stage({
         byPointer = false
         return
       }
-      if (
-        isTyping(e) ||
-        isModalTarget(e.target) ||
-        !byPointer ||
-        (e.target instanceof Element && e.target.closest('[role="dialog"]'))
-      )
-        return
+      if (!canPan(e) || !byPointer || (e.target instanceof Element && e.target.closest('[role="dialog"]'))) return
       const control = (e.target as HTMLElement).closest<HTMLElement>(PRESSABLE)
       if (!control) return
       control.blur()
@@ -1044,7 +1037,7 @@ export function Stage({
       startPan(e)
     }
     function onDown(e: KeyboardEvent) {
-      if (e.key !== ' ' || isTyping(e) || isModalTarget(e.target)) return
+      if (e.key !== ' ' || !canPan(e)) return
       if (!byPointer && (e.target as HTMLElement).closest(PRESSABLE)) return
       startPan(e)
     }
@@ -1087,12 +1080,11 @@ export function Stage({
       if (e.code === 'KeyZ' || pressedKey(e) === 'z') release()
     }
     function onKey(e: KeyboardEvent) {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat) return
+      if (isHandledKey(e) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat) return
       /* an open menu's typeahead keeps its letters, and its Esc only closes it */
       if (isMenuTarget(e.target) || isModalTarget(e.target)) return
       if (e.key === 'Escape') {
         if (isTypingTarget(e.target) && !e.target.closest('[data-comment-ui], [data-drawing-input]')) return
-        if (e.defaultPrevented) return
         const state = useStore.getState()
         if (state.openCommentThreadId) state.setOpenCommentThread(null)
         if (state.tool !== 'select') state.setTool('select')

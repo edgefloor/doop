@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { frameWorldPoint } from '../shared/frameRotation'
 import type { Canvas, Frame } from '../shared/types'
 
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
@@ -97,7 +98,9 @@ describe('editable vector paths', () => {
   )
   it('reads what a file or an agent wrote: relative commands, shorthands, quadratics and arcs', () => {
     expect(editablePathData(parseEditablePath('m 10 10 h 20 v 20 h -20 z')!)).toBe('M 10 10 L 30 10 L 30 30 L 10 30 Z')
-    expect(editablePathData(parseEditablePath('M 0 0 Q 10 20 30 40')!)).toBe('M 0 0 C 6.67 13.33 16.67 26.67 30 40')
+    expect(editablePathData(parseEditablePath('M 0 0 Q 10 20 30 40')!)).toBe(
+      'M 0 0 C 6.666667 13.333333 16.666667 26.666667 30 40',
+    )
     /* a half circle: two quarter-turn cubics, bulging upward */
     const arc = parseEditablePath('M 0 10 A 10 10 0 0 1 20 10')!
     expect(arc.subpaths[0]!.points).toHaveLength(3)
@@ -130,6 +133,17 @@ describe('editable vector paths', () => {
       y: frame.y + unchanged.y,
     })
     expect(patch.width).toBeGreaterThan(frame.width)
+  })
+  it('keeps untouched points fixed when the rotated frame grows on two sides', () => {
+    const turned = { ...frame, rotation: -37 }
+    const patch = updatePathFrame(turned, source, moved(source, 0, { x: -40, y: -20 }))!
+    const svg = new DOMParser().parseFromString(patch.html!, 'text/html').querySelector('svg')!
+    const [x, y] = svg.getAttribute('viewBox')!.split(' ').map(Number)
+    const end = anchor(source, 1)
+    const before = frameWorldPoint(end, turned)
+    const after = frameWorldPoint({ x: end.x - x!, y: end.y - y! }, { ...turned, ...patch })
+    expect(after.x).toBeCloseTo(before.x)
+    expect(after.y).toBeCloseTo(before.y)
   })
   it('keeps an unrotated standalone path filling its shell, so the shell grips still size it', () => {
     /* the drawing tool makes a standalone's root 100% of its shell and the
@@ -182,6 +196,12 @@ describe('editable vector paths', () => {
     expect(await savePathEdit(frame, source, source)).toBeNull()
     expect(api.updateFrame).not.toHaveBeenCalled()
     expect(useStore.getState().canvas!.frames[0]!.html).toBe(html)
+  })
+  it('refuses a queued path write if edit permission is withdrawn', async () => {
+    const pending = savePathEdit(frame, source, moved(source, 0, { x: 20 }))
+    useStore.setState((s) => ({ canvas: { ...s.canvas!, role: 'view' } }))
+    expect(await pending).toBeNull()
+    expect(api.updateFrame).not.toHaveBeenCalled()
   })
   it('does not save into a frame locked during editing', async () => {
     useStore.getState().patchFrameLocal(frame.id, { locked: true })
