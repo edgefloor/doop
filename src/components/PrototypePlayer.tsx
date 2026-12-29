@@ -3,6 +3,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -52,16 +53,18 @@ import {
   screenLayout,
   transitionFrames,
   type PagerPlace,
+  type ProtoPlace,
   type ProtoScaling,
   type ScreenLayout,
   type StageBox,
 } from '../lib/prototypePlayer'
-import { presentationPath } from '../lib/presentation'
+import { presentationPath, presentationSlide } from '../lib/presentation'
 import { prototypePath } from '../lib/prototype'
 import { Button } from './ui/button'
 import { IconButton } from './ui/icon-button'
 import { cn } from '@/lib/utils'
 import { Pressable } from './ui/pressable'
+import { SlideChoices } from './SlideChoices'
 import { PrototypeComments } from './PrototypeComments'
 import { CommentThreadLayer } from './FrameLabelLayer'
 import {
@@ -156,14 +159,16 @@ export function PrototypePlayer({
   startFrameId,
   onClose,
   syncUrl = false,
-  slides,
+  presentation,
 }: {
   startFrameId: string
   onClose?: () => void
   syncUrl?: boolean
-  /** The live frames in an exported presentation, in the chosen order. */
-  slides?: Frame[]
+  /** The original order survives even when some slides are unavailable. */
+  presentation?: { ids: readonly string[]; slides: Frame[] }
 }) {
+  const slides = presentation?.slides
+  const slideIds = presentation?.ids
   const frames = useStore((s) => s.canvas?.frames)
   const canvasId = useStore((s) => s.canvas?.id)
   const prototypeMode = useStore((s) => s.prototypeMode)
@@ -185,14 +190,20 @@ export function PrototypePlayer({
     /* a reload of the full page opens on an entry the player wrote: it keeps
        its depth, which says how many screens the history holds behind it */
     const opened = syncUrl ? readProtoHistory(history.state) : null
-    const depth = opened?.frameId === startFrameId ? opened.depth : 0
+    /* Replacing a stale presentation target is still the same visit. */
+    const depth = opened && (slides || opened.frameId === startFrameId) ? opened.depth : 0
     return [entryFor(startFrameId, 0, 'instant', 0, depth)]
   })
   const [overlays, setOverlaysState] = useState<Entry[]>([])
   const [move, setMoveState] = useState<Move | null>(null)
   const [readyOverlays, setReadyOverlays] = useState<ReadonlySet<number>>(() => new Set())
   const [missing, setMissing] = useState<MissingTarget | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ message: string } | null>(null)
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), 2400)
+    return () => window.clearTimeout(timer)
+  }, [notice])
   /* the handlers below run from message listeners: they read the latest
      state through these refs, written together with the state */
   const stackRef = useRef(stack)
@@ -230,7 +241,6 @@ export function PrototypePlayer({
      opened, by the key of the entry it made — once the flow has moved past
      that entry there is nothing left to undo */
   const pressRevert = useRef<{ action: 'overlay' | 'navigate'; key: number } | null>(null)
-  const noticeTimer = useRef<number | null>(null)
 
   /* the screens' box, not the window: the desktop shell's tab strip (and the
      impersonation banner) take the top of the window, and the player's bar
@@ -289,9 +299,7 @@ export function PrototypePlayer({
   }
 
   function flash(message: string) {
-    setNotice(message)
-    if (noticeTimer.current) window.clearTimeout(noticeTimer.current)
-    noticeTimer.current = window.setTimeout(() => setNotice(null), 2400)
+    setNotice({ message })
   }
 
   function missingTarget(id: string, overlay: boolean) {
@@ -339,11 +347,45 @@ export function PrototypePlayer({
 
   function prototypeUrl(frameId: string) {
     if (!canvasId) return location.pathname
-    if (!slides) return prototypePath(canvasId, frameId)
-    /* A temporarily hidden screen must not drop out of the link on the
-       next step. Only the live pager filters the original sequence. */
-    const ids = new URLSearchParams(location.search).getAll('slide')
-    return presentationPath(canvasId, ids.length ? ids : slides.map((slide) => slide.id), frameId)
+    return slideIds ? presentationPath(canvasId, slideIds, frameId) : prototypePath(canvasId, frameId)
+  }
+
+  /* On reload or live loss the replacement inherits the current entry.
+     Keep unrelated history state, and leave valid links as they were. */
+  function recordVisit(frameId: string, depth: number) {
+    let url = location.href
+    if (slideIds) {
+      const requested = new URLSearchParams(location.search).get('frame') ?? slideIds[0]
+      if (requested !== frameId) {
+        const position = requested ? [...new Set(slideIds)].indexOf(requested) : -1
+        if (position >= 0) flash(translate('panels.presentationSkipped', { number: position + 1 }))
+        url = prototypeUrl(frameId)
+      }
+    }
+    history.replaceState({ ...readState(), ...protoHistoryState(frameId, depth) }, '', url)
+  }
+
+  /* Resolve the browser's destination before trying to reverse a transition.
+     A missing slide can be one step back, further back, or ahead of us. */
+  function restoreVisit(target: ProtoPlace) {
+    if (presentation) {
+      const slide = presentationSlide(presentation.ids, presentation.slides, target.frameId)
+      if (!slide) return
+      if (slide.id !== target.frameId) {
+        jumpTo(slide.id, target.depth)
+        if (syncUrl) recordVisit(slide.id, target.depth)
+        return
+      }
+    }
+    const step = historyStep(stackRef.current, target)
+    if (step === 'back') back(true)
+    else if (step === 'jump') jumpTo(target.frameId, target.depth)
+  }
+
+  /* A presentation may have remounted with just one local entry after a
+     reload or an empty deck. Its earlier visits are still in the browser. */
+  function hasPrevious(visits: Entry[]) {
+    return slides && syncUrl ? visits.at(-1)!.depth > 0 : visits.length > 1
   }
 
   /* Back pops one screen; with the browser's history in play the popstate
@@ -352,7 +394,7 @@ export function PrototypePlayer({
     /* overlays are not history entries: the browser's Back leaves the screen */
     if (!fromHistory && overlaysRef.current.length) return closeOverlay()
     const current = stackRef.current
-    if (current.length < 2) return
+    if (!hasPrevious(current)) return
     if (syncUrl && !fromHistory) return history.back()
     settle()
     const from = current.at(-1)!
@@ -628,9 +670,10 @@ export function PrototypePlayer({
   }
 
   /* the latest handlers for the listeners below, which subscribe once */
-  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey, stepKey })
+  const latest = { escape, restoreVisit, recordVisit, release, topWindow, commentKey, sideStep, fullScreenKey, stepKey }
+  const handlers = useRef(latest)
   useLayoutEffect(() => {
-    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey, stepKey }
+    handlers.current = latest
   })
 
   useEffect(() => {
@@ -682,13 +725,10 @@ export function PrototypePlayer({
     /* the entry the player opened on records its start screen, so Back to it
        restores the start even when its URL names no frame (?page=, or none) */
     const start = stackRef.current[0]!
-    history.replaceState({ ...readState(), ...protoHistoryState(start.frameId, start.depth) }, '', location.href)
+    handlers.current.recordVisit(start.frameId, start.depth)
     function onPop(e: PopStateEvent) {
       const target = readProtoHistory(e.state)
-      if (!target) return
-      const step = historyStep(stackRef.current, target)
-      if (step === 'back') handlers.current.back(true)
-      else if (step === 'jump') handlers.current.jumpTo(target.frameId, target.depth)
+      if (target) handlers.current.restoreVisit(target)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -696,7 +736,6 @@ export function PrototypePlayer({
 
   useEffect(
     () => () => {
-      if (noticeTimer.current) window.clearTimeout(noticeTimer.current)
       if (anchorPlacementFrame.current !== null) cancelAnimationFrame(anchorPlacementFrame.current)
       anchorPlacementFrame.current = null
     },
@@ -740,8 +779,12 @@ export function PrototypePlayer({
 
   const current = stack.at(-1)!
   const shownFrame = frameById(current.frameId)
-  /* A live deletion can remove the destination before its ready message.
-     Show the unavailable state immediately instead of freezing on the old screen. */
+  /* A live update can invalidate the incoming screen before it signals ready.
+     Replace this visit before paint, just as for a stale Back or Forward. */
+  useLayoutEffect(() => {
+    if (slides && !shownFrame) handlers.current.restoreVisit(current)
+  }, [slides, shownFrame, current])
+  /* A deleted destination will never send its ready message. */
   const base: { entry: Entry; role: 'from' | 'to' | 'still' }[] =
     move && shownFrame
       ? [
@@ -750,7 +793,7 @@ export function PrototypePlayer({
         ]
       : [{ entry: current, role: 'still' }]
   const outgoingOnTop = move ? transitionFrames(move.transition, move.back).outgoingOnTop : false
-  const canGoBack = stack.length > 1 || !!overlays.length
+  const canGoBack = hasPrevious(stack) || !!overlays.length
   const stage = viewport ?? { w: 0, h: 0 }
   const layoutOf = (frame: Frame) => screenLayout(frame, stage, scaling, scrollbar)
   const baseScale = shownFrame ? layoutOf(shownFrame).scale : 1
@@ -905,18 +948,19 @@ export function PrototypePlayer({
             <IconButton
               size="sm"
               className={cn(playerBtn, slides && 'max-sm:hidden')}
-              aria-label={t('panels.protoRestart')}
+              aria-label={t(slides ? 'panels.presentationRestart' : 'panels.protoRestart')}
               onClick={restart}
             >
               <HistoryIcon size="rail" />
             </IconButton>
             {slides && tools}
           </div>
-          {slides && (
+          {presentation && (
             <SlideNavigator
-              slides={slides}
+              ids={presentation.ids}
+              slides={presentation.slides}
               frame={shownFrame}
-              place={slidePlace(slides, current.frameId)}
+              place={slidePlace(presentation.slides, current.frameId)}
               onStep={(id) => {
                 if (id !== current.frameId) step(id)
                 else setOverlays([])
@@ -1028,28 +1072,15 @@ export function PrototypePlayer({
                   visibility: role === 'to' && !move?.ready ? 'hidden' : undefined,
                 }}
               >
-                {slides && !frame ? (
-                  <div
-                    className="flex flex-col items-center gap-3 px-5 text-center text-body text-code-ink/70"
-                    role="status"
-                  >
-                    {t('panels.protoDeleted')}
-                    <Button variant="inverse" className="bg-white/10 text-code-ink" onClick={restart}>
-                      <HistoryIcon />
-                      {t('panels.protoRestart')}
-                    </Button>
-                  </div>
-                ) : (
-                  <ProtoScreen
-                    key={frame?.id}
-                    {...screenProps(entry)}
-                    layout={layout}
-                    interactive={role !== 'from' && !overlays.length}
-                    commenting={commentsOn && role === 'still' && !overlays.length}
-                    onNotice={flash}
-                    onReady={onScreenReady}
-                  />
-                )}
+                <ProtoScreen
+                  key={frame?.id}
+                  {...screenProps(entry)}
+                  layout={layout}
+                  interactive={role !== 'from' && !overlays.length}
+                  commenting={commentsOn && role === 'still' && !overlays.length}
+                  onNotice={flash}
+                  onReady={onScreenReady}
+                />
               </div>
             )
           })}
@@ -1130,7 +1161,7 @@ export function PrototypePlayer({
               role="status"
               className="pointer-events-none absolute bottom-5 left-1/2 z-[21] w-max max-w-[90%] -translate-x-1/2 rounded-pill bg-black/80 px-3 py-1.5 text-center text-body text-code-ink"
             >
-              {notice}
+              {notice.message}
             </div>
           )}
         </div>
@@ -1274,6 +1305,7 @@ function PagerControls({
 /* The presentation has one bar. Its counter is also the table of contents,
    keeping the same touch targets on a phone even with very long titles. */
 function SlideNavigator({
+  ids,
   slides,
   frame,
   place,
@@ -1281,6 +1313,7 @@ function SlideNavigator({
   onRestart,
   onBack,
 }: {
+  ids: readonly string[]
   slides: Frame[]
   frame?: Frame
   place: PagerPlace | null
@@ -1289,6 +1322,10 @@ function SlideNavigator({
   onBack?: () => void
 }) {
   const t = useT()
+  const descriptionId = useId()
+  const order = [...new Set(ids)]
+  const gaps = order.length !== slides.length
+  const position = frame ? order.indexOf(frame.id) + 1 : 0
   const label = frame ? frame.name || t('panels.exportUntitled') : t('panels.protoMissing')
   return (
     <PagerControls place={place} onStep={onStep}>
@@ -1297,23 +1334,31 @@ function SlideNavigator({
           <Pressable
             layout="inline"
             data-proto-frame-menu=""
-            aria-label={t('panels.protoJumpTo')}
-            title={label}
-            className="h-9 w-20 justify-center gap-1.5 rounded-control px-1 text-body tabular-nums hover:bg-white/10 sm:w-[min(32vw,320px)] sm:gap-3 sm:px-3"
+            aria-label={t('panels.presentationJump')}
+            aria-describedby={descriptionId}
+            title={gaps ? t('panels.presentationGaps') : label}
+            className="h-10 w-22 justify-center gap-1 rounded-control px-1 text-body tabular-nums hover:bg-white/10 sm:w-[min(32vw,320px)] sm:gap-3 sm:px-3"
           >
-            <span data-proto-count="" aria-live="polite" className="shrink-0">
-              {place ? t('panels.protoCount', { index: place.index, total: place.total }) : '–'}
-            </span>
-            <span data-proto-current="" className="truncate text-code-ink/75 max-sm:sr-only">
-              {label}
+            <span id={descriptionId} className="contents" aria-live="polite">
+              <span data-proto-count="" className="shrink-0">
+                {place ? t('panels.protoCount', { index: position, total: order.length }) : '–'}
+              </span>
+              <span data-proto-current="" className="truncate text-code-ink/75 max-sm:sr-only">
+                {label}
+              </span>
+              {gaps && (
+                <span className="shrink-0">
+                  <AlertIcon size="rail" />
+                  <span className="sr-only">{t('panels.presentationGaps')}</span>
+                </span>
+              )}
             </span>
             <ChevronDownIcon size={12} className="shrink-0" />
           </Pressable>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          width="lg"
           align="center"
-          className={menuLayer}
+          className={cn(menuLayer, 'max-h-[min(480px,var(--radix-dropdown-menu-content-available-height))]')}
           data-proto-menu=""
           onKeyDown={(e) => e.stopPropagation()}
           onCloseAutoFocus={returnToScreen}
@@ -1325,25 +1370,11 @@ function SlideNavigator({
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={onRestart}>
               <HistoryIcon size="rail" />
-              {t('panels.protoRestart')}
+              {t('panels.presentationRestart')}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </div>
-          <DropdownMenuRadioGroup value={frame?.id ?? ''}>
-            {slides.map((slide, index) => (
-              <DropdownMenuRadioItem
-                key={slide.id}
-                value={slide.id}
-                className="phone:min-h-11"
-                data-proto-jump={slide.id}
-                textValue={slide.name}
-                onSelect={() => onStep(slide.id)}
-              >
-                <span className="w-5 shrink-0 text-right text-caption text-ink-soft tabular-nums">{index + 1}</span>
-                <span className="line-clamp-2 wrap-anywhere">{slide.name || t('panels.exportUntitled')}</span>
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
+          <SlideChoices slides={slides} ids={order} current={frame?.id ?? ''} onPick={onStep} />
         </DropdownMenuContent>
       </DropdownMenu>
     </PagerControls>

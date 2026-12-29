@@ -110,6 +110,10 @@ export function ExportModal({
   const integration = useChecklist(all, { initial: () => (initialSelection.length ? initialSelection : all) })
   const { selected, capped, set: setSelected, checkbox } = paged ? pages : integration
   const chosen = listed.filter((frame) => selected.has(frame.id))
+  const [openingId, setOpeningId] = useState<string>()
+  // A deliberate opening follows its frame through moves and review. Once
+  // removed, it must not silently take over again if rechecked.
+  if (openingId && paged && !chosen.some((frame) => frame.id === openingId)) setOpeningId(undefined)
   const pageNumbers = new Map(chosen.map((frame, i) => [frame.id, i]))
   const hasHidden = paged && visible.length < frames.length
   const saving = useFrameSaves((s) => paged && chosen.some((frame) => !!s.pending[frame.id]))
@@ -369,7 +373,7 @@ export function ExportModal({
                 </label>
                 {position !== undefined && (
                   <div className="mr-1.5 shrink-0 sm:mr-2.5">
-                    <PdfPageMenu pages={chosen} index={position} onMove={movePage} />
+                    <PdfPageMenu presentation={presenting} pages={chosen} index={position} onMove={movePage} />
                   </div>
                 )}
               </div>
@@ -416,7 +420,7 @@ export function ExportModal({
           <div className="mt-3 border-t border-line-soft pt-3">
             <p role="alert" className="text-label text-warning-ink">
               {saving || streaming
-                ? t('panels.exportWaiting')
+                ? t(presenting ? 'panels.presentationWaiting' : 'panels.exportWaiting')
                 : unsaved
                   ? t('panels.exportUnsaved')
                   : t('panels.exportReview')}
@@ -432,13 +436,18 @@ export function ExportModal({
                   disabled={waitingForColors || busy}
                   onClick={refreshPages}
                 >
-                  {t('panels.exportRefresh')}
+                  {t(presenting ? 'panels.presentationRefresh' : 'panels.exportRefresh')}
                 </Button>
               )}
             </div>
           </div>
         ) : presenting ? (
-          <PresentationActions frames={selectionError ? [] : chosen} onBack={() => setDestination(null)} />
+          <PresentationActions
+            frames={selectionError ? [] : chosen}
+            openingId={openingId}
+            onOpenAt={setOpeningId}
+            onBack={() => setDestination(null)}
+          />
         ) : (
           <ImportStepFooter backDisabled={waitingForColors} onBack={() => setDestination(null)}>
             <Button

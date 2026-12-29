@@ -493,10 +493,15 @@ page: [INDEX.md](INDEX.md).
 - Export → Presentation link uses the same live player and canvas permissions. Repeated `slide`
   parameters set the order, with an optional `frame` to resume a visit. `presentationSlides`
   filters missing, repeated and hidden frames. An empty or over-limit list shows an unavailable
-  state. The compact bottom bar combines the pager and jump menu. Restart returns to the first
-  available slide. Each presentation starts at Auto without changing the viewer's saved scaling.
+  state. The bottom pager and thumbnail menu keep the original slide numbers. Unavailable
+  positions show no name or image and the arrows skip them. On live removal, reload or history
+  navigation to a missing slide, the player replaces that visit with the next available slide
+  or the nearest previous one. The URL keeps the full sequence so restored slides rejoin in
+  place. Restart returns to the first available slide. Each presentation starts at Auto without
+  changing the viewer's saved scaling.
   Authored navigation stays within the list. Visible overlay frames can still open above a slide.
-  Tests in `presentation.browser.test.ts`, `mobileGuestSheet.browser.test.ts` and `prototype.test.ts`.
+  Tests in `presentation.browser.test.ts`, `presentationContinuity.browser.test.ts`,
+  `mobileGuestSheet.browser.test.ts` and `prototype.test.ts`.
 - MCP and the Orbit share the `get_prototype` reader (`server/prototypeIndex.ts`). It snapshots
   frame order, names, flow starts and documents in one turn. One worker expands compact instances
   and scans changed documents in batches. A 16 MiB cache holds up to 8,192 encoded scan results

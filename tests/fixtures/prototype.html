@@ -58,7 +58,12 @@
           },
         })
       /* the full-page route's player: each navigation is a browser history entry */
-      window.playSynced = (startFrameId, slides) => mountPlayer({ startFrameId, syncUrl: true, slides })
+      window.playSynced = (startFrameId, slides) =>
+        mountPlayer({
+          startFrameId,
+          syncUrl: true,
+          presentation: slides && { ids: slides.map((slide) => slide.id), slides },
+        })
       /* a bare frame document, as the canvas mounts one: prototype mode stays
          off unless a test turns it on */
       window.addRawFrame = () => {
