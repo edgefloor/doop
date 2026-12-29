@@ -60,8 +60,14 @@ const actions = await import('../server/actions.ts')
 const { store } = await import('../server/store.ts')
 const propagation = await import('../server/propagation.ts')
 const { runCanvasWrite, wireCanvasWrites } = await import('../server/canvasWrites.ts')
-const { createComponentFromHtml, deleteComponent, publishToLibrary, updateComponent } =
-  await import('../server/componentActions.ts')
+const {
+  createComponentFromHtml,
+  deleteComponent,
+  publishToLibrary,
+  restoreComponent,
+  reviewLibraryConsumer,
+  updateComponent,
+} = await import('../server/componentActions.ts')
 const { unpublishLibrary } = await import('../server/componentLibrary.ts')
 const { libraryAttachmentFor, libraryDryRunCommand, runResolvingLibraries, withLibraryAttached } =
   await import('../server/libraryAttachment.ts')
@@ -819,6 +825,29 @@ describe.skipIf(!!sqliteUnavailable)('the library commands, by the server and as
     })
     expect(synced.outcome).toMatchObject({ type: 'sync-component', updated: true })
     expectSameState(consumerId, synced.actor, ['dotmain001'])
+  })
+
+  it('refuses a reviewed pull if a frozen dependency is restored on the actor before execution', async () => {
+    await runCanvasWrite(consumerId, { type: 'import-component', from: libraryId, component: 'Card', actor: human })
+    const button = defs(consumerId).find((def) => def.name === 'Button')!
+    deleteComponent(consumerId, button.id, human)
+    updateComponent(libraryId, 'Button', { find: '>Go', replace: '>Continue' }, human)
+    publishNewCard()
+    const review = reviewLibraryConsumer(storeCanvas(libraryId), storeCanvas(consumerId))!
+    expect(review.components.map((entry) => entry.name)).toEqual(['Card'])
+    const command = libraryDryRunCommand(consumerId, {
+      type: 'pull-library',
+      library: libraryId,
+      actor: human,
+      revision: review.revision,
+    })
+    checkDryRun(command, dryRunSettingsFor(storeCanvas(consumerId)))
+    expect(componentInActor(consumerId, command).outcome).toMatchObject({ updated: ['Card'] })
+    restoreComponent(consumerId, button.id, human)
+    const stale = componentInActor(consumerId, command)
+    expect(stale.outcome).toBeInstanceOf(ComponentError)
+    expect(stale.actor.saved).toEqual([])
+    expect(stale.store.queued.size).toBe(0)
   })
 
   it('pulls one update, every waiting update, and a library’s publication, as the server does', async () => {

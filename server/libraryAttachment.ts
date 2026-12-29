@@ -1,8 +1,9 @@
 import type { CommandIds } from '../shared/componentCommands.ts'
-import { isDeleted, type ComponentDef, type LibraryComponent } from '../shared/components.ts'
+import { isDeleted, stableJson, type ComponentDef, type LibraryComponent } from '../shared/components.ts'
 import { tokensUsedBy, type DesignToken } from '../shared/designTokens.ts'
 import {
   carriedFor,
+  consumerLinkState,
   reachableFrom,
   snapshotKey,
   type LibraryAttachment,
@@ -15,6 +16,7 @@ import {
   findComponent,
   importedCss,
   librarySnapshotFor,
+  requireCurrentReview,
   waitingLibraryUpdates,
 } from './componentActions.ts'
 import { libraryOrigin, librariesForCanvas, originOf, snapshotClosure } from './componentLibrary.ts'
@@ -200,16 +202,20 @@ export function libraryDryRunCommand(canvasId: string, command: LibraryWrite, id
       const library = store.getCanvas(command.library)
       /* as the local host: a library gone is nothing to pull */
       if (!library) return { type: command.type, from: command.library, fromName: '', by, ...idsOf, library: {} }
+      requireCurrentReview(library, canvas, command.revision)
       const waiting = waitingLibraryUpdates(canvas).filter((def) => def.source?.canvasId === library.id)
       const origins = originsOf(canvas.id, waiting, gathered)
-      return {
-        type: command.type,
-        from: library.id,
-        fromName: library.name,
-        by,
-        ...idsOf,
-        library: gathered.attachment({ origins }),
-      }
+      const attachment = gathered.attachment({ origins })
+      const from =
+        command.revision === undefined
+          ? library.id
+          : {
+              canvasId: library.id,
+              expectedConsumer: stableJson(
+                consumerLinkState(canvas.components ?? [], library.id, attachment.snapshots ?? []),
+              ),
+            }
+      return { type: command.type, from, fromName: library.name, by, ...idsOf, library: attachment }
     }
     case 'carry-library-tokens': {
       for (const def of carriedFor(store.getComponents(canvasId), command.components))

@@ -872,10 +872,9 @@ export async function runResidentTool(
           actor,
           /* libraries are read as the person who asked: their canvases, and no one else's */
           canRead: async (id) => id === canvasId || (!!reader && (await canReadCanvas(reader, id))),
-          /* other canvases are changed only where the person who asked may edit: a run nobody
-             asked for (an automation, billed to its payer) changes none of them */
-          canEdit: async (id) =>
-            id === canvasId || (!!runState.requesterId && (await canEditCanvas(runState.requesterId, id))),
+          /* Update everywhere can outlast the run's initial grant. Check the requester
+             again for both the source and each consumer, never the automation's payer. */
+          canEdit: async (id) => !!runState.requesterId && (await canEditCanvas(runState.requesterId, id)),
           readableCanvases: async () => (reader ? await canvasesFor(reader) : [canvas]),
           /* publishing is the requester's to do; a run nobody asked for publishes only where everyone may */
           userId: runState.requesterId,

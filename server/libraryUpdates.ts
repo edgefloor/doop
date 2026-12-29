@@ -4,6 +4,8 @@ import { runCanvasWrite } from './canvasWrites.ts'
 import {
   ComponentError,
   libraryConsumers,
+  LibraryReviewChanged,
+  requireCurrentReview,
   requireLibraryPlan,
   requireLibraryPublisher,
   type LibrarySkippedConsumer,
@@ -15,6 +17,36 @@ import { checkpoint } from './journal.ts'
 import * as propagation from './propagation.ts'
 import { store } from './store.ts'
 import { WorkBudgetError } from './workBudget.ts'
+
+/** A reviewed request can find the publication withdrawn since preview. Each
+ *  selected canvas then reports a change, just as for a partial withdrawal. */
+export function requireUpdateLibrary(libraryCanvasId: string, publisherId: string | undefined, reviewed = false) {
+  const library = store.getCanvas(libraryCanvasId)
+  if (!library) throw new ComponentError('canvas not found')
+  requireLibraryPlan(library, 'Updating the canvases that use a library')
+  requireLibraryPublisher(library, publisherId)
+  if (!reviewed && !isLibrary(library.id))
+    throw new ComponentError(
+      'this canvas has not published a library, so no canvas follows it — publish_library comes first',
+    )
+  return library
+}
+
+class EditAccessLost extends Error {}
+
+type Target = { canvas_id: string; revision?: string }
+
+function identity(canvas: Canvas) {
+  return { canvas_id: canvas.id, canvas_name: canvas.name }
+}
+
+function noEditAccess(canvas?: Canvas): LibrarySkippedConsumer {
+  return {
+    ...(canvas && identity(canvas)),
+    reason: 'no_edit_access',
+    message: 'this account may not edit that canvas; someone who can has to pull the update there',
+  }
+}
 
 /** Bring every canvas of the workspace that uses this library up to its latest
  *  publication, in one step. Publishing never does this: it is its own act, by someone
@@ -38,46 +70,36 @@ export async function updateLibraryConsumers(
   actor: Actor,
   options: LibraryUpdateOptions,
 ): Promise<LibraryUpdateReport> {
-  const library = store.getCanvas(libraryCanvasId)
-  if (!library) throw new ComponentError('canvas not found')
-  requireLibraryPlan(library, 'Updating the canvases that use a library')
-  requireLibraryPublisher(library, options.publisherId)
-  if (!isLibrary(library.id))
-    throw new ComponentError(
-      'this canvas has not published a library, so no canvas follows it — publish_library comes first',
-    )
+  const library = requireUpdateLibrary(libraryCanvasId, options.publisherId, !!options.reviewed)
   const report: LibraryUpdateReport = {
-    library: { canvas_id: library.id, canvas_name: library.name },
+    library: identity(library),
     canvases: [],
     skipped: [],
   }
-  const waiting = (await libraryConsumers(library)).filter((consumer) => consumer.update_waiting)
-  type Consumer = (typeof waiting)[number]
-  /* the ones this account may open, asked once before the walk */
-  const opened = await Promise.all(waiting.map(async (consumer) => options.canRead(consumer.canvas_id)))
-  const readable = new Set(waiting.filter((_, index) => opened[index]).map((consumer) => consumer.canvas_id))
-  const named = (consumer: Consumer) =>
-    readable.has(consumer.canvas_id) ? { canvas_id: consumer.canvas_id, canvas_name: consumer.canvas_name } : {}
-  const noEditAccess = (consumer: Consumer): LibrarySkippedConsumer => ({
-    ...named(consumer),
-    reason: 'no_edit_access',
-    message: 'this account may not edit that canvas; someone who can has to pull the update there',
-  })
+  // The submitted list is the entire scope, even when a reviewed link has since disappeared.
+  const waiting: readonly Target[] =
+    options.reviewed ?? (await libraryConsumers(library)).filter((consumer) => consumer.update_waiting)
   /* has any pull been committed? From then on the call no longer fails for a refusal or a
      spent budget: it reports how far it got */
   let committed = false
   for (const [index, consumer] of waiting.entries()) {
-    /* opened again before it is asked about: the walk can outlast the read that listed it, and
-       the canvas leave memory meanwhile. Gone meanwhile: nothing to update */
-    if (!(await store.open(consumer.canvas_id))) continue
-    if (!(await options.canEdit(consumer.canvas_id))) {
-      report.skipped.push(noEditAccess(consumer))
+    const { canvas_id: id, revision } = consumer
+    if (!(await options.canRead(id))) {
+      report.skipped.push(noEditAccess())
+      continue
+    }
+    const other = await store.open(id)
+    if (!other) continue
+    if (!(await options.canEdit(id))) {
+      report.skipped.push(noEditAccess(other))
       continue
     }
     /* whether this canvas's own pull was committed before something failed */
     let landed = false
     try {
-      const canvas = await store.load(consumer.canvas_id)
+      // Avoid loading frames for stale selections. Both writers check again at dispatch.
+      requireCurrentReview(library, other, revision)
+      const canvas = await store.load(id)
       /* deleted, or moved out of the workspace, while an earlier canvas was being read */
       if (!canvas) continue
       const release = store.hold(canvas.id)
@@ -85,7 +107,13 @@ export async function updateLibraryConsumers(
         const { update, refusal } = await runCanvasWrite(canvas.id, {
           type: 'pull-library',
           library: library.id,
+          revision,
           actor,
+          // Both hosts ask after the frame, revision, property commit and seed waits.
+          authorize: async () => {
+            if (!(await options.canEdit(id))) throw new EditAccessLost()
+            requireUpdateLibrary(library.id, options.publisherId, revision !== undefined)
+          },
         })
         /* a sub-commit per canvas, as this always made: the pull is sent and its frames enter
            the queue now, before the wait below (which would otherwise wait on a queue nothing
@@ -106,11 +134,23 @@ export async function updateLibraryConsumers(
             approvals_withdrawn: drained?.frames.filter((frame) => frame.approvalLost).length ?? 0,
           })
         }
-        if (refusal) report.skipped.push({ ...named(consumer), reason: 'failed', message: refusal })
+        if (refusal) report.skipped.push({ ...identity(other), reason: 'failed', message: refusal })
       } finally {
         release()
       }
     } catch (error) {
+      if (error instanceof EditAccessLost) {
+        report.skipped.push(noEditAccess((await options.canRead(id)) ? other : undefined))
+        continue
+      }
+      if (error instanceof LibraryReviewChanged) {
+        report.skipped.push({
+          ...identity(other),
+          reason: 'changed',
+          message: 'The publication or linked components changed. Review this canvas again before updating.',
+        })
+        continue
+      }
       const said = stopMessage(error)
       /* not a refusal that can be put into words: logged, and the call fails, as it always did */
       if (said === undefined) {
@@ -120,13 +160,13 @@ export async function updateLibraryConsumers(
       /* nothing committed yet: the call fails whole, its operation undone, as it always did */
       if (!committed) throw error
       report.skipped.push({
-        ...named(consumer),
+        ...identity(other),
         reason: 'failed',
         message: landed
           ? `the update was applied here, but stopped before its frames were counted: ${said}`
           : `the update stopped here, and nothing was changed on this canvas: ${said}`,
       })
-      await notReached(library, waiting.slice(index + 1), report, named, noEditAccess, options)
+      await notReached(library, waiting.slice(index + 1), report, options)
       break
     }
   }
@@ -151,27 +191,31 @@ function stopMessage(error: unknown): string | undefined {
   return undefined
 }
 
-/** The canvases the walk did not reach, as they stand now: one that no longer uses the library
- *  (or is gone) is left out. */
-async function notReached<Consumer extends { canvas_id: string }>(
+/** Omit visible canvases that no longer use the library. For an unreadable id the
+ *  answer must be the same whether or not the submitted id belonged to a consumer. */
+async function notReached(
   library: Canvas,
-  rest: Consumer[],
+  rest: readonly Target[],
   report: LibraryUpdateReport,
-  named: (consumer: Consumer) => Partial<LibrarySkippedConsumer>,
-  noEditAccess: (consumer: Consumer) => LibrarySkippedConsumer,
   options: LibraryUpdateOptions,
 ) {
   const using = new Set((await libraryConsumers(library)).map((consumer) => consumer.canvas_id))
-  for (const consumer of rest) {
-    if (!using.has(consumer.canvas_id)) continue
+  for (const { canvas_id } of rest) {
+    if (!(await options.canRead(canvas_id))) {
+      report.skipped.push(noEditAccess())
+      continue
+    }
+    if (!using.has(canvas_id)) continue
+    const canvas = store.canvasIfLoaded(canvas_id)
+    if (!canvas) continue
     report.skipped.push(
-      (await options.canEdit(consumer.canvas_id))
+      (await options.canEdit(canvas_id))
         ? {
-            ...named(consumer),
+            ...identity(canvas),
             reason: 'not_reached',
             message: 'not reached: the update stopped at an earlier canvas; nothing was changed here',
           }
-        : noEditAccess(consumer),
+        : noEditAccess(canvas),
     )
   }
 }

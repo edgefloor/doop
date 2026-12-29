@@ -2,6 +2,7 @@ import { isApproved, findFrameStatus, type FrameStatus } from '../shared/frameSt
 import { WriteRefusedError } from './writeRefusal.ts'
 import { isDeleted, type ComponentDef } from '../shared/components.ts'
 import { ComponentError } from '../shared/componentCommands.ts'
+import { STALE_LIBRARY_REVIEW } from '../shared/libraryCommands.ts'
 import type { InlineData } from '../shared/inlineData.ts'
 import { TokenThemesError } from '../shared/tokenCommands.ts'
 import type { DesignToken, TokenResult } from '../shared/designTokens.ts'
@@ -27,6 +28,7 @@ import {
   detachAllInstances,
   instancesIn,
   touchedFrames,
+  LibraryReviewChanged,
   type LibraryConsumerUpdate,
 } from './componentActions.ts'
 import * as persist from './db/persist.ts'
@@ -185,6 +187,7 @@ export async function prepareForActor(canvasId: string, given: CanvasWrite, seed
   }
   let dry: DryRunCommand | undefined
   if (LIBRARY_TYPES.has(command.type)) {
+    if (command.type === 'pull-library' && command.authorize) await command.authorize()
     const built = libraryDry(canvasId, command as LibraryWrite, seed)
     /* refused before anything is written: as the local host refuses it */
     if (!built) libraryDryRunCommand(canvasId, command as LibraryWrite)
@@ -314,7 +317,10 @@ export async function refusedAnswer(canvasId: string, command: CanvasWrite, answ
     const frame = 'frameId' in command ? store.getFrame(command.frameId) : undefined
     if (frame) throw new FrameVersionConflict(frame)
   }
-  if (refusal.kind === 'component') throw new ComponentError(refusal.message)
+  if (refusal.kind === 'component') {
+    if (command.type === 'pull-library' && refusal.message === STALE_LIBRARY_REVIEW) throw new LibraryReviewChanged()
+    throw new ComponentError(refusal.message)
+  }
   if (refusal.kind === 'refused') throw new WriteRefusedError(refusal.message)
   if (refusal.kind === 'themes') throw new TokenThemesError(refusal.message)
   if (refusal.kind === 'needs')

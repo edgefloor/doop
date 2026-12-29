@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { htmlComponentRuntime } from '../shared/htmlComponentRuntime.ts'
 import { isApproved } from '../shared/frameStatuses.ts'
 import {
@@ -5,6 +6,7 @@ import {
   activeComponents,
   componentSignature,
   isDeleted,
+  stableJson,
   type ComponentDef,
   type LibraryComponent,
 } from '../shared/components.ts'
@@ -788,20 +790,23 @@ export async function libraryConsumers(canvas: Canvas) {
   return canvas.workspaceId ? consumersAmong(canvas, await workspaceCanvases(canvas.workspaceId)) : []
 }
 
+/** The active links this library still serves and the subset a pull would advance. */
+function consumerLinks(library: Canvas, other: Canvas) {
+  if (other.id === library.id || !serves(library, other)) return
+  const linked = activeComponents(store.componentsIfLoaded(other.id)).filter(
+    (def) => def.source?.library && def.source.canvasId === library.id,
+  )
+  if (!linked.length) return
+  const behind = libraryCommands.waitingUpdates(linked, (def) => originOf(other, def))
+  return { linked, behind }
+}
+
 /** `libraryConsumers` among canvases already read. */
 export function consumersAmong(canvas: Canvas, others: readonly Canvas[]) {
-  const snapshots = publishedOn(canvas.id)
   return others.flatMap((other) => {
-    if (other.id === canvas.id || !serves(canvas, other)) return []
-    /* one whose components are not in memory is left out (componentLibrary `workspaceCanvases`) */
-    const linked = activeComponents(store.componentsIfLoaded(other.id) ?? []).filter(
-      (def) => def.source?.library && def.source.canvasId === canvas.id,
-    )
-    if (!linked.length) return []
-    const behind = linked.filter((def) => {
-      const snapshot = snapshots.find((entry) => entry.id === def.source?.componentId)
-      return !!snapshot && snapshot.rev > (def.source?.rev ?? 0)
-    })
+    const links = consumerLinks(canvas, other)
+    if (!links) return []
+    const { linked, behind } = links
     return [
       {
         canvas_id: other.id,
@@ -883,7 +888,60 @@ export const unpublishFromLibrary = atomic(function unpublishFromLibrary(
 
 /* ---- update everywhere: the one way a publication is pushed ---- */
 
+/** Bind a review to this canvas's links and the snapshots a pull would use, including
+ *  dependencies from other libraries. A republish after withdrawal can reuse a revision,
+ *  so include the publication time too. History and frame contents play no part.
+ *  Undefined means nothing is waiting. Null means the closure cannot be shared. */
+export function reviewLibraryConsumer(library: Canvas, canvas: Canvas) {
+  const links = consumerLinks(library, canvas)
+  if (!links?.behind.length) return
+  const snapshots = new Map<string, [number, number, boolean]>()
+  const involved = new Map<string, LibraryComponent>()
+  const localById = new Map((canvas.components ?? []).map((def) => [def.id, def]))
+  for (const def of links.behind) {
+    const origin = originOf(canvas, def)!
+    const closure = snapshotClosure(origin, canvas)
+    if (!closure) return null
+    for (const entry of closure) {
+      snapshots.set(libraryCommands.snapshotKey(entry), [entry.rev, entry.publishedAt, isDeleted(libraryOrigin(entry))])
+      involved.set(libraryCommands.snapshotKey(entry), entry)
+    }
+  }
+  const components = [...involved.values()].flatMap((entry) => {
+    const def = localById.get(entry.id)
+    return def && libraryCommands.advancesOnPull(def, entry)
+      ? [{ name: def.name, from: def.source!.rev, to: entry.rev }]
+      : []
+  })
+  const local = libraryCommands.consumerLinkState(canvas.components ?? [], library.id, involved.values())
+  const state = [
+    // A previous preview could omit advances from other libraries. Require a fresh review.
+    'library-review-v2',
+    library.workspaceId,
+    library.id,
+    library.name,
+    canvas.id,
+    canvas.name,
+    Object.fromEntries(snapshots),
+    local,
+  ]
+  return {
+    components,
+    revision: createHash('sha256').update(stableJson(state)).digest('hex'),
+  }
+}
+
+export class LibraryReviewChanged extends Error {}
+
+/** Check after the write entry's waits, when the local pull runs or the actor's snapshots are attached. */
+export function requireCurrentReview(library: Canvas, canvas: Canvas, revision: string | undefined) {
+  const review = reviewLibraryConsumer(library, canvas)
+  if (review === null || (revision !== undefined && review?.revision !== revision)) throw new LibraryReviewChanged()
+}
+
 export interface LibraryUpdateOptions {
+  /** Absent for the original all-consumer call, including MCP. */
+  reviewed?: readonly { canvas_id: string; revision: string }[]
   /** may the acting account change that canvas? one it may not is skipped and reported. Asked
    *  as each canvas is reached, so access lost during the walk counts */
   canEdit: (canvasId: string) => boolean | Promise<boolean>
@@ -912,7 +970,7 @@ export interface LibrarySkippedConsumer {
   canvas_id?: string
   canvas_name?: string
   /** `not_reached`: the update stopped at an earlier canvas, and left this one as it was */
-  reason: 'no_edit_access' | 'failed' | 'not_reached'
+  reason: 'no_edit_access' | 'failed' | 'not_reached' | 'changed'
   message: string
 }
 
@@ -934,7 +992,7 @@ export function pullIntoConsumer(canvas: Canvas, from: Canvas, actor: Actor) {
     actions.logComponent(
       canvas.id,
       actor,
-      `updated ${[...updated].map((name) => `“${name}”`).join(', ')} from the workspace library “${from.name}”, which was updated on every canvas using it`,
+      `updated ${[...updated].map((name) => `“${name}”`).join(', ')} from the workspace library “${from.name}”`,
     )
   const update: LibraryConsumerUpdate | undefined = updated.size
     ? {

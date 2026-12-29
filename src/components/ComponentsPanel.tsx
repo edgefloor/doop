@@ -199,7 +199,14 @@ export function ComponentsPanel({
         ref={list}
         data-slot="components-panel"
       >
-        <LibraryNotices canvasId={canvasId} canEdit={canEdit} status={status} onPublish={() => share()} />
+        <LibraryNotices
+          key={canvasId}
+          onRefresh={shared.reload}
+          canvasId={canvasId}
+          canEdit={canEdit}
+          status={status}
+          onPublish={() => share()}
+        />
         {canEdit && (
           <div className="flex flex-col gap-1.5 border-b border-line-soft pb-2.5">
             <Button size="sm" onClick={() => setBrowsing('canvases')}>

@@ -54,15 +54,21 @@ vi.mock('../server/workspaces.ts', async (original) => ({
 }))
 
 const actions = await import('../server/actions.ts')
+const folders = await import('../server/folders.ts')
+const { holdPropertyCommit } = await import('../server/propertyCommit.ts')
 const { store } = await import('../server/store.ts')
 const { runCanvasWrite, wireCanvasWrites } = await import('../server/canvasWrites.ts')
-const { createComponentFromHtml, publishToLibrary, updateComponent } = await import('../server/componentActions.ts')
+const { createComponentFromHtml, publishToLibrary, reviewLibraryConsumer, updateComponent } =
+  await import('../server/componentActions.ts')
 const { unpublishLibrary } = await import('../server/componentLibrary.ts')
 const { updateLibraryConsumers } = await import('../server/libraryUpdates.ts')
 const { openTransaction } = await import('../server/journal.ts')
 const { runOperation, WorkBudgetError } = await import('../server/workBudget.ts')
 const { withArgsCanvases } = await import('../server/toolLoads.ts')
 const { execTool, newRunState } = await import('../server/resident.ts')
+const { bindCanvasTools } = await import('../server/resident/execTool.ts')
+const { toolsForRun } = await import('../server/resident/toolSchemas.ts')
+const { canEditCanvas } = await import('../server/access.ts')
 const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
 
 /* The workspace library through the canvas write entry (server/canvasWrites.ts): taking a
@@ -346,11 +352,230 @@ describe('update everywhere, one write per canvas', () => {
     })
   }
 
+  const target = (id: string, from = libraryId) => ({
+    canvas_id: id,
+    revision: reviewLibraryConsumer(store.getCanvas(from)!, store.getCanvas(id)!)!.revision,
+  })
+
+  async function nestedPublication() {
+    const cards = await workspaceCanvas('Cards')
+    await runCanvasWrite(cards, { type: 'import-component', from: libraryId, component: 'Chip', actor: user })
+    const html = '<article>Plans<tondo-use component="Chip"></tondo-use></article>'
+    createComponentFromHtml(cards, { name: 'Card', html, css: '' }, user)
+    publishToLibrary(cards, undefined, user, OWNER)
+    await runCanvasWrite(consumerId, { type: 'import-component', from: cards, component: 'Card', actor: user })
+    publishNewChip()
+    updateComponent(cards, 'Card', { find: '>Plans', replace: '>New plans' }, user)
+    publishToLibrary(cards, undefined, user, OWNER)
+    return store.getCanvas(cards)!
+  }
+
+  it('reviews the other library’s linked component that the same pull advances', async () => {
+    const cards = await nestedPublication()
+    const standalone = actions.createFrame(
+      consumerId,
+      { name: 'Standalone', html: '<main><tondo-use component="Chip"></tondo-use></main>' },
+      user,
+    )!
+    expect(standalone.html).toContain('>Chip</span>')
+    const before = chipOn(consumerId)!.source!.rev
+    const review = reviewLibraryConsumer(cards, store.getCanvas(consumerId)!)!
+    const report = await runOperation('nested update', cards.id, () =>
+      updateLibraryConsumers(cards.id, user, { ...options, reviewed: [target(consumerId, cards.id)] }),
+    )
+    expect(report.canvases[0]!.updated.sort()).toEqual(['Card', 'Chip'])
+    expect(store.getFrame(standalone.id)!.html).toContain(`>Chip ${edition}</span>`)
+    expect(review.components.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+      { name: 'Card', from: 1, to: 2 },
+      { name: 'Chip', from: before, to: chipOn(consumerId)!.source!.rev },
+    ])
+  })
+
+  it('withholds the whole pull when a nested library stops serving the consumer', async () => {
+    const cards = await nestedPublication()
+    const consumer = store.getCanvas(consumerId)!
+    const reviewed = [target(consumerId, cards.id)]
+    const before = structuredClone(consumer.components)
+    vi.spyOn(folders, 'rootFolder').mockReturnValue({
+      id: 'hidden',
+      name: 'Private',
+      workspaceId,
+      parentId: null,
+      access: 'none',
+      createdAt: 1,
+      updatedAt: 1,
+      createdBy: OWNER,
+    })
+    store.getCanvas(libraryId)!.folderId = 'hidden'
+    const secret = publishNewChip()
+    updateComponent(cards.id, 'Card', { find: '>New plans', replace: '>Today' }, user)
+    publishToLibrary(cards.id, undefined, user, OWNER)
+    expect(reviewLibraryConsumer(cards, consumer)).toBeFalsy()
+    for (const scope of [reviewed, undefined]) {
+      const report = await runOperation('private dependency', cards.id, () =>
+        updateLibraryConsumers(cards.id, user, { ...options, reviewed: scope }),
+      )
+      expect(report.canvases).toEqual([])
+      expect(report.skipped).toMatchObject([{ reason: 'changed' }])
+      expect(JSON.stringify(report)).not.toContain(secret)
+      expect(consumer.components).toEqual(before)
+    }
+    consumer.folderId = 'hidden'
+    expect(reviewLibraryConsumer(cards, consumer)?.components.map((entry) => entry.name)).toContain('Chip')
+  })
+
+  it.each([true, false])('checks access after dispatch waits (reviewed %s)', async (reviewed) => {
+    const before = chipOn(consumerId)!.rev
+    const release = holdPropertyCommit(consumerId)
+    let editable = true
+    try {
+      const pending = runOperation('delayed update', libraryId, () =>
+        updateLibraryConsumers(libraryId, user, {
+          ...options,
+          reviewed: reviewed ? [target(consumerId)] : undefined,
+          canEdit: (id) => id === consumerId && editable,
+        }),
+      )
+      await new Promise((resolve) => setImmediate(resolve))
+      editable = false
+      release()
+      const report = await pending
+      expect(report.skipped).toContainEqual(
+        expect.objectContaining({ canvas_id: consumerId, reason: 'no_edit_access' }),
+      )
+      expect(chipOn(consumerId)!.rev).toBe(before)
+    } finally {
+      release()
+    }
+  })
+
+  it('rechecks the resident requester’s source grant after the consumer waits', async () => {
+    const requesterId = 'editor'
+    const library = store.getCanvas(libraryId)!
+    const consumer = store.getCanvas(consumerId)!
+    library.memberIds = [requesterId]
+    consumer.memberIds = [requesterId]
+    const before = chipOn(consumerId)!.rev
+    const execute = bindCanvasTools({
+      tools: toolsForRun(false, false),
+      canvasId: libraryId,
+      actor: actions.resolveActor({ name: roleName(DEFAULT_ROLE_ID), kind: 'agent' }),
+      runState: newRunState({ requesterId, payerId: OWNER }),
+      allowed: () => canEditCanvas(requesterId, library),
+      canceled: () => false,
+    })
+    const load = vi.spyOn(store, 'load')
+    const release = holdPropertyCommit(consumerId)
+    const result = execute({ type: 'tool_use', id: 'update', name: 'update_library_everywhere', input: {} })
+    try {
+      await vi.waitFor(() => expect(load).toHaveBeenCalledWith(consumerId))
+      library.memberRoles = { [requesterId]: 'view' }
+      expect(await canEditCanvas(requesterId, library)).toBe(false)
+      expect(await canEditCanvas(requesterId, consumer)).toBe(true)
+    } finally {
+      release()
+    }
+    const answer = await result
+    expect(answer.is_error).not.toBe(true)
+    expect(chipOn(consumerId)!.rev).toBe(before)
+    expect(String(answer.content)).toContain('"canvases":[]')
+    expect(String(answer.content)).toContain('"reason":"no_edit_access"')
+  })
+
+  it.each([true, false])(
+    'waits for a property commit started during authorization and checks again (edit %s)',
+    async (editable) => {
+      const before = chipOn(secondId)!.rev
+      let checks = 0
+      const report = await runOperation('racing property save', libraryId, () =>
+        updateLibraryConsumers(libraryId, user, {
+          ...options,
+          reviewed: [target(consumerId), target(secondId)],
+          canEdit: async (id) => {
+            if (id !== secondId || ++checks === 1) return true
+            if (checks === 2) {
+              // A property writer entered its commit window while access was being read.
+              const release = holdPropertyCommit(id)
+              setImmediate(release)
+              return true
+            }
+            return editable
+          },
+        }),
+      )
+      expect(checks).toBe(3)
+      expect(report.canvases.map((entry) => entry.canvas_id)).toEqual(editable ? [consumerId, secondId] : [consumerId])
+      expect(chipOn(consumerId)!.template).toContain(edited)
+      if (editable) {
+        expect(chipOn(secondId)!.template).toContain(edited)
+        expect(report.skipped).toEqual([])
+      } else {
+        expect(chipOn(secondId)!.rev).toBe(before)
+        expect(report.skipped).toMatchObject([{ canvas_id: secondId, reason: 'no_edit_access' }])
+      }
+    },
+  )
+
+  it('answers identically for unreadable targets after a budget stop, regardless of membership', async () => {
+    const unrelated = await workspaceCanvas('Other')
+    refuseSavesOn(secondId, budget)
+    const report = await runOperation('private remainder', libraryId, () =>
+      updateLibraryConsumers(libraryId, user, {
+        ...options,
+        canRead: (id) => id !== thirdId && id !== unrelated,
+        reviewed: [
+          target(consumerId),
+          target(secondId),
+          target(thirdId),
+          { canvas_id: unrelated, revision: '0'.repeat(64) },
+        ],
+      }),
+    )
+    expect(report.canvases.map((entry) => entry.canvas_id)).toEqual([consumerId])
+    expect(report.skipped).toMatchObject([
+      { reason: 'failed' },
+      { reason: 'no_edit_access' },
+      { reason: 'no_edit_access' },
+    ])
+    expect(report.skipped[1]).toEqual(report.skipped[2])
+    expect(report.skipped[1]).not.toHaveProperty('canvas_id')
+  })
+
   it('pulls into every canvas using the library', async () => {
     const report = await everywhere()
     expect(report.canvases.map((entry) => entry.canvas_id)).toEqual([consumerId, secondId, thirdId])
     expect(report.skipped).toEqual([])
     for (const id of [consumerId, secondId, thirdId]) expect(chipOn(id)!.template).toContain(edited)
+  })
+
+  it('keeps earlier work but refuses a different publication after review and a late loss of edit access', async () => {
+    const library = store.getCanvas(libraryId)!
+    const reviewed = [consumerId, secondId, thirdId].map((id) => ({
+      canvas_id: id,
+      revision: reviewLibraryConsumer(library, store.getCanvas(id)!)!.revision,
+    }))
+    const before = chipOn(secondId)!.rev
+    let checks = 0
+    const report = await runOperation('reviewed update', libraryId, () =>
+      updateLibraryConsumers(libraryId, user, {
+        ...options,
+        reviewed,
+        canEdit: (id) => {
+          if (id !== secondId || ++checks === 1) return true
+          // The first pull has committed and the second canvas has just loaded.
+          publishNewChip()
+          return false
+        },
+      }),
+    )
+    expect(report.canvases.map((entry) => entry.canvas_id)).toEqual([consumerId])
+    expect(report.skipped).toMatchObject([
+      { canvas_id: secondId, reason: 'no_edit_access' },
+      { canvas_id: thirdId, reason: 'changed' },
+    ])
+    expect(chipOn(consumerId)!.template).toContain(edited)
+    expect(chipOn(secondId)!.rev).toBe(before)
+    expect(chipOn(thirdId)!.rev).toBe(before)
   })
 
   it('says how far it got when a pull runs out of budget after an earlier one was committed', async () => {

@@ -24,6 +24,7 @@ import {
   ComponentError,
   importComponent,
   pullIntoConsumer,
+  requireCurrentReview,
   syncComponent,
   waitingLibraryUpdates,
   touchedFrames,
@@ -558,7 +559,14 @@ export type SyncLibraryUpdatesCommand = {
  *  server/libraryUpdates.ts, sends one per canvas, and commits each before the next). A
  *  refusal part of the way keeps what was pulled before it and is answered as `refusal`;
  *  anything else takes back the whole pull. */
-export type PullLibraryCommand = { type: 'pull-library'; library: string; actor: Actor }
+export type PullLibraryCommand = {
+  type: 'pull-library'
+  library: string
+  actor: Actor
+  revision?: string
+  /** Server-side only. Check the caller immediately before the local pull or actor attachment. */
+  authorize?: () => Promise<void>
+}
 
 /** The library's tokens these linked components name, created where the canvas lacks them
  *  (actions.carryLibraryTokens): what a frame write that took components up sends once it
@@ -613,10 +621,19 @@ const libraryHost = {
     })
     return { waiting: waiting.length, updated, ...(frames ? { frames } : {}) }
   },
-  'pull-library': (canvasId, command) => {
+  'pull-library': async (canvasId, command) => {
+    // A property commit may start while access is being read. After any wait,
+    // reauthorize and keep the last gate check synchronous with the pull.
+    while (command.authorize) {
+      await command.authorize()
+      const committing = pendingPropertyCommit(canvasId)
+      if (!committing) break
+      await committing
+    }
     const canvas = store.getCanvas(canvasId)
     const library = store.getCanvas(command.library)
     if (!canvas || !library) return { update: undefined, refusal: undefined }
+    requireCurrentReview(library, canvas, command.revision)
     /* one unit: anything that is not a refusal takes back this canvas's whole pull. Committing
        it is the caller's decision (updateLibraryConsumers commits between canvases) */
     return transaction(() => pullIntoConsumer(canvas, library, command.actor))
