@@ -1,5 +1,6 @@
 import { FrameRenderer } from './frameRenderer'
 import { CanvasViews } from './canvasViews'
+import type { WireFrame } from '../../shared/types'
 import type { MappedText } from '../../shared/frameMap'
 import type { PropertyCommand } from '../../shared/componentPropertyCommand'
 import { nanoid } from 'nanoid'
@@ -64,7 +65,7 @@ function createSession(canvasId?: string, userId?: string) {
     >(() => ({})),
     /** The revision a guarded history step knew before requesting a missing page.
      *  A timed-out read can still arrive after the step has returned to the stack. */
-    guardedPageReads: new Map<string, { expected: number }>(),
+    guardedPageReads: new Map<string, { expected: number; confirm(saved: WireFrame): void }>(),
     theirSaves: new Map<string, number>(),
     flagWatchers: new Map<string, Set<Flags[]>>(),
     dispose() {

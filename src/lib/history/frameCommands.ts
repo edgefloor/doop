@@ -1,7 +1,7 @@
 import { elementIdSelector } from '../../../shared/elementId'
 import type { StackWrite } from '../../../shared/frameStack'
 import { canvasPages } from '../../../shared/pages'
-import type { Frame } from '../../../shared/types'
+import type { Frame, WireFrame } from '../../../shared/types'
 import { api } from '../api'
 import { remapFrameTargets } from '../../../shared/prototype'
 import { discardCopies, relinkCopies } from '../copiedFrames'
@@ -185,6 +185,20 @@ export async function applyLayerName(e: Command<'layer-name'>, direction: Direct
   return e
 }
 
+// Two tabs can share a room client ID. Only a response to this session's
+// own write can advance the guard. Even a confirmed move can carry another
+// tab's new HTML, so the fields replay would replace must still match.
+function guardPageRead(frameId: string, expected: number, source: Patch) {
+  return {
+    expected,
+    confirm(saved: WireFrame) {
+      if (saved?.id !== frameId || saved.updatedAt <= this.expected || saved.html === undefined) return
+      const fields = Object.keys(source) as (keyof Patch)[]
+      if (fields.every((key) => saved[key] === source[key])) this.expected = saved.updatedAt
+    },
+  }
+}
+
 export async function applyUpdate(e: Command<'update'>, direction: Direction, guarded: boolean) {
   const session = editorSession()
   const forward = direction === 'redo'
@@ -193,12 +207,15 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
   /* an HTML step on a frame whose page this browser has not read: read it
        first, so the save is not refused and the page shows the result */
   if ('html' in patch) {
-    // Keep the guard through a timeout until the room delivers the page.
-    const read = expected === undefined ? undefined : { expected }
+    // A retry must reuse the pre-timeout revision, even if a room update
+    // has already changed the frame while its page is still missing.
+    const read =
+      expected === undefined
+        ? undefined
+        : (session.guardedPageReads.get(e.frameId) ?? guardPageRead(e.frameId, expected, forward ? e.before : e.after))
     if (read) session.guardedPageReads.set(e.frameId, read)
     await loadFramePages([e.frameId])
     if (read) {
-      // Only a room echo of our own save can advance this while waiting.
       expected = read.expected
       session.guardedPageReads.delete(e.frameId)
     }

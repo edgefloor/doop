@@ -326,16 +326,66 @@ it('protects a snapshot-only peer save on repeated Undo after a page timeout', a
   expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject(changed)
 })
 
-it.each(['before', 'during'])('allows our own move %s an Undo retry after a page timeout', async (when) => {
+function sameBrowserUpdate(frame: Frame) {
+  const { clientId, name } = sent('join')[0]!
+  deliver({ type: 'frame:updated', frame, actor: { kind: 'user', name, clientId, color: '#000' } })
+}
+
+async function confirmMove(frame: Frame) {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(frame))
+  await api.updateFrame(card.id, { x: frame.x })
+}
+
+it.each(['before', 'during'])('allows our confirmed move %s an Undo retry after a page timeout', async (when) => {
   const moved = { ...restored, x: 150, updatedAt: 55 }
-  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...moved, html: previous, updatedAt: 56 })
   await timeOutRestoreUndo()
   const retry = when === 'during' ? undoStep() : undefined
   await vi.advanceTimersByTimeAsync(0)
-  const { clientId, name } = sent('join')[0]!
-  deliver({ type: 'frame:updated', frame: moved, actor: { kind: 'user', name, clientId, color: '#000' } })
+  sameBrowserUpdate(moved)
+  await confirmMove(moved)
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...moved, html: previous, updatedAt: 56 })
   deliver({ type: 'page:frames', pageId: 'second', frames: [moved] })
   await (retry ?? undoStep())
   expect(write).toHaveBeenCalledExactlyOnceWith(card.id, { html: previous }, 55)
   expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject({ html: previous, x: 150 })
+})
+
+it('protects another tab’s HTML while Undo waits for the page', async () => {
+  const step = await restoredCard()
+  deliver({ type: 'page:dropped', pageId: 'second' })
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...restored, updatedAt: 70 })
+  const waiting = apply(step, 'undo')
+  sameBrowserUpdate(changed)
+  deliver({ type: 'page:frames', pageId: 'second', frames: [changed] })
+  await expect(waiting).rejects.toThrow('Changed since')
+  await expect(apply(step, 'undo')).rejects.toThrow('Changed since')
+  expect(write).not.toHaveBeenCalled()
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject(changed)
+})
+
+it.each(['before', 'during'])('protects another tab’s edit %s a retry after a page timeout', async (when) => {
+  await timeOutRestoreUndo()
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...restored, updatedAt: 70 })
+  if (when === 'before') sameBrowserUpdate(changed)
+  const retry = undoStep()
+  await vi.advanceTimersByTimeAsync(0)
+  if (when === 'during') sameBrowserUpdate(changed)
+  deliver({ type: 'page:frames', pageId: 'second', frames: [changed] })
+  await retry
+  await undoStep()
+  expect(write).not.toHaveBeenCalled()
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject(changed)
+})
+
+it('does not take another tab’s HTML as our own when a move response includes it', async () => {
+  await timeOutRestoreUndo()
+  const moved = { ...changed, x: 150, updatedAt: 65 }
+  sameBrowserUpdate(changed)
+  await confirmMove(moved)
+  sameBrowserUpdate(moved)
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...restored, updatedAt: 70 })
+  deliver({ type: 'page:frames', pageId: 'second', frames: [moved] })
+  await undoStep()
+  expect(write).not.toHaveBeenCalled()
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject(moved)
 })
