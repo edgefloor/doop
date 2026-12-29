@@ -313,6 +313,64 @@ describe('element clipboard', () => {
   })
 })
 
+describe('layer styles through a copied collection', () => {
+  function transfer(source: Frame, selector: string, id: string) {
+    const target = { ...frame, id, html: '<section id="collection"><h2 id="title">Notes</h2></section>' }
+    useStore.getState().upsertFrame(target)
+    expect(copyLayer(source, selector)).toBe(true)
+    expect(pasteLayer(target, '#title')).toBe(true)
+    return useStore.getState().canvas!.frames.find((f) => f.id === id)!
+  }
+
+  it('follows font and animation aliases even when their values were read first', () => {
+    const source = {
+      ...frame,
+      html: `<style>
+        @font-face { font-family: Inter; src: local(Inter) }
+        @keyframes lift { from { opacity: 0 } }
+        .theme { --face: var(--family); --family: Inter; --motion: var(--effect); --effect: lift }
+      </style><main class="theme"><p style="font-family:var(--face);animation:var(--motion) 1s">Title</p></main>`,
+    }
+    const first = transfer(source, 'p', 'first')
+    expect(first.html).toContain('@font-face')
+    expect(first.html).toContain('@keyframes lift')
+    const second = transfer(first, '#collection', 'second')
+    expect.soft(second.html).toContain('@font-face')
+    expect.soft(second.html).toContain('@keyframes lift')
+    const extracted = transfer(second, 'p', 'extracted')
+    expect(extracted.html).toContain('@font-face')
+    expect(extracted.html).toContain('@keyframes lift')
+  })
+
+  it('extracts captured text with its own indexed ancestor and inherited root styles', () => {
+    const source = {
+      ...frame,
+      html: `<style>
+        :where([data-capture-style]) { font-family: inherit; color: inherit }
+        [data-capture-style="0"] { font-family: serif; color: red }
+        [data-capture-style="1"] { color: blue }
+      </style>
+      <main data-capture-style="0"><section id="group" data-capture-style="">
+        <p data-capture-style="1"><span class="inner" data-capture-style="">Title</span></p>
+      </section></main>`,
+    }
+    const first = transfer(source, '#group', 'first')
+    // A second capture uses the same style index inside a different child scope.
+    const sibling = { ...source, html: source.html.replace('blue', 'green').replace('serif', 'monospace') }
+    expect(copyLayer(sibling, '#group')).toBe(true)
+    expect(pasteLayer(first, '#group-copy')).toBe(true)
+    const pair = useStore.getState().canvas!.frames.find((f) => f.id === first.id)!
+    const second = transfer(pair, '#collection', 'second')
+    const extracted = transfer(second, '.inner', 'extracted')
+    expect.soft(extracted.html).toMatch(/color:\s*blue/)
+    expect.soft(extracted.html).toMatch(/font-family:\s*serif/)
+    expect(extracted.html).not.toMatch(/color:\s*(red|green)|monospace/)
+    const other = transfer(second, 'section + section .inner', 'other')
+    expect(other.html).toMatch(/color:\s*green/)
+    expect(other.html).toMatch(/font-family:\s*monospace/)
+  })
+})
+
 describe('capture layer copies', () => {
   const reset = ':where([data-capture-style]){font-family:inherit;color:inherit}'
   const font = '@font-face{font-family:CaptureFont;src:url(https://example.test/font.woff2)}'

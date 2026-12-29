@@ -529,6 +529,52 @@ describe.skipIf(!findBrowserPath() || !CLIPBOARD_IS_RELIABLE)('canvas clipboard 
     expect(await cards(returned)).toEqual([expected(400)[0]])
   })
 
+  it('keeps a copied collection’s font and animation and the color of text taken back out', async () => {
+    const source = {
+      ...FRAME,
+      html: `<style>
+        @font-face { font-family: FieldNotes; src: local("Liberation Sans") }
+        @keyframes glow { from { opacity: .8 } to { opacity: 1 } }
+        .theme { --face: var(--family); --family: FieldNotes; --motion: var(--effect); --effect: glow }
+        :where([data-capture-style]) { color: inherit }
+        [data-capture-style="0"] { color: red }
+        [data-capture-style="1"] { color: blue }
+      </style><main class="theme" data-capture-style="0">
+        <article data-capture-style="" style="font-family:var(--face);animation:var(--motion) 1s infinite">
+          <p data-capture-style="1"><span data-capture-style="">Blue hour</span></p>
+        </article>
+      </main>`,
+    }
+    const group = { ...FRAME, id: 'group', name: 'Group', x: 420, html: '<section><h2>Notes</h2></section>' }
+    const result = { ...FRAME, id: 'result', name: 'Result', y: 330, html: '<h1>Page</h1>' }
+    await seedShapes([source, group, result])
+    const collection = (await (await page.$('iframe[title="Group"]'))!.contentFrame())!
+    const doc = (await (await page.$('iframe[title="Result"]'))!.contentFrame())!
+    await page.evaluate(() => window.canvasClipboardHarness.pick('article'))
+    await chord('c')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('group', 'h2'))
+    await chord('v')
+    await collection.waitForSelector('article')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('group', 'section'))
+    await chord('c')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('result', 'h1'))
+    await chord('v')
+    await doc.waitForSelector('section article')
+    expect(await doc.evaluate(() => Array.from(document.fonts).map((face) => face.family))).toContain('FieldNotes')
+    expect(
+      await doc.$eval('article', (el) =>
+        el.getAnimations().some((a) => a instanceof CSSAnimation && a.animationName === 'glow'),
+      ),
+    ).toBe(true)
+
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('result', 'span'))
+    await chord('c')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('result', 'h1'))
+    await chord('v')
+    const text = await doc.waitForSelector('h1 + span')
+    expect(await text!.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(0, 0, 255)')
+  })
+
   it('copies through the element menu and pastes with the keyboard', async () => {
     await copyImage()
     const doc = (await (await page.$('iframe[data-tondo-frame]'))!.contentFrame())!
