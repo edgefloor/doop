@@ -218,13 +218,18 @@ function familyChoice(styles: StylePatch) {
   return typeof value === 'string' && value && !/var\(/i.test(value) && Object.keys(styles).length === 1 ? value : null
 }
 
-// An explicit tail can have its own tokens even if the primary is a
-// variable too. A single token may expand to an entire stack instead.
+// Expand only the primary token. It can supply named fallbacks of its
+// own, while separate fallback tokens must keep following the theme.
 function runFamily(choice: string, run: HTMLElement) {
   const authored = run.style.fontFamily
-  const computed = getComputedStyle(run).fontFamily
-  const keepTokens = /var\(/i.test(authored) && splitCss(authored).length > 1
-  return withFallbacks(choice, keepTokens ? authored : computed)
+  const cs = getComputedStyle(run)
+  if (!/var\(/i.test(authored)) return withFallbacks(choice, cs.fontFamily)
+  const [primary, ...tail] = splitCss(authored)
+  if (!tail.length) return withFallbacks(choice, cs.fontFamily)
+  if (!/^var\(/i.test(primary!)) return withFallbacks(choice, authored)
+  const [name, ...fallback] = splitCss(primary!.slice(4, -1))
+  const expanded = cs.getPropertyValue(name!).trim() || fallback.join(', ')
+  return withFallbacks(choice, [expanded, ...tail].join(', '))
 }
 
 /** Read the original stacks before writing the layer. After it changes,
@@ -504,6 +509,11 @@ export function clearTextRuns(el: Element, styles: StylePatch): TextRunChange {
   const renamed: RenamedRun[] = []
   Array.prototype.forEach.call(el.querySelectorAll('*'), (run: HTMLElement) => {
     if (isLocked(run) || getComputedStyle(run).display !== 'inline') return
+    const replaced = Object.keys(FORMAT_TAGS).some((key) => {
+      return Object.prototype.hasOwnProperty.call(styles, key) && FORMAT_TAGS[key]!.test(run.tagName)
+    })
+    // Empty formatting tags can carry generated icons selected by tag name.
+    if (replaced && !run.textContent?.trim()) return
     const cssText = run.getAttribute('style') ?? ''
     for (const key in styles) if (Object.prototype.hasOwnProperty.call(styles, key)) run.style.removeProperty(key)
     if ((run.getAttribute('style') ?? '') !== cssText) {
@@ -511,9 +521,6 @@ export function clearTextRuns(el: Element, styles: StylePatch): TextRunChange {
       before.push({ el: run, cssText })
       if (!run.getAttribute('style')) run.removeAttribute('style')
     }
-    const replaced = Object.keys(FORMAT_TAGS).some((key) => {
-      return Object.prototype.hasOwnProperty.call(styles, key) && FORMAT_TAGS[key]!.test(run.tagName)
-    })
     if (!replaced) return
     const span = document.createElement('span')
     Array.prototype.forEach.call(run.attributes, (attr: Attr) => {

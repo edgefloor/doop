@@ -1,6 +1,7 @@
 import { splitCss } from '../lib/fillOpacity'
 import { bleedSheet } from './bleed'
 import { logicalNames } from './cssValues'
+import { cssPath } from './geometry'
 import { protoSheet } from './proto'
 import { repeatSheet, stillSheet, vCursorSheet, vOutlineSheet, vSheet } from './sheets'
 import type { StylePatch } from './types'
@@ -44,6 +45,25 @@ function nestedSelector(parent: string, selector: string) {
     .join(', ')
 }
 
+// Delegate query evaluation to the browser. Only probe a matching important
+// rule, on the element itself, without changing its markup or the design CSS.
+function containersMatch(rule: CSSRule, el: Element) {
+  if (typeof CSSContainerRule === 'undefined') return true
+  for (let parent = rule.parentRule; parent; parent = parent.parentRule) {
+    if (!(parent instanceof CSSContainerRule)) continue
+    const probe = new CSSStyleSheet()
+    probe.replaceSync(`@container ${parent.conditionText} { ${cssPath(el)} { --tondo-query: 1 } }`)
+    const previous = [...document.adoptedStyleSheets]
+    try {
+      document.adoptedStyleSheets = [...previous, probe]
+      if (getComputedStyle(el).getPropertyValue('--tondo-query').trim() !== '1') return false
+    } finally {
+      document.adoptedStyleSheets = previous
+    }
+  }
+  return true
+}
+
 function ruleOutranksInline(rules: CSSRuleList, el: Element, names: string[], parent = ''): boolean {
   for (const rule of rules) {
     const styled = rule as CSSStyleRule
@@ -56,7 +76,7 @@ function ruleOutranksInline(rules: CSSRuleList, el: Element, names: string[], pa
         marked = styled.style.getPropertyPriority(names[n]!) === 'important'
       if (marked) {
         try {
-          if (el.matches(selector)) return true
+          if (el.matches(selector) && containersMatch(rule, el)) return true
         } catch {
           /* a selector this engine cannot match */
         }

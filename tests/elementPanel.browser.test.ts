@@ -286,6 +286,53 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     expect(await icon()).toEqual(['Icons', null])
   })
 
+  it('keeps named fallbacks inside a primary token and a separate live fallback token', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><body style="--brand: Original, Amiri; --greek: 'Greek, Text'">
+        <p style="width: 120px; font-family: var(--brand), Georgia, serif">News
+          <span lang="el" style="font-family: var(--brand), var(--greek), serif">Είδηση</span>
+        </p></body>`,
+      'p',
+    )
+    const stacks = () => frame.$$eval('p, p span', (runs) => runs.map((el) => getComputedStyle(el).fontFamily))
+    const original = await stacks()
+    const changed = ['system-ui, Amiri, Georgia, serif', 'system-ui, Amiri, "Greek, Text", serif']
+    await page.select('select[aria-label="Font family"]', 'system-ui, sans-serif')
+    await expect.poll(stacks).toEqual(changed)
+    await expect.poll(() => saved.html).toContain('system-ui')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(stacks).toEqual(original)
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(stacks).toEqual(changed)
+    await expect.poll(() => saved.html).toContain('system-ui')
+    await seedPanel(saved.html, 'p')
+    await frame.evaluate(() => document.body.style.setProperty('--greek', 'GFS'))
+    expect(await stacks()).toEqual([changed[0], 'system-ui, Amiri, GFS, serif'])
+  })
+
+  it('keeps a generated icon in its original tag through italic, undo and reopen', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>i.icon::before { content: "\\e001" }</style>
+       <body><p style="width: 120px"><i class="icon" style="font-style: normal"></i>News</p></body>`,
+      'p',
+    )
+    const icon = () => frame.$eval('.icon', (el) => [el.outerHTML, getComputedStyle(el, '::before').content])
+    const original = await icon()
+    expect(original[1]).toContain('\ue001')
+    const italic = () => frame.$eval('p', (el) => getComputedStyle(el).fontStyle)
+    await page.click('[aria-label="Italic"]')
+    await expect.poll(italic).toBe('italic')
+    expect(await icon()).toEqual(original)
+    await expect.poll(() => saved.html).toContain('font-style: italic')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(italic).toBe('normal')
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(italic).toBe('italic')
+    await expect.poll(() => saved.html).toContain('font-style: italic')
+    await seedPanel(saved.html, 'p')
+    expect(await icon()).toEqual(original)
+  })
+
   it('keeps distinct multilingual fallback stacks through a family edit, undo and reopen', async () => {
     const frame = await seedPanel(
       `<!doctype html><body style="--arabic: 'Noto Naskh Arabic'; --inset: 4px"><p style="width: 120px">
@@ -1124,6 +1171,43 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     )
     expect(await frame.$eval('#modern', (el) => (el as HTMLElement).style.backgroundColor)).toContain('oklch')
   }, 20_000)
+
+  it('only raises the priority of a gap edit when the container query is active', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        section { container: news / inline-size; width: 700px }
+        .deck { display: flex; flex-wrap: wrap; @container (width < 440px) {
+          & { column-gap: 8px !important }
+        } }
+        @container news (width < 440px) { .deck { row-gap: 10px !important } }
+      </style><body><section><main class="deck" style="width: 120px; column-gap: 1rem; row-gap: 2rem">Notes</main></section></body>`,
+      'main',
+    )
+    const field = (label: string) => page.$eval(`input[aria-label="${label}"]`, (el) => (el as HTMLInputElement).value)
+    const gap = () =>
+      frame.$eval('main', (el) => [getComputedStyle(el).columnGap, el.style.getPropertyPriority('column-gap')])
+    expect(await field('Gap')).toBe('1')
+    expect(await field('Line gap')).toBe('2')
+    await number('Gap', 2)
+    await expect.poll(gap).toEqual(['32px', ''])
+    await expect.poll(() => framePatches.length).toBeGreaterThan(0)
+    await seedPanel(saved.html.replace('width: 700px', 'width: 400px'), 'main')
+    await expect.poll(() => field('Gap')).toBe('8')
+    expect(await field('Line gap')).toBe('10')
+    expect(await gap()).toEqual(['8px', ''])
+    await number('Gap', 12)
+    await expect.poll(gap).toEqual(['12px', 'important'])
+    await expect.poll(() => saved.html).toContain('column-gap: 12px !important')
+    expect(saved.html).not.toContain('--tondo-query')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(gap).toEqual(['8px', ''])
+    const leaked = await frame.evaluate(() =>
+      document.adoptedStyleSheets.some((sheet) =>
+        Array.from(sheet.cssRules).some((rule) => rule.cssText.includes('--tondo-query')),
+      ),
+    )
+    expect(leaked).toBe(false)
+  })
 
   it('reads and edits responsive gaps inside nested style and media rules', async () => {
     const frame = await seedPanel(
