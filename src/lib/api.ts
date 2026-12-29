@@ -985,6 +985,7 @@ export const api = {
     const finish = ['html', 'width', 'height'].some((key) => key in patch) ? beginFrameSave(frameId) : () => {}
     /* no read from the canvas's actor is laid over this frame until the edit's answer is in */
     const settled = beginLocalEdit(frameId)
+    const read = editorSession().guardedPageReads.get(frameId)
     /* only ever a frame's source leaves this browser: on a canvas on an actor the edit
        is stored as sent, with no server pass to take composed blocks out again */
     const sent = patch.html === undefined ? patch : { ...patch, html: frameSource(patch.html) }
@@ -1026,6 +1027,7 @@ export const api = {
           throw error
         })
         /* on a canvas whose frames this browser reads from the actor, the HTML it holds is this */
+        read?.confirm(edited)
         noteOwnEdit(edited)
         if (edited.html !== undefined) return edited as Frame
         /* the actor could not read the frame back: the HTML this browser sent, else the copy
@@ -1036,9 +1038,15 @@ export const api = {
       }
       const madeOn = useStore.getState().canvas?.frames.find((frame) => frame.id === frameId)?.updatedAt
       const overtaken = watchTheirSaves(frameId, madeOn)
-      return await saveInOrder<Partial<Frame>, Frame>(frameId, sent, expectedUpdatedAt, sendWhileBusy, (fields) =>
-        save(fields, expectedUpdatedAt ?? overtaken()),
+      const saved = await saveInOrder<Partial<Frame>, Frame>(
+        frameId,
+        sent,
+        expectedUpdatedAt,
+        sendWhileBusy,
+        (fields) => save(fields, expectedUpdatedAt ?? overtaken()),
       )
+      read?.confirm(saved)
+      return saved
     } finally {
       finish()
       settled()

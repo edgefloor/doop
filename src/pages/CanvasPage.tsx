@@ -567,9 +567,9 @@ export function CanvasPage({
       openExport,
       openImport: () => setShowImport(true),
       openFrameComparison: () => setComparison(comparisonIds(useStore.getState())),
-      openVersionHistory: () => {
+      openVersionHistory: (frameId) => {
         const s = useStore.getState()
-        setHistoryFrame(s.canvas?.frames.find((f) => f.id === s.selectedId) ?? null)
+        setHistoryFrame(s.canvas?.frames.find((f) => f.id === (frameId ?? s.selectedId)) ?? null)
       },
       openLink: () => setLinkOpen(true),
       placeImage: () => placeImageRef.current?.click(),
@@ -1174,7 +1174,7 @@ export function CanvasPage({
       )}
       {isPhone && (
         <PhoneSheets>
-          <Sheet open={!comparison && showMobileLayers && !uiHidden} onOpenChange={showLayersSheet}>
+          <Sheet open={!comparison && !historyFrame && showMobileLayers && !uiHidden} onOpenChange={showLayersSheet}>
             <SheetContent
               side="bottom"
               showCloseButton={false}

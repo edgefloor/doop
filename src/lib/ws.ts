@@ -470,10 +470,22 @@ function handle(msg: ServerMessage) {
     case 'views:invalidate':
       views?.invalidate(s.canvas?.frames.map((f) => f.id) ?? [])
       break
-    case 'page:frames':
+    case 'page:frames': {
       requested.delete(msg.pageId)
+      // A late snapshot can outlive the Undo that asked for it. Remember
+      // unexplained advances even when nobody is waiting for the page now.
+      const reads = editorSession().guardedPageReads
+      if (reads.size) {
+        for (const frame of msg.frames) {
+          const read = reads.get(frame.id)
+          if (!read) continue
+          reads.delete(frame.id)
+          if (frame.updatedAt > read.expected) noteTheirSave(frame)
+        }
+      }
       s.setPageFrames(msg.pageId, msg.frames)
       break
+    }
     case 'page:dropped':
       s.setPageStale(msg.pageId)
       break
@@ -544,6 +556,7 @@ function handle(msg: ServerMessage) {
       if (!msg.active) rereadFrames([msg.frameId])
       break
     case 'frame:deleted':
+      editorSession().guardedPageReads.delete(msg.frameId)
       views?.forget(msg.frameId)
       s.removeFrame(msg.frameId)
       break

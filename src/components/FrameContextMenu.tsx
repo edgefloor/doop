@@ -1,6 +1,6 @@
 import { scopeFromTargets } from '../../shared/cardScope'
 import { OrbitMenuItems } from './OrbitMenuItems'
-import { useState, type MutableRefObject } from 'react'
+import { useRef, useState, type MutableRefObject } from 'react'
 import type { Frame } from '../../shared/types'
 import { api, errorMessage } from '../lib/api'
 import { copyFrames, duplicateFrames, hasFrameClip } from '../lib/frameClipboard'
@@ -32,7 +32,7 @@ import { comparisonIds } from '../lib/frameComparison'
 import { ActionHint, ActionMenuItem, MoveToPageMenu } from './ActionMenuItem'
 import { FrameExportModal } from './FrameExportModal'
 import { clientIntegrations } from '../integrations'
-import { FrameHistoryModal } from './FrameHistoryModal'
+import { openVersionHistory } from '../lib/actions/registry'
 import { trackPngCopy } from '../lib/exportEvents'
 import { copyElementLink, type LinkTarget } from '../lib/elementLink'
 
@@ -90,14 +90,15 @@ type FrameMenuItemsProps = FrameMenuProps & {
 export function FrameContextMenu({ frame, at, element }: FrameMenuProps) {
   /* the frames Export… acts on: this one, or the selection it belongs to */
   const [exportFrames, setExportFrames] = useState<Frame[] | null>(null)
-  const [historyOpen, setHistoryOpen] = useState(false)
+  const openingHistory = useRef(false)
   const [savingApproval, setSavingApproval] = useState(false)
   return (
     <>
       <ContextMenuContent
         onCloseAutoFocus={(event) => {
-          // The export dialog owns focus once the menu closes.
-          if (exportFrames || historyOpen) event.preventDefault()
+          // The dialog owns focus once the menu closes.
+          if (exportFrames || openingHistory.current) event.preventDefault()
+          openingHistory.current = false
         }}
       >
         <FrameMenuItems
@@ -105,7 +106,10 @@ export function FrameContextMenu({ frame, at, element }: FrameMenuProps) {
           at={at}
           element={element}
           onExport={setExportFrames}
-          onHistory={() => setHistoryOpen(true)}
+          onHistory={() => {
+            openingHistory.current = true
+            openVersionHistory(frame.id)
+          }}
           savingApproval={savingApproval}
           setSavingApproval={setSavingApproval}
         />
@@ -113,7 +117,6 @@ export function FrameContextMenu({ frame, at, element }: FrameMenuProps) {
       {exportFrames && (
         <FrameExportModal frame={frame} groupFrames={exportFrames} onClose={() => setExportFrames(null)} />
       )}
-      {historyOpen && <FrameHistoryModal frame={frame} onClose={() => setHistoryOpen(false)} />}
     </>
   )
 }

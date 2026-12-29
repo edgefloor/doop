@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import type { Command } from '../src/lib/history/entries'
 import type { ClientMessage, Frame, ServerMessage, WireCanvas } from '../shared/types'
 
 /* What the editor asks the room for, and what it waits on, as pages come and
@@ -39,6 +40,10 @@ vi.stubGlobal(
 const { useStore } = await import('../src/lib/store')
 const { openEditorSession } = await import('../src/lib/editorSession')
 const { connect, disconnect, loadFramePages, showFrames } = await import('../src/lib/ws')
+const { api, ApiError } = await import('../src/lib/api')
+const { apply } = await import('../src/lib/history/replay')
+const { push } = await import('../src/lib/history/push')
+const { undo: undoStep } = await import('../src/lib/history')
 
 const frame = (id: string, pageId: string, html = `<p>${id}</p>`): Frame => ({
   id,
@@ -223,4 +228,164 @@ it('pins every shown page and never reads back a page dropped while nothing show
   expect(useStore.getState().stalePages.second).toBeTruthy()
   expect(sent('page:load')).toHaveLength(loads)
   expect(sent('pages:shown')).toHaveLength(announcements + 1)
+})
+
+// The single guarded update left by a version restore on the second page.
+const previous = '<p>Before restore</p>'
+const peer = { name: 'Bob', kind: 'user' as const, color: '#00f', clientId: 'peer' }
+const restored = { ...card, updatedAt: 50 }
+const changed = { ...card, updatedAt: 60, updatedBy: peer.name, html: '<p>Peer edit</p>' }
+
+async function restoredCard(): Promise<Command<'transfer'>> {
+  const session = openEditorSession('c')
+  onTestFinished(() => session.dispose())
+  await join([home, restored], ['first', 'second'])
+  return {
+    type: 'transfer',
+    canvasId: 'c',
+    guarded: true,
+    entries: [
+      {
+        type: 'update',
+        frameId: card.id,
+        version: restored.updatedAt,
+        at: Date.now(),
+        before: { html: previous },
+        after: { html: restored.html },
+      },
+    ],
+  }
+}
+
+it.each(['room update', 'page snapshot'])('protects a peer edit during off-page Undo from a %s', async (source) => {
+  const step = await restoredCard()
+  deliver({ type: 'page:dropped', pageId: 'second' })
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...restored, updatedAt: 70 })
+  const seen = new Set<string | undefined>()
+  onTestFinished(useStore.subscribe((s) => seen.add(s.canvas?.frames.find((f) => f.id === card.id)?.html)))
+  const undo = apply(step, 'undo')
+  expect(sent('page:load').at(-1)?.pageId).toBe('second')
+  if (source === 'room update') {
+    const { html: _html, ...meta } = changed
+    deliver({ type: 'frame:updated', frame: meta, actor: peer })
+  }
+  deliver({ type: 'page:frames', pageId: 'second', frames: [changed] })
+  await expect(undo).rejects.toThrow('Changed since')
+  await expect(apply(step, 'undo')).rejects.toThrow('Changed since')
+  expect(seen).not.toContain(previous)
+  expect(write).not.toHaveBeenCalled()
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject(changed)
+})
+
+it('still undoes an off-page restore after this browser’s own later save', async () => {
+  const step = await restoredCard()
+  const moved = { ...restored, x: 100, updatedAt: 55 }
+  useStore.getState().upsertFrame(moved)
+  deliver({ type: 'page:dropped', pageId: 'second' })
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...moved, html: previous, updatedAt: 56 })
+  const undo = apply(step, 'undo')
+  deliver({ type: 'page:frames', pageId: 'second', frames: [moved] })
+  await undo
+  expect(write).toHaveBeenCalledWith(card.id, { html: previous }, 55)
+})
+
+it.each(['deleted', 'edited'])('keeps a frame %s by a peer ahead of a delayed Undo conflict', async (action) => {
+  const step = await restoredCard()
+  const latest = { ...changed, updatedAt: 70, html: '<p>Later edit</p>' }
+  const write = vi.spyOn(api, 'updateFrame').mockImplementationOnce(async () => {
+    if (action === 'deleted') deliver({ type: 'frame:deleted', frameId: card.id, actor: peer })
+    else deliver({ type: 'frame:updated', frame: latest, actor: peer })
+    throw new ApiError(409, JSON.stringify({ frame: changed }))
+  })
+  await expect(apply(step, 'undo')).rejects.toThrow('409')
+  expect(write).toHaveBeenCalledWith(card.id, { html: previous }, 50)
+  const current = useStore.getState().canvas?.frames.find((f) => f.id === card.id)
+  if (action === 'deleted') expect(current).toBeUndefined()
+  else expect(current).toMatchObject(latest)
+})
+
+async function timeOutRestoreUndo() {
+  push(await restoredCard())
+  vi.useFakeTimers()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  deliver({ type: 'page:dropped', pageId: 'second' })
+  const waiting = undoStep()
+  await vi.advanceTimersByTimeAsync(30_000)
+  await waiting
+  expect(sent('page:load').at(-1)?.pageId).toBe('second')
+  expect(useStore.getState().notice?.text).toBe('The page did not load.')
+}
+
+it('protects a snapshot-only peer save on repeated Undo after a page timeout', async () => {
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...restored, updatedAt: 70 })
+  await timeOutRestoreUndo()
+  deliver({ type: 'page:frames', pageId: 'second', frames: [changed] })
+  await undoStep()
+  await undoStep()
+  expect(write).not.toHaveBeenCalled()
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject(changed)
+})
+
+function sameBrowserUpdate(frame: Frame) {
+  const { clientId, name } = sent('join')[0]!
+  deliver({ type: 'frame:updated', frame, actor: { kind: 'user', name, clientId, color: '#000' } })
+}
+
+async function confirmMove(frame: Frame) {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(frame))
+  await api.updateFrame(card.id, { x: frame.x })
+}
+
+it.each(['before', 'during'])('allows our confirmed move %s an Undo retry after a page timeout', async (when) => {
+  const moved = { ...restored, x: 150, updatedAt: 55 }
+  await timeOutRestoreUndo()
+  const retry = when === 'during' ? undoStep() : undefined
+  await vi.advanceTimersByTimeAsync(0)
+  sameBrowserUpdate(moved)
+  await confirmMove(moved)
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...moved, html: previous, updatedAt: 56 })
+  deliver({ type: 'page:frames', pageId: 'second', frames: [moved] })
+  await (retry ?? undoStep())
+  expect(write).toHaveBeenCalledExactlyOnceWith(card.id, { html: previous }, 55)
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject({ html: previous, x: 150 })
+})
+
+it('protects another tab’s HTML while Undo waits for the page', async () => {
+  const step = await restoredCard()
+  deliver({ type: 'page:dropped', pageId: 'second' })
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...restored, updatedAt: 70 })
+  const waiting = apply(step, 'undo')
+  sameBrowserUpdate(changed)
+  deliver({ type: 'page:frames', pageId: 'second', frames: [changed] })
+  await expect(waiting).rejects.toThrow('Changed since')
+  await expect(apply(step, 'undo')).rejects.toThrow('Changed since')
+  expect(write).not.toHaveBeenCalled()
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject(changed)
+})
+
+it.each(['before', 'during'])('protects another tab’s edit %s a retry after a page timeout', async (when) => {
+  await timeOutRestoreUndo()
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...restored, updatedAt: 70 })
+  if (when === 'before') sameBrowserUpdate(changed)
+  const retry = undoStep()
+  await vi.advanceTimersByTimeAsync(0)
+  if (when === 'during') sameBrowserUpdate(changed)
+  deliver({ type: 'page:frames', pageId: 'second', frames: [changed] })
+  await retry
+  await undoStep()
+  expect(write).not.toHaveBeenCalled()
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject(changed)
+})
+
+it('does not take another tab’s HTML as our own when a move response includes it', async () => {
+  await timeOutRestoreUndo()
+  const moved = { ...changed, x: 150, updatedAt: 65 }
+  sameBrowserUpdate(changed)
+  await confirmMove(moved)
+  sameBrowserUpdate(moved)
+  const write = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...restored, updatedAt: 70 })
+  deliver({ type: 'page:frames', pageId: 'second', frames: [moved] })
+  await undoStep()
+  expect(write).not.toHaveBeenCalled()
+  expect(useStore.getState().canvas?.frames.find((f) => f.id === card.id)).toMatchObject(moved)
 })

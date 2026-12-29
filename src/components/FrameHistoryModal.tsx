@@ -5,19 +5,22 @@ import { api, ApiError, errorMessage } from '../lib/api'
 import { beginMutation } from '../lib/editorMutation'
 import { useComposedFrame } from '../lib/frameCompose'
 import { useFrameSaves } from '../lib/frameSaves'
-import { recordUpdate } from '../lib/history'
+import { frameConflict } from '../lib/frameMutations'
+import { push } from '../lib/history/push'
 import { getLocale, useT } from '../lib/i18n'
 import { askOrbit, versionReference } from '../lib/orbitContext'
 import { frameHtmlReady } from '../lib/pages'
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { canEditOpenCanvas, useStore } from '../lib/store'
+import { noteTheirSave } from '../lib/theirSaves'
 import { timeAgo } from '../lib/time'
-import { cn } from '../lib/utils'
+import { FrameHistoryPreview, type HistoryView } from './FrameHistoryPreview'
 import { AgentIcon } from './AgentIcon'
 import { useReplyDraft } from './chatReply'
 import { ConfirmDialog } from './ui/alert-dialog'
 import { Button } from './ui/button'
-import { CheckIcon, PanelsDockedIcon, SparkIcon } from './ui/icons'
+import { CheckIcon, LockIcon, SparkIcon } from './ui/icons'
+import { Kbd } from './ui/kbd'
 import { Modal, ModalTitle } from './ui/modal'
 import { Pressable } from './ui/pressable'
 
@@ -41,7 +44,8 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
   const [listAttempt, setListAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
   const [selected, setSelected] = useState(0)
-  const [compare, setCompare] = useState(false)
+  const [mode, setMode] = useState<HistoryView>('single')
+  const [reviewedAt, setReviewedAt] = useState(frame.updatedAt)
   const [error, setError] = useState<string>()
   const [confirmAt, setConfirmAt] = useState<number>()
   const [busy, setBusy] = useState(false)
@@ -57,7 +61,6 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
   const { loaded, retry } = useVersion(frame.id, picked?.id)
   const current = useComposedFrame(ready ? frame.html : '')
   const canRestore = canEdit && !frame.locked && !saving && ready && !!loaded
-  const comparing = compare && !!picked
 
   useEffect(() => {
     let alive = true
@@ -88,29 +91,65 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
   }
 
   function changed() {
-    setCompare(true)
+    setMode('compare')
+    setReviewedAt(useStore.getState().canvas?.frames.find((f) => f.id === frame.id)?.updatedAt ?? frame.updatedAt)
     setError(t('panels.historyChanged'))
   }
 
   async function restore() {
-    if (!picked || !canRestore || confirmAt !== frame.updatedAt) return changed()
+    // A room event and a confirmation can arrive in the same turn, before
+    // React has rendered the new permissions, stream or document.
+    const live = useStore.getState()
+    const target = live.canvas?.frames.find((f) => f.id === frame.id)
+    if (
+      !picked ||
+      !canRestore ||
+      !target ||
+      live.canvas?.id !== frame.canvasId ||
+      !canEditOpenCanvas(live) ||
+      target.locked ||
+      live.streams[frame.id] ||
+      !frameHtmlReady(live, frame.id) ||
+      useFrameSaves.getState().pending[frame.id] ||
+      confirmAt !== target.updatedAt
+    )
+      return changed()
     const mutation = beginMutation(frame.canvasId)
     setBusy(true)
     setError(undefined)
     try {
-      const { frame: after, replaced } = await mutation.track(
-        api.restoreFrameVersion(frame.id, picked.id, frame.updatedAt),
-      )
+      const { frame: after, replaced } = await mutation.track(api.restoreFrameVersion(frame.id, picked.id, confirmAt))
       if (!mutation.current()) return
-      recordUpdate(frame.id, replaced, { html: after.html, width: after.width, height: after.height }, true)
       const state = useStore.getState()
       const latest = state.canvas?.frames.find((f) => f.id === frame.id)
-      if (latest && latest.updatedAt <= after.updatedAt) state.upsertFrame(after)
-      state.pushNotice(t('panels.historyRestored', { name: after.name, when: timeAgo(picked.savedAt) }))
+      if (latest && latest.updatedAt <= after.updatedAt) {
+        recordRestore(after, replaced)
+        state.upsertFrame(after)
+        state.pushNotice(t('panels.historyRestored', { name: after.name, when: timeAgo(picked.savedAt) }))
+      } else if (latest) state.pushNotice(t('panels.historySuperseded'))
       onClose()
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) changed()
-      else setError(errorMessage(err, t('panels.historyRestoreFailed')))
+      if (!mutation.current()) return
+      if (err instanceof ApiError && err.status === 409) {
+        // The HTTP conflict can beat its room event. Show the design that
+        // actually won, without reviving a deletion or rewinding a later edit.
+        const remote = frameConflict(err)
+        const state = useStore.getState()
+        const local = state.canvas?.frames.find((f) => f.id === frame.id)
+        if (
+          remote?.id === frame.id &&
+          remote.canvasId === frame.canvasId &&
+          typeof remote.html === 'string' &&
+          local &&
+          remote.updatedAt > local.updatedAt &&
+          !state.streams[frame.id] &&
+          !useFrameSaves.getState().pending[frame.id]
+        ) {
+          noteTheirSave(remote)
+          state.upsertFrame(remote)
+        }
+        changed()
+      } else setError(errorMessage(err, t('panels.historyRestoreFailed')))
       setBusy(false)
     }
   }
@@ -118,12 +157,39 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
   return (
     <Modal
       size="xl"
-      className="flex h-[calc(var(--app-height)-32px)] sm:h-[min(680px,calc(var(--app-height)-32px))] sm:max-h-[calc(var(--app-height)-32px)] max-w-[min(1040px,calc(100vw-24px))] flex-col gap-4 max-sm:gap-3 max-sm:p-4"
+      className="flex h-[calc(var(--app-height)-32px)] sm:h-[min(840px,calc(var(--app-height)-32px))] sm:max-h-[calc(var(--app-height)-32px)] max-w-[min(1280px,calc(100vw-24px))] flex-col gap-4 max-sm:gap-3 max-sm:p-4"
       onClose={() => {
         if (!busy && confirmAt === undefined) onClose()
       }}
       showClose={!busy}
       onEscapeKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(e) => {
+        if (confirmAt !== undefined || busy || !versions || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
+        const count = versions.length
+        let next = selected
+        switch (e.key) {
+          case 'ArrowDown':
+          case 'ArrowRight':
+            next = Math.min(count, selected + 1)
+            break
+          case 'ArrowUp':
+          case 'ArrowLeft':
+            next = Math.max(0, selected - 1)
+            break
+          case 'Home':
+            next = 0
+            break
+          case 'End':
+            next = count
+            break
+          default:
+            return
+        }
+        e.preventDefault()
+        const option = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=option]')[next]
+        option?.focus()
+        option?.click()
+      }}
       onOpenAutoFocus={() => {
         if (document.activeElement instanceof HTMLElement) opener.current = document.activeElement
       }}
@@ -143,27 +209,25 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
           disabled={busy}
           select={(index) => {
             setError(undefined)
+            setReviewedAt(frame.updatedAt)
             setSelected(index)
           }}
         />
-        <div
-          className={cn('grid min-h-0 min-w-0 flex-1 gap-2', comparing && 'grid-rows-2 sm:grid-cols-2 sm:grid-rows-1')}
-        >
-          {picked && <Preview key={picked.id} title={label} version={loaded} retry={retry} />}
-          {(!picked || comparing) && (
-            <Preview
-              title={t('panels.historyCurrent')}
-              version={ready ? { ...frame, html: current.html } : undefined}
-            />
-          )}
-        </div>
+        <FrameHistoryPreview
+          title={picked ? label : undefined}
+          selected={loaded}
+          current={ready ? { html: current.html, width: frame.width, height: frame.height } : undefined}
+          mode={mode}
+          setMode={setMode}
+          retry={retry}
+        />
       </div>
       {error && (
         <p role="alert" className="text-body text-accent-ink">
           {error}
         </p>
       )}
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 text-body text-ink-soft">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 text-body text-ink-soft empty:hidden sm:min-h-10">
         {failed && (
           <>
             {t('panels.historyLoadFailed')}
@@ -178,6 +242,13 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
           </>
         )}
         {!failed && !versions && t('common.loading')}
+        {versions && versions.length > 0 && (
+          <span className="flex items-center gap-1.5 max-sm:hidden">
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd>
+            {t('panels.historyStep')}
+          </span>
+        )}
         {!picked &&
           versions &&
           (versions.length === 0 ? (
@@ -187,41 +258,33 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
               {t('common.close')}
             </Button>
           ))}
-        {picked && (
+        {picked && canEdit && (
           <>
-            <Button
-              variant="bare"
-              aria-pressed={comparing}
-              aria-label={t('panels.historyCompare')}
-              title={t('panels.historyCompare')}
-              className="aria-pressed:bg-paper-deep aria-pressed:text-ink phone:h-10 max-sm:size-10 max-sm:p-0 max-sm:shadow-ring"
-              onClick={() => setCompare(!compare)}
-            >
-              <PanelsDockedIcon size="rail" />
-              <span className="max-sm:hidden">{t('panels.historyCompare')}</span>
-            </Button>
-            {canEdit && (
-              <div className="ml-auto flex flex-wrap justify-end gap-2">
-                <Button
-                  className="phone:h-10 max-sm:px-2"
-                  disabled={!canRestore || busy}
-                  onClick={() => setConfirmAt(frame.updatedAt)}
-                >
-                  {busy ? t('panels.memoryRestoring') : t('panels.historyRestore')}
-                </Button>
-                {!frame.demo && !reply && (
-                  <Button
-                    className="phone:h-10 max-sm:px-2"
-                    variant="primary"
-                    disabled={!loaded || busy || sending}
-                    onClick={reference}
-                  >
-                    <SparkIcon size="rail" className="max-sm:hidden" />
-                    {t('panels.historyReference')}
-                  </Button>
-                )}
-              </div>
+            {frame.locked && (
+              <span className="flex items-center gap-1.5">
+                <LockIcon size="rail" />
+                {t('inspector.locked')}
+              </span>
             )}
+            <div className="ml-auto flex flex-wrap justify-end gap-2">
+              {!frame.demo && !reply && (
+                <Button className="phone:h-10 max-sm:px-2" disabled={!loaded || busy || sending} onClick={reference}>
+                  <SparkIcon size="rail" className="max-sm:hidden" />
+                  {t('panels.historyReference')}
+                </Button>
+              )}
+              <Button
+                variant="primary"
+                className="phone:h-10 max-sm:px-2"
+                disabled={!canRestore || busy}
+                onClick={() => {
+                  if (reviewedAt !== frame.updatedAt) return changed()
+                  setConfirmAt(frame.updatedAt)
+                }}
+              >
+                {busy ? t('panels.memoryRestoring') : t('panels.historyRestore')}
+              </Button>
+            </div>
           </>
         )}
       </div>
@@ -231,12 +294,47 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
           if (!open) setConfirmAt(undefined)
         }}
         title={t('panels.historyConfirm', { version: label })}
-        description={t('panels.historyConfirmHint')}
+        description={
+          picked && (
+            <>
+              <span className="mb-2 block wrap-anywhere text-body font-medium text-ink">
+                {picked.savedByKind === 'user' ? picked.savedBy : agentDisplayName(picked.savedBy)}
+                {' · '}
+                {new Date(picked.savedAt).toLocaleString(getLocale())}
+                {' · '}
+                {Math.round(picked.width)}×{Math.round(picked.height)}
+              </span>
+              {t('panels.historyConfirmHint')}
+            </>
+          )
+        }
         confirmLabel={t('panels.memoryRestore')}
         onConfirm={() => void restore()}
       />
     </Modal>
   )
+}
+
+// A restore replaces a whole design. Use the existing guarded step so
+// undo and redo respect subsequent saves by other people on this frame.
+function recordRestore(frame: Frame, replaced: Pick<Frame, 'html' | 'width' | 'height'>) {
+  const { id, canvasId, html, width, height, updatedAt } = frame
+  if (html === replaced.html && width === replaced.width && height === replaced.height) return
+  push({
+    type: 'transfer',
+    canvasId,
+    guarded: true,
+    entries: [
+      {
+        type: 'update',
+        frameId: id,
+        version: updatedAt,
+        at: Date.now(),
+        before: { html: replaced.html, width: replaced.width, height: replaced.height },
+        after: { html, width, height },
+      },
+    ],
+  })
 }
 
 function Versions({
@@ -271,32 +369,6 @@ function Versions({
       ref={list}
       role="listbox"
       aria-label={t('actions.versionHistory')}
-      onKeyDown={(e) => {
-        const count = versions.length
-        let next = selected
-        switch (e.key) {
-          case 'ArrowDown':
-          case 'ArrowRight':
-            next = Math.min(count, selected + 1)
-            break
-          case 'ArrowUp':
-          case 'ArrowLeft':
-            next = Math.max(0, selected - 1)
-            break
-          case 'Home':
-            next = 0
-            break
-          case 'End':
-            next = count
-            break
-          default:
-            return
-        }
-        e.preventDefault()
-        const option = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=option]')[next]
-        option?.focus()
-        option?.click()
-      }}
     >
       {[null, ...versions].map((version, index) => {
         const by = version?.savedBy ?? frame.updatedBy
@@ -309,7 +381,7 @@ function Versions({
             tabIndex={selected === index ? 0 : -1}
             disabled={disabled}
             title={by + ' · ' + date.toLocaleString(getLocale())}
-            className="w-[calc(50%-2px)] shrink-0 rounded-control px-3 py-2.5 max-sm:py-1.5 text-body hover:bg-sub aria-selected:bg-paper-deep sm:w-full"
+            className="w-[46%] shrink-0 rounded-control px-3 py-2.5 max-sm:px-2 max-sm:py-1.5 text-body hover:bg-sub aria-selected:bg-paper-deep sm:w-full"
             onClick={(event) => {
               select(index)
               event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -323,7 +395,7 @@ function Versions({
               {version?.savedByKind === 'agent' && <AgentIcon name={by} size={12} />}
               <span className="truncate">{version?.savedByKind === 'user' ? by : agentDisplayName(by)}</span>
             </span>
-            <span className="mt-0.5 block truncate text-caption text-ink-soft">
+            <span className="mt-0.5 block truncate text-caption tabular-nums text-ink-soft">
               {date.toLocaleString(getLocale(), {
                 month: 'short',
                 day: 'numeric',
@@ -366,85 +438,4 @@ function useVersion(frameId: string, id?: string) {
           }
         : undefined,
   }
-}
-
-function Preview({
-  title,
-  version,
-  retry,
-}: {
-  title: string
-  version?: Pick<FrameVersion, 'html' | 'width' | 'height'>
-  retry?: () => void
-}) {
-  const t = useT()
-  const area = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState({ width: 0, height: 0 })
-  const [actual, setActual] = useState(false)
-  useEffect(() => {
-    if (!area.current) return
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setSize(entry.contentRect)
-    })
-    observer.observe(area.current)
-    return () => observer.disconnect()
-  }, [])
-  const fit = version ? Math.min(1, size.width / version.width, size.height / version.height) : 1
-  const scale = actual ? 1 : fit
-  return (
-    <div className="flex min-h-0 min-w-0 flex-col gap-2 rounded-card bg-canvas p-3 max-md:p-2">
-      <div className="flex min-h-7 items-center gap-2 text-label font-medium">
-        <span className="truncate">{title}</span>
-        {version && (
-          <span className="truncate font-mono text-caption font-normal text-ink-soft">
-            {Math.round(version.width)}×{Math.round(version.height)}
-          </span>
-        )}
-        {version && fit < 1 && (
-          <Button
-            variant="bare"
-            size="sm"
-            className="ml-auto font-mono max-md:px-1.5 phone:h-9"
-            aria-label={t(actual ? 'actions.zoomFit' : 'actions.zoom100')}
-            onClick={() => setActual(!actual)}
-          >
-            {Math.round(scale * 100)}%
-          </Button>
-        )}
-      </div>
-      <div className="min-h-0 flex-1" ref={area}>
-        {version ? (
-          <div className="flex size-full overflow-auto">
-            <div
-              className="relative m-auto shrink-0 overflow-clip bg-white shadow-ring"
-              style={{ width: version.width * scale, height: version.height * scale }}
-            >
-              <iframe
-                className="pointer-events-none absolute origin-top-left border-0"
-                title={title}
-                srcDoc={version.html}
-                sandbox=""
-                tabIndex={-1}
-                style={{ width: version.width, height: version.height, transform: `scale(${scale})` }}
-              />
-            </div>
-          </div>
-        ) : (
-          <div
-            className="flex size-full flex-col items-center justify-center gap-2 text-body text-ink-soft"
-            role="status"
-          >
-            {retry ? (
-              <>
-                {t('panels.historyVersionFailed')}
-                <Button onClick={retry}>{t('common.retry')}</Button>
-              </>
-            ) : (
-              t('panels.historyLoadingVersion')
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  )
 }

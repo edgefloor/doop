@@ -90,7 +90,7 @@ export interface ActionHost {
   openExport(): void
   openImport(): void
   openFrameComparison(): void
-  openVersionHistory(): void
+  openVersionHistory(frameId?: string): void
   openLink(): void
   placeImage(): void
   newCanvas(): void
@@ -152,6 +152,13 @@ export interface CanvasAction {
 
 const store = () => useStore.getState()
 const h = () => host
+
+/** A context menu can target one member of a multi-selection. Keep the
+ *  selection intact and let the page own the dialog across layout changes. */
+export function openVersionHistory(frameId?: string) {
+  host?.openVersionHistory(frameId)
+}
+
 const hasSelection = () => store().selectedIds.length > 0 || !!store().selectedElement
 const picked = () => !!pickedLayers()
 const editing = () => canEdit()
@@ -307,7 +314,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'file',
     section: 2,
     enabled: () => store().selectedIds.length === 1,
-    run: () => h()?.openVersionHistory(),
+    run: () => openVersionHistory(),
   },
   {
     id: 'export',

@@ -1,7 +1,7 @@
 import { elementIdSelector } from '../../../shared/elementId'
 import type { StackWrite } from '../../../shared/frameStack'
 import { canvasPages } from '../../../shared/pages'
-import type { Frame } from '../../../shared/types'
+import type { Frame, WireFrame } from '../../../shared/types'
 import { api } from '../api'
 import { remapFrameTargets } from '../../../shared/prototype'
 import { discardCopies, relinkCopies } from '../copiedFrames'
@@ -10,6 +10,7 @@ import { editorSession } from '../editorSession'
 import { requestFrame } from '../frameBridge'
 import { clearElementId, elementIdAt, elementName, setElementName } from '../layers'
 import { useStore } from '../store'
+import { noteTheirSave, savedByOthersSince } from '../theirSaves'
 import { loadFramePages } from '../ws'
 import {
   isConflict,
@@ -184,13 +185,41 @@ export async function applyLayerName(e: Command<'layer-name'>, direction: Direct
   return e
 }
 
+// Two tabs can share a room client ID. Only a response to this session's
+// own write can advance the guard. Even a confirmed move can carry another
+// tab's new HTML, so the fields replay would replace must still match.
+function guardPageRead(frameId: string, expected: number, source: Patch) {
+  return {
+    expected,
+    confirm(saved: WireFrame) {
+      if (saved?.id !== frameId || saved.updatedAt <= this.expected || saved.html === undefined) return
+      const fields = Object.keys(source) as (keyof Patch)[]
+      if (fields.every((key) => saved[key] === source[key])) this.expected = saved.updatedAt
+    },
+  }
+}
+
 export async function applyUpdate(e: Command<'update'>, direction: Direction, guarded: boolean) {
   const session = editorSession()
   const forward = direction === 'redo'
   const patch = { ...(forward ? e.after : e.before) }
+  let expected = expectedVersion(e, guarded)
   /* an HTML step on a frame whose page this browser has not read: read it
        first, so the save is not refused and the page shows the result */
-  if ('html' in patch) await loadFramePages([e.frameId])
+  if ('html' in patch) {
+    // A retry must reuse the pre-timeout revision, even if a room update
+    // has already changed the frame while its page is still missing.
+    const read =
+      expected === undefined
+        ? undefined
+        : (session.guardedPageReads.get(e.frameId) ?? guardPageRead(e.frameId, expected, forward ? e.before : e.after))
+    if (read) session.guardedPageReads.set(e.frameId, read)
+    await loadFramePages([e.frameId])
+    if (read) {
+      expected = read.expected
+      session.guardedPageReads.delete(e.frameId)
+    }
+  }
   if (session.disposed) return null
   /* a frame that was straight has no rotation to go back to: JSON drops
        an undefined field, so the server is told 0 to clear the turn */
@@ -201,6 +230,16 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
     if (!pages.some((page) => page.id === patch.pageId)) patch.pageId = pages[0]!.id
   }
   const frame = canvas?.frames.find((frame) => frame.id === e.frameId)
+  // A peer may have saved while the page was loading. Check again before
+  // even showing the optimistic patch, and never advance the write on a read.
+  if (guarded && e.version !== undefined && (!frame || savedByOthersSince(e.frameId, e.version)))
+    throw new Error('Changed since')
+  if (expected !== undefined && frame && frame.updatedAt > expected) {
+    // A snapshot can arrive before the room identifies its author. Remember
+    // that advance so retrying the same step still protects the new revision.
+    noteTheirSave(frame)
+    throw new Error('Changed since')
+  }
   const rollback = frame
     ? (Object.fromEntries(Object.keys(patch).map((key) => [key, frame[key as keyof Frame]])) as Patch)
     : forward
@@ -209,7 +248,6 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
   useStore.getState().patchFrameLocal(e.frameId, patch)
   try {
     /* a save that answers with no frame leaves the step unguarded */
-    const expected = expectedVersion(e, guarded)
     const saved: Frame | undefined = await (expected === undefined
       ? api.updateFrame(e.frameId, patch)
       : api.updateFrame(e.frameId, patch, expected))
@@ -226,10 +264,13 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
     const s = useStore.getState()
     const remote = isConflict(err) ? ((err as { body?: { frame?: Frame } }).body?.frame ?? null) : null
     const current = s.canvas?.frames.find((f) => f.id === e.frameId)
-    const newer = (than: Frame | undefined) => !!current && !!than && current.updatedAt > than.updatedAt
+    if (!current) throw err // A deletion beats a late conflict response.
     if (remote?.id === e.frameId) {
-      if (!newer(remote)) s.upsertFrame(remote)
-    } else if (!newer(frame)) s.patchFrameLocal(e.frameId, rollback)
+      // The conflict may arrive before the room event. A retry of this
+      // guarded step must not take the winner's revision as its own.
+      if (guarded) noteTheirSave(remote)
+      if (current.updatedAt <= remote.updatedAt) s.upsertFrame(remote)
+    } else if (!frame || current.updatedAt <= frame.updatedAt) s.patchFrameLocal(e.frameId, rollback)
     throw err
   }
   return e
