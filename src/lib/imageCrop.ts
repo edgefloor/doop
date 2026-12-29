@@ -268,15 +268,16 @@ export interface ViewBoxInsets {
 }
 
 const MIN_CROP_BOX_PX = 16
-const MAX_CROP_ZOOM = 20
+export const MAX_CROP_ZOOM = 20
 const COVER_EPSILON_PX = 0.5
 
 function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n))
 }
 
+/** With a panorama at 20×, even a hundredth of a percent can move a landmark several pixels. */
 function roundPct(n: number): number {
-  return Math.round(n * 100) / 100
+  return Number(n.toFixed(5))
 }
 
 const X_KEYWORDS: Record<string, number> = { left: 0, center: 50, right: 100 }
@@ -360,7 +361,7 @@ export function parseObjectViewBox(value: string | undefined): ViewBoxInsets | n
   const right = nums.length >= 2 ? nums[1]! : top
   const bottom = nums.length >= 3 ? nums[2]! : top
   const left = nums.length === 4 ? nums[3]! : right
-  if (top + bottom >= 99.9 || left + right >= 99.9) return null
+  if (top + bottom >= 100 || left + right >= 100) return null
   if (Math.abs(top) < 1e-4 && Math.abs(right) < 1e-4 && Math.abs(bottom) < 1e-4 && Math.abs(left) < 1e-4) return null
   return { top, right, bottom, left }
 }
@@ -496,8 +497,13 @@ export function initialCropImageRect(opts: {
     return covers(combined) ? combined : coverImageRect(box, natural, parsePosition(position))
   }
 
+  const insets = kind === 'img' ? parseObjectViewBox(viewBox) : null
+  if (size === 'cover' && !insets) {
+    const drawn = coverImageRect(box, natural)
+    return coverImageRect(box, natural, parsePosition(position, box, drawn))
+  }
+
   if (kind === 'img') {
-    const insets = parseObjectViewBox(viewBox)
     if (insets) {
       const fracX = 1 - (insets.left + insets.right) / 100
       const fracY = 1 - (insets.top + insets.bottom) / 100
@@ -516,7 +522,6 @@ export function initialCropImageRect(opts: {
         boxRect,
       )
     }
-    if (size === 'cover') return coverImageRect(box, natural, parsePosition(position))
     if (
       size === 'none' &&
       natural.width >= box.width - COVER_EPSILON_PX &&
@@ -537,8 +542,7 @@ export function initialCropImageRect(opts: {
   }
 
   // background image
-  if (size === 'cover') return coverImageRect(box, natural, parsePosition(position))
-  if (repeat === 'no-repeat' && size !== 'contain' && size !== '100% 100%') {
+  if (repeat === 'no-repeat' && size !== 'contain') {
     const drawn = parseBackgroundSize(size, box, natural)
     if (drawn.width >= box.width - COVER_EPSILON_PX && drawn.height >= box.height - COVER_EPSILON_PX) {
       const pos = parsePosition(position, box, drawn)
@@ -693,12 +697,12 @@ export function cropToStylePatch(kind: 'img' | 'background', box: Size, image: R
       }
     }
     const widthPct = roundPct((image.width / Math.max(1, box.width)) * 100)
-    const sizeValue =
-      natural.width > 0 && natural.height > 0
-        ? `${widthPct}% auto`
-        : `${widthPct}% ${roundPct((image.height / Math.max(1, box.height)) * 100)}%`
+    // `auto` would undo a stretched background and could expose unpainted space.
+    const proportional =
+      natural.width > 0 && Math.abs((image.width * natural.height) / natural.width - image.height) < 0.001
+    const height = proportional ? 'auto' : `${roundPct((image.height / Math.max(1, box.height)) * 100)}%`
     return {
-      'background-size': sizeValue,
+      'background-size': `${widthPct}% ${height}`,
       'background-position': `${pctX}% ${pctY}%`,
       'background-repeat': 'no-repeat',
     }
@@ -712,10 +716,10 @@ export function cropToStylePatch(kind: 'img' | 'background', box: Size, image: R
       'object-view-box': null,
     }
   }
-  const left = roundPct(clamp((-image.x / Math.max(1, image.width)) * 100, 0, 99))
-  const right = roundPct(clamp(((image.width + image.x - box.width) / Math.max(1, image.width)) * 100, 0, 99))
-  const top = roundPct(clamp((-image.y / Math.max(1, image.height)) * 100, 0, 99))
-  const bottom = roundPct(clamp(((image.height + image.y - box.height) / Math.max(1, image.height)) * 100, 0, 99))
+  const left = roundPct(clamp((-image.x / Math.max(1, image.width)) * 100, 0, 100))
+  const right = roundPct(clamp(((image.width + image.x - box.width) / Math.max(1, image.width)) * 100, 0, 100))
+  const top = roundPct(clamp((-image.y / Math.max(1, image.height)) * 100, 0, 100))
+  const bottom = roundPct(clamp(((image.height + image.y - box.height) / Math.max(1, image.height)) * 100, 0, 100))
   // Fallback focal point for engines without `object-view-box`: keep the visible center in view.
   const focalX = roundPct(clamp(((box.width / 2 - image.x) / Math.max(1, image.width)) * 100, 0, 100))
   const focalY = roundPct(clamp(((box.height / 2 - image.y) / Math.max(1, image.height)) * 100, 0, 100))

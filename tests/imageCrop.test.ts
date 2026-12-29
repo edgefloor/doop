@@ -249,7 +249,7 @@ describe('crop mode math & CSS round-trip', () => {
     const zoomed = { x: -125, y: -75, width: 900, height: 450 }
     const zoomPatch = cropToStylePatch('img', box, zoomed, natural)
     expect(zoomPatch['object-fit']).toBe('cover')
-    expect(zoomPatch['object-view-box']).toBe('inset(16.67% 41.67% 16.67% 13.89%)')
+    expect(zoomPatch['object-view-box']).toBe('inset(16.66667% 41.66667% 16.66667% 13.88889%)')
     const reopened = initialCropImageRect({
       kind: 'img',
       box,
@@ -262,6 +262,30 @@ describe('crop mode math & CSS round-trip', () => {
     expect(reopened.y).toBeCloseTo(zoomed.y, 0)
     expect(reopened.width).toBeCloseTo(zoomed.width, 0)
     expect(reopened.height).toBeCloseTo(zoomed.height, 0)
+  })
+
+  it.each(['img', 'background'] as const)('opens a %s cover at its pixel offset', (kind) => {
+    const start = initialCropImageRect({ kind, box, natural, size: 'cover', position: '-40px 0px' })
+    expect(start.x).toBe(-40)
+  })
+
+  it('keeps the last sliver of a panorama in a narrow portrait crop at maximum zoom', () => {
+    const box = { width: 100, height: 300 }
+    const natural = { width: 4000, height: 200 }
+    const image = { x: -119900, y: -2800, width: 120000, height: 6000 }
+    const patch = cropToStylePatch('img', box, image, natural)
+    const reopened = initialCropImageRect({
+      kind: 'img',
+      box,
+      natural,
+      size: 'cover',
+      position: String(patch['object-position']),
+      viewBox: String(patch['object-view-box']),
+    })
+    // The right edge and the mark 0.05% from that edge remain in place.
+    expect(reopened.x + reopened.width).toBeCloseTo(100, 1)
+    expect(reopened.x + reopened.width * 0.9995).toBeCloseTo(40, 1)
+    expect(reopened.y + reopened.height / 2).toBeCloseTo(200, 1)
   })
 
   it('round-trips background-image crop (cover pan only, and zoomed background-size)', () => {
@@ -292,6 +316,21 @@ describe('crop mode math & CSS round-trip', () => {
     expect(reopened.y).toBeCloseTo(zoomed.y, 1)
     expect(reopened.width).toBeCloseTo(zoomed.width, 1)
     expect(reopened.height).toBeCloseTo(zoomed.height, 1)
+  })
+
+  it('keeps both drawn dimensions of a stretched background across a pan and reopen', () => {
+    const start = initialCropImageRect({ kind: 'background', box, natural, size: '150% 200%', position: '50% 50%' })
+    const image = { ...start, y: start.y + 10 }
+    const patch = cropToStylePatch('background', box, image, natural)
+    const reopened = initialCropImageRect({
+      kind: 'background',
+      box,
+      natural,
+      size: String(patch['background-size']),
+      position: String(patch['background-position']),
+    })
+    expect(reopened.height).toBe(600)
+    expect(reopened.y).toBeCloseTo(-140)
   })
 
   it('scales image from handles while preserving ratio and covering box', () => {

@@ -124,6 +124,11 @@ describe.skipIf(!findBrowserPath())('image crop mode', () => {
       return !el.style.getPropertyValue('object-view-box') && getComputedStyle(el).objectPosition === '50% 50%'
     })
 
+    await page.evaluate(() => (window as unknown as CropWindow).elementPanelHarness.redo())
+    await frame.waitForFunction(() =>
+      getComputedStyle(document.querySelector('#photo')!).getPropertyValue('object-view-box').startsWith('inset('),
+    )
+
     // Reload the page from scratch with the cropped HTML and verify the crop survives reload
     await page.reload()
     await page.waitForFunction(() => 'elementPanelHarness' in window)
@@ -178,11 +183,12 @@ describe.skipIf(!findBrowserPath())('image crop mode', () => {
     await frame.waitForFunction(() => getComputedStyle(document.querySelector('#hero')!).backgroundSize === 'cover')
   }, 20_000)
 
+  const shellHtml =
+    '<!doctype html>\n<html style="width:100%;height:100%;margin:0;"><head></head>' +
+    '<body style="width:100%;height:100%;margin:0;" data-tondo-canvas-element="true">' +
+    `<img data-tondo-drawing="image" src="${PHOTO_2X1}" alt="shot" style="position:absolute;left:0;top:0;width:100%;height:100%;box-sizing:border-box;margin:0;display:block;object-fit:contain;"></body></html>`
+
   it('crops a standalone pasted image shell in crop mode as one undo step', async () => {
-    const shellHtml =
-      '<!doctype html>\n<html style="width:100%;height:100%;margin:0;"><head></head>' +
-      '<body style="width:100%;height:100%;margin:0;" data-tondo-canvas-element="true">' +
-      `<img data-tondo-drawing="image" src="${PHOTO_2X1}" alt="shot" style="position:absolute;left:0;top:0;width:100%;height:100%;box-sizing:border-box;margin:0;display:block;object-fit:contain;"></body></html>`
     await seed(shellHtml, { width: 200, height: 100 })
     await page.evaluate(() => (window as unknown as CropWindow).elementPanelHarness.selectFrame())
 
@@ -212,6 +218,29 @@ describe.skipIf(!findBrowserPath())('image crop mode', () => {
     await expect.poll(() => saved.width).toBe(200)
     expect(saved.height).toBe(100)
   }, 20_000)
+
+  it.each(['editing', 'queued'] as const)('leaves a concurrent shell resize intact while %s', async (phase) => {
+    await seed(shellHtml, { width: 400, height: 300 })
+    await page.evaluate(() => (window as unknown as CropWindow).elementPanelHarness.selectFrame())
+    await page.mouse.click(240, 190, { count: 2 })
+    await page.waitForSelector('[data-crop-box]')
+    await page.keyboard.press('ArrowRight')
+    const original = saved
+    const resized = { ...saved, width: 800, height: 600 }
+    await page.evaluate(
+      ({ resized, phase }) => {
+        const { elementPanelHarness } = window as unknown as CropWindow
+        // Enter queues the crop in a microtask. Deliver the peer's resize before it runs.
+        if (phase === 'queued') window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+        elementPanelHarness.remote(resized)
+      },
+      { resized, phase },
+    )
+    await page.waitForSelector('[data-crop-box]', { hidden: true })
+    expect(saved).toBe(original)
+    const rect = await page.$eval('[data-frame-surface]', (el) => el.getBoundingClientRect().toJSON())
+    expect(rect).toMatchObject({ width: 800, height: 600 })
+  })
 
   it('aligns crop box to content-box on padded/bordered <img>', async () => {
     await seed(
