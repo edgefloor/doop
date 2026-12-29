@@ -107,10 +107,14 @@ page: [INDEX.md](INDEX.md).
   `FrameComparison.tsx` uses separate sandboxed renderers and keeps a missing frame's letter
   in place. See `frameComparison.browser.test.ts`.
 - Modal dialogs, confirmations and selects own their keys and clipboard (`isModalTarget`).
-  In Version history, arrows step through revisions and Compare keeps the current design in view.
-  Only the selected revision loads. A user can retry a failed read or inspect at actual size.
-  Restore checks for a changed frame during confirmation and again at write time. It records the replaced document
-  as one undo step. See `frameHistory.browser.test.ts`.
+  Version history loads only the selected revision. Arrows step through revisions while keeping the
+  inspection point. Compare pairs it with Current at Fit, 100% or 200%. Changes overlays both
+  sandboxed documents and lights up visual differences. Pick a detail at Fit to inspect it in both panes.
+  Drag or scroll to pan them together. The frame menu and Inspector share one dialog across resizes.
+  Restore asks for confirmation with author, time and size. A concurrent edit reopens comparison with
+  the latest design before another attempt. The server checks the revision again at write time.
+  The replaced design and size form one guarded undo step. See `frameHistory.browser.test.ts`,
+  `frameHistoryReview.browser.test.ts` and `frameHistoryRecovery.browser.test.ts`.
 - On self-hosted signup, `server/demo.ts` streams an editable invitation into the first canvas.
   Getting started opens folded. `Onboarding.tsx` fits the new demo once if the page was empty,
   the demo is still its only frame, the camera is untouched and nobody is being followed.

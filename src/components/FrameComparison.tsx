@@ -15,13 +15,9 @@ import { IconButton } from './ui/icon-button'
 import { ArrowRightIcon, PanelsDockedIcon, XIcon } from './ui/icons'
 import { Kbd } from './ui/kbd'
 import { Modal, ModalTitle } from './ui/modal'
-import { Pressable } from './ui/pressable'
+import { ComparisonArtwork, useArtworkSize, useInspection, type Inspection } from './ComparisonArtwork'
 
 const LETTERS = 'ABCD'
-type Scale = 0 | 1 | 2
-type Point = { x: number; y: number }
-const center = { x: 0.5, y: 0.5 }
-
 type ComparisonProps = {
   ids: string[]
   onReveal: (id: string) => void
@@ -39,16 +35,10 @@ export function FrameComparison({ ids, onClose, onReveal }: ComparisonProps) {
     if (focusAction.current) soloAction.current?.focus({ preventScroll: true })
     focusAction.current = false
   }, [solo])
-  const [zoom, setZoom] = useState<Scale>(0)
-  const [point, setPoint] = useState(center)
+  const { zoom, point, pan, scale, inspectKey } = useInspection()
   const opener = useRef<HTMLElement | null>(null)
   const revealing = useRef(false)
   const letters = LETTERS.slice(0, ids.length)
-
-  function scale(next: Scale, at = next ? point : center) {
-    setZoom(next)
-    setPoint(at)
-  }
 
   return (
     <Modal
@@ -75,16 +65,11 @@ export function FrameComparison({ ids, onClose, onReveal }: ComparisonProps) {
           focusAction.current = next !== null
           setSolo(next)
         }
-        if (zoom && event.shiftKey && key.startsWith('arrow')) {
-          const dx = key === 'arrowright' ? 0.1 : key === 'arrowleft' ? -0.1 : 0
-          const dy = key === 'arrowdown' ? 0.1 : key === 'arrowup' ? -0.1 : 0
-          setPoint({ x: clamp(point.x + dx), y: clamp(point.y + dy) })
-        } else if (index >= 0) switchTo(index)
+        if (inspectKey(key, event.shiftKey)) return event.preventDefault()
+        if (index >= 0) switchTo(index)
         else if (key === 'arrowright') switchTo(solo === null ? 0 : (solo + 1) % ids.length)
         else if (key === 'arrowleft') switchTo(((solo ?? 0) + ids.length - 1) % ids.length)
         else if (key === '0') switchTo(null)
-        else if (key === '=' || key === '+') scale(zoom ? 2 : 1)
-        else if (key === '-') scale(zoom === 2 ? 1 : 0)
         else return
         event.preventDefault()
       }}
@@ -135,7 +120,7 @@ export function FrameComparison({ ids, onClose, onReveal }: ComparisonProps) {
             actionRef={solo === i ? soloAction : undefined}
             zoom={zoom}
             point={point}
-            pan={setPoint}
+            pan={pan}
             scale={scale}
             reveal={() => {
               if (!comparisonFrame(useStore.getState(), id)) return
@@ -182,14 +167,10 @@ export function FrameComparison({ ids, onClose, onReveal }: ComparisonProps) {
   )
 }
 
-type PaneProps = {
+type PaneProps = Inspection & {
   id: string
   letter: string
   visible: boolean
-  zoom: Scale
-  point: Point
-  scale: (next: Scale, at?: Point) => void
-  pan: (point: Point) => void
   actionRef?: React.Ref<HTMLButtonElement>
   reveal: () => void
 }
@@ -198,17 +179,7 @@ function Pane({ id, letter, visible, zoom, point, scale, pan, actionRef, reveal 
   const t = useT()
   const frame = useStore((s) => comparisonFrame(s, id))
   const ready = useStore((s) => !s.streams[id] && frameHtmlReady(s, id))
-  const area = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState({ width: 0, height: 0 })
-  const drag = useRef<{ start: Point; origin: Point; moved: boolean } | null>(null)
-  useLayoutEffect(() => {
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry?.contentRect.width) setSize(entry.contentRect)
-    })
-    observer.observe(area.current!)
-    return () => observer.disconnect()
-  }, [])
-
+  const { area, size } = useArtworkSize()
   const width = frame?.width ?? 1
   const height = frame?.height ?? 1
   const fit = Math.min(size.width / width, size.height / height, 2)
@@ -217,14 +188,6 @@ function Pane({ id, letter, visible, zoom, point, scale, pan, actionRef, reveal 
   const h = height * ratio
   const label = t('stage.compareReveal', { letter })
 
-  // The target is a fraction of the artwork, so the same gesture reaches
-  // corresponding details on different-sized designs. Never pan past an edge.
-  function move(origin: Point, dx: number, dy: number) {
-    pan({
-      x: panAxis(origin.x, dx, w, size.width),
-      y: panAxis(origin.y, dy, h, size.height),
-    })
-  }
   return (
     <section className={cn('@container flex min-h-0 min-w-0 flex-col gap-2', !visible && 'hidden')}>
       <div className="mx-auto flex w-full min-w-0 items-center gap-2" style={{ maxWidth: Math.max(400, w) }}>
@@ -257,62 +220,25 @@ function Pane({ id, letter, visible, zoom, point, scale, pan, actionRef, reveal 
       </div>
       <div ref={area} className="relative grid min-h-0 flex-1 place-items-center overflow-clip">
         {frame && ready && frame.html ? (
-          <div
-            className="relative overflow-clip bg-white shadow-ring"
-            style={{ width: Math.min(size.width, w), height: Math.min(size.height, h) }}
+          <ComparisonArtwork
+            size={size}
+            w={w}
+            h={h}
+            fit={fit}
+            zoom={zoom}
+            point={point}
+            scale={scale}
+            pan={pan}
+            label={letter}
           >
-            <div
-              className="pointer-events-none absolute origin-top-left"
-              style={{
-                transform: `translate(${offset(point.x, w, size.width)}px, ${offset(point.y, h, size.height)}px) scale(${ratio})`,
-              }}
-            >
-              <ComparisonDocument
-                html={frame.html}
-                width={width}
-                height={height}
-                title={letter + ' · ' + frame.name}
-                density={ratio > 1 ? 2 : 1}
-              />
-            </div>
-            <Pressable
-              aria-label={t(zoom ? 'actions.zoomFit' : 'actions.zoomIn') + ' · ' + letter}
-              className={cn(
-                'absolute inset-0 size-full touch-none',
-                zoom ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in',
-              )}
-              onPointerDown={(e) => {
-                if (!zoom || e.button !== 0 || !e.isPrimary) return
-                e.currentTarget.setPointerCapture(e.pointerId)
-                drag.current = { origin: point, start: { x: e.clientX, y: e.clientY }, moved: false }
-              }}
-              onPointerMove={(e) => {
-                if (!drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return
-                const { origin, start } = drag.current
-                const dx = start.x - e.clientX
-                const dy = start.y - e.clientY
-                if (Math.hypot(dx, dy) > 3) drag.current.moved = true
-                if (drag.current.moved) move(origin, dx, dy)
-              }}
-              onWheel={(e) => {
-                if (zoom) move(point, e.deltaX, e.deltaY)
-              }}
-              onClick={(e) => {
-                if (e.detail && drag.current?.moved) {
-                  drag.current = null
-                  return
-                }
-                if (zoom) return scale(0)
-                const rect = e.currentTarget.getBoundingClientRect()
-                scale(
-                  fit < 1 ? 1 : 2,
-                  e.detail
-                    ? { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height }
-                    : center,
-                )
-              }}
+            <ComparisonDocument
+              html={frame.html}
+              width={width}
+              height={height}
+              title={letter + ' · ' + frame.name}
+              density={ratio > 1 ? 2 : 1}
             />
-          </div>
+          </ComparisonArtwork>
         ) : (
           <span role="status" className="text-body text-ink-soft">
             {t(!frame ? 'stage.compareMissing' : ready ? 'panels.layersEmptyFrame' : 'common.loading')}
@@ -321,19 +247,6 @@ function Pane({ id, letter, visible, zoom, point, scale, pan, actionRef, reveal 
       </div>
     </section>
   )
-}
-
-function clamp(value: number) {
-  return Math.min(1, Math.max(0, value))
-}
-
-function offset(at: number, length: number, available: number) {
-  return Math.min(0, Math.max(available - length, available / 2 - at * length))
-}
-
-function panAxis(at: number, delta: number, length: number, available: number) {
-  if (length <= available || !delta) return at
-  return clamp((available / 2 - offset(at, length, available) + delta) / length)
 }
 
 /** Use the canvas renderer without registering a second editor for this ID.
