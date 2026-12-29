@@ -6,10 +6,11 @@
    The Orbit is the built-in agent, run as the desktop app runs it on a Claude Plan: the run queues a card on
    the canvas, plays the desktop shell's part (polls the relay for the job, runs Claude Code with the job's system
    prompt, the job's run-scoped MCP endpoint and the flags of desktop/src-tauri/src/claude.rs, plus --no-chrome,
-   reports the result), so the prompt, the tools and the instructions are the Orbit's own. */
+   reports the result). The optional Codex runner uses this same relay with Orbit's instructions as Codex
+   developer instructions. This tests the workflow, not the native ChatGPT provider. */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -195,12 +196,15 @@ async function runClaude(
   }
 }
 
-interface ClaudeRun {
-  model: string
+interface ToolRun {
   url: string
   token: string
   prompt: string
   system?: string
+}
+
+interface ClaudeRun extends ToolRun {
+  model: string
   effort?: string
 }
 
@@ -210,51 +214,77 @@ const claude = (id: string, label: string, model: string): Agent => ({
   run: (ctx) => runClaude(ctx, { model, url: `${ctx.mcp}/mcp`, token: ctx.key, prompt: ctx.prompt }),
 })
 
+// One reference for both Codex paths, independent of account and deployment defaults.
+const CODEX = { model: 'gpt-6.3-astra', effort: 'high' } as const
+
 /** Codex with no user config (its other MCP servers, plugins and hooks stay out) and its own tools switched off;
  *  its ChatGPT sign-in is read from CODEX_HOME as usual. */
-const codex = (model: string): Agent => ({
+const codex: Agent = {
   id: 'codex',
-  label: `Codex ${model}`,
-  async run(ctx) {
-    const off = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'in_app_browser', 'computer_use']
-    const args = [
-      'exec',
-      '--json',
-      '--ephemeral',
-      '--skip-git-repo-check',
-      '--ignore-user-config',
-      '--sandbox',
-      'read-only',
-      '-m',
-      model,
-      ...['image_generation', 'hooks', 'multi_agent', ...off].flatMap((feature) => ['--disable', feature]),
-      '-c',
-      'web_search="disabled"',
-      '-c',
-      `mcp_servers.tondo.url="${ctx.mcp}/mcp"`,
-      '-c',
-      'mcp_servers.tondo.bearer_token_env_var="TONDO_AGENT_EVAL_KEY"',
-      /* the tools that say they rewrite or delete (set_frame_html, delete_component) wait for an approval a
+  label: `Codex ${CODEX.model} (${CODEX.effort})`,
+  run: (ctx) => runCodex(ctx, { url: `${ctx.mcp}/mcp`, token: ctx.key, prompt: ctx.prompt }),
+}
+
+async function runCodex(ctx: RunContext, { url, token, prompt, system }: ToolRun): Promise<RunOutput> {
+  const writeRecord = (reasoningOutputTokens?: number) => {
+    const record = { ...CODEX, tools: system === undefined ? 'public-mcp' : 'orbit-relay', reasoningOutputTokens }
+    writeFileSync(path.join(ctx.dir, 'codex.json'), JSON.stringify(record, null, 2) + '\n')
+  }
+  writeRecord()
+  const last = path.join(ctx.dir, 'last.txt')
+  if (system) writeFileSync(path.join(ctx.dir, 'system.md'), system)
+  const off = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'in_app_browser', 'computer_use']
+  const args = [
+    'exec',
+    '--json',
+    '--ephemeral',
+    '--skip-git-repo-check',
+    '--ignore-user-config',
+    '--sandbox',
+    'read-only',
+    '-m',
+    CODEX.model,
+    '-c',
+    `model_reasoning_effort="${CODEX.effort}"`,
+    '--output-last-message',
+    last,
+    ...(system ? ['-c', `developer_instructions=${JSON.stringify(system)}`] : []),
+    ...['image_generation', 'hooks', 'multi_agent', ...off].flatMap((feature) => ['--disable', feature]),
+    '-c',
+    'web_search="disabled"',
+    '-c',
+    `mcp_servers.tondo.url="${url}"`,
+    '-c',
+    'mcp_servers.tondo.bearer_token_env_var="TONDO_AGENT_EVAL_KEY"',
+    /* the tools that say they rewrite or delete (set_frame_html, delete_component) wait for an approval a
          headless run cannot give, and are cancelled: approved, as a person at the prompt would */
-      '-c',
-      'mcp_servers.tondo.default_tools_approval_mode="approve"',
-      '-',
-    ]
-    /* through a shell on Windows, where an npm install is a .cmd launcher */
-    const { code, stdout } = await runCommand('codex', args, {
-      dir: ctx.dir,
-      signal: ctx.signal,
-      input: ctx.prompt,
-      env: { TONDO_AGENT_EVAL_KEY: ctx.key },
-      shell: true,
-    })
-    if (code === null) return { ok: false, failure: 'stopped at the time limit' }
-    const failed = lines(stdout).find((event) => event.type === 'turn.failed' || event.type === 'error')
-    return code === 0 && !failed
-      ? { ok: true }
-      : { ok: false, failure: failed ? JSON.stringify(failed).slice(0, 300) : `codex exited ${code}` }
-  },
-})
+    '-c',
+    'mcp_servers.tondo.default_tools_approval_mode="approve"',
+    '-',
+  ]
+  /* through a shell on Windows, where an npm install is a .cmd launcher */
+  const { code, stdout } = await runCommand('codex', args, {
+    dir: ctx.dir,
+    signal: ctx.signal,
+    input: prompt,
+    env: { TONDO_AGENT_EVAL_KEY: token },
+    shell: true,
+  })
+  const events = lines(stdout)
+  const usage = events.find((event) => event.type === 'turn.completed')?.usage
+  if (
+    usage &&
+    typeof usage === 'object' &&
+    'reasoning_output_tokens' in usage &&
+    typeof usage.reasoning_output_tokens === 'number'
+  )
+    writeRecord(usage.reasoning_output_tokens)
+  if (code === null) return { ok: false, failure: 'stopped at the time limit' }
+  const failed = events.find((event) => event.type === 'turn.failed' || event.type === 'error')
+  return code === 0 && !failed
+    ? { ok: true, text: existsSync(last) ? readFileSync(last, 'utf8') : undefined }
+    : { ok: false, failure: failed ? JSON.stringify(failed).slice(0, 300) : `codex exited ${code}` }
+}
 
 /** Where agy keeps the schemas of the tondo server's tools: it loads MCP tools lazily, naming them to the model and
  *  leaving each one's schema in a file here for the agent to read before it calls the tool (all of tondo's tools
@@ -314,12 +344,15 @@ const antigravity = (model: string): Agent => ({
   },
 })
 
-/** The Orbit on a Claude Plan: the eval account's Plan is switched on with `model`, the run plays the desktop. */
-const tondoAgent = (model: string, effort: string): Agent => ({
+// The local desktop relay requires a Claude Plan slot on the disposable
+// account. Only the eval client chooses the CLI that consumes that job.
+const RELAY_MODEL = 'claude-opus-5-5'
+export const tondoAgent = (runner: 'claude' | 'codex'): Agent => ({
   id: 'tondo-agent',
-  label: `Orbit (Claude Plan, ${model})`,
+  label:
+    runner === 'codex' ? `Orbit (Codex relay, ${CODEX.model}, ${CODEX.effort})` : `Orbit (Claude Plan, ${RELAY_MODEL})`,
   async run(ctx) {
-    await ctx.api('PUT', '/api/local-agent', { enabled: true, model, effort })
+    await ctx.api('PUT', '/api/local-agent', { enabled: true, model: RELAY_MODEL, effort: 'medium' })
     const deviceId = randomUUID()
     await ctx.api('POST', '/api/canvases/' + ctx.canvasId + '/cards', {
       title: ctx.prompt,
@@ -336,14 +369,16 @@ const tondoAgent = (model: string, effort: string): Agent => ({
     /* the relay counts a run as lost after 45 s without a poll */
     const beat = setInterval(() => void poll().catch(() => undefined), 3000)
     try {
-      const output = await runClaude(ctx, {
-        model: job.model,
-        effort: job.effort,
+      const request = {
         url: `${ctx.mcp}/local-agent/mcp/${job.id}`,
         token: job.token,
         prompt: job.prompt,
         system: job.system,
-      })
+      }
+      const output =
+        runner === 'codex'
+          ? await runCodex(ctx, request)
+          : await runClaude(ctx, { ...request, model: job.model, effort: job.effort })
       await ctx.api('POST', `/api/local-agent/finish/${job.id}`, {
         deviceId,
         success: output.ok,
@@ -363,8 +398,8 @@ export const AGENTS: Agent[] = [
   claude('haiku', 'Claude Code Haiku 4.5', 'claude-haiku-4-5-20251001'),
   /* the subscription's default model */
   antigravity('gemini-4-neon-high'),
-  codex('gpt-6.2-sol'),
-  tondoAgent('claude-opus-5-5', 'medium'),
+  codex,
+  tondoAgent('claude'),
 ]
 
 /** Where runs are kept: outside the repo, one folder per eval. */

@@ -31,7 +31,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { AGENTS, RUNS, type Agent, type RunContext } from './agents.ts'
+import { AGENTS, RUNS, tondoAgent, type Agent, type RunContext } from './agents.ts'
 import { readCanvas, seedCanvas, type CanvasState } from './canvas.ts'
 import { launchBrowser } from '../../server/screenshot.ts'
 import { startProxy, tally } from './proxy.ts'
@@ -46,6 +46,7 @@ const PASSWORD = 'password12345'
 const { values } = parseArgs({
   options: {
     suite: { type: 'string' },
+    'orbit-runner': { type: 'string' },
     tasks: { type: 'string' },
     agents: { type: 'string' },
     repeat: { type: 'string', default: '1' },
@@ -65,7 +66,13 @@ if (values.suite !== undefined && !['design', 'components'].includes(values.suit
   throw new Error('Choose --suite design or --suite components')
 const design = values.suite === 'design'
 const tasks = pick(design ? DESIGN_TASKS : TASKS, values.tasks, 'task')
-const agents = pick(AGENTS, values.agents, 'agent')
+const runner = values['orbit-runner']
+if (runner !== undefined && runner !== 'codex' && runner !== 'claude')
+  throw new Error('Choose --orbit-runner codex or claude')
+const selected = pick(AGENTS, values.agents, 'agent')
+if (runner && (!values.agents || !selected.some((agent) => agent.id === 'tondo-agent')))
+  throw new Error('--orbit-runner requires selecting tondo-agent in --agents')
+const agents = selected.map((agent) => (agent.id === 'tondo-agent' && runner ? tondoAgent(runner) : agent))
 const repeat = Number(values.repeat)
 if (!Number.isSafeInteger(repeat) || repeat < 1)
   throw new Error(`--repeat must be a positive integer, not ${values.repeat}`)
@@ -160,7 +167,10 @@ async function run(task: Task, agent: Agent, n: number): Promise<Result> {
   mkdirSync(dir, { recursive: true })
   const canvasId = await seedCanvas(base, key.secret, `${task.id} · ${agent.label} · ${n}`, signal, design)
   const before = await readCanvas(base, key.secret, canvasId, signal)
-  const prompt = `My Tondo canvas: ${app.url}/c/${canvasId}\n\n${task.prompt}`
+  // Orbit already has the canvas in its relay job. A synthetic link in the
+  // brief can be mistaken for a request to research the editor itself.
+  const prompt =
+    agent.id === 'tondo-agent' ? task.prompt : `My Tondo canvas: ${app.url}/c/${canvasId}\n\n${task.prompt}`
   const started = performance.now()
   const output = await agent
     .run({ prompt, canvasId, mcp: proxy.url(name), key: key.secret, api, dir, signal })
@@ -233,7 +243,7 @@ function row(label: string, agent: Agent, results: Result[]): string {
 
 function table(results: Result[]): string {
   const lines = [
-    '| task | agent | done | written out | refused | retries | tool calls | time | cost |',
+    `| task | agent | ${design ? 'delivered' : 'done'} | written out | refused | retries | tool calls | time | cost |`,
     '| ---- | ----- | ---- | ----------- | ------- | ------- | ---------- | ---- | ---- |',
   ]
   for (const task of tasks)
@@ -258,15 +268,15 @@ function table(results: Result[]): string {
       '',
       '## Render checks',
       '',
-      'Delivery and layout diagnostics only. Review each run’s frame images against the prompt for creative quality.',
+      'Creative review pending. Judge the final images separately. The first check counts successful frame creations before the first screenshot of a delivered frame, in response order.',
       '',
-      '| Task | Agent | Run | Frames checked by agent / captured | Layout candidates | Visual hints |',
-      '| ---- | ----- | --- | ---------------------------------- | ----------------- | ------------ |',
+      '| Task | Agent | Run | Frames checked by agent / captured | Creates before first check | Layout candidates | Visual hints |',
+      '| ---- | ----- | --- | ---------------------------------- | -------------------------- | ----------------- | ------------ |',
     )
     for (const { task, agent, run, review } of results) {
       if (review)
         lines.push(
-          `| ${task} | ${agent} | ${run} | ${review.checked}/${review.captured} | ${review.problemCount} | ${review.hints} |`,
+          `| ${task} | ${agent} | ${run} | ${review.checked}/${review.captured} | ${review.createsBeforeFirstScreenshot ?? 'none'} | ${review.problemCount} | ${review.hints} |`,
         )
     }
   }

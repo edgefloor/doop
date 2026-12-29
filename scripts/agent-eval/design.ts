@@ -72,6 +72,17 @@ export async function designEvidence(
   dir: string,
   signal: AbortSignal,
 ) {
+  // The proxy records completed calls. Only count successful screenshot
+  // responses for delivered frames, excluding references and failed calls.
+  const checks = new Map<string, number>()
+  let creates = 0
+  for (const call of calls) {
+    if (call.error) continue
+    if (call.tool === 'create_frame') creates++
+    const id = call.args.frame_id
+    if (typeof id === 'string' && ['screenshot_frame', 'get_frame_screenshot'].includes(call.tool) && !checks.has(id))
+      checks.set(id, creates)
+  }
   const tiles = []
   const frames = []
   let problemCount = 0
@@ -93,16 +104,13 @@ export async function designEvidence(
     const report = await mcp<FrameInspection>(base, key, 'inspect_frame', args, signal)
     problemCount += report.problemCount
     broken ||= report.problems.some((problem) => problem.type === 'broken-image')
-    const checked = calls.some(
-      (call) =>
-        !call.error &&
-        ['screenshot_frame', 'get_frame_screenshot'].includes(call.tool) &&
-        call.args.frame_id === frame.id,
-    )
+    const checked = checks.has(frame.id)
     frames.push({ number, id: frame.id, name: frame.name, checked, problems: report.problems })
   }
   const hints = await reviewSignals(tiles)
+  const firstChecks = canvas.frames.flatMap(({ id }) => checks.get(id) ?? [])
   const metrics = {
+    createsBeforeFirstScreenshot: firstChecks.length ? Math.min(...firstChecks) : null,
     captured: frames.length,
     checked: frames.filter((frame) => frame.checked).length,
     problemCount,

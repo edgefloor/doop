@@ -44,9 +44,22 @@ it.skipIf(!findBrowserPath())(
     const noLook = async () => []
     expect(await phone.check(before, before, noLook)).toContain('Expected 2')
     expect(await phone.check(before, after, noLook)).toBeUndefined()
-    const calls = [{ tool: 'screenshot_frame', args: { frame_id: after.frames[0]!.id }, writtenOut: false }]
+    const create = { tool: 'create_frame', args: {}, writtenOut: false }
+    const check = { tool: 'screenshot_frame', args: { frame_id: after.frames[0]!.id }, writtenOut: false }
+    const calls = [
+      { ...create, error: 'rejected' },
+      { ...check, args: { frame_id: 'reference' } },
+      { ...check, error: 'renderer unavailable' },
+      create,
+      check,
+      create,
+      check,
+    ]
     const result = await designEvidence(base, secret, after, calls, dir, signal)
-    expect(result).toMatchObject({ broken: false, metrics: { captured: 2, checked: 1 } })
+    expect(result).toMatchObject({
+      broken: false,
+      metrics: { captured: 2, checked: 1, createsBeforeFirstScreenshot: 1 },
+    })
     expect(readFileSync(path.join(dir, 'review.json'), 'utf8')).toContain('nearly identical')
     expect(await sharp(path.join(dir, 'frame-2.jpg')).metadata()).toMatchObject({ width: 1080, height: 1350 })
   },
