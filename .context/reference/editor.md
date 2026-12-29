@@ -257,8 +257,10 @@ page: [INDEX.md](INDEX.md).
 - The canvas's layout follows the window's width and the pointer (`readCanvasLayout` in `src/hooks/use-mobile.ts`;
   `phone:` and `desktop:` in CSS): `wide` past 900px, on a touch screen too; `narrow` from 640 to 900px with a mouse or
   trackpad, the desktop editor in a split pane; `phone` under 640px, or up to 900px on a touch screen, with the tool
-  rail along the bottom and panels as sheets. A narrow window folds Import, Export, Share and Present into the bar's •••
-  menu and shows one side panel at a time: opening one closes Layers and Agents (`roomForPanel` in the store), and the
+  rail along the bottom and panels as sheets. On entering the phone layout, panels wait for an open dialog to close
+  before becoming sheets. If both right panels were open, closing Agents reveals the Inspector. A narrow window folds
+  Import, Export, Share and Present into the bar's ••• menu and shows one side panel at a time. Opening one closes
+  Layers and Agents (`roomForPanel` in the store), and the
   properties of what is picked wait while either is open. It starts with Layers closed; opening or closing Layers there
   is not remembered (`resetLayersOpen`), so a wide window keeps its own choice. Tests: `canvasLayout.browser.test.ts`,
   `canvasLayout.test.tsx`, `canvasToolRail.browser.test.ts`.
