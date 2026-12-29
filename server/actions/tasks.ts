@@ -1,3 +1,4 @@
+import { recordStatus } from '../orbit/activity.ts'
 import { nanoid } from 'nanoid'
 import { isAgentsTask } from '../../shared/agentIdentity.ts'
 import { isJobWorker } from '../../shared/agents.ts'
@@ -29,6 +30,7 @@ function failJob(task: AgentTask, now: number, cause: string) {
  *  work whose board cards already are the tasks (a repo import), so a failed
  *  card never leaves a narration behind that reads as finished work. */
 export function narrateAgent(canvasId: string, actor: Actor, status: string, frameId?: string | null) {
+  recordStatus(actor, status)
   agentTouch(canvasId, actor, frameId, status.trim() || null)
 }
 
@@ -43,6 +45,7 @@ function setAgentStatusNow(
   options: { failed?: boolean; frameId?: string | null } = {},
 ) {
   const clean = status.trim()
+  if (clean) recordStatus(actor, clean)
   agentTouch(canvasId, actor, options.frameId, clean || null)
 
   /* board cards stay open until explicitly completed — a status change

@@ -9,6 +9,7 @@ export async function executeGuardedBatch<T, R>(
     blocked: (item: T) => string | undefined
     skipped: (item: T, reason: string) => R
     priority?: (item: T) => number
+    parallelRead?: (item: T) => boolean
   },
 ): Promise<R[]> {
   const order = items.map((item, index) => ({ item, index }))
@@ -18,9 +19,22 @@ export async function executeGuardedBatch<T, R>(
   }
 
   const results = Array.from<R>({ length: items.length })
-  for (const { item, index } of order) {
+  const run = async ({ item, index }: (typeof order)[number]) => {
     const reason = options.blocked(item)
     results[index] = reason ? options.skipped(item, reason) : await options.execute(item)
+  }
+  // Drain a small group before the next write, even if a sibling fails.
+  const read = options.parallelRead
+  for (let i = 0; i < order.length;) {
+    if (!read?.(order[i]!.item)) {
+      await run(order[i++]!)
+      continue
+    }
+    const start = i++
+    while (i < order.length && i - start < 3 && read(order[i]!.item)) i++
+    const settled = await Promise.allSettled(order.slice(start, i).map(run))
+    const failure = settled.find((item) => item.status === 'rejected')
+    if (failure) throw failure.reason
   }
   return results
 }

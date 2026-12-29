@@ -1,4 +1,4 @@
-import { PHOTO_SEARCH_DESCRIPTION } from '../../guide.ts'
+import { BACKGROUND_DESCRIPTION, PHOTO_SEARCH_DESCRIPTION } from '../../guide.ts'
 import { photoResults, backgroundResults, logoResults } from '../../visualSearch.ts'
 import { env } from '../../env.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -64,7 +64,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
             { type: 'image' as const, data: image.preview.data, mimeType: image.preview.mime },
             {
               type: 'text' as const,
-              text: 'Preview above — judge it before embedding. If it misses, refine the prompt (say what was wrong) rather than regenerating blind. The URL is permanent and safe to reference in any frame.',
+              text: 'Preview above. The URL is permanent and safe to reference in any frame.',
             },
           ],
         }
@@ -112,8 +112,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
     'list_backgrounds',
     {
       title: 'List backgrounds',
-      description:
-        'Browse a curated library of premium backgrounds for hero sections, section bands and bento tiles — soft glows, grainy meshes, aurora ribbons, neon, painterly landscapes — as a page of thumbnails you look at, each with palette hexes and a ready-to-paste CSS line that includes a legibility scrim. Reach for it when a hero or full-bleed section wants atmosphere, depth or a focal glow; a quiet typographic design can stay flat, but a default two-stop gradient is rarely right. Filter by tone (light/dark — match your copy color), slot and style; an optional query ("warm sunset", "dark teal") only reorders. Then decide like a designer: does one of these genuinely fit the frame\'s style and palette? If yes, use it and put the copy in its text_zone. If not, call again with a different filter, or draw the background yourself.',
+      description: BACKGROUND_DESCRIPTION,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.list_backgrounds,
@@ -122,10 +121,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
       },
     },
     async ({ query, tone, style, slot, count, canvas_id, agent_name }) => {
-      if (!backgrounds.backgroundsEnabled())
-        return err(
-          'the background library is empty on this server — draw the background as CSS (layered radial-gradients with a grain overlay) instead',
-        )
+      if (!backgrounds.backgroundsEnabled()) return err('the background library is empty on this server')
       try {
         const content = await backgroundResults({ query, tone, style, slot, count })
         if (!content)

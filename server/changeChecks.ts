@@ -13,8 +13,6 @@ interface ComponentCheck {
   frameIds: Set<string>
   /** looked at since its last change */
   verified: boolean
-  /** that look reached the model (a screenshot on the last turn never did) */
-  seen: boolean
 }
 
 /** A component change as a tool reports it (server/componentTools.ts `ToolResult.changed`). */
@@ -32,8 +30,6 @@ export interface CheckState {
   /** frames the run must look at without having written them (imported sources) */
   verificationFrames: Set<string>
   verifiedFrames: Set<string>
-  /** verified frames whose screenshots reached the model */
-  seenVerified: Set<string>
   componentChecks: Map<string, ComponentCheck>
   /** false: the model cannot see images, so nothing has to be looked at */
   vision: boolean
@@ -52,10 +48,9 @@ export function noteFrameChange(state: CheckState, frameId: string) {
   unverifyFrame(state, frameId)
 }
 
-/** A change to a frame undoes every check of it, seen or not. */
-export function unverifyFrame(state: Pick<CheckState, 'verifiedFrames' | 'seenVerified'>, frameId: string) {
+/** A change to a frame invalidates its earlier checks. */
+export function unverifyFrame(state: Pick<CheckState, 'verifiedFrames'>, frameId: string) {
   state.verifiedFrames.delete(frameId)
-  state.seenVerified.delete(frameId)
 }
 
 /** A component the run changed: one new look is due. One with no frames to show (a deletion,
@@ -66,7 +61,6 @@ export function noteComponentChange(state: CheckState, change: ComponentChange) 
     name: change.name,
     frameIds: new Set(change.frameIds),
     verified: false,
-    seen: false,
   })
 }
 
@@ -83,25 +77,14 @@ export function noteComponentScreenshot(state: CheckState, componentId: string) 
   if (check) check.verified = true
 }
 
-/** Every result so far reached the model: an API turn starts, or the harness asks for a call. */
-export function markChecksSeen(state: CheckState) {
-  state.seenVerified = new Set(state.verifiedFrames)
-  for (const check of state.componentChecks.values()) check.seen = check.verified
-}
-
-/** What is still unchecked; frames gone from the canvas never count. `seen`: only looks the model saw. */
-export function unchecked(
-  state: CheckState,
-  onCanvas: (frameId: string) => boolean,
-  { seen = false }: { seen?: boolean } = {},
-): Unchecked[] {
+// A removed frame has no outstanding capture.
+export function unchecked(state: CheckState, onCanvas: (frameId: string) => boolean): Unchecked[] {
   if (!state.vision) return []
-  const looked = seen ? state.seenVerified : state.verifiedFrames
   const frames = [...new Set([...state.mutatedFrames, ...state.verificationFrames])]
-    .filter((id) => !looked.has(id) && onCanvas(id))
+    .filter((id) => !state.verifiedFrames.has(id) && onCanvas(id))
     .map((id) => ({ frameIds: [id] }))
   const components = [...state.componentChecks].flatMap(([id, check]) => {
-    if (seen ? check.seen : check.verified) return []
+    if (check.verified) return []
     const frameIds = [...check.frameIds].filter(onCanvas)
     return frameIds.length ? [{ frameIds, component: { id, name: check.name } }] : []
   })
@@ -118,8 +101,7 @@ const FRAMES_NAMED = 4
 
 /** What is left, as the line a tool result ends with. `nameOf` gives a frame's name. */
 export function stillToCheck(items: readonly Unchecked[], nameOf: (frameId: string) => string): string {
-  if (!items.length)
-    return 'All required screenshots are captured. Compare them to the brief, fix any visible issues in scope and recheck after edits.'
+  if (!items.length) return 'All required screenshots are captured.'
   const frame = (id: string) => `"${nameOf(id)}" (${id})`
   const parts = items.map((item) => {
     if (!item.component) return `screenshot_frame ${frame(item.frameIds[0]!)}`

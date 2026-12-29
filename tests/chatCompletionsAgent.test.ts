@@ -146,12 +146,24 @@ describe('fromCompletion', () => {
     })
   })
 
-  it('degrades malformed tool arguments to an empty call', () => {
-    const res = fromCompletion(
-      { choices: [{ message: { tool_calls: [{ id: 'c', function: { name: 'create_frame', arguments: '{oops' } }] } }] },
-      'OpenRouter',
-    )
-    expect(res.content[0]).toMatchObject({ type: 'tool_use', input: {} })
+  it('never dispatches malformed or truncated calls with default arguments', () => {
+    const message = { tool_calls: [{ id: 'c', function: { name: 'create_frame', arguments: '{oops' } }] }
+    expect(() => fromCompletion({ choices: [{ message }] }, 'OpenRouter')).toThrow('Malformed tool arguments')
+    expect(fromCompletion({ choices: [{ message, finish_reason: 'length' }] }, 'OpenRouter')).toMatchObject({
+      stop_reason: 'max_tokens',
+      content: [],
+    })
+  })
+
+  it('rejects missing call IDs and names instead of inventing them', () => {
+    for (const call of [
+      { function: { name: 'create_frame', arguments: '{}' } },
+      { id: 'call', function: { arguments: '{}' } },
+    ]) {
+      expect(() => fromCompletion({ choices: [{ message: { tool_calls: [call] } }] }, 'X')).toThrow(
+        'Missing tool call ID or name',
+      )
+    }
   })
 
   it('reports a truncated turn as max_tokens', () => {

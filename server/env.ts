@@ -182,6 +182,8 @@ const schema = {
 
   /* ------------------------------------------------ resident agents */
   TONDO_ORBIT_ENABLED: bool({ default: true }),
+  TONDO_ORBIT_HOST_USER_ID: str({ default: undefined }),
+  TONDO_ORBIT_HOST_DIR: str({ default: 'data/orbit-workspaces' }),
   TONDO_ORBIT_CODE_MODE: bool({ default: false }),
   TONDO_AGENT_PROVIDER: str({ choices: ['anthropic', 'azure', 'mistral'], default: 'anthropic' }),
   ANTHROPIC_API_KEY: str({ default: undefined }),
@@ -487,4 +489,9 @@ export function windowsBrowserDirectories(): string[] {
  *  the server itself parses once at boot. */
 export function reloadEnv(): void {
   env = parse()
+}
+
+/** Inherit the service's executable search path without passing the server environment. */
+export function hostExecutablePath() {
+  return process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'
 }

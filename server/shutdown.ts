@@ -1,3 +1,4 @@
+import { stopHostRuns } from './orbit/hostAccess.ts'
 import { flushSignals } from './glassray.ts'
 import { env } from './env.ts'
 import type http from 'node:http'
@@ -58,7 +59,7 @@ export function installShutdown() {
     }, env.SHUTDOWN_LIMIT_MS)
     stopIntake()
     const getFrame = (id: string) => store.getFrame(id)
-    Promise.all([persist.flush(getFrame), requestsFinished()])
+    Promise.all([persist.flush(getFrame), requestsFinished(), stopHostRuns()])
       .then(async ([waiting]) => {
         // A request can still queue a reaction while shutdown is waiting for it.
         await Promise.all([persist.flush(getFrame), flushSignals()])

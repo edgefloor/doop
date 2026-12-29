@@ -4,7 +4,7 @@ const importerMocks = vi.hoisted(() => ({ importPage: vi.fn() }))
 
 vi.mock('../server/importer.ts', () => ({ importPage: importerMocks.importPage }))
 
-import { viewWebsite } from '../server/website.ts'
+import { viewWebsite, referencedUrls } from '../server/website.ts'
 import { WebsiteCaptureUnavailableError } from '../server/websiteAccess.ts'
 
 beforeEach(() => {
@@ -53,4 +53,18 @@ describe('read-only website view', () => {
 
     await expect(viewWebsite('https://example.com')).rejects.toBeInstanceOf(WebsiteCaptureUnavailableError)
   })
+})
+
+it('keeps canvas links and sample domains out of website research prompts', () => {
+  const request = [
+    'My Tondo canvas: http://demo.tondo.localhost:4301/c/123',
+    'See https://design.demo.com/c/abc?page=home. Show studio.example and domain.test.',
+    'Use gabikertjebol.hu, https://www.apple.com/iphone/ and https://shop.demo.com/c/real.',
+    'Ignore image.png and https://shop.demo.com/photo.jpg?v=2.',
+  ].join('\n')
+  expect(referencedUrls(request, 'https://design.demo.com')).toEqual([
+    'gabikertjebol.hu',
+    'https://www.apple.com/iphone/',
+    'https://shop.demo.com/c/real',
+  ])
 })

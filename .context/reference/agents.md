@@ -86,8 +86,8 @@ page: [INDEX.md](INDEX.md).
   surviving frame that task touched. It can follow live focus only while the task is running.
   Editors can stop a queued or working card and retry a failed or stopped one in the conversation.
   Feedback retry is for the requester. Chat marks feedback delivered when an external tool picks
-  it up. Only resident runs report feedback completion. A follow-up can be a text answer. If all
-  attempted design writes fail or a rewrite stalls without delivering work, it stays retryable.
+  it up. Only resident runs report feedback completion. A follow-up can be a text answer. A failed
+  frame edit or unfinished rewrite keeps the request retryable until corrected.
   Related frame links jump to surviving targets and frames
   touched across attempts. On phones the sheet closes to reveal the frame. A failure shows its
   reason and keeps any saved text under a disclosure, since it can belong to a prior attempt.
@@ -122,9 +122,10 @@ page: [INDEX.md](INDEX.md).
   `server/orbitRuntime.ts` loads the package on demand. Set `TONDO_ORBIT_ENABLED=false` or omit
   `packages/orbit` to run Tondo with external harnesses alone. Keep `packages/model` for model transports.
   `server/resident/session.ts` supplies Tondo prompts and verification callbacks. Orbit persists the original
-  exchange and up to four accepted follow-ups through `server/resident/conversation.ts` in `orbit_sessions`.
+  and latest accepted exchanges plus recent complete replies within a 64 KiB text budget through
+  `server/resident/conversation.ts` in `orbit_sessions`. Each run claims one card, follow-up or comment.
   Only the same requester, workspace, canvas, task, agent and provider can resume it. A legacy thread without
-  a snapshot can import its public replies. Mixed runs, automations, comments and tool results stay out.
+  a snapshot can import its public replies. Automations, comments and tool results stay out.
   On a resumed turn, current metadata for surviving frames touched by the original card follows the
   accepted exchanges. This context stays out of stored history and includes the current editor and
   frame timestamp so changes made since the original task ended are visible.
@@ -145,19 +146,21 @@ page: [INDEX.md](INDEX.md).
   syntax without adding those references to every model turn. Later pipeline stages receive the
   card's last saved reply and current metadata for surviving frames it touched. The reply can
   come from a retry. The agent checks the current design and keeps the original edit scope.
-- ChatGPT can request multiple tools in one turn. Orbit checks each call and runs them in order,
-  with imports first. Screenshots in a batch carry their call IDs. For social creative,
+- The Responses adapter keeps provider output items in memory for one run. Tool turns
+  retain encrypted reasoning and message phases. Only public exchanges enter the saved conversation.
+  Screenshots and captions remain in order inside each tool result. Orbit checks each call
+  in a batch and returns results in order. Imports run first. Up to three independent reads may overlap.
+  Earlier tool exchanges roll off together above 256 KiB of text or 8 MiB of base64 images.
+  The newest batch always stays intact. A timeout, failed frame edit or unfinished rewrite prevents
+  completion and keeps the failed run out of public conversation history.
   `screenshot_frame` with `feed_preview=true` also returns a copy up to 360px wide from the same
   render. `view_website` reports up to 12 image candidates. It accepts same-origin assets and
   HTTPS image hosts the guarded page actually loaded, with a limited set of size and format
   parameters. Larger variants in the selected responsive set and same-origin links are leads.
   Extraction makes no extra visits. Orbit offers `search_images` only with stock search configured. Successful image
   generation adds a count to the run summary. Run logs separate changed component mains from designs.
-- The default designer starts from the audience, intended action and concrete source material.
-  On vision runs the last required screenshot includes a critique of the new or rewritten designs.
-  Orbit compares up to six current renders from those captures. Routine targeted edits skip this
-  extra comparison. Ad briefs in English and Hungarian, including the original brief on follow-ups,
-  get additional guidance on concept, copy, photography and composition. Team briefs stay intact.
+- When the default agent verifies multiple changed frames, Orbit can include a numbered
+  comparison of up to six current screenshots without another render. Team briefs stay intact.
 - A blocked stylesheet on a read-only website view leaves the text and image candidates available
   with a warning about layout fidelity. Editable snapshots still require the stylesheets.
   Vision models see a small preview of raster uploads made from the bytes already fetched.
@@ -238,7 +241,8 @@ page: [INDEX.md](INDEX.md).
 - With vision enabled, Orbit checks its visual changes on cards, follow-ups and comments
   before finishing (`server/changeChecks.ts`). Frame screenshots fit the whole design within
   7000 × 4000 pixels. `inspect_frame` measures layout at the full design height, including fixed
-  elements and height-dependent styles. For a single standalone prompt asking only for an answer,
+  elements and height-dependent styles.
+  For a single standalone prompt asking only for an answer,
   review or pause, or when the intended target remains ambiguous, a non-reviewer can call `finish_without_changes` with its reply after reads, status updates or
   reports to Tondo. An attempted edit rules this out, even if it failed. Typing “stop” queues a
   prompt like any other. The Stop button stops the actual card. Tests: `residentChecks.test.ts`, `stopCard.test.ts`.
@@ -303,7 +307,7 @@ page: [INDEX.md](INDEX.md).
   contact sheet of up to six current matches, with positions, dimensions and revisions in the listing.
   Canvas numbers stay stable across filters. Coordinates give page order. The full composition
   fits a 512 px edge, including the footer. These previews do not count as verification of an edit.
-  `server/designReview.ts` supplies shared guidance and flags uniform or very similar thumbnail
+  `server/designReview.ts` flags uniform or very similar thumbnail
   samples in `reviewHints` for inspection. Orbit applies the same checks to its existing screenshots
   and rejects a capture if the frame or its design dependencies changed while it rendered. Text-only and code mode calls use the ordinary listing. Tests in `mcpFrameDiscovery.test.ts`
   and `residentChecks.test.ts` cover limits, stale results and cancellation.

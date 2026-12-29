@@ -16,6 +16,9 @@ export interface ChatTurn {
   canRetry?: boolean
   /** This account can continue the exchange if it can edit the canvas. */
   canReply: boolean
+  orbitAttempt?: string
+  guidance?: AgentTask['guidance']
+  activity?: AgentTask['orbitActivity']
   at: number
   /** who asked, and whether it was this account */
   from: string
@@ -78,6 +81,9 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       taskId: task.id,
       taskText: task.status,
       canReply,
+      ...(mine && task.orbitAttempt && !task.failedAt && !task.endedAt && { orbitAttempt: task.orbitAttempt }),
+      ...(task.orbitActivity && { activity: task.orbitActivity }),
+      ...(task.guidance && { guidance: task.guidance }),
       at: task.startedAt,
       from: task.queuedBy ?? '',
       mine,
@@ -101,6 +107,9 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       taskText: card.text,
       canRetry: card.canReply && mine && !!fb.failedAt,
       canReply: card.canReply && mine && !!fb.completedAt && !fb.failedAt,
+      ...(mine && fb.orbitAttempt && !fb.failedAt && !fb.completedAt && { orbitAttempt: fb.orbitAttempt }),
+      ...(fb.orbitActivity && { activity: fb.orbitActivity }),
+      ...(fb.guidance && { guidance: fb.guidance }),
       at: fb.at,
       from: fb.from,
       mine,

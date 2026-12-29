@@ -133,6 +133,23 @@ it('loads markup references on demand without treating a guide read as an edit',
   ).toBe(true)
 })
 
+it('leaves verification pending without prescribing when to inspect a series', async () => {
+  const state = resident.newRunState({ vision: true, designProofs: new Map() })
+  const create = (s: RunState, name: string) =>
+    exec(s, 'create_frame', {
+      name,
+      width: 390,
+      height: 844,
+      html: page('<main><h1>Review the delivery address</h1></main>'),
+    })
+  const first = await create(state, 'Address')
+  expect(first).not.toContain('first complete design')
+  expect(await create(state, 'Confirmation')).not.toContain('first complete design')
+  expect(pending(state)).toHaveLength(2)
+  expect(await create(runState(false), 'Receipt')).not.toContain('first complete design')
+  expect(screenshot.renderFrame).not.toHaveBeenCalled()
+})
+
 it('checks the capture delay before rendering a frame for the agent', async () => {
   const state = runState()
   const invalid = await resident.execTool(
@@ -631,9 +648,9 @@ describe('a run on the Claude Plan', () => {
     ['still fails a change nobody looked at', () => [editNotes()], /could not verify/],
     /* a later call means the screenshot's answer reached the model */
     [
-      'takes a run stopped at its limit after its check was seen',
+      'never invents a successful reply when the harness hits its limit',
       () => [squareCorners(), shot(poolId), call('get_component', { component: 'Button' })],
-      undefined,
+      /hit its limit/,
       LIMIT,
     ],
     ['does not count a screenshot the limit cut off', () => [squareCorners(), shot(poolId)], /hit its limit/, LIMIT],
@@ -806,7 +823,7 @@ describe('finishing a card', () => {
       }),
     }
     const card = await runCard(model, given, another)
-    return { card, results, prompt: nudges[0], nudges: nudges.slice(1) }
+    return { card, results, prompt: nudges[0], nudges: nudges.slice(1), system: model.run.mock.calls[0]?.[0].system }
   }
 
   it('compares a new interface across screens without a campaign keyword or a second capture', async () => {
@@ -846,8 +863,8 @@ describe('finishing a card', () => {
       { status: 'Készíts két képernyőt időpontfoglaláshoz.' },
     )
     expect(card.failureReason).toBeUndefined()
-    expect(requests[2]).toContain('Design review of')
-    expect(requests[2]).toContain('continuity')
+    expect(requests[2]).toContain('Frame comparison:')
+    expect(requests[2]).not.toContain('Check continuity')
     expect(requests[2]).not.toContain('Feed review')
     expect(screenshot.renderFrame).toHaveBeenCalledTimes(2)
   })
@@ -869,11 +886,14 @@ describe('finishing a card', () => {
       call('edit_frame_html', { frame_id: frame.id, old_str: 'Draft', new_str: frame.name }),
     )
     const checks = ads.map((frame) => call('screenshot_frame', { frame_id: frame.id, feed_preview: true }))
-    const { card, results, nudges } = await onApi([changes, checks], {
+    const { card, results, nudges, system } = await onApi([changes, checks], {
       status: 'Update four social ads for example.com',
     })
     expect(card.failureReason).toBeUndefined()
     expect(nudges).toEqual([])
+    expect(JSON.stringify(system)).not.toMatch(
+      /When the brief calls for ad creative|For original work, choose|For a new series/,
+    )
     expect(screenshot.renderFrame).toHaveBeenCalledTimes(4)
     for (const check of checks) {
       const blocks = results.find((result) => result.tool_use_id === check.id)?.content
@@ -881,7 +901,8 @@ describe('finishing a card', () => {
       expect(blocks.filter((block) => block.type === 'image')).toHaveLength(check === checks.at(-1) ? 3 : 2)
     }
     const last = results.at(-1)!
-    expect(text(last)).toContain('Art direction check')
+    expect(text(last)).toContain('Frame comparison:')
+    expect(text(last)).not.toContain('Art direction check')
     expect(text(last)).toContain('nearly identical')
     for (const frame of ads) expect(text(last)).toContain(frame.id)
     const sheet = Array.isArray(last.content) && last.content.filter((block) => block.type === 'image').at(-1)
@@ -969,7 +990,7 @@ describe('finishing a card', () => {
     const review = { status: 'Please review this design.' }
     expect((await onPlan([noChange()], review)).prompt).toContain('finish_without_changes')
     expect((await onApi([[noChange()]], review)).prompt).toContain('finish_without_changes')
-    expect((await onApi([], review, true)).prompt).not.toContain('finish_without_changes')
+    expect((await onApi([], review, true)).prompt).toContain('finish_without_changes')
   })
 
   it('can clarify a request with duplicate targets before editing, in Orbit and a desktop harness', async () => {
@@ -1058,8 +1079,46 @@ describe('finishing a card', () => {
 
   it('does not let a review excuse a second queued request', async () => {
     const { card, results } = await onApi([[noChange()]], { status: 'Review only' }, true)
-    expect(results[0]?.is_error).toBe(true)
-    expect(card.failureReason).toMatch(/without changing/)
+    expect(results[0]?.is_error).toBeFalsy()
+    expect(card.endedAt).toBeDefined()
+    await vi.waitFor(async () => {
+      const other = (await actions.tasks(canvasId)).find((t) => t.id === 'also')
+      expect(other?.failureReason).toMatch(/without changing/)
+      expect(other?.reply).toBeUndefined()
+    })
+  })
+
+  it('never applies one verified edit to two requests', async () => {
+    const { card } = await onApi([[editNotes()], [shot(notesId)]], { status: 'Rename Lanes to Pools' }, true)
+    expect(card.endedAt).toBeDefined()
+    await vi.waitFor(async () =>
+      expect((await actions.tasks(canvasId)).find((t) => t.id === 'also')?.failedAt).toBeDefined(),
+    )
+    expect(mocks.pickRunner).toHaveBeenCalledTimes(2)
+  })
+
+  it('requires recovery of a failed frame edit even after other work was verified', async () => {
+    const bad = call('edit_frame_html', { frame_id: hoursId, old_str: 'absent', new_str: 'Closed' })
+    const { card } = await onApi([[editNotes()], [shot(notesId)], [bad]])
+    expect(card.failureReason).toMatch(/edit failed/)
+    expect(card.reply).toBeUndefined()
+    const fixed = await onApi([
+      [bad],
+      [call('edit_frame_html', { frame_id: hoursId, old_str: 'Open late', new_str: 'Closed' })],
+      [shot(hoursId)],
+    ])
+    expect(fixed.card.endedAt).toBeDefined()
+  })
+
+  it('keeps content and layout retries independent, and permits correcting a missing frame ID', async () => {
+    const state = resident.newRunState({ requesterId: OWNER })
+    const run = (block: Anthropic.ToolUseBlockParam) => resident.execTool(block, canvasId, actor(), state)
+    await run(call('edit_frame_html', { frame_id: notesId, old_str: 'absent', new_str: 'Closed' }))
+    await run(call('update_frame', { frame_id: notesId, name: 'Updated' }))
+    expect(state.failedFrameWrites.has(notesId)).toBe(true)
+    await run(call('edit_frame_html', { old_str: 'Lanes', new_str: 'Pools' }))
+    await run(editNotes())
+    expect(state.failedFrameWrites.size).toBe(0)
   })
 
   it('rejects a failed edit followed by a no-change claim', async () => {
@@ -1463,7 +1522,9 @@ it.each(['external harness', 'mixed Orbit queue', 'missing answer'])(
     const first = replyToCard('first', 'Typography', 'Make it quieter')
     if (scenario === 'missing answer') delete first.task.reply
     const requests = [first]
-    if (scenario === 'mixed Orbit queue') requests.push(replyToCard('second', 'Logo', 'Make it larger'))
+    // A long queue must outlive the 24-attempt backstop for one stuck item.
+    if (scenario === 'mixed Orbit queue')
+      for (let i = 1; i <= 24; i++) requests.push(replyToCard(String(i), `Logo ${i}`, `Adjust version [${i}]`))
     const feedback = requests.map(({ reply }) => reply)
     actions.hydrateLogs({
       tasks: new Map([[canvasId, requests.map(({ task }) => task)]]),
@@ -1484,14 +1545,20 @@ it.each(['external harness', 'mixed Orbit queue', 'missing answer'])(
     })
     resident.onFeedback(canvasId)
     await vi.waitFor(() => expect(feedback.every((item) => item.completedAt)).toBe(true))
-    expect(harness ? external : run).toHaveBeenCalledTimes(1)
-    if (!harness) expect(run.mock.calls[0]![0].messages).toHaveLength(1)
-    const prompt = harness ? external.mock.calls[0]![0].prompt : run.mock.calls[0]![0].messages[0]!.content
-    for (const { task, reply } of requests) {
-      expect(prompt).toContain(`(about the work "${task.status}"): "${reply.text}"`)
-      if (task.reply) expect(prompt).not.toContain(task.reply)
+    expect(harness ? external : run).toHaveBeenCalledTimes(requests.length)
+    for (const [index, { task, reply }] of requests.entries()) {
+      if (scenario === 'mixed Orbit queue') {
+        const messages = run.mock.calls[index]![0].messages
+        expect(messages[0]?.content).toBe(task.status)
+        expect(messages.at(-1)?.content).toContain(reply.text)
+        for (const other of feedback) if (other !== reply) expect(JSON.stringify(messages)).not.toContain(other.text)
+      } else {
+        const prompt = harness ? external.mock.calls[0]![0].prompt : run.mock.calls[0]![0].messages[0]!.content
+        expect(prompt).toContain(`(about the work "${task.status}"): "${reply.text}"`)
+        if (task.reply) expect(prompt).not.toContain(task.reply)
+        expect(prompt).not.toContain(notesId)
+      }
     }
-    expect(prompt).not.toContain(notesId)
   },
 )
 
@@ -1540,7 +1607,6 @@ it('limits ad comparisons to current designs, even if a component was checked la
   vi.mocked(screenshot.renderFrame).mockResolvedValue(jpeg)
   const state = resident.newRunState({
     vision: true,
-    review: 'ad',
     designProofs: new Map(),
     mutatedFrames: new Set([poolId, bookedId, notesId, hoursId, mainFrameId]),
     sourceFrames: new Set([poolId]),
@@ -1549,11 +1615,11 @@ it('limits ad comparisons to current designs, even if a component was checked la
   const stale = store.getFrame(bookedId)!
   stale.updatedAt++
   const last = await exec(state, 'screenshot_frame', { frame_id: mainFrameId })
-  const review = last.split('Feed review of ')[1]
+  const review = last.split('Frame comparison: ')[1]
   expect(review).toContain(notesId)
   expect(review).toContain(hoursId)
   for (const id of [mainFrameId, poolId, bookedId]) expect(review).not.toContain(id)
-  expect(await exec(state, 'screenshot_frame', { frame_id: notesId })).not.toContain('Feed review')
+  expect(await exec(state, 'screenshot_frame', { frame_id: notesId })).not.toContain('Frame comparison:')
 })
 
 it('only sends an editor-checked preview of a public import from this run to the image provider', async () => {
@@ -1704,3 +1770,139 @@ it('discovery previews are direct reads, never a substitute for checking a chang
   expect(render).toHaveBeenCalledTimes(1)
   expect(pending(state)).toHaveLength(1)
 })
+
+const hostTest = it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)
+async function enableHost(onTestFinished: (cleanup: () => Promise<void>) => void) {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { stubEnv, unstubAllEnvs } = await import('./envStub.ts')
+  const root = await mkdtemp(join(tmpdir(), 'orbit-owner-'))
+  onTestFinished(async () => {
+    unstubAllEnvs()
+    await rm(root, { recursive: true, force: true })
+  })
+  stubEnv('TONDO_ORBIT_HOST_DIR', root)
+  stubEnv('TONDO_ORBIT_HOST_USER_ID', OWNER)
+
+  return root
+}
+
+hostTest(
+  'stops a running host command when the card is stopped',
+  async ({ onTestFinished }) => {
+    const root = await enableHost(onTestFinished)
+    const { readFile, readdir } = await import('node:fs/promises')
+    const { join } = await import('node:path')
+    const run = vi.fn(async () => ({
+      stop_reason: 'tool_use',
+      content: [call('workspace_exec', { command: 'echo $$ > pid; exec sleep 60', wait_ms: 30000 })],
+    }))
+    mocks.pickRunner.mockResolvedValue({ provider: 'chatgpt', userId: OWNER, label: 'Fake', run })
+    const input = { title: 'Start a command', userId: OWNER }
+    const plan = await actions.planSubmission(canvasId, 'Ann', input)
+    if (plan?.action !== 'queue') throw new Error('expected new card')
+    const started = await actions.startSubmission(canvasId, 'Ann', input, plan, OWNER)
+    const pid = await vi.waitFor(
+      async () => {
+        const [folder] = await readdir(root)
+        const pid = Number(await readFile(join(root, folder!, 'pid'), 'utf8'))
+        expect(pid).toBeGreaterThan(1)
+        return pid
+      },
+      { timeout: 3000 },
+    )
+    await actions.stopCard(canvasId, started!.card.id, 'Ann')
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/), { timeout: 2000 })
+    expect(started!.card.failureReason).toBe('Stopped by Ann.')
+    expect(run).toHaveBeenCalledTimes(1)
+  },
+  10000,
+)
+
+hostTest(
+  'uses the owner workspace through native Orbit, imports HTML through the verification gate and reuses the directory on reply',
+  async ({ onTestFinished }) => {
+    await enableHost(onTestFinished)
+    const files = await import('../server/canvasFiles.ts')
+    const assets = await import('../server/assets.ts')
+    const bytes = Buffer.from([0, 0xff, 0x80, 0x20])
+    const download = vi.spyOn(files, 'readFileBytes').mockResolvedValue({
+      file: {
+        id: 'logo',
+        ext: 'png',
+        canvasId,
+        size: bytes.length,
+        mime: 'image/png',
+        createdAt: 1,
+        description: null,
+      },
+      bytes,
+    })
+    const upload = vi
+      .spyOn(assets, 'createAsset')
+      .mockResolvedValue({ id: 'logo-copy', size: bytes.length, mime: 'image/png', ext: 'png' })
+    const responses: AgentTurnRequest[] = []
+    const html = page('<main>Saved from disk</main>' + ' '.repeat(13000))
+    const batches = [
+      [
+        call('workspace_download', { scope: 'account', id: 'logo', path: 'input.png' }),
+        call('workspace_exec', { command: 'cp input.png output.png' }),
+        call('workspace_upload', { path: 'output.png' }),
+        call('workspace_get_frame', { path: 'source.html', frame_id: notesId }),
+        call('workspace_write', { path: 'draft.html', text: html }),
+      ],
+      [
+        call('workspace_set_frame_html', {
+          frame_id: notesId,
+          path: 'draft.html',
+        }),
+      ],
+      [],
+      [shot(notesId)],
+      [
+        call('workspace_set_frame_html', {
+          frame_id: notesId,
+          path: 'missing.html',
+        }),
+      ],
+      [],
+      [call('workspace_set_frame_html', { frame_id: notesId, path: 'draft.html' })],
+      [shot(notesId)],
+      [],
+      [call('workspace_read', { path: 'source.html' })],
+      [],
+    ]
+    const run = async (req: AgentTurnRequest) => {
+      responses.push(req)
+      const batch = batches.shift()
+      const edit = batch?.find((block) => block.name === 'workspace_set_frame_html')
+      if (edit)
+        Object.assign(edit.input as object, {
+          if_updated_at: new Date(store.getFrame(notesId)!.updatedAt).toISOString(),
+        })
+      return batch?.length
+        ? { stop_reason: 'tool_use', content: batch }
+        : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Finished.' }] }
+    }
+    mocks.pickRunner.mockResolvedValue({ provider: 'chatgpt', userId: OWNER, label: 'Fake', run })
+    const input = { title: 'Update notes', userId: OWNER }
+    const plan = await actions.planSubmission(canvasId, 'Ann', input)
+    if (!plan || plan.action !== 'queue') throw new Error('expected new card')
+    const started = await actions.startSubmission(canvasId, 'Ann', input, plan, OWNER)
+    const card = started!.card
+    await vi.waitFor(() => expect(card.endedAt ?? card.failedAt).toBeDefined(), { timeout: 5000 })
+    expect(card.failureReason).toBeUndefined()
+    expect(responses[0]!.tools.map((t) => t.name)).toContain('workspace_exec')
+    expect(store.getFrame(notesId)?.html).toContain('Saved from disk')
+    expect(responses[3]?.messages.at(-1)?.content).toContain(REMINDER)
+    expect(responses[6]?.messages.at(-1)?.content).toContain('Failed edits')
+    expect(download).toHaveBeenCalledWith({ userId: OWNER, canvasId, scope: 'account' }, 'logo')
+    expect(upload).toHaveBeenCalledWith(bytes, expect.objectContaining({ canvasId, ownerId: OWNER }), expect.anything())
+    const feedback = await actions.addTaskFeedback(canvasId, card.id, 'Ann', 'What did the original say?', OWNER)
+    await vi.waitFor(() => expect(feedback?.completedAt ?? feedback?.failedAt).toBeDefined(), { timeout: 5000 })
+    expect(feedback?.failureReason).toBeUndefined()
+    expect(JSON.stringify(responses.at(-1)?.messages.at(-1)?.content)).toContain('Lanes')
+    expect(batches).toHaveLength(0)
+  },
+)

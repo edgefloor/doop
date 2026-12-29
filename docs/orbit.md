@@ -13,6 +13,8 @@ The composer and Settings group connections by who runs the conversation.
 
 Choose a connection in the composer before sending. The selection applies to that task and its feedback. Comments and automations use the Settings default. A task queued for a disconnected desktop agent waits for that connection. The operator-managed Gemini cloud pilot always runs Gemini CLI.
 
+On a single-operator self-host, you can [enable direct host tools](self-hosting.md#direct-host-tools-for-orbit) for one account. Native Orbit can then run scripts, inspect local or LAN pages in Chromium and reuse working files across replies.
+
 ## Start a task with Orbit
 
 1. Open **Settings** and connect a model account. The options depend on the server configuration.
@@ -20,6 +22,24 @@ Choose a connection in the composer before sending. The selection applies to tha
 3. When the task finishes, choose **Reply** under the answer in the canvas chat to refine the result.
 
 You can start without selecting a layer. Try “On the pricing page, shorten the heading above ‘Start Free Trial’ to six words. Keep the font and layout.” Orbit can search for the button text and inspect the frame to find the heading. If several frames use the same copy, include the frame name.
+
+## Steer an active task
+
+Choose **Steer** under your running Orbit card or follow-up. Send the correction in the composer. It appears in that exchange and uses the same task allowance. If the run has already ended, your draft stays available. A normal new prompt starts separate work.
+
+Orbit interrupts an in-progress model response. It lets tools already running finish and skips the remaining calls from the old plan. A saved change remains on the canvas. Use **Stop** on a card to cancel its run.
+
+## Follow progress
+
+The chat shows tool activity and any public commentary the model sends through the Responses API. Open **Recent activity** to see earlier updates. Reconnecting restores the latest updates for each exchange. When you steer or retry a task, previous updates stay in the history. Models without public commentary still show tool activity.
+
+## Long tasks and restarts
+
+Orbit keeps recent tool results and uses the selected model to summarize older work when the context budget fills. This can add a model request and provider usage. The summary request has no tools. Older accepted conversations retain short excerpts of earlier corrections.
+
+Orbit can resume an interrupted native card or reply once from its last safe checkpoint. It checks the original account, model and canvas again and requires fresh visual verification. A direct host run also needs the same configured operator and workspace. If the working directory is unavailable, restore it before retrying.
+
+If the server lost contact with a command or stopped during an operation that could have changed something, Orbit pauses. Check the canvas, working files, command logs and any external or paid actions before choosing **Retry**. Orbit cannot reattach to processes or browser tabs. A command may still be running after a hard crash.
 
 ## Continue a task
 

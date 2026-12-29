@@ -7,9 +7,10 @@ import {
   isKnownModel,
   ModelUnavailableError,
   responseError,
-  runAzureTurn,
-  runOpenAiTurn,
+  ResponsesSession,
 } from '../server/openaiAgent.ts'
+import { runSession } from '../packages/orbit/index.ts'
+import { orbitModel } from '../server/agentModel.ts'
 import { parseAuthCode } from '../server/modelAccounts.ts'
 
 /**
@@ -19,7 +20,7 @@ import { parseAuthCode } from '../server/modelAccounts.ts'
  * tool-call round-tripping and the screenshots the agent verifies its work with.
  */
 
-const { toInput, toTools, fromResponse, flattenToolResult } = _internal
+const { toInput, toTools, fromResponse, toolOutput } = _internal
 
 type Item = { type: string; role?: string; call_id?: string; name?: string; output?: string; content?: unknown[] }
 
@@ -48,10 +49,7 @@ describe('Anthropic messages -> OpenAI Responses input', () => {
     expect(items.indexOf(call!)).toBeLessThan(items.indexOf(output!))
   })
 
-  it('re-attaches screenshot images as a following user message', () => {
-    /* function_call_output is text-only, so an image returned by
-       screenshot_frame has to ride along separately or the agent verifies
-       its work blind */
+  it('keeps screenshots interleaved with their captions in the tool result', () => {
     const messages: Anthropic.MessageParam[] = [
       {
         role: 'user',
@@ -69,24 +67,26 @@ describe('Anthropic messages -> OpenAI Responses input', () => {
     ]
     const items = toInput(messages) as Item[]
 
-    const output = items.find((i) => i.type === 'function_call_output')
-    expect(output?.output).toContain('frame rendered')
-    const message = items.find((i) => i.type === 'message' && i.role === 'user')
-    const parts = (message?.content ?? []) as { type: string; image_url?: string }[]
-    expect(parts[0]?.type).toBe('input_image')
-    expect(parts[0]?.image_url).toBe('data:image/png;base64,AAAA')
-    /* images come after the output they belong to */
-    expect(items.indexOf(output!)).toBeLessThan(items.indexOf(message!))
+    expect(items).toEqual([
+      {
+        type: 'function_call_output',
+        call_id: 'call_7',
+        output: [
+          { type: 'input_image', image_url: 'data:image/png;base64,AAAA', detail: 'auto' },
+          { type: 'input_text', text: 'frame rendered' },
+        ],
+      },
+    ])
   })
 
   it('marks failed tool results as errors so the model can recover', () => {
-    const flat = flattenToolResult({
+    const flat = toolOutput({
       type: 'tool_result',
       tool_use_id: 'call_9',
       is_error: true,
       content: '"find" text not found',
     })
-    expect(flat.text).toBe('Error: "find" text not found')
+    expect(flat).toBe('Error: "find" text not found')
   })
 
   it('keeps each tool schema intact', () => {
@@ -145,13 +145,48 @@ describe('OpenAI Responses output -> Anthropic blocks', () => {
     expect(() => fromResponse({ status: 'completed', output: [] })).toThrow()
   })
 
-  it('does not lose a tool call whose arguments are malformed', () => {
-    const result = fromResponse({
-      status: 'completed',
-      output: [{ type: 'function_call', call_id: 'call_5', name: 'set_status', arguments: '{oops' }],
+  it('never dispatches a malformed or unfinished write even alongside valid calls', () => {
+    const call = { type: 'function_call', name: 'create_frame', call_id: 'write', arguments: '{}', status: 'completed' }
+    for (const args of ['{oops', 'null', '42', '[]', '']) {
+      expect(() => fromResponse({ output: [{ ...call, arguments: args }] })).toThrow(/tool arguments/)
+    }
+    expect(() => fromResponse({ output: [{ ...call, status: 'incomplete' }] })).toThrow('Incomplete')
+    expect(() =>
+      fromResponse({ status: 'incomplete', incomplete_details: { reason: 'content_filter' }, output: [call] }),
+    ).toThrow('content_filter')
+    const truncated = { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } }
+    const incomplete = { ...call, call_id: 'partial', status: 'incomplete' }
+    expect(fromResponse({ ...truncated, output: [incomplete] })).toMatchObject({
+      stop_reason: 'max_tokens',
+      content: [],
     })
-    expect(result.content).toEqual([{ type: 'tool_use', id: 'call_5', name: 'set_status', input: {} }])
+    expect(fromResponse({ ...truncated, output: [call, incomplete] }).content).toEqual([
+      { type: 'tool_use', name: 'create_frame', id: 'write', input: {} },
+    ])
   })
+
+  it.each(['commentary', 'partial_answer'] as const)(
+    'continues past %s without injecting a user prompt',
+    async (phase) => {
+      const { runAgent } = await import('../packages/orbit/index.ts')
+      const result = await runAgent({
+        prompt: 'Check',
+        model: async ({ turn, messages }) => {
+          if (turn === 2) expect(messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+          return fromResponse({
+            output: [
+              {
+                type: 'message',
+                phase: turn === 1 ? phase : 'final_answer',
+                content: [{ type: 'output_text', text: turn === 1 ? 'Checking' : 'Checked' }],
+              },
+            ],
+          })
+        },
+      })
+      expect(result).toMatchObject({ stop: 'complete', text: 'Checked', turns: 2 })
+    },
+  )
 })
 
 describe('model menu', () => {
@@ -162,12 +197,13 @@ describe('model menu', () => {
 
   it('offers the newest of each tier, best first', () => {
     expect(AGENT_MODELS.map((model) => model.id)).toEqual([
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6.1-terra',
       'gpt-6-luna',
     ])
-    expect(isKnownModel('gpt-6.2-astra')).toBe(true)
+    expect(isKnownModel('gpt-6.3-astra')).toBe(true)
     expect(isKnownModel('gpt-6')).toBe(false)
   })
 
@@ -239,9 +275,9 @@ describe('OpenAI API-key transport', () => {
     })
     const req = { ...turn, cacheKey: 'same-scope' }
     const astra = { ...account, model: 'gpt-6.3-astra' }
-    const res = await runOpenAiTurn(astra, req)
+    const res = await new ResponsesSession().run(astra, req)
     expect(res.usage).toEqual({ inputTokens: 2090, outputTokens: 12, cachedInputTokens: 2000, cacheWriteTokens: 90 })
-    await runOpenAiTurn(astra, {
+    await new ResponsesSession().run(astra, {
       ...req,
       messages: [
         ...req.messages,
@@ -259,7 +295,7 @@ describe('OpenAI API-key transport', () => {
     expect(second?.input.slice(0, 2)).toEqual(first?.input)
     expect(second?.input).toHaveLength(4)
     expect(second).toMatchObject({ prompt_cache_key: 'same-scope' })
-    await runOpenAiTurn({ ...account, model: 'gpt-5.5' }, req)
+    await new ResponsesSession().run({ ...account, model: 'gpt-5.5' }, req)
     expect(bodies[2]).toMatchObject({ instructions: turn.system, prompt_cache_key: 'same-scope' })
     expect(JSON.stringify(bodies[2])).not.toContain('prompt_cache_breakpoint')
     expect(req.messages).toEqual([{ role: 'user', content: 'hi' }])
@@ -285,7 +321,7 @@ describe('OpenAI API-key transport', () => {
         ),
     )
     vi.stubGlobal('fetch', send)
-    const result = await runOpenAiTurn(
+    const result = await new ResponsesSession().run(
       { ...account, kind: 'chatgpt', accessToken: 'token' },
       { ...turn, tools: [{ name: 'screenshot_frame', input_schema: { type: 'object' } }] },
     )
@@ -308,15 +344,111 @@ describe('OpenAI API-key transport', () => {
       },
     ]) as Item[]
     const ids = calls.map((call) => call.call_id)
-    expect(items.map((item) => item.call_id)).toEqual([...ids, ...ids, undefined])
-    expect(items.at(-1)?.content).toMatchObject(
-      ids.flatMap((id) => [
-        { type: 'input_text', text: `Images for tool call ${id}` },
-        { type: 'input_image', image_url: `data:image/jpeg;base64,${id}_full` },
-        { type: 'input_image', image_url: `data:image/jpeg;base64,${id}_feed` },
-      ]),
+    expect(items.map((item) => item.call_id)).toEqual([...ids, ...ids])
+    expect(items.slice(calls.length)).toMatchObject(
+      ids.map((id) => ({
+        type: 'function_call_output',
+        call_id: id,
+        output: [
+          { type: 'input_image', image_url: `data:image/jpeg;base64,${id}_full` },
+          { type: 'input_image', image_url: `data:image/jpeg;base64,${id}_feed` },
+        ],
+      })),
     )
   })
+
+  it.each(['chatgpt', 'openai-key'] as const)(
+    'retains the selected model, effort and provider state across Orbit tool turns on %s',
+    async (kind) => {
+      const target = await orbitModel(
+        {
+          ...account,
+          kind,
+          model: 'gpt-6.2-sol',
+          effort: 'low',
+          accessToken: 'test',
+          refreshToken: 'test',
+          expiresAt: Date.now() + 3600000,
+        },
+        { provider: kind, model: 'gpt-6.3-astra', effort: 'high' },
+      )
+      if (!target) throw new Error('Orbit unavailable')
+      const requests: { input: unknown[] }[] = []
+      const outputs = ['first', 'second'].map((id) => [
+        { type: 'reasoning', id: 'rs_' + id, encrypted_content: 'opaque-' + id, summary: [] },
+        {
+          type: 'message',
+          role: 'assistant',
+          phase: 'commentary',
+          content: [{ type: 'output_text', text: 'Checking ' + id }],
+        },
+        { type: 'function_call', call_id: id, name: 'inspect_frame', arguments: JSON.stringify({ frame_id: id }) },
+      ])
+      vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+        const output = outputs[requests.length] ?? [
+          {
+            type: 'message',
+            role: 'assistant',
+            phase: 'commentary',
+            content: [{ type: 'output_text', text: 'Finishing up.' }],
+          },
+          {
+            type: 'message',
+            role: 'assistant',
+            phase: 'final_answer',
+            content: [{ type: 'output_text', text: 'Done.' }],
+          },
+        ]
+        requests.push(JSON.parse(String(init.body)))
+        if (kind === 'openai-key') return Response.json({ output })
+        return new Response(
+          [
+            ...output.map((item) => ({ type: 'response.output_item.done', item })),
+            { type: 'response.completed', response: { status: 'completed' } },
+          ]
+            .map((e) => 'data: ' + JSON.stringify(e) + '\n\n')
+            .join(''),
+        )
+      })
+      let snapshot = ''
+      const result = await runSession({
+        prompt: 'Check the frames',
+        session: {
+          prompt: 'Check the frames',
+          store: {
+            load: async () => undefined,
+            save: async (data) => {
+              snapshot = data
+            },
+          },
+        },
+        tools: [{ name: 'inspect_frame', input_schema: { type: 'object' } }],
+        model: (req) => target.run({ ...req, system: [{ text: 'Use Tondo.' }], maxTokens: 16000 }),
+        execute: async (call) => ({ content: 'result for ' + call.id }),
+      })
+      expect(result.text).toBe('Done.')
+      expect(requests).toHaveLength(3)
+      for (const body of requests)
+        expect(body).toMatchObject({
+          model: 'gpt-6.3-astra',
+          reasoning: { effort: 'high' },
+          store: false,
+          include: ['reasoning.encrypted_content'],
+        })
+      expect(requests[2]!.input).toEqual([
+        ...requests[0]!.input,
+        ...outputs[0]!,
+        { type: 'function_call_output', call_id: 'first', output: 'result for first' },
+        ...outputs[1]!,
+        { type: 'function_call_output', call_id: 'second', output: 'result for second' },
+      ])
+      await result.commit(result.text)
+      expect(snapshot).toContain('Done.')
+      expect(snapshot).not.toContain('Checking first')
+      expect(JSON.stringify(result.history)).not.toContain('opaque-')
+      expect(snapshot).not.toContain('opaque-')
+    },
+  )
 
   it('uses the conversation key for ChatGPT session routing and collects streamed cache usage', async () => {
     const send = vi.fn(async (_url: string, _init: RequestInit) => {
@@ -328,7 +460,7 @@ describe('OpenAI API-key transport', () => {
     })
     vi.stubGlobal('fetch', send)
     for (const key of ['session-a', 'session-a', 'session-b']) {
-      const res = await runOpenAiTurn(
+      const res = await new ResponsesSession().run(
         { ...account, kind: 'chatgpt', model: 'gpt-6.3-astra', accessToken: 'token' },
         { ...turn, cacheKey: key },
       )
@@ -346,8 +478,8 @@ describe('OpenAI API-key transport', () => {
       bodies.push(JSON.parse(init.body as string))
       return done()
     })
-    await runOpenAiTurn(account, turn)
-    await runOpenAiTurn({ ...account, effort: 'xhigh' }, turn)
+    await new ResponsesSession().run(account, turn)
+    await new ResponsesSession().run({ ...account, effort: 'xhigh' }, turn)
     expect(bodies[0]?.reasoning).toEqual({ effort: 'medium' })
     expect(bodies[1]?.reasoning).toEqual({ effort: 'xhigh' })
   })
@@ -399,7 +531,7 @@ describe('Azure OpenAI transport', () => {
       Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] }),
     )
     vi.stubGlobal('fetch', fetch)
-    await runAzureTurn(
+    await new ResponsesSession().run(
       { endpoint: 'https://my-res.openai.azure.com', deployment: 'alias', apiKey: 'key' },
       { system: 'same', cacheKey: 'group', messages: [{ role: 'user', content: 'hi' }], tools: [], maxTokens: 200 },
     )
@@ -421,7 +553,7 @@ describe('Azure OpenAI transport', () => {
         { status: 200 },
       )
     })
-    const result = await runAzureTurn(
+    const result = await new ResponsesSession().run(
       { endpoint: 'https://my-res.openai.azure.com', deployment: 'my-gpt', apiKey: 'azkey' },
       { system: 'be a designer', tools: [], messages: [{ role: 'user', content: 'hi' }], maxTokens: 4096 },
     )
@@ -439,7 +571,7 @@ describe('Azure OpenAI transport', () => {
   it('surfaces rejected credentials as an auth error', async () => {
     vi.stubGlobal('fetch', async () => new Response('denied', { status: 401 }))
     await expect(
-      runAzureTurn(
+      new ResponsesSession().run(
         { endpoint: 'https://my-res.openai.azure.com', deployment: 'my-gpt', apiKey: 'stale' },
         { system: '', tools: [], messages: [], maxTokens: 100 },
       ),
@@ -457,6 +589,41 @@ describe('Codex-backend SSE stream', () => {
         },
       }),
     )
+
+  it('streams only explicitly public commentary and keeps the final answer separate', async () => {
+    const seen: string[] = []
+    const item = {
+      type: 'message',
+      phase: 'commentary',
+      id: 'public',
+      content: [{ type: 'output_text', text: 'Checking sizes' }],
+    }
+    const output = [item, { type: 'message', phase: 'final_answer', content: [{ type: 'output_text', text: 'Ready' }] }]
+    const events = [
+      { type: 'response.output_item.added', item: { type: 'message', phase: 'commentary', id: 'public' } },
+      { type: 'response.output_text.delta', item_id: 'public', delta: 'Checking' },
+      { type: 'response.output_text.delta', item_id: 'other', delta: 'private' },
+      { type: 'response.reasoning_text.delta', item_id: 'public', delta: 'private' },
+      { type: 'response.output_item.done', item: { id: 'other', type: 'reasoning', encrypted_content: 'private' } },
+      { type: 'response.output_text.delta', item_id: 'public', delta: ' sizes' },
+      { type: 'response.output_item.done', item },
+      { type: 'response.output_text.delta', item_id: 'public', delta: 'late' },
+      { type: 'response.output_item.added', item: { type: 'message', phase: 'commentary' } },
+      { type: 'response.output_text.delta', delta: 'unidentified' },
+      {
+        type: 'response.output_item.done',
+        item: { type: 'message', phase: 'partial_answer', content: [{ type: 'output_text', text: 'draft' }] },
+      },
+      { type: 'response.completed', response: { status: 'completed', output } },
+    ]
+    const body = await _internal.readEventStream(
+      sse([events.map((e) => 'data: ' + JSON.stringify(e)).join('\n')]),
+      undefined,
+      (_, text) => seen.push(text),
+    )
+    expect(seen).toEqual(['Checking', 'Checking sizes'])
+    expect(fromResponse(body).content).toEqual([{ type: 'text', text: 'Ready' }])
+  })
 
   it('announces only the incoming tool name while the document is still being written', async () => {
     const started: string[] = []
@@ -507,6 +674,19 @@ describe('Codex-backend SSE stream', () => {
         sse(['data: {"type":"response.failed","response":{"error":{"message":"model overloaded"}}}\n']),
       ),
     ).rejects.toThrow(/model overloaded/)
+  })
+
+  it('honors an incomplete event even without the nested status, and rejects corrupt streams', async () => {
+    const body = await _internal.readEventStream(
+      sse([
+        'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"create_frame","call_id":"c","arguments":"{}"}}\n',
+        'data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}\n',
+      ]),
+    )
+    expect(fromResponse(body)).toMatchObject({ stop_reason: 'max_tokens', content: [] })
+    await expect(
+      _internal.readEventStream(sse(['data: {"type":\n', 'data: {"type":"response.completed","response":{}}\n'])),
+    ).rejects.toThrow('Invalid event')
   })
 
   it('handles events split across chunk boundaries', async () => {

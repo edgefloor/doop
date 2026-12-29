@@ -428,7 +428,7 @@ describe('a custom provider’s turns', () => {
           },
         ],
       })
-    await expect(testCustomProvider(target, { id: 'm', vision: false })).rejects.toThrow(/without calling a tool/)
+    await expect(testCustomProvider(target, { id: 'm', vision: false })).rejects.toThrow(/Malformed tool arguments/)
   })
 
   it('refuses to follow a redirect', async () => {

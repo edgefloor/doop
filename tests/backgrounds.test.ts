@@ -199,7 +199,7 @@ describe('list_backgrounds MCP tool', () => {
     }
   })
 
-  it('tells the agent to draw CSS when the library is empty', async () => {
+  it('reports an empty library without suggesting a style', async () => {
     setCatalogForTests([])
     const server = buildMcpServer('Test Owner', 'test-owner-id')
     const client = new Client({ name: 'tondo-backgrounds-test', version: '1.0.0' })
@@ -213,6 +213,7 @@ describe('list_backgrounds MCP tool', () => {
       })
       expect(result.isError).toBe(true)
       expect(JSON.stringify(result.content)).toContain('library is empty')
+      expect(JSON.stringify(result.content)).not.toContain('gradient')
     } finally {
       await client.close()
       await server.close()

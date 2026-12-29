@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { turnUsage, type TurnUsage } from '../packages/model/usage.ts'
 import { orbitAvailable } from './orbitRuntime.ts'
 import { env } from './env.ts'
@@ -22,8 +23,7 @@ import {
   ModelConfigurationError,
   ModelUnavailableError,
   effortFor,
-  runAzureTurn,
-  runOpenAiTurn,
+  ResponsesSession,
 } from './openaiAgent.ts'
 import type { StopReason, TurnBlock } from './openaiAgent.ts'
 import {
@@ -68,6 +68,8 @@ export interface AgentTurnRequest {
   cacheKey?: string
   /** A streamed tool call has begun. Arguments are still incomplete and private. */
   onToolStart?: (name: string) => void
+  /** Public commentary only. Each update replaces the same item in this turn. */
+  onCommentary?: (id: string, text: string) => void
   /** ordered system blocks; `cache` marks an Anthropic cache breakpoint */
   system: { text: string; cache?: boolean }[]
   tools: Anthropic.Tool[]
@@ -84,6 +86,8 @@ export interface AgentTurnResult {
 }
 
 export interface AgentModel {
+  /** Bind private checkpoints to the configured endpoint without storing its URL. */
+  endpointId?: string
   provider: Provider
   /** for logs and the canvas status line, e.g. "ChatGPT (gpt-5)" */
   label: string
@@ -185,12 +189,14 @@ function azureTier(): AgentModel | null {
     return null
   }
   const config = { endpoint, deployment, apiKey }
+  const responses = new ResponsesSession()
   return {
     provider: 'azure',
+    endpointId: createHash('sha256').update(endpoint).digest('hex'),
     label: `Orbit (${deployment})`,
     async run(req) {
       try {
-        return await runAzureTurn(config, flatTurn(req))
+        return await responses.run(config, flatTurn(req))
       } catch (err) {
         /* these are the SERVER's credentials — "reconnect your account" would
            send users chasing a connection they don't have */
@@ -400,6 +406,9 @@ function customModel(account: ModelAccount): AgentModel {
   if (!config || !model) throw new ModelConfigurationError('Add a model to this custom provider in Settings.')
   return {
     provider: account.kind,
+    endpointId: createHash('sha256')
+      .update(JSON.stringify([config.baseUrl, config.apiType]))
+      .digest('hex'),
     label: `${config.name} (${model.id})`,
     userId: account.userId,
     vision: model.vision,
@@ -487,6 +496,7 @@ function byoModel(account: ModelAccount): AgentModel {
       run: (req) => runChatCompletionsTurn(config, flatTurn(req)),
     }
   }
+  const responses = new ResponsesSession()
   return {
     provider: account.kind,
     label: `${BYO_LABELS[kind]} (${accountModelFor(account)}, ${effortFor(account)} effort)`,
@@ -495,7 +505,7 @@ function byoModel(account: ModelAccount): AgentModel {
       /* refreshed per turn, not per run: a long design run outlives an
          hour-long access token */
       const live = await withFreshToken(account)
-      return runOpenAiTurn(live, flatTurn(req))
+      return responses.run(live, flatTurn(req))
     },
   }
 }

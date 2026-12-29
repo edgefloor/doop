@@ -466,10 +466,21 @@ export interface Presence {
   agentKey?: string
 }
 
+export interface OrbitActivity {
+  seq: number
+  kind: 'status' | 'commentary'
+  previous?: true
+  text: string
+}
+
 /** A unit of work an agent announced via set_status. A new status completes the previous task.
  *  Board cards are the same object: a human queues one (queuedBy set, agentName empty)
  *  and an agent claims it — cards stay open until explicitly completed. */
 export interface AgentTask {
+  /** Live handle for directing exactly one active native Orbit attempt. */
+  orbitAttempt?: string
+  orbitActivity?: OrbitActivity[]
+  guidance?: { id: string; text: string }[]
   id: string
   /** empty string while a queued card waits for an agent */
   agentName: string
@@ -580,6 +591,10 @@ export type GithubImportRunner =
 /** Human feedback left on an agent task: an open request on the canvas that ANY
  *  agent can pick up — delivered inside the next identified agent tool result. */
 export interface TaskFeedback {
+  /** Live handle for directing exactly one active native Orbit attempt. */
+  orbitAttempt?: string
+  orbitActivity?: OrbitActivity[]
+  guidance?: { id: string; text: string }[]
   id: string
   taskId: string
   canvasId: string

@@ -90,7 +90,10 @@ export async function runResidentTool(
   elsewhere: string | undefined,
   ok: (content: Anthropic.ToolResultBlockParam['content']) => Anthropic.ToolResultBlockParam,
   fail: (msg: string) => Anthropic.ToolResultBlockParam,
+  fromWorkspace = false,
 ): Promise<Anthropic.ToolResultBlockParam> {
+  // File imports arrive in one bounded read, like a completed chunked rewrite.
+  const documentLimit = fromWorkspace ? MAX_REWRITE_CHARS : MAX_REWRITE_CHUNK_CHARS
   /** A frame a read may look at: on the run's canvas, or on the other canvas the call may read. */
   const readableFrame = (frameId: string) => {
     const f = store.getFrame(frameId)
@@ -159,9 +162,9 @@ export async function runResidentTool(
            check reads nothing of the canvas, and the command makes it again where it writes */
         const inline = inlineDataRefusal(html, '', 'resident')
         if (inline) return fail(inline)
-        if (html.length > MAX_REWRITE_CHUNK_CHARS) {
+        if (html.length > documentLimit) {
           return fail(
-            `create_frame HTML must be compact (at most ${MAX_REWRITE_CHUNK_CHARS} characters). No frame was created. ${LARGE_FRAME_HINT}`,
+            `create_frame HTML must be compact (at most ${documentLimit} characters). No frame was created. ${LARGE_FRAME_HINT}`,
           )
         }
         const created = await createDocument(canvasId, {
@@ -173,7 +176,6 @@ export async function runResidentTool(
         })
         if (!created.ok) return fail('inline' in created ? created.inline : 'canvas not found')
         const { frame: f, fit, review } = created
-        runState.composedFrames.add(f.id)
         noteFrameChange(runState, f.id)
         return ok(
           [
@@ -265,9 +267,9 @@ export async function runResidentTool(
             'set_frame_html did not receive a complete HTML document. If output was truncated, use begin_frame_rewrite, append_frame_rewrite chunks, and commit_frame_rewrite.',
           )
         }
-        if (html.length > MAX_REWRITE_CHUNK_CHARS) {
+        if (html.length > documentLimit) {
           return fail(
-            `set_frame_html is limited to ${MAX_REWRITE_CHUNK_CHARS} characters. Use begin_frame_rewrite, append_frame_rewrite chunks, and commit_frame_rewrite.`,
+            `set_frame_html is limited to ${documentLimit} characters. Use begin_frame_rewrite, append_frame_rewrite chunks, and commit_frame_rewrite.`,
           )
         }
         /* refused there if it adds inline data the frame's stored HTML does not hold */
@@ -279,7 +281,7 @@ export async function runResidentTool(
           ifUpdatedAt: input.if_updated_at ? Date.parse(input.if_updated_at) : undefined,
         })
         if (!saved.ok) return fail('inline' in saved ? saved.inline : 'frame not found on this canvas')
-        runState.composedFrames.add(input.frame_id)
+        runState.rewriteDrafts.delete(input.frame_id)
         noteFrameChange(runState, input.frame_id)
         return ok(
           [
@@ -332,7 +334,6 @@ export async function runResidentTool(
         /* the draft stays for another try */
         if (!committed.ok) return fail('inline' in committed ? committed.inline : 'frame not found on this canvas')
         runState.rewriteDrafts.delete(input.frame_id)
-        runState.composedFrames.add(input.frame_id)
         noteFrameChange(runState, input.frame_id)
         return ok(
           [
@@ -408,15 +409,12 @@ export async function runResidentTool(
           { type: 'image', source: { type: 'base64', media_type: image.preview.mime, data: image.preview.data } },
           {
             type: 'text',
-            text: `Generated ${image.width}×${image.height} (${asset.mime}, billed to ${image.billedTo}) — preview above, judge it before embedding. Mention what you generated in your final reply.\nurl: ${url}\nusage: <img src="${url}" alt="" style="object-fit: cover">`,
+            text: `Generated ${image.width}×${image.height} (${asset.mime}, billed to ${image.billedTo}) — preview above. Mention what you generated in your final reply.\nurl: ${url}\nusage: <img src="${url}" alt="" style="object-fit: cover">`,
           },
         ])
       }
       case 'list_backgrounds': {
-        if (!backgrounds.backgroundsEnabled())
-          return fail(
-            'the background library is empty on this server — draw the background as layered CSS gradients instead',
-          )
+        if (!backgrounds.backgroundsEnabled()) return fail('the background library is empty on this server')
         const options = block.input as backgrounds.BrowseOptions
         const results = await backgroundResults({ ...options, query: options.query?.trim() || undefined })
         return ok(
@@ -721,7 +719,6 @@ export async function runResidentTool(
            keeping the verified-frames bookkeeping coherent */
         const designProofs =
           runState.designProofs &&
-          (runState.review !== 'design' || runState.composedFrames.has(f.id)) &&
           f.canvasId === canvasId &&
           runState.mutatedFrames.has(f.id) &&
           !runState.sourceFrames.has(f.id) &&

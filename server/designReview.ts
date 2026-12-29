@@ -1,11 +1,5 @@
 import sharp from 'sharp'
 
-// The same checks reach a connected tool client and Orbit. Keep these short
-// enough for the MCP handshake, including the hosted source attribution.
-export const DESIGN_BRIEF = `For original work, identify the audience, task and a distinctive source detail. Choose the focal point, type hierarchy and image treatment before drawing. Let the product, data or story shape the layout. Preserve exact references and the scope of small edits.`
-
-export const RENDER_REVIEW = `Check the rendered hierarchy, next action, type, spacing, contrast and image crops at viewing size. For flows, follow one task through its states. For pages and decks, check how the claim leads to evidence. Compare alternatives for distinct ideas. Fix confirmed issues in scope and recheck.`
-
 interface Tile {
   number: number
   input: Buffer
@@ -50,13 +44,7 @@ export async function reviewSignals(tiles: Tile[]): Promise<string[]> {
     }
   }
   const hints: string[] = []
-  if (flat.length)
-    hints.push(
-      `${flat.map((n) => '#' + n).join(', ')} appear uniform at thumbnail size. Check for missing content or an unfinished animation.`,
-    )
-  if (similar.length)
-    hints.push(
-      `${similar.join(', ')} look nearly identical at thumbnail size. For distinct concepts, compare focal points and structure. Keep intentional repetitions and verify the intended state change.`,
-    )
+  if (flat.length) hints.push(`${flat.map((n) => '#' + n).join(', ')} appear uniform at thumbnail size.`)
+  if (similar.length) hints.push(`${similar.join(', ')} look nearly identical at thumbnail size.`)
   return hints
 }

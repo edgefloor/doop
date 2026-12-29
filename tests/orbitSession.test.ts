@@ -228,6 +228,8 @@ it('bounds accepted history and ignores aborted or refused answers', async () =>
     model: async ({ messages }) => {
       expect(messages.filter((m) => m.role === 'user').map((m) => m.content)).toEqual([
         'Request 0',
+        'Request 1',
+        'Request 2',
         'Request 3',
         'Request 4',
         'Request 5',
@@ -248,4 +250,50 @@ it('bounds accepted history and ignores aborted or refused answers', async () =>
   })
   await stopped.commit('incomplete')
   expect(snapshot).toBe(saved)
+})
+
+it('retains short corrections and drops only whole exchanges when the byte budget fills', async () => {
+  const thread = Array.from({ length: 12 }, (_, i) => ({ prompt: 'Request ' + i, reply: 'Reply ' + i }))
+  const store = { load: async () => JSON.stringify({ version: 1, exchanges: thread }), save: vi.fn() }
+  const session = { store, prompt: 'current' }
+  const result = await resume(session)
+  expect(result.history.messages[2]?.content).toBe('Request 1')
+  thread[7]!.reply = '字'.repeat(24000)
+  const bounded = await resume(session)
+  expect(bounded.history.messages.filter((m) => m.role === 'user').map((m) => m.content)).toEqual([
+    'Request 0',
+    'Request 8',
+    'Request 9',
+    'Request 10',
+    'Request 11',
+    'Why?',
+  ])
+})
+
+it('retains older public corrections without persisting private tool summaries', async () => {
+  const exchanges = Array.from({ length: 15 }, (_, i) => ({ prompt: 'Correction ' + i, reply: 'x'.repeat(6500) }))
+  let snapshot = JSON.stringify({ version: 1, exchanges })
+  const result = await runSession({
+    prompt: 'Only for this turn',
+    session: {
+      prompt: 'Final request',
+      store: {
+        load: async () => snapshot,
+        save: async (s) => {
+          snapshot = s
+        },
+      },
+    },
+    compact: async () => 'private tools',
+    model: async ({ messages }) => {
+      expect(messages[0]?.content).toContain('Correction 1')
+      expect(messages.at(-1)?.content).toBe('Only for this turn')
+      return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done' }] }
+    },
+  })
+  result.history.summary = 'private tools'
+  await result.commit('Done')
+  expect(JSON.parse(snapshot).earlier).toContain('Correction 1')
+  expect(snapshot).not.toContain('private tools')
+  expect(snapshot).not.toContain('Only for this turn')
 })

@@ -1,3 +1,4 @@
+import { nanoid } from 'nanoid'
 import { create } from 'zustand'
 import type { TaskFeedback } from '../../shared/types'
 import { api, ApiError } from '../lib/api'
@@ -13,6 +14,8 @@ interface ReplyDraft {
   userId: string
   taskId: string
   turnId: string
+  orbitAttempt?: string
+  requestId?: string
   prompt: string
   fromComposer: boolean
   focus: boolean
@@ -50,7 +53,13 @@ export function startReply(turn: ChatTurn, userId: string, focus: boolean, sourc
   const state = useStore.getState()
   const { canvas } = state
   const { draft, retrying } = useReply.getState()
-  if (!canvas || !canEditOpenCanvas(state) || !turn.canReply || retrying || state.composerSend?.status === 'busy')
+  if (
+    !canvas ||
+    !canEditOpenCanvas(state) ||
+    (!turn.canReply && !turn.orbitAttempt) ||
+    retrying ||
+    state.composerSend?.status === 'busy'
+  )
     return
   if (draft && (draft.busy || belongsTo(draft, canvas.id, canvas.workspaceId, userId))) return
   // Continue moves a plain draft into this thread. Reply in the transcript
@@ -65,6 +74,7 @@ export function startReply(turn: ChatTurn, userId: string, focus: boolean, sourc
       userId,
       taskId: turn.taskId,
       turnId: turn.id,
+      ...(turn.orbitAttempt && { orbitAttempt: turn.orbitAttempt, requestId: nanoid() }),
       prompt: turn.taskText,
       focus,
       fromComposer,
@@ -105,7 +115,8 @@ export async function sendReply(draft: ReplyDraft) {
     !canEditOpenCanvas(s) ||
     s.canvas?.id !== draft.canvasId ||
     s.canvas.workspaceId !== draft.workspaceId ||
-    !turn?.canReply ||
+    !turn ||
+    (draft.orbitAttempt ? turn.orbitAttempt !== draft.orbitAttempt : !turn.canReply) ||
     turn.taskId !== draft.taskId
   ) {
     useReply.setState({ draft: { ...draft, error: t('panels.chatUnavailable') } })
@@ -113,8 +124,11 @@ export async function sendReply(draft: ReplyDraft) {
   }
   useReply.setState({ draft: { ...draft, busy: true, error: undefined } })
   try {
-    const result = await api.sendTaskFeedback(draft.taskId, text)
-    acceptFeedback(result, draft.taskId, draft.canvasId)
+    if (draft.orbitAttempt) await api.steerOrbit(draft.canvasId, draft.orbitAttempt, draft.requestId!, text)
+    else {
+      const result = await api.sendTaskFeedback(draft.taskId, text)
+      acceptFeedback(result, draft.taskId, draft.canvasId)
+    }
     useReply.setState({ draft: null })
     const current = useStore.getState()
     if (current.canvas?.id === draft.canvasId && (!current.agentsOpen || current.panelTab !== 'tasks'))

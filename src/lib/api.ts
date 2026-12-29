@@ -1241,6 +1241,11 @@ export const api = {
         },
       ),
     ),
+  steerOrbit: (canvasId: string, attempt: string, requestId: string, text: string) =>
+    req(`/api/canvases/${canvasId}/orbit/${attempt}/steer`, {
+      method: 'POST',
+      body: JSON.stringify({ requestId, text }),
+    }),
   sendTaskFeedback: (taskId: string, text: string) =>
     req(`/api/tasks/${taskId}/feedback`, { method: 'POST', body: JSON.stringify({ text, from: getIdentity().name }) }),
   importPage: (canvasId: string, url: string) =>

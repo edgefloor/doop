@@ -484,7 +484,7 @@ export function describeBackground(r: BackgroundResult, index: number): string {
 }
 
 export const BACKGROUND_USAGE_NOTE =
-  'Use the css line as-is on the section (it includes a scrim so copy stays readable), or set image_url as background-image with your own overlay. Put the headline in the text_zone; keep the busiest part of the image away from copy. For a bento tile use one image per tile at most and keep the rest flat. Match the frame palette: pick by the palette hexes, not the thumbnail alone.'
+  'The css property includes an overlay. image_url points to the original image. text_zone describes the area reserved for text.'
 
 /* ------------------------------------------------------------------ */
 /* Writes: upload, tag, edit, delete                                    */

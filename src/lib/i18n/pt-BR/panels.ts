@@ -173,6 +173,8 @@ export const panels: Catalog['panels'] = {
   chatWorking: 'Trabalhando nisso…',
   chatDelivered: 'Feedback entregue.',
   chatDone: 'Pronto.',
+  chatActivity: 'Atividade recente',
+  chatSteer: 'Orientar',
   chatReply: 'Responder',
   chatReplyTo: 'Resposta a “{prompt}”',
   chatCancelReply: 'Cancelar resposta',

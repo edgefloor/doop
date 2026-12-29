@@ -8,7 +8,12 @@ import { FIT_ON } from '../frameFit.ts'
 import { CHUNK_HINT, DOCUMENT_HINT, LARGE_FRAME_HINT } from './frameHtml.ts'
 import * as imageGen from '../imageGen.ts'
 import { frameListDescription, frameListParameters } from '../residentFrames.ts'
-import { PHOTO_SEARCH_DESCRIPTION, WEBSITE_DESCRIPTION, INSPIRATION_DESCRIPTION } from '../guide.ts'
+import {
+  BACKGROUND_DESCRIPTION,
+  PHOTO_SEARCH_DESCRIPTION,
+  WEBSITE_DESCRIPTION,
+  INSPIRATION_DESCRIPTION,
+} from '../guide.ts'
 import { frameScreenshotParameters, TOOL_SHAPES, type SharedToolName, type ToolShape } from '../agentToolShapes.ts'
 import { z } from 'zod'
 import { plainWording } from '../zodWording.ts'
@@ -51,7 +56,7 @@ function residentParameters<Shape extends ToolShape>(
 
 /** Parameters as the model reads them: JSON Schema, converted with the options the MCP SDK converts with
  *  (`toJsonSchemaCompat` there: zod's own converter, draft 7, the input side of a transform). */
-function jsonSchemaOf(parameters: z.ZodObject): Anthropic.Tool['input_schema'] {
+export function jsonSchemaOf(parameters: z.ZodObject): Anthropic.Tool['input_schema'] {
   return z.toJSONSchema(parameters, { target: 'draft-7', io: 'input' }) as Anthropic.Tool['input_schema']
 }
 
@@ -65,10 +70,7 @@ const OTHER_CANVAS = z
   )
 
 export const residentScreenshotParameters = frameScreenshotParameters.extend({
-  feed_preview: z
-    .boolean()
-    .optional()
-    .describe('Also show a small copy of this render at up to 360px wide to check feed legibility.'),
+  feed_preview: z.boolean().optional().describe('Also show a small copy of this render at up to 360px wide.'),
 })
 
 /** Each shared tool's parameters, with the Orbit's own wording where its run reads one differently. A shared
@@ -344,13 +346,12 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'generate_image',
-    description: `Generate an image from a text prompt with AI and get a permanent URL to embed, plus a preview to judge. ${imageGen.IMAGE_PROVIDER_NOTE} Prefer real source photos. For a new scene, specify the decisive action, subject scale, camera position, light direction, material detail and space for editable copy. Keep text out of the picture. Use reference_asset_id to ground product appearance when supported. Never rely on generated lettering for exact packaging. It spends the requester's quota or money and takes 20–60 seconds, so write ONE considered prompt (subject, style, composition, palette hexes, lighting, what to leave out) and refine a near miss by prompt.`,
+    description: `Generate an image from a text prompt and save it as a canvas asset. Returns a permanent URL and a preview. Supported providers accept reference_asset_id. Generation uses the requester's quota or money and takes 20–60 seconds. ${imageGen.IMAGE_PROVIDER_NOTE}`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.generate_image),
   },
   {
     name: 'list_backgrounds',
-    description:
-      "Browse a curated library of premium backgrounds for hero sections, section bands and bento tiles (glows, grainy meshes, aurora, neon, painterly scenes) as a page of thumbnails, each with palette hexes and a ready-to-paste CSS line that includes a legibility scrim. Reach for it when a hero or full-bleed section wants atmosphere, depth or a focal glow; a quiet typographic design can stay flat, but a default two-stop gradient is rarely right. Filter by tone (light/dark — match your copy color), slot and style; an optional query only reorders. Then decide like a designer: does one genuinely fit the frame's style and palette? If yes use it and put copy in its text_zone; if not, call again with a different filter or draw the background yourself.",
+    description: BACKGROUND_DESCRIPTION,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.list_backgrounds),
   },
   {

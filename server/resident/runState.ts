@@ -15,7 +15,7 @@ export interface RunState extends CheckState {
   /** One standalone prompt can ask for an answer alone. A write attempt removes that option. */
   noChange?: { answer?: string }
   /** A rejected design edit cannot count as a successful text-only reply. */
-  failedFrameWrite?: boolean
+  failedFrameWrites: Set<string>
   sourceFrames: Set<string>
   rewriteDrafts: Map<string, { html: string; updatedAt: number }>
   /** the websites the run could not reach, by URL, each with why and the run's work then
@@ -28,9 +28,6 @@ export interface RunState extends CheckState {
   imagesGenerated: number
   /** Public imports made by this run, eligible as image generation references. */
   importedImages: Set<string>
-  /** New and rewritten designs get a visual critique without classifying the user's language or medium. */
-  composedFrames: Set<string>
-  review?: 'design' | 'redesign' | 'ad'
   /** Reuse bounded thumbnails from the required screenshots. */
   designProofs?: Map<string, DesignProof>
   /** where a new frame goes unless the model says otherwise: the page (and,
@@ -69,13 +66,12 @@ export interface RunState extends CheckState {
 export function newRunState(overrides: Partial<RunState> = {}): RunState {
   return {
     mutatedFrames: new Set(),
-    composedFrames: new Set(),
     frameWrites: 0,
+    failedFrameWrites: new Set(),
     blockedWebsites: new Map(),
     sourceFrames: new Set(),
     verificationFrames: new Set(),
     verifiedFrames: new Set(),
-    seenVerified: new Set(),
     componentChecks: new Map(),
     componentWrites: 0,
     propertyWrites: new Set(),
@@ -193,10 +189,9 @@ export function workKey(runState: RunState): string {
   return [runState.frameWrites, runState.tokenWrites, runState.arrangeWrites, runState.componentWrites].join('|')
 }
 
-/** What the run has changed on this canvas and not yet looked at (server/changeChecks.ts).
- *  `seen`: only looks whose results reached the model. Exported for tests. */
-export function uncheckedChanges(runState: CheckState, canvasId: string, options?: { seen?: boolean }) {
-  return unchecked(runState, (frameId) => store.getFrame(frameId)?.canvasId === canvasId, options)
+/** What the run has changed on this canvas and not yet looked at (server/changeChecks.ts). */
+export function uncheckedChanges(runState: CheckState, canvasId: string) {
+  return unchecked(runState, (frameId) => store.getFrame(frameId)?.canvasId === canvasId)
 }
 
 export function stillToCheckOn(runState: CheckState, canvasId: string): string {

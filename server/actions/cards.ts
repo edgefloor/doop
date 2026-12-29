@@ -1,3 +1,4 @@
+import { markInteractive } from '../orbit/hostAccess.ts'
 import type { OrbitContext } from '../../shared/orbitContext.ts'
 import { MAX_CARD_CHARS, parseCardScope, scopeTargets } from '../../shared/cardScope.ts'
 import { nanoid } from 'nanoid'
@@ -319,10 +320,17 @@ function handRepoCardsToTondoNow(canvasId: string, connectionId: string, userId:
  *  stage is invisible here — that is what keeps a pipeline in order. */
 /** `runner` (a `runnerKey`) narrows the claim to cards sent to one
  *  connection; unset takes them all. */
-function takeQueuedCardsForNow(canvasId: string, agentName: string, payer?: string, runner?: string): AgentTask[] {
+function takeQueuedCardsForNow(
+  canvasId: string,
+  agentName: string,
+  payer?: string,
+  runner?: string,
+  cardId?: string,
+): AgentTask[] {
   const roster = canvasRoster(canvasId)
   const pending = tasksNow(canvasId).filter(
     (t) =>
+      (cardId === undefined || t.id === cardId) &&
       t.queuedBy &&
       !t.agentName &&
       !t.failedAt &&
@@ -439,6 +447,7 @@ export const startSubmission = onTasks(
     from: string,
     input: CardSubmission,
     approved: Exclude<CardPlan, { action: 'existing' }>,
+    sender?: string,
   ): CardPlan | undefined => {
     const current = planSubmissionNow(canvasId, from, input)
     if (!current || current.action === 'existing') return current
@@ -448,6 +457,7 @@ export const startSubmission = onTasks(
     )
       return { action: 'existing', card: approved.card }
     if (approved.action === 'queue' && current.action === 'retry') return { action: 'existing', card: current.card }
+    markInteractive(current.card, sender)
     startCardNow(canvasId, current, from)
     return current
   },

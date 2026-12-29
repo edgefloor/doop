@@ -1,3 +1,5 @@
+import { hydrated, pendingRecovery } from '../orbit/recovery.ts'
+import { env } from '../env.ts'
 import { awaited, swallow, stopRetryDelays, writeCounts, waitForWrites } from './writes/lifecycle.ts'
 import { componentCount, componentWritePending, pendingComponentWrites } from './writes/componentQueue.ts'
 import { forgetRevisionsFiled, noteStored } from './writes/componentRows.ts'
@@ -31,7 +33,20 @@ import { parseCardScope } from '../../shared/cardScope.ts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { nanoid } from 'nanoid'
-import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, ne, notExists, notInArray, sql } from 'drizzle-orm'
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm'
 import type { PgTable } from 'drizzle-orm/pg-core'
 import { db, type Db } from './index.ts'
 import { pendingActorRevoke } from '../accessReads.ts'
@@ -888,6 +903,7 @@ export function saveTask(canvasId: string, task: AgentTask) {
     orbitContext: task.context ?? null,
     frameIds: task.frameIds?.join(',') ?? null,
     runner: task.runner ? JSON.stringify(task.runner) : null,
+    orbitActivity: task.orbitActivity ?? null,
     reply: task.reply ?? null,
     ranOn: task.ranOn ?? null,
   }
@@ -913,6 +929,13 @@ export function saveTask(canvasId: string, task: AgentTask) {
           payload: row.payload,
           orbitContext: row.orbitContext,
           frameIds: row.frameIds,
+          ...(row.endedAt || (row.failedAt && !pendingRecovery.has(task))
+            ? { orbitCheckpoint: null, orbitPhase: null }
+            : {
+                orbitCheckpoint: sql`case when ${t.tasks.stage} is distinct from excluded.stage then null else ${t.tasks.orbitCheckpoint} end`,
+                orbitPhase: sql`case when ${t.tasks.stage} is distinct from excluded.stage then null else ${t.tasks.orbitPhase} end`,
+              }),
+          orbitActivity: row.orbitActivity,
           reply: row.reply,
           ranOn: row.ranOn,
         },
@@ -938,6 +961,7 @@ export function saveFeedback(fb: TaskFeedback) {
     failedAt: fb.failedAt ?? null,
     failureReason: fb.failureReason ?? null,
     runner: fb.runner ? JSON.stringify(fb.runner) : null,
+    orbitActivity: fb.orbitActivity ?? null,
     reply: fb.reply ?? null,
     ranOn: fb.ranOn ?? null,
   }
@@ -954,6 +978,11 @@ export function saveFeedback(fb: TaskFeedback) {
           completedAt: row.completedAt,
           failedAt: row.failedAt,
           failureReason: row.failureReason,
+          ...((row.completedAt || (row.failedAt && !pendingRecovery.has(fb))) && {
+            orbitCheckpoint: null,
+            orbitPhase: null,
+          }),
+          orbitActivity: row.orbitActivity,
           reply: row.reply,
           ranOn: row.ranOn,
         },
@@ -964,57 +993,71 @@ export function saveFeedback(fb: TaskFeedback) {
 /* Agent tasks and their feedback are read per canvas when it opens or is asked about (server/actions/taskLog.ts), never
    at boot. What a restart left half done is settled in the table first (settleInterruptedWork). */
 
-function taskFromRow(row: typeof t.tasks.$inferSelect): AgentTask {
-  return {
-    id: row.id,
-    agentName: row.agentName,
-    ...(row.agentKey != null ? { agentKey: row.agentKey } : {}),
-    ...(row.owner != null ? { owner: row.owner } : {}),
-    color: row.color,
-    status: row.status,
-    startedAt: row.startedAt,
-    ...(row.endedAt != null ? { endedAt: row.endedAt } : {}),
-    ...(row.auto ? { auto: true } : {}),
-    ...(row.queuedBy != null ? { queuedBy: row.queuedBy } : {}),
-    ...(row.queuedByUserId != null ? { queuedByUserId: row.queuedByUserId } : {}),
-    ...(row.claimedAt != null ? { claimedAt: row.claimedAt } : {}),
-    ...(row.failedAt != null ? { failedAt: row.failedAt } : {}),
-    ...(row.failureReason != null ? { failureReason: row.failureReason } : {}),
-    ...(row.pipeline ? { pipeline: row.pipeline.split(',').filter(Boolean) } : {}),
-    ...(row.stage != null ? { stage: row.stage } : {}),
-    ...(row.attachments ? { attachments: row.attachments.split(',').filter(Boolean) } : {}),
-    ...repoCardFields(row.kind, row.payload),
-    ...scopeField(row.scope),
-    // jsonb reorders object keys. Rebuild the same canonical representation used by card deduplication.
-    ...(row.orbitContext ? { context: parseOrbitContext(row.orbitContext) } : {}),
-    ...(row.frameIds ? { frameIds: row.frameIds.split(',').filter(Boolean) } : {}),
-    ...runnerField(row.runner),
-    ...(row.reply != null ? { reply: row.reply } : {}),
-    ...(row.ranOn != null ? { ranOn: row.ranOn } : {}),
-  }
+// A canvas or home list never needs the private model transcript.
+const { orbitCheckpoint: _taskCheckpoint, ...taskColumns } = getTableColumns(t.tasks)
+const { orbitCheckpoint: _feedbackCheckpoint, ...feedbackColumns } = getTableColumns(t.feedback)
+
+function taskFromRow(row: Omit<typeof t.tasks.$inferSelect, 'orbitCheckpoint'>): AgentTask {
+  return hydrated(
+    {
+      ...(row.orbitActivity?.length && { orbitActivity: row.orbitActivity }),
+      ...(row.guidance?.length && { guidance: row.guidance }),
+      id: row.id,
+      agentName: row.agentName,
+      ...(row.agentKey != null ? { agentKey: row.agentKey } : {}),
+      ...(row.owner != null ? { owner: row.owner } : {}),
+      color: row.color,
+      status: row.status,
+      startedAt: row.startedAt,
+      ...(row.endedAt != null ? { endedAt: row.endedAt } : {}),
+      ...(row.auto ? { auto: true } : {}),
+      ...(row.queuedBy != null ? { queuedBy: row.queuedBy } : {}),
+      ...(row.queuedByUserId != null ? { queuedByUserId: row.queuedByUserId } : {}),
+      ...(row.claimedAt != null ? { claimedAt: row.claimedAt } : {}),
+      ...(row.failedAt != null ? { failedAt: row.failedAt } : {}),
+      ...(row.failureReason != null ? { failureReason: row.failureReason } : {}),
+      ...(row.pipeline ? { pipeline: row.pipeline.split(',').filter(Boolean) } : {}),
+      ...(row.stage != null ? { stage: row.stage } : {}),
+      ...(row.attachments ? { attachments: row.attachments.split(',').filter(Boolean) } : {}),
+      ...repoCardFields(row.kind, row.payload),
+      ...scopeField(row.scope),
+      // jsonb reorders object keys. Rebuild the same canonical representation used by card deduplication.
+      ...(row.orbitContext ? { context: parseOrbitContext(row.orbitContext) } : {}),
+      ...(row.frameIds ? { frameIds: row.frameIds.split(',').filter(Boolean) } : {}),
+      ...runnerField(row.runner),
+      ...(row.reply != null ? { reply: row.reply } : {}),
+      ...(row.ranOn != null ? { ranOn: row.ranOn } : {}),
+    },
+    row.orbitPhase,
+  )
 }
 
-function feedbackFromRow(row: typeof t.feedback.$inferSelect): TaskFeedback {
-  return {
-    id: row.id,
-    taskId: row.taskId,
-    canvasId: row.canvasId,
-    agentName: row.agentName,
-    ...(row.targetAgent != null ? { targetAgent: row.targetAgent } : {}),
-    from: row.fromName,
-    ...(row.fromUserId != null ? { fromUserId: row.fromUserId } : {}),
-    ...runnerField(row.runner),
-    text: row.text,
-    at: row.at,
-    ...(row.deliveredAt != null ? { deliveredAt: row.deliveredAt } : {}),
-    ...(row.claimedBy != null ? { claimedBy: row.claimedBy } : {}),
-    ...(row.claimedByResident != null ? { claimedByResident: row.claimedByResident } : {}),
-    ...(row.completedAt != null ? { completedAt: row.completedAt } : {}),
-    ...(row.failedAt != null ? { failedAt: row.failedAt } : {}),
-    ...(row.failureReason != null ? { failureReason: row.failureReason } : {}),
-    ...(row.reply != null ? { reply: row.reply } : {}),
-    ...(row.ranOn != null ? { ranOn: row.ranOn } : {}),
-  }
+function feedbackFromRow(row: Omit<typeof t.feedback.$inferSelect, 'orbitCheckpoint'>): TaskFeedback {
+  return hydrated(
+    {
+      ...(row.orbitActivity?.length && { orbitActivity: row.orbitActivity }),
+      ...(row.guidance?.length && { guidance: row.guidance }),
+      id: row.id,
+      taskId: row.taskId,
+      canvasId: row.canvasId,
+      agentName: row.agentName,
+      ...(row.targetAgent != null ? { targetAgent: row.targetAgent } : {}),
+      from: row.fromName,
+      ...(row.fromUserId != null ? { fromUserId: row.fromUserId } : {}),
+      ...runnerField(row.runner),
+      text: row.text,
+      at: row.at,
+      ...(row.deliveredAt != null ? { deliveredAt: row.deliveredAt } : {}),
+      ...(row.claimedBy != null ? { claimedBy: row.claimedBy } : {}),
+      ...(row.claimedByResident != null ? { claimedByResident: row.claimedByResident } : {}),
+      ...(row.completedAt != null ? { completedAt: row.completedAt } : {}),
+      ...(row.failedAt != null ? { failedAt: row.failedAt } : {}),
+      ...(row.failureReason != null ? { failureReason: row.failureReason } : {}),
+      ...(row.reply != null ? { reply: row.reply } : {}),
+      ...(row.ranOn != null ? { ranOn: row.ranOn } : {}),
+    },
+    row.orbitPhase,
+  )
 }
 
 /** A canvas's newest tasks (and every card still on its board, however old: the cap bounds
@@ -1023,12 +1066,22 @@ function feedbackFromRow(row: typeof t.feedback.$inferSelect): TaskFeedback {
 export async function readTasks(canvasId: string): Promise<{ tasks: AgentTask[]; feedback: TaskFeedback[] }> {
   await Promise.all([pendingRowWrites(canvasId, t.tasks), pendingRowWrites(canvasId, t.feedback)])
   const [newest, openCards, feedbackRows] = await Promise.all([
-    db.select().from(t.tasks).where(eq(t.tasks.canvasId, canvasId)).orderBy(desc(t.tasks.startedAt)).limit(LOG_CAP),
     db
-      .select()
+      .select(taskColumns)
+      .from(t.tasks)
+      .where(eq(t.tasks.canvasId, canvasId))
+      .orderBy(desc(t.tasks.startedAt))
+      .limit(LOG_CAP),
+    db
+      .select(taskColumns)
       .from(t.tasks)
       .where(and(eq(t.tasks.canvasId, canvasId), isNull(t.tasks.endedAt), isNotNull(t.tasks.queuedBy))),
-    db.select().from(t.feedback).where(eq(t.feedback.canvasId, canvasId)).orderBy(desc(t.feedback.at)).limit(LOG_CAP),
+    db
+      .select(feedbackColumns)
+      .from(t.feedback)
+      .where(eq(t.feedback.canvasId, canvasId))
+      .orderBy(desc(t.feedback.at))
+      .limit(LOG_CAP),
   ])
   const ids = new Set(newest.map((row) => row.id))
   const older = openCards.filter((row) => !ids.has(row.id)).sort((a, b) => b.startedAt - a.startedAt)
@@ -1088,7 +1141,7 @@ export async function readTaskSummaries(canvasIds: readonly string[]): Promise<{
       group by n.canvas_id, n.agent_name, n.owner`),
     /* through tasks_open_idx: unfinished tasks are a handful */
     db
-      .select()
+      .select(taskColumns)
       .from(t.tasks)
       .where(and(inArray(t.tasks.canvasId, [...canvasIds]), isNull(t.tasks.endedAt), isNull(t.tasks.failedAt)))
       .orderBy(desc(t.tasks.startedAt)),
@@ -1166,13 +1219,70 @@ export async function canvasesWithWaitingFeedback(canvasIds: readonly string[]):
 }
 
 /**
- * At boot, before anything reads a canvas's tasks: work the last process left half done ends
- * the way a person can see. A status task still open closes (no agent of that process will
- * post again); a server-side job (an import) it was running fails, its last word saying so; a
- * board card an agent had claimed pauses as failed for a person to retry. Feedback an agent had
- * taken and not finished fails too, retryable.
+ * Settle abandoned claims before opening any canvas. Requeue eligible Orbit
+ * checkpoints once, pause unfinished work and close stale presence tasks.
  */
-export async function settleInterruptedWork(now = Date.now()): Promise<void> {
+export async function settleInterruptedWork(now = Date.now()) {
+  // Only a completed exchange or an interrupted read is safe to resume.
+  // The host phase can only come from an authenticated interactive run.
+  // An explicit stop and a changed owner must never restart it.
+  const recovered = new Set<string>()
+  const pause = async (table: typeof t.tasks | typeof t.feedback, open: ReturnType<typeof and>) => {
+    const eligible = and(open, isNull(table.failedAt), isNotNull(table.orbitCheckpoint))
+    // Never inherit a previous boot's unattended host grant, including if
+    // the service stopped between a retry and the next claim.
+    await db
+      .update(table)
+      .set({
+        orbitPhase: 'recovering',
+        failedAt: now,
+        failureReason: 'Orbit recovery was interrupted. Retry as the operator to resume with your files.',
+      })
+      .where(and(open, isNull(table.failedAt), eq(table.orbitPhase, 'host-recovering')))
+    const owner = env.TONDO_HOSTED ? undefined : env.TONDO_ORBIT_HOST_USER_ID
+    const author = table === t.tasks ? t.tasks.queuedByUserId : t.feedback.fromUserId
+    for (const phase of ['ready', 'host'] as const) {
+      if (phase === 'host' && !owner) continue
+      const ready = and(eligible, eq(table.orbitPhase, phase), phase === 'host' ? eq(author, owner!) : undefined)
+      const orbitPhase = phase === 'host' ? 'host-recovering' : 'recovering'
+      const rows =
+        table === t.tasks
+          ? await db
+              .update(t.tasks)
+              .set({ agentName: '', claimedAt: null, orbitPhase })
+              .where(ready)
+              .returning({ canvasId: t.tasks.canvasId })
+          : await db
+              .update(t.feedback)
+              .set({ deliveredAt: null, claimedBy: null, claimedByResident: null, orbitPhase })
+              .where(ready)
+              .returning({ canvasId: t.feedback.canvasId })
+      for (const row of rows) recovered.add(row.canvasId)
+    }
+    await db
+      .update(table)
+      .set({
+        failedAt: now,
+        failureReason:
+          'Orbit was interrupted during an operation. Check the canvas and any external effects before retrying from the checkpoint.',
+      })
+      .where(and(eligible, inArray(table.orbitPhase, ['executing', 'process'])))
+    await db
+      .update(table)
+      .set({
+        failedAt: now,
+        failureReason: 'Host access paused on restart. Retry as the operator to resume with your files.',
+      })
+      .where(and(eligible, eq(table.orbitPhase, 'host')))
+  }
+  await pause(t.tasks, and(isNull(t.tasks.endedAt), isNotNull(t.tasks.queuedBy)))
+  await pause(
+    t.feedback,
+    and(
+      isNull(t.feedback.completedAt),
+      or(eq(t.feedback.claimedByResident, true), eq(t.feedback.orbitPhase, 'host-recovering')),
+    ),
+  )
   const stopped = 'The agent stopped before finishing. Retry when you are ready.'
   const [openTasks, takenFeedback] = await Promise.all([
     db
@@ -1225,6 +1335,7 @@ export async function settleInterruptedWork(now = Date.now()): Promise<void> {
   failFeedback(resident, stopped)
   failFeedback(outside, 'Interrupted by a server restart. Retry when you are ready.')
   await Promise.all(writes)
+  return recovered
 }
 
 export function saveComment(c: ElementComment) {

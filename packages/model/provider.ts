@@ -1,15 +1,37 @@
+import type { StopReason } from './stream.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import type { TurnUsage } from './usage.ts'
 
 /* thinking blocks carry a Chat Completions model's `reasoning_content`, which
    DeepSeek and Kimi need sent back on every later turn of a run */
 export type TurnBlock = Anthropic.TextBlockParam | Anthropic.ToolUseBlockParam | Anthropic.ThinkingBlockParam
-export type StopReason = 'end_turn' | 'tool_use' | 'max_tokens' | 'refusal'
+export type { StopReason } from './stream.ts'
+
+// Parsing must fail before dispatch. An empty object can be a valid invocation.
+export function parseToolCall(
+  id: string | undefined,
+  name: string | undefined,
+  raw: string | undefined,
+): Anthropic.ToolUseBlockParam {
+  if (typeof id !== 'string' || !id.trim() || typeof name !== 'string' || !name.trim())
+    throw new Error('Missing tool call ID or name')
+  let input: unknown
+  try {
+    input = JSON.parse(raw ?? '')
+  } catch {
+    throw new Error('Malformed tool arguments')
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw new Error('Expected tool arguments to be an object')
+  return { type: 'tool_use', id, name, input }
+}
 
 export interface TurnRequest {
   cacheKey?: string
   /** A streamed tool call has begun. Arguments are still incomplete and private. */
   onToolStart?: (name: string) => void
+  /** Public commentary only. Each update replaces the same item in this turn. */
+  onCommentary?: (id: string, text: string) => void
   system: string
   tools: Anthropic.Tool[]
   messages: Anthropic.MessageParam[]
@@ -67,10 +89,7 @@ export function imagePart(source: { type: string; media_type?: string; data?: st
   return null
 }
 
-/** Split a tool result into the text the function_call_output carries and the
- *  images that have to ride along in a separate user message. Shared with the
- *  Chat Completions transport, whose `role: 'tool'` messages are text-only in
- *  exactly the same way. */
+/** Chat Completions requires text-only tool messages and separate images. */
 export function flattenToolResult(block: Anthropic.ToolResultBlockParam): { text: string; images: Part[] } {
   const images: Part[] = []
   const texts: string[] = []

@@ -1,5 +1,4 @@
 import { turnUsage, type ProviderUsage } from './usage.ts'
-import { randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
 import {
   IMAGE_NOTE,
@@ -8,6 +7,7 @@ import {
   imagePart,
   isModelUnavailable,
   responseError,
+  parseToolCall,
 } from './provider.ts'
 import type { StopReason, TurnBlock, TurnRequest, TurnResult } from './provider.ts'
 
@@ -229,32 +229,21 @@ function fromCompletion(body: CompletionBody, label: string, nativeContent = fal
       content.push({ type: 'text', text: part.text })
     }
   }
-  const refused = Boolean(choice.message.refusal)
-  let toolCalls = 0
-  for (const call of choice.message.tool_calls ?? []) {
-    toolCalls++
-    let input: unknown
-    try {
-      input = call.function?.arguments ? JSON.parse(call.function.arguments) : {}
-    } catch {
-      /* a malformed argument blob becomes an empty call; the tool's own
-         validation then returns a usable error to the model */
-      input = {}
-    }
+  const refused = Boolean(choice.message.refusal) || choice.finish_reason === 'content_filter'
+  const truncated = choice.finish_reason === 'length'
+  // Chat Completions gives no per-call completion status.
+  const calls = truncated || refused ? [] : (choice.message.tool_calls ?? [])
+  for (const call of calls) {
     const block: ChatToolUseBlock = {
-      type: 'tool_use',
-      id: call.id || `call_${randomUUID()}`,
-      name: call.function?.name || 'unknown',
-      input: input as Record<string, unknown>,
+      ...parseToolCall(call.id, call.function?.name, call.function?.arguments),
       ...(call.extra_content === undefined ? {} : { extra_content: call.extra_content }),
     }
     content.push(block)
   }
-  const truncated = choice.finish_reason === 'length'
-  const stop: StopReason = refused ? 'refusal' : toolCalls > 0 ? 'tool_use' : truncated ? 'max_tokens' : 'end_turn'
+  const stop: StopReason = refused ? 'refusal' : calls.length ? 'tool_use' : truncated ? 'max_tokens' : 'end_turn'
   /* a response with nothing in it would end the loop silently; make it a
      visible failure instead */
-  if (!content.some((block) => block.type !== 'thinking') && !refused)
+  if (!content.some((block) => block.type !== 'thinking') && !refused && !truncated)
     throw new Error(`${label} returned an empty response`)
   /* Keep the exact native assistant content, including non-text references
      and opaque thinking signatures, for Mistral's next turn. */

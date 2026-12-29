@@ -124,11 +124,27 @@ ID in the original order. A started write may have taken effect even if it repor
 the current state before retrying. Resuming the checkpoint sends the results to the model without
 replaying the batch.
 
+Independent reads can opt into `parallelRead`. Orbit runs up to three adjacent reads concurrently,
+waits for all of them before the next write, and returns results in call order. Duplicate call IDs
+fail before dispatch, including on resume. A progress-only response can use `stop_reason: 'continue'`
+twice in a row before the run fails.
+
+## Steering and compaction
+
+Supply `steering` to interrupt model generation independently of Stop. Abort its current signal when a direction arrives. In `drain()`, return the accepted messages in order and rotate to a fresh signal. The loop gives each skipped call a result and waits for active operations. Use `seal()` to close intake before accepting the answer. Close intake on failure and cancellation in the caller's cleanup too.
+
+With `toolHistoryLimit`, a `compact(previous, removed, signal)` callback can replace retired exchanges with a rolling summary. `contextExceeded(error)` can identify a provider context rejection so the loop can shrink the request and retry generation. `beforeModel(history, turns)` sees the resulting checkpoint. Pass a private checkpoint as `resume` to `runSession` to continue without duplicating the current prompt.
+
 ## Continue a session
 
 Pass `history: run.history` with the next `prompt`. To persist a session, save the JSON from `onCheckpoint(history)` under a conversation ID scoped to the requester. Orbit awaits the callback after a complete exchange. Restore a checkpoint ending in a user message or tool results by passing `history` without a new prompt. Reattach the model, authorized tools and any host verification state on every invocation.
 
 Checkpoints include tool inputs, outputs, provider metadata and script storage. Treat them as private, set retention limits and avoid forwarding them to a different model account. The host decides where to save them. A checkpoint does not make external writes atomic. Use idempotent writes if the host can crash between a tool call and its checkpoint.
+
+Set `toolHistoryLimit: { textBytes, imageBytes }` to discard the oldest complete tool exchanges
+from memory and checkpoints. Orbit preserves the latest batch, user instructions and retired call IDs.
+The limits count serialized text and base64 image data separately. They do not measure model tokens.
+The default keeps all exchanges.
 
 ## Accepting replies in a shared application
 
@@ -137,5 +153,6 @@ before accepting it. Supply `session: { store, prompt }` with the public user te
 `prompt` may include private context. Bind `store.load()` and `store.save(snapshot)` to one authorized
 thread. They read and write a versioned JSON string. Return `undefined` for a new conversation.
 After verification, call `await result.commit(publicReply)`. Without that call the stored thread stays
-unchanged. Orbit retains the opening exchange and the four most recent follow-ups. This snapshot omits
+unchanged. Orbit keeps the opening and latest exchange and fills a 64 KiB text budget with
+recent whole exchanges. A long opening or latest exchange can exceed the budget. This snapshot omits
 tool traffic, private context and script storage. Use full checkpoints for resuming a pending tool run.

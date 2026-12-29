@@ -1,0 +1,14 @@
+# Use with docker-compose.yml on a trusted single-operator installation.
+services:
+  tondo:
+    build:
+      target: orbit-host
+    init: true
+    environment:
+      TONDO_ORBIT_HOST_USER_ID: ${TONDO_ORBIT_HOST_USER_ID:?Set the trusted operator's Tondo user ID}
+      TONDO_ORBIT_HOST_DIR: /app/data/orbit-workspaces
+    volumes:
+      - orbit-workspaces:/app/data/orbit-workspaces
+
+volumes:
+  orbit-workspaces:

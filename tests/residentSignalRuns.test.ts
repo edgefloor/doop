@@ -74,7 +74,11 @@ it('reports just the marked reply when a run fails, keeping its ID on retry even
   }))
   const results: { offered: boolean; invalid: boolean; valid: boolean }[] = []
   start(canvasId, [], replies, async ({ execute, prompt, tools }) => {
-    const feedback = prompt.includes('Add a footer') ? 2 : 1
+    if (prompt.includes('Add a footer')) {
+      expect(prompt).not.toContain('This should have been blue')
+      return { success: true, text: 'Added footer' }
+    }
+    const feedback = 1
     const mark = (n: number) =>
       execute({ type: 'tool_use', id: 'mark-' + n, name: 'mark_correction', input: { feedback: n } })
     const invalid = await mark(feedback + 1)

@@ -138,7 +138,46 @@ function Elapsed({ start }: { start: number }) {
 function WorkingStatus({ turn }: { turn: ChatTurn }) {
   const t = useT()
   const status = useStore((s) => agentPresence(s, turn.agentKey)?.status)
-  return <span className="min-w-0 wrap-anywhere">{status || t('panels.chatWorking')}</span>
+  const latest = turn.activity?.at(-1)
+  return (
+    <span className="min-w-0 wrap-anywhere">
+      {status || (latest?.kind === 'status' && !latest.previous && latest.text) || t('panels.chatWorking')}
+    </span>
+  )
+}
+
+function RunActivity({ turn }: { turn: ChatTurn }) {
+  const t = useT()
+  if (!turn.activity?.length) return null
+  const current = turn.state === 'working'
+  const latest = current
+    ? turn.activity
+        .slice()
+        .reverse()
+        .find((e) => e.kind === 'commentary' && !e.previous)
+    : undefined
+  const earlier = turn.activity.filter(
+    (e) => e !== latest && !(current && !e.previous && e === turn.activity?.at(-1) && e.kind === 'status'),
+  )
+  return (
+    <>
+      {!!earlier.length && (
+        <Disclosure label={t('panels.chatActivity')} triggerClassName="text-label phone:min-h-9">
+          <ol className="flex flex-col gap-1 border-l border-line pl-2 text-caption">
+            {earlier.map((e) => (
+              <li
+                key={e.seq}
+                className={cn('whitespace-pre-wrap wrap-anywhere', e.kind === 'commentary' && 'text-ink')}
+              >
+                {e.text}
+              </li>
+            ))}
+          </ol>
+        </Disclosure>
+      )}
+      {latest && <p className="whitespace-pre-wrap wrap-anywhere text-ink">{latest.text}</p>}
+    </>
+  )
 }
 
 function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { frameNames: FrameNames }) {
@@ -184,9 +223,18 @@ function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { 
             {time && <span className="ml-auto shrink-0 text-caption text-ink-faint tabular-nums">{time}</span>}
           </div>
         )}
+        {turn.guidance?.map((g) => (
+          <p
+            key={g.id}
+            className="max-w-[85%] self-end whitespace-pre-wrap wrap-anywhere rounded-card bg-sub px-2.5 py-1.5 text-ink"
+          >
+            {g.text}
+          </p>
+        ))}
+        <RunActivity turn={turn} />
         <AgentAnswer turn={turn} promptId={promptId} disabled={disabled} userId={userId} />
         {turn.card && <RelatedFrames card={turn.card} frameNames={frameNames} />}
-        {userId && turn.canReply && (
+        {userId && (turn.canReply || turn.orbitAttempt) && (
           <Button
             variant="bare"
             size="sm"
@@ -196,7 +244,7 @@ function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { 
             onClick={(event) => startReply(turn, userId, focusComposerOnClick(event))}
           >
             <MessageSquareIcon className="size-3.5" />
-            {t('panels.chatReply')}
+            {turn.orbitAttempt ? t('panels.chatSteer') : t('panels.chatReply')}
           </Button>
         )}
       </div>

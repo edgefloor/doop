@@ -4,7 +4,7 @@ import type express from 'express'
 import * as actions from '../actions.ts'
 import * as persist from '../db/persist.ts'
 import * as allowance from '../allowance.ts'
-import { exceedsCardTargetLimit, MAX_CARD_TARGETS } from '../../shared/cardScope.ts'
+import { MAX_CARD_CHARS, exceedsCardTargetLimit, MAX_CARD_TARGETS } from '../../shared/cardScope.ts'
 import { requireCanvas } from '../middleware/canvasAccess.ts'
 import { loadCanvas } from '../middleware/canvasLoading.ts'
 
@@ -65,7 +65,7 @@ async function runSubmission(canvasId: string, name: string, id: string, input: 
     plan = await actions.planSubmission(canvasId, name, input)
     return plan?.action === 'existing' ? plan : { error: 'resident_limit', used: gate.used, limit: gate.limit }
   }
-  plan = await actions.startSubmission(canvasId, name, input, plan)
+  plan = await actions.startSubmission(canvasId, name, input, plan, id)
   if (!plan || plan.action === 'existing') await allowance.refundResidentTask(gate, id)
   return plan
 }
@@ -116,6 +116,19 @@ export function mountCardRoutes(app: express.Express): void {
     res.json(card)
   })
 
+  app.post('/api/canvases/:canvasId/orbit/:id/steer', loadCanvas, async (req, res) => {
+    const { canvasId, id: attempt } = req.params
+    if (!(await requireCanvas(req, res, canvasId, 'edit'))) return
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
+    const id = req.body?.requestId
+    if (!text || text.length > MAX_CARD_CHARS || typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id))
+      return res.status(400).json({ error: 'Invalid direction' })
+    const { steerRun } = await import('../resident/liveRun.ts')
+    if (!(await steerRun(canvasId, attempt, req.user!.id, { id, text })))
+      return res.status(409).json({ error: 'This attempt cannot accept a direction.' })
+    res.json({ ok: true, id })
+  })
+
   app.post('/api/tasks/:id/feedback', async (req, res) => {
     const canvasId = await persist.taskCanvasId(req.params.id)
     if (!canvasId) return res.status(404).json({ error: 'task not found' })
@@ -143,6 +156,6 @@ export function mountCardRoutes(app: express.Express): void {
     if (!gate.ok) {
       return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
     }
-    res.json(await actions.retryTaskFeedback(canvasId, req.params.id, req.user!.name))
+    res.json(await actions.retryTaskFeedback(canvasId, req.params.id, req.user!.name, req.user!.id))
   })
 }

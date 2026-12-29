@@ -5,13 +5,12 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type { ModelAccount } from './modelAccounts.ts'
 
 import {
-  IMAGE_NOTE,
   ModelStreamInterruptedError,
   ModelUnavailableError,
-  flattenToolResult,
   imagePart,
   isModelUnavailable,
   responseError,
+  parseToolCall,
   type Part,
   type TurnBlock,
   type TurnRequest,
@@ -36,28 +35,16 @@ export * from '../packages/model/provider.ts'
  *    account: a user-supplied endpoint would be a server-side fetch target,
  *    i.e. an SSRF into whatever network Tondo runs on.
  *
- * The one real impedance mismatch is images. Anthropic returns screenshots
- * inside tool results; the Responses API only accepts text in a
- * function_call_output, so each image is re-attached as a following user
- * message. The model sees the same pixels in the same order.
+ * Each run keeps its provider output items in memory. The Orbit transcript
+ * and persisted conversation contain only the portable messages.
  */
 
 export const CHATGPT_URL = env.CHATGPT_RESPONSES_URL
 export const OPENAI_URL = env.OPENAI_RESPONSES_URL
-/**
- * The OpenAI tiers a ChatGPT sign-in and an API key can both reach: the
- * current lineup on developers.openai.com/api/docs/models (checked
- * 2026-11-24), GPT-6.2 Astra and Sol, GPT-6.1 Terra and GPT-6 Luna, the
- * newest of each tier. On Codex, Astra and Sol run "on supported plans", and
- * an Enterprise or Edu admin has to switch them on first. Users pick one in
- * Settings — they are paying for it, and the tiers trade real money against
- * real quality — so this list is the menu, not a detail. Ordered best-first;
- * the default is Sol, which OpenAI calls its go-to model for everyday work
- * and Codex selects by default: Astra bills four times Sol per token, which
- * is a choice to opt into. The live catalog adds older generations below.
- */
+// The live catalog filters recommendations to the models available on the account.
 export const AGENT_MODELS = [
-  { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', blurb: 'Flagship — the sharpest reasoning, at the highest price' },
+  { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', blurb: 'Flagship reasoning model' },
+  { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', blurb: 'Previous Astra generation' },
   { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', blurb: 'The everyday workhorse. A good default for design work' },
   { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', blurb: 'Fast and efficient, at half the price of Sol' },
   { id: 'gpt-6-luna', name: 'GPT-6 Luna', blurb: 'Fastest and cheapest — fine for small, mechanical edits' },
@@ -90,7 +77,28 @@ export function effortFor(account: Pick<ModelAccount, 'effort'>): string {
    admits other originators. */
 export const ORIGINATOR = env.CHATGPT_ORIGINATOR
 
-function toInput(messages: Anthropic.MessageParam[]): unknown[] {
+type Output = NonNullable<ResponseBody['output']>
+type Replay = WeakMap<Anthropic.ContentBlockParam[], Output>
+
+// Preserve interleaved captions, source photos and screenshots on their call.
+function toolOutput(block: Anthropic.ToolResultBlockParam): string | Part[] {
+  const error = block.is_error ? 'Error: ' : ''
+  if (typeof block.content === 'string') return error + (block.content || 'ok')
+  const parts: Part[] = []
+  for (const part of block.content ?? []) {
+    if (part.type === 'text') parts.push({ type: 'input_text', text: part.text })
+    if (part.type === 'image') {
+      const image = imagePart(part.source)
+      if (image) parts.push(image)
+    }
+  }
+  if (parts.every((part) => part.type === 'input_text'))
+    return error + (parts.map((part) => part.text).join('\n') || 'ok')
+  if (error) parts.unshift({ type: 'input_text', text: error })
+  return parts
+}
+
+function toInput(messages: Anthropic.MessageParam[], replay?: Replay): unknown[] {
   const items: unknown[] = []
   for (const message of messages) {
     if (typeof message.content === 'string') {
@@ -105,9 +113,12 @@ function toInput(messages: Anthropic.MessageParam[]): unknown[] {
       })
       continue
     }
+    const original = message.role === 'assistant' && replay?.get(message.content)
+    if (original) {
+      items.push(...original)
+      continue
+    }
     const userParts: Part[] = []
-    const trailingImages: Part[] = []
-    const batch = message.content.filter((block) => block.type === 'tool_result').length > 1
     for (const block of message.content) {
       switch (block.type) {
         case 'text':
@@ -125,16 +136,11 @@ function toInput(messages: Anthropic.MessageParam[]): unknown[] {
             arguments: JSON.stringify(block.input ?? {}),
           })
           break
-        case 'tool_result': {
-          const { text, images } = flattenToolResult(block)
-          items.push({ type: 'function_call_output', call_id: block.tool_use_id, output: text })
-          if (batch && images.length)
-            trailingImages.push({ type: 'input_text', text: `Images for tool call ${block.tool_use_id}` })
-          trailingImages.push(...images)
+        case 'tool_result':
+          items.push({ type: 'function_call_output', call_id: block.tool_use_id, output: toolOutput(block) })
           break
-        }
         case 'image': {
-          const image = imagePart(block.source as never)
+          const image = imagePart(block.source)
           if (image) userParts.push(image)
           break
         }
@@ -143,13 +149,6 @@ function toInput(messages: Anthropic.MessageParam[]): unknown[] {
       }
     }
     if (userParts.length > 0) items.push({ type: 'message', role: 'user', content: userParts })
-    if (trailingImages.length > 0) {
-      items.push({
-        type: 'message',
-        role: 'user',
-        content: batch ? trailingImages : [...trailingImages, { type: 'input_text', text: IMAGE_NOTE }],
-      })
-    }
   }
   return items
 }
@@ -175,6 +174,8 @@ interface ResponseBody {
   error?: { message?: string } | null
   output?: {
     type: string
+    phase?: 'commentary' | 'partial_answer' | 'final_answer'
+    encrypted_content?: string
     call_id?: string
     id?: string
     name?: string
@@ -186,39 +187,52 @@ interface ResponseBody {
   }[]
 }
 
-function fromResponse(body: ResponseBody): TurnResult {
+function fromResponse(body: ResponseBody, replay?: Replay): TurnResult {
+  const truncated = body.status === 'incomplete' && body.incomplete_details?.reason === 'max_output_tokens'
+  if (body.status && body.status !== 'completed' && !truncated)
+    throw new Error(`OpenAI response did not complete (${body.incomplete_details?.reason ?? body.status})`)
+  const output = body.output ?? []
+  const hasFinal = output.some((item) => item.type === 'message' && item.phase === 'final_answer')
+  const retained: Output = []
   const content: TurnBlock[] = []
   let refused = false
   let toolCalls = 0
-  for (const item of body.output ?? []) {
+  let interim = false
+  for (const item of output) {
+    if (item.type === 'reasoning' && item.encrypted_content) retained.push(item)
     if (item.type === 'message') {
+      retained.push(item)
+      if (item.phase === 'commentary' || item.phase === 'partial_answer') {
+        if (hasFinal) continue
+        interim = true
+      }
       for (const part of item.content ?? []) {
         if (part.type === 'output_text' && part.text) content.push({ type: 'text', text: part.text })
         else if (part.type === 'refusal') refused = true
       }
     } else if (item.type === 'function_call') {
+      // A complete sibling may survive a token limit. Never dispatch a partial
+      // write, even if its truncated argument string happens to parse.
+      if (truncated && item.status !== 'completed') continue
+      if (item.status && item.status !== 'completed') throw new Error('Incomplete OpenAI tool call')
       toolCalls++
-      let input: unknown
-      try {
-        input = item.arguments ? JSON.parse(item.arguments) : {}
-      } catch {
-        /* a malformed argument blob becomes an empty call; the tool's own
-           validation then returns a usable error to the model */
-        input = {}
-      }
-      content.push({
-        type: 'tool_use',
-        id: item.call_id || item.id || `call_${randomUUID()}`,
-        name: item.name || 'unknown',
-        input: input as Record<string, unknown>,
-      })
+      retained.push(item)
+      content.push(parseToolCall(item.call_id, item.name, item.arguments))
     }
   }
-  const truncated = body.status === 'incomplete' && body.incomplete_details?.reason === 'max_output_tokens'
-  const stop: StopReason = refused ? 'refusal' : toolCalls > 0 ? 'tool_use' : truncated ? 'max_tokens' : 'end_turn'
+  const stop: StopReason = refused
+    ? 'refusal'
+    : toolCalls
+      ? 'tool_use'
+      : truncated
+        ? 'max_tokens'
+        : interim
+          ? 'continue'
+          : 'end_turn'
   /* a response with nothing in it would end the loop silently; make it a
      visible failure instead */
-  if (content.length === 0 && !refused) throw new Error('OpenAI returned an empty response')
+  if (content.length === 0 && !refused && !truncated) throw new Error('OpenAI returned an empty response')
+  if (retained.length) replay?.set(content, retained)
   const usage = turnUsage(body.usage, 'responses')
   return { content, stop_reason: stop, ...(usage && { usage }) }
 }
@@ -236,7 +250,21 @@ function fromResponse(body: ResponseBody): TurnResult {
  * and no output array, so trusting that event alone yields an empty turn.
  * api.openai.com does include the array, and it wins when present.
  */
-export async function readEventStream(res: Response, onToolStart?: (name: string) => void): Promise<ResponseBody> {
+type ResponseItem = NonNullable<ResponseBody['output']>[number]
+
+function publicText(item: ResponseItem) {
+  if (item.type !== 'message' || item.phase !== 'commentary') return
+  return item.content
+    ?.filter((p) => p.type === 'output_text')
+    .map((p) => p.text)
+    .join('')
+}
+
+export async function readEventStream(
+  res: Response,
+  onToolStart?: (name: string) => void,
+  onCommentary?: TurnRequest['onCommentary'],
+): Promise<ResponseBody> {
   if (!res.body) throw new Error('OpenAI returned no response body')
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -244,10 +272,18 @@ export async function readEventStream(res: Response, onToolStart?: (name: string
   const streamed: NonNullable<ResponseBody['output']> = []
   let final: ResponseBody | undefined
   let failure: string | undefined
+  const commentary = new Map<string, string>()
+  const active = new Set<string>()
+  const show = (id: string, text: string) => {
+    const bounded = text.slice(0, 2000)
+    if (commentary.get(id) === bounded) return
+    commentary.set(id, bounded)
+    if (bounded) onCommentary?.(id, bounded)
+  }
   for (;;) {
     const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
+    if (done && !buffer) break
+    buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true })
     let cut = buffer.indexOf('\n')
     for (; cut >= 0; cut = buffer.indexOf('\n')) {
       const line = buffer.slice(0, cut).trim()
@@ -258,25 +294,53 @@ export async function readEventStream(res: Response, onToolStart?: (name: string
       let event: {
         type?: string
         response?: ResponseBody
-        item?: NonNullable<ResponseBody['output']>[number]
+        item?: ResponseItem
+        item_id?: string
+        output_index?: number
+        delta?: string
         error?: { message?: string }
         message?: string
       }
       try {
         event = JSON.parse(payload)
       } catch {
-        continue
+        throw new ModelStreamInterruptedError('Invalid event in OpenAI response stream')
+      }
+      if (onCommentary) {
+        // A delta carries no phase. Only match an open, explicitly announced
+        // message. In particular, never infer its identity from arrival order.
+        const id = event.item?.id ?? event.item_id
+        if (event.type === 'response.output_item.added' && id) {
+          active.delete(id)
+          if (event.item?.type === 'message' && event.item.phase === 'commentary') {
+            active.add(id)
+            show(id, publicText(event.item) ?? '')
+          }
+        }
+        if (event.type === 'response.output_text.delta' && id && active.has(id) && typeof event.delta === 'string')
+          show(id, commentary.get(id)! + event.delta)
+        if (event.type === 'response.output_item.done' && event.item) {
+          if (id) active.delete(id)
+          const text = publicText(event.item)
+          if (text) show(id ?? '#' + (event.output_index ?? streamed.length), text)
+        }
       }
       if (event.type === 'response.output_item.added' && event.item?.type === 'function_call' && event.item.name)
         onToolStart?.(event.item.name)
       else if (event.type === 'response.output_item.done' && event.item) streamed.push(event.item)
-      else if (event.type === 'response.completed' || event.type === 'response.incomplete') final = event.response
+      else if (event.type === 'response.incomplete') final = { ...event.response, status: 'incomplete' }
+      else if (event.type === 'response.completed') final = event.response
       else if (event.type === 'response.failed') failure = event.response?.error?.message || 'the response failed'
       else if (event.type === 'error') failure = event.error?.message || event.message || 'stream error'
     }
   }
   if (failure) throw isModelUnavailable(failure) ? new ModelUnavailableError(failure) : new Error(failure)
   if (!final) throw new ModelStreamInterruptedError('OpenAI stream ended without a completed response')
+  if (onCommentary)
+    final.output?.forEach((item, index) => {
+      const text = publicText(item)
+      if (text) show(item.id ?? '#' + index, text)
+    })
   return final.output?.length ? final : { ...final, output: streamed }
 }
 
@@ -284,8 +348,8 @@ export async function readEventStream(res: Response, onToolStart?: (name: string
  * input. Put the stable prompt ahead of the transcript. Only send explicit
  * breakpoint fields to supported public API models. Deployment aliases
  * and subscription backends can still use their implicit prefix caching. */
-function responsePrompt(req: TurnRequest, transport: 'chatgpt' | 'openai' | 'azure', model: string) {
-  const input = toInput(req.messages)
+function responsePrompt(req: TurnRequest, transport: 'chatgpt' | 'openai' | 'azure', model: string, replay: Replay) {
+  const input = toInput(req.messages, replay)
   if (!req.cacheKey) return { instructions: req.system, input }
   const key = { prompt_cache_key: req.cacheKey }
   const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/.exec(model)
@@ -311,58 +375,6 @@ function responsePrompt(req: TurnRequest, transport: 'chatgpt' | 'openai' | 'azu
   }
 }
 
-/** One turn against a connected ChatGPT subscription. */
-async function runChatgpt(account: ModelAccount, req: TurnRequest): Promise<TurnResult> {
-  const res = await fetch(CHATGPT_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${account.accessToken}`,
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-      'OpenAI-Beta': 'responses=experimental',
-      originator: ORIGINATOR,
-      session_id: req.cacheKey ?? randomUUID(),
-      ...(account.accountId ? { 'chatgpt-account-id': account.accountId } : {}),
-    },
-    body: JSON.stringify({
-      model: modelFor(account),
-      ...responsePrompt(req, 'chatgpt', modelFor(account)),
-      tools: toTools(req.tools),
-      tool_choice: 'auto',
-      // Request independent calls in one turn. Orbit still checks and executes
-      // them in order, including the import barrier and per-call access checks.
-      parallel_tool_calls: true,
-      reasoning: { effort: effortFor(account), summary: 'auto' },
-      store: false,
-      stream: true,
-    }),
-    signal: req.signal,
-  })
-  if (!res.ok) throw await responseError(res, 'ChatGPT')
-  return fromResponse(await readEventStream(res, req.onToolStart))
-}
-
-/** One turn against a plain OpenAI API key. */
-async function runApiKey(account: ModelAccount, req: TurnRequest): Promise<TurnResult> {
-  const res = await fetch(OPENAI_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${account.apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: modelFor(account),
-      ...responsePrompt(req, 'openai', modelFor(account)),
-      tools: toTools(req.tools),
-      tool_choice: 'auto',
-      parallel_tool_calls: false,
-      reasoning: { effort: effortFor(account) },
-      max_output_tokens: req.maxTokens,
-      store: false,
-    }),
-    signal: req.signal,
-  })
-  if (!res.ok) throw await responseError(res, 'OpenAI')
-  return fromResponse((await res.json()) as ResponseBody)
-}
-
 /** Everything one Azure OpenAI call needs, straight from the AZURE_OPENAI_*
  *  env vars — server config, never user input. */
 export interface AzureConfig {
@@ -381,41 +393,88 @@ export function azureResponsesUrl(endpoint: string): string {
   return AZURE_API_VERSION ? `${url}?api-version=${encodeURIComponent(AZURE_API_VERSION)}` : url
 }
 
-/** One turn against an Azure OpenAI deployment. */
-export async function runAzureTurn(config: AzureConfig, req: TurnRequest): Promise<TurnResult> {
-  const res = await fetch(azureResponsesUrl(config.endpoint), {
-    method: 'POST',
-    headers: { 'api-key': config.apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: config.deployment,
-      ...responsePrompt(req, 'azure', config.deployment),
-      tools: toTools(req.tools),
-      tool_choice: 'auto',
-      parallel_tool_calls: false,
-      ...(AZURE_REASONING_EFFORT ? { reasoning: { effort: AZURE_REASONING_EFFORT } } : {}),
-      max_output_tokens: req.maxTokens,
-      store: false,
-    }),
-    signal: req.signal,
-  })
-  if (!res.ok) throw await responseError(res, 'Azure OpenAI')
-  return fromResponse((await res.json()) as ResponseBody)
+interface Endpoint {
+  transport: 'chatgpt' | 'openai' | 'azure'
+  label: string
+  url: string
+  model: string
+  effort?: string
+  headers: Record<string, string>
 }
 
-const transports: Record<
-  Extract<ModelAccount['kind'], 'chatgpt' | 'openai-key'>,
-  (account: ModelAccount, req: TurnRequest) => Promise<TurnResult>
-> = {
-  chatgpt: runChatgpt,
-  'openai-key': runApiKey,
-}
-
-export function runOpenAiTurn(account: ModelAccount, req: TurnRequest): Promise<TurnResult> {
-  if (account.kind !== 'chatgpt' && account.kind !== 'openai-key') {
-    throw new Error(`${account.kind} accounts do not use the OpenAI transport`)
+function endpointFor(account: ModelAccount | AzureConfig, cacheKey?: string): Endpoint {
+  if ('deployment' in account)
+    return {
+      transport: 'azure',
+      label: 'Azure OpenAI',
+      url: azureResponsesUrl(account.endpoint),
+      model: account.deployment,
+      effort: AZURE_REASONING_EFFORT,
+      headers: { 'api-key': account.apiKey },
+    }
+  if (account.kind === 'openai-key')
+    return {
+      transport: 'openai',
+      label: 'OpenAI',
+      url: OPENAI_URL,
+      model: modelFor(account),
+      effort: effortFor(account),
+      headers: { Authorization: `Bearer ${account.apiKey}` },
+    }
+  if (account.kind !== 'chatgpt') throw new Error(`${account.kind} accounts do not use the OpenAI transport`)
+  return {
+    transport: 'chatgpt',
+    label: 'ChatGPT',
+    url: CHATGPT_URL,
+    model: modelFor(account),
+    effort: effortFor(account),
+    headers: {
+      Authorization: `Bearer ${account.accessToken}`,
+      Accept: 'text/event-stream',
+      'OpenAI-Beta': 'responses=experimental',
+      originator: ORIGINATOR,
+      session_id: cacheKey ?? randomUUID(),
+      ...(account.accountId ? { 'chatgpt-account-id': account.accountId } : {}),
+    },
   }
-  return transports[account.kind](account, req)
+}
+
+/** One instance per Orbit run. Orbit carries the assistant content array forward
+ * unchanged. Its identity lets us replay the provider's ordered items, including
+ * encrypted state and message phase, without serializing them into chat history. */
+export class ResponsesSession {
+  private readonly replay: Replay = new WeakMap()
+
+  async run(account: ModelAccount | AzureConfig, req: TurnRequest): Promise<TurnResult> {
+    const { transport, label, url, model, effort, headers } = endpointFor(account, req.cacheKey)
+    const stream = transport === 'chatgpt' || !!req.onCommentary
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        ...responsePrompt(req, transport, model, this.replay),
+        tools: toTools(req.tools),
+        tool_choice: 'auto',
+        parallel_tool_calls: transport !== 'azure',
+        ...(effort && { reasoning: { effort }, include: ['reasoning.encrypted_content'] }),
+        store: false,
+        ...(stream && { stream: true }),
+        ...(transport !== 'chatgpt' && { max_output_tokens: req.maxTokens }),
+      }),
+      signal: req.signal,
+    })
+    if (!res.ok) throw await responseError(res, label)
+    const sse = stream && !res.headers.get('content-type')?.includes('application/json')
+    const body: ResponseBody = sse ? await readEventStream(res, req.onToolStart, req.onCommentary) : await res.json()
+    if (!sse && req.onCommentary)
+      body.output?.forEach((item, index) => {
+        const text = publicText(item)
+        if (text) req.onCommentary?.(item.id ?? String(index), text)
+      })
+    return fromResponse(body, this.replay)
+  }
 }
 
 /* exported for tests */
-export const _internal = { toInput, toTools, fromResponse, flattenToolResult, readEventStream }
+export const _internal = { toInput, toTools, fromResponse, toolOutput, readEventStream }

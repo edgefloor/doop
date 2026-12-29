@@ -6,9 +6,12 @@ import type { Actor } from '../../shared/types.ts'
 // produce invalid arguments. Never run a tool or display its draft input here.
 export function drafting(canvasId: string, actor: Actor, name: string) {
   switch (name) {
+    case 'workspace_create_frame':
     case 'create_frame':
       narrateAgent(canvasId, actor, 'Designing a new frame…', null)
       break
+    case 'workspace_write':
+    case 'workspace_set_frame_html':
     case 'set_frame_html':
     case 'edit_frame_html':
     case 'append_frame_rewrite':
@@ -25,6 +28,20 @@ export function drafting(canvasId: string, actor: Actor, name: string) {
 // Also covers non-streaming providers, scripts and desktop harnesses.
 export function showOperation(canvasId: string, actor: Actor, name: string, frameId?: string, imageCount = 0) {
   switch (name) {
+    case 'workspace_browser':
+      narrateAgent(canvasId, actor, 'Inspecting in Chromium…')
+      break
+    case 'workspace_exec':
+    case 'workspace_process':
+      narrateAgent(canvasId, actor, 'Running a command…')
+      break
+    case 'workspace_image':
+    case 'workspace_get_frame':
+    case 'workspace_download':
+    case 'workspace_read':
+    case 'workspace_write':
+      narrateAgent(canvasId, actor, 'Working with files…')
+      break
     case 'view_website':
     case 'import_webpage':
       narrateAgent(canvasId, actor, 'Reading the website…')
@@ -32,6 +49,7 @@ export function showOperation(canvasId: string, actor: Actor, name: string, fram
     case 'generate_image':
       narrateAgent(canvasId, actor, 'Generating an image…')
       break
+    case 'workspace_upload':
     case 'upload_asset':
       narrateAgent(canvasId, actor, imageCount ? `Preparing assets · ${imageCount} imported` : 'Preparing assets…')
       break

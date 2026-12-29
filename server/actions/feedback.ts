@@ -1,3 +1,4 @@
+import { markInteractive } from '../orbit/hostAccess.ts'
 import { nanoid } from 'nanoid'
 import { afterCommit } from '../journal.ts'
 import { agentKeyOf } from '../../shared/agentIdentity.ts'
@@ -58,6 +59,7 @@ function addTaskFeedbackNow(
     text: clean,
     at: Date.now(),
   }
+  markInteractive(fb, fromUserId)
   prependFeedback(canvasId, fb)
   stored.saveFeedback(fb)
   broadcast(canvasId, { type: 'feedback', feedback: fb })
@@ -126,8 +128,9 @@ function takeResidentFeedbackForNow(
   agentName: string,
   payer?: string,
   runner?: string,
+  feedbackId?: string,
 ): TaskFeedback[] {
-  return claimFeedback(canvasId, { name: agentName }, true, payer, runner)
+  return claimFeedback(canvasId, { name: agentName }, true, payer, runner, feedbackId)
 }
 
 /** `runner` (a `runnerKey`) narrows the claim to one connection, since a run
@@ -138,8 +141,11 @@ function claimFeedback(
   resident: boolean,
   payer?: string,
   runner?: string,
+  feedbackId?: string,
 ): TaskFeedback[] {
-  const pending = openFeedbackForNow(canvasId, agent, payer, runner)
+  const pending = openFeedbackForNow(canvasId, agent, payer, runner).filter(
+    (f) => feedbackId === undefined || f.id === feedbackId,
+  )
   for (const f of pending) {
     edit(f).deliveredAt = Date.now()
     f.claimedBy = agent.name
@@ -183,10 +189,16 @@ function completeTaskFeedbackNow(canvasId: string, feedbackId: string): TaskFeed
   return feedback
 }
 
-function retryTaskFeedbackNow(canvasId: string, feedbackId: string, by: string): TaskFeedback | undefined {
+function retryTaskFeedbackNow(
+  canvasId: string,
+  feedbackId: string,
+  by: string,
+  sender?: string,
+): TaskFeedback | undefined {
   const feedback = feedbackOn(canvasId, feedbackId)
   if (!feedback) return undefined
   if (!feedback.failedAt) return feedback
+  markInteractive(feedback, sender)
   edit(feedback)
   delete feedback.deliveredAt
   delete feedback.claimedBy

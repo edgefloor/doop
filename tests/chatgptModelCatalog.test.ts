@@ -85,7 +85,7 @@ describe('ChatGPT model catalog', () => {
     expect(JSON.stringify(catalog)).not.toContain('tok-live')
   })
 
-  it('keeps the curated four when the catalog lists nothing the agent can run', async () => {
+  it('keeps the curated menu when the catalog lists nothing the agent can run', async () => {
     vi.stubGlobal('fetch', async () =>
       Response.json({
         models: [
@@ -100,7 +100,7 @@ describe('ChatGPT model catalog', () => {
     expect(empty.models).toEqual(CURATED)
   })
 
-  it('falls back to the curated four when the backend changes or refuses', async () => {
+  it('falls back to the curated menu when the backend changes or refuses', async () => {
     vi.stubGlobal('fetch', async () => new Response('{"detail":"unsupported client"}', { status: 400 }))
     const down = await modelCatalogFor(account, CURATED)
     expect(down).toMatchObject({ live: false, error: expect.stringMatching(/could not load models from ChatGPT/i) })

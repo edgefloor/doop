@@ -50,6 +50,8 @@ export async function canvasesWithWaitingWork(canvasIds: readonly string[]): Pro
 
 /** The oldest claimable item's requester and the connection it asked for. */
 export interface NextWork {
+  kind: 'card' | 'feedback' | 'comment'
+  id: string
   /** '' when the item predates per-user attribution */
   payer: string
   /** the card's pick; absent (and `key` '') for work on the Settings default */
@@ -81,13 +83,23 @@ function nextWorkNow(canvasId: string, agentName: string, skip?: ReadonlySet<str
 }
 
 /** The oldest claimable work the predicate does not pass over. */
-function oldestWork(canvasId: string, agentName: string, passOver: (work: NextWork) => boolean): NextWork | undefined {
+function oldestWork(
+  canvasId: string,
+  agentName: string,
+  passOver: (work: Pick<NextWork, 'key' | 'payer'>) => boolean,
+): NextWork | undefined {
   let oldest: { at: number; work: NextWork } | undefined
-  const consider = (at: number, userId: string | undefined, runner: RunnerPick | undefined) => {
+  const consider = (
+    kind: NextWork['kind'],
+    id: string,
+    at: number,
+    userId: string | undefined,
+    runner: RunnerPick | undefined,
+  ) => {
     const payer = userId ?? ''
     const key = workKey(payer, runner)
     if (passOver({ payer, key })) return
-    if (!oldest || at < oldest.at) oldest = { at, work: { payer, ...(runner ? { runner } : {}), key } }
+    if (!oldest || at < oldest.at) oldest = { at, work: { kind, id, payer, ...(runner ? { runner } : {}), key } }
   }
   const roster = canvasRoster(canvasId)
   for (const card of tasksNow(canvasId)) {
@@ -99,7 +111,7 @@ function oldestWork(canvasId: string, agentName: string, passOver: (work: NextWo
       !isOutsideCard(card) &&
       stageAgent(card, roster) === agentName
     ) {
-      consider(card.startedAt, card.queuedByUserId, card.runner)
+      consider('card', card.id, card.startedAt, card.queuedByUserId, card.runner)
     }
   }
   for (const c of loadedComments(canvasId)) {
@@ -110,13 +122,13 @@ function oldestWork(canvasId: string, agentName: string, passOver: (work: NextWo
       !c.resolvedAt &&
       (addressee(c.targetAgent, roster) ?? DEFAULT_ROLE_NAME) === agentName
     ) {
-      consider(c.at, c.fromUserId, undefined)
+      consider('comment', c.id, c.at, c.fromUserId, undefined)
     }
   }
   const now = Date.now()
   for (const f of feedbackNow(canvasId)) {
     if (!f.deliveredAt && !f.failedAt && feedbackFor(f, { name: agentName }, roster, now)) {
-      consider(f.at, f.fromUserId, feedbackRunner(f))
+      consider('feedback', f.id, f.at, f.fromUserId, feedbackRunner(f))
     }
   }
   return oldest?.work

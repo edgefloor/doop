@@ -5,7 +5,6 @@ import sharp from 'sharp'
 import { composeContactSheet, MAX_PREVIEWS } from '../frameContactSheet.ts'
 import { renderStamp, stampCurrent, type RenderStamp } from '../styleVersion.ts'
 import { store } from '../store.ts'
-import { AD_REVIEW, DESIGN_REVIEW } from './prompts.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { frameScreenshot } from '../previews.ts'
 import { designPx } from '../renderLimits.ts'
@@ -25,7 +24,7 @@ function shotOf(size: { width: number; height: number }) {
   return { scale, big, opts: { maxHeight: MAX_SHOT_HEIGHT, ...(big ? { type: 'jpeg' as const, quality: 80 } : {}) } }
 }
 
-function imageBlocks(image: Buffer, jpeg: boolean, note: string): ImageBlocks {
+export function imageBlocks(image: Buffer, jpeg: boolean, note: string): ImageBlocks {
   return [
     {
       type: 'image',
@@ -36,7 +35,6 @@ function imageBlocks(image: Buffer, jpeg: boolean, note: string): ImageBlocks {
 }
 
 export interface DesignProof {
-  shown: boolean
   stamp: RenderStamp
   input: Buffer
   width: number
@@ -49,7 +47,6 @@ export async function compareDesigns(
   canvasId: string,
   proofs: Map<string, DesignProof>,
   verified: Set<string>,
-  campaign: boolean,
 ): Promise<ImageBlocks> {
   const tiles = []
   const labels = []
@@ -62,17 +59,14 @@ export async function compareDesigns(
     labels.push(`#${number} (${frame.id})`)
     tiles.push({ ...proof, number })
   }
-  if (!tiles.length) return []
-  const review = campaign ? AD_REVIEW : DESIGN_REVIEW
+  if (tiles.length < 2) return []
   // Both operations use the existing bounded thumbnails. A compositor
   // failure still leaves the original screenshots available for review.
   const [hints, sheet] = await Promise.all([
     reviewSignals(tiles).catch(() => []),
-    tiles.length > 1 ? composeContactSheet(tiles).catch(() => undefined) : undefined,
+    composeContactSheet(tiles).catch(() => undefined),
   ])
-  const note = [`${campaign ? 'Feed review' : 'Design review'} of ${labels.join(', ')}. ${review}`, ...hints].join('\n')
-  if (tiles.length === 1)
-    return !campaign || tiles[0]!.shown ? [{ type: 'text', text: note }] : imageBlocks(tiles[0]!.input, true, note)
+  const note = [`Frame comparison: ${labels.join(', ')}.`, ...hints].join('\n')
   return sheet ? imageBlocks(sheet, true, note) : [{ type: 'text', text: note }]
 }
 
@@ -100,23 +94,22 @@ export async function frameImageBlocks(
   const shown = !!feedPreview && width * scale > 360
   let proof: DesignProof | undefined
   if (designProofs || shown) {
-    const { data, info } = await sharp(image)
+    // A thumbnail is optional. Its failure must not discard a valid full capture.
+    const preview = await sharp(image)
       .resize({ width: 360, height: 720, fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: 90 })
       .toBuffer({ resolveWithObject: true })
-    if (designProofs) proof = { shown, stamp, input: data, width: info.width, height: info.height }
-    if (shown)
-      blocks.push(
-        ...imageBlocks(
-          data,
-          true,
-          'Feed preview (up to 360px wide). Check the focal point and legibility at a glance.',
-        ),
-      )
+      .catch(() => undefined)
+    if (preview) {
+      const { data, info } = preview
+      if (designProofs) proof = { stamp, input: data, width: info.width, height: info.height }
+      if (shown) blocks.push(...imageBlocks(data, true, 'Preview (up to 360px wide).'))
+    } else if (shown) blocks.push({ type: 'text', text: 'Small preview unavailable.' })
   }
   const current = store.getFrame(f.id)
   if (tracked && (!current || !stampCurrent(current, stamp)))
     throw new RetryLaterError('The design changed during capture. Check the latest render with screenshot_frame.')
+  if (designProofs && !proof) designProofs.delete(f.id)
   if (designProofs && proof) {
     if (!designProofs.has(f.id) && designProofs.size >= MAX_PREVIEWS)
       designProofs.delete(designProofs.keys().next().value!)

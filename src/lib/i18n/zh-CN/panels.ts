@@ -171,6 +171,8 @@ export const panels: Catalog['panels'] = {
   chatWorking: '正在处理…',
   chatDelivered: '反馈已送达。',
   chatDone: '已完成。',
+  chatActivity: '最近活动',
+  chatSteer: '调整方向',
   chatReply: '回复',
   chatReplyTo: '回复“{prompt}”',
   chatCancelReply: '取消回复',

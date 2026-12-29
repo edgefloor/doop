@@ -146,11 +146,17 @@ async function contents(file: { id: string; ext: string }) {
   return bytes
 }
 
-export async function readFile(access: FileAccess, id: string, offset = 0) {
+export async function readFileBytes(access: FileAccess, id: string) {
   const file = await findFile(access, id)
   if (file.size > MAX_BYTES)
     throw new Error('File exceeds the 5 MiB read limit. Use a canvas URL or copy the image to this canvas.')
   const bytes = await contents(file)
+  if (bytes.length > MAX_BYTES) throw new Error('File exceeds the 5 MiB read limit.')
+  return { file, bytes }
+}
+
+export async function readFile(access: FileAccess, id: string, offset = 0) {
+  const { file, bytes } = await readFileBytes(access, id)
   const encoding = file.mime.startsWith('text/') || file.mime === 'image/svg+xml' ? 'utf8' : 'base64'
   const content = bytes.toString(encoding)
   return {

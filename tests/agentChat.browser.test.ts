@@ -99,6 +99,70 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
     await expect.poll(count).toBe(0)
   })
 
+  it('replays a recent activity window on reconnect and updates commentary in place', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1400, height: 800 })
+    await openCanvasPage(page, frames)
+    const working = { ...card, agentName: 'Doop', claimedAt: Date.now(), orbitAttempt: 'live-attempt' }
+    const reconnect = (text: string) =>
+      seed(page, [
+        {
+          ...working,
+          orbitActivity: [
+            { seq: 8, kind: 'status', text: 'Working with files…' },
+            { seq: 9, kind: 'commentary', text },
+            { seq: 10, kind: 'status', text: 'Inspecting in Chromium…' },
+          ],
+        },
+      ])
+    await reconnect('Checking')
+    await reconnect('Checking the narrow layout.')
+    const content = () => page.$eval(chat, (el) => (el as HTMLElement).innerText)
+    expect((await content()).match(/Checking/g)).toHaveLength(1)
+    expect(await content()).toContain('Inspecting in Chromium')
+    await page.click(chat + ' button::-p-text(Recent activity)')
+    await expect.poll(content).toContain('Working with files')
+    await reconnect('Checking the narrow layout.')
+    expect((await content()).match(/Working with files/g)).toHaveLength(1)
+    await page.click(chat + ' button::-p-text(Recent activity)')
+    await seed(page, [
+      {
+        ...working,
+        orbitActivity: [
+          { seq: 9, kind: 'commentary', text: 'Checking the narrow layout.', previous: true },
+          { seq: 11, kind: 'status', text: 'Adjusting to your message…' },
+        ],
+      },
+    ])
+    await expect.poll(content).toContain('Adjusting to your message')
+    expect(await content()).not.toContain('Checking the narrow layout.')
+  })
+
+  it('directs a live attempt without queuing a new prompt or feedback', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1400, height: 800 })
+    await openCanvasPage(page, frames)
+    const working = { ...card, agentName: 'Doop', claimedAt: Date.now(), orbitAttempt: 'live-attempt' }
+    await seed(page, [working])
+    const steer = chat + ' button::-p-text(Steer)'
+    await page.waitForSelector(steer)
+    await page.click(steer)
+    const field = 'textarea[aria-label="Steer"]'
+    await page.waitForSelector(field)
+    await page.type(field, 'Keep the first frame')
+    const sent = page.waitForRequest(
+      (req) => req.url().endsWith('/orbit/live-attempt/steer') && req.method() === 'POST',
+    )
+    await page.keyboard.press('Enter')
+    expect(JSON.parse((await sent).postData()!)).toMatchObject({
+      text: 'Keep the first frame',
+      requestId: expect.any(String),
+    })
+    await seed(page, [{ ...working, endedAt: Date.now(), guidance: [{ id: 'one', text: 'Keep the first frame' }] }])
+    expect(await page.$eval(chat, (el) => el.textContent)).toContain('Keep the first frame')
+    expect(await page.$(steer)).toBeNull()
+  })
+
   it('keeps Stop and Retry on the original turn even before an agent claims it', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 1400, height: 800 })

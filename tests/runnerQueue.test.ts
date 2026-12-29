@@ -95,6 +95,8 @@ describe('claiming work per connection', () => {
     plain.startedAt -= 1
     await actions.addQueuedCard(canvasId, 'picked', 'alice', ['doop'], [], 'alice', undefined, plan)
     expect(await actions.nextWork(canvasId, TONDO)).toEqual({
+      kind: 'card',
+      id: plain.id,
       payer: 'alice',
       key: actions.workKey('alice', undefined),
     })

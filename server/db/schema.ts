@@ -16,7 +16,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { open, seal } from '../secretBox.ts'
-import type { ActorKind, CanvasGuide, CanvasPageInfo, FrameApproval } from '../../shared/types.ts'
+import type { OrbitActivity, ActorKind, CanvasGuide, CanvasPageInfo, FrameApproval } from '../../shared/types.ts'
 import type { FrameStatus } from '../../shared/frameStatuses.ts'
 import type { AutomationRunState, AutomationTrigger, Schedule, Step } from '../../shared/automations.ts'
 import type { StorybookRunResult, StorybookSourceComponent } from '../../shared/storybookSource.ts'
@@ -573,6 +573,10 @@ export const githubConnections = pgTable(
 export const tasks = pgTable(
   'tasks',
   {
+    orbitCheckpoint: text('orbit_checkpoint'),
+    orbitPhase: text('orbit_phase'),
+    orbitActivity: jsonb('orbit_activity').$type<OrbitActivity[]>(),
+    guidance: jsonb('guidance').$type<{ id: string; text: string }[]>(),
     id: text('id').primaryKey(),
     canvasId: text('canvas_id').notNull(),
     agentName: text('agent_name').notNull(),
@@ -624,6 +628,10 @@ export const tasks = pgTable(
 export const feedback = pgTable(
   'feedback',
   {
+    orbitCheckpoint: text('orbit_checkpoint'),
+    orbitPhase: text('orbit_phase'),
+    orbitActivity: jsonb('orbit_activity').$type<OrbitActivity[]>(),
+    guidance: jsonb('guidance').$type<{ id: string; text: string }[]>(),
     id: text('id').primaryKey(),
     taskId: text('task_id').notNull(),
     canvasId: text('canvas_id').notNull(),

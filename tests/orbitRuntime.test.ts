@@ -11,7 +11,9 @@ const tool = {
 }
 const lookup = (id: string): Call => ({ id, name: 'lookup', type: 'tool_use', input: { id } })
 const calls = (...content: Call[]): Turn => ({ stop_reason: 'tool_use', content })
-const code = (source: string) => calls({ type: 'tool_use', name: 'code_mode', id: 'program', input: { code: source } })
+let programId = 0
+const code = (source: string) =>
+  calls({ type: 'tool_use', name: 'code_mode', id: 'program-' + ++programId, input: { code: source } })
 const answer = (text: string): Turn => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] })
 const mode: CodeMode = { tools: [tool], execute: async (_name, input) => input }
 
@@ -23,7 +25,7 @@ it('restores a serialized tool checkpoint and continues the conversation without
     tools: [tool],
     execute,
     maxTurns: 1,
-    model: async () => ({ ...calls(lookup('a')), stop_reason: 'max_tokens' }),
+    model: async () => calls(lookup('a')),
     onCheckpoint: (history) => {
       saved.push(JSON.stringify(history))
     },
@@ -343,4 +345,200 @@ it('checks the deadline between queued Code Mode writes before the timer runs', 
   expect(run.history.messages.at(-1)).toMatchObject({
     content: [{ is_error: true, content: expect.stringMatching(/Deadline reached.*may have taken effect/) }],
   })
+})
+
+it('rejects a repeated ID from a prior turn or checkpoint before any new writes', async () => {
+  const execute = vi.fn(async () => ({ content: 'ok' }))
+  const first = await runAgent({
+    prompt: 'test',
+    tools: [tool],
+    execute,
+    maxTurns: 1,
+    model: async () => calls(lookup('a')),
+  })
+  await expect(
+    runAgent({
+      history: structuredClone(first.history),
+      tools: [tool],
+      execute,
+      model: async () => calls(lookup('b'), lookup('a')),
+    }),
+  ).rejects.toThrow('Duplicate tool call ID')
+  expect(execute).toHaveBeenCalledTimes(1)
+  await expect(
+    runAgent({ prompt: 'test', tools: [tool], execute, model: async () => calls(lookup('a')) }),
+  ).rejects.toThrow('Duplicate tool call ID')
+  expect(execute).toHaveBeenCalledTimes(2)
+})
+
+it('bounds consecutive progress-only turns without publishing them as answers', async () => {
+  const model = vi.fn(async (): Promise<Turn> => ({ ...answer('Working'), stop_reason: 'continue' }))
+  await expect(runAgent({ prompt: 'test', model })).rejects.toThrow('only progress updates')
+  expect(model).toHaveBeenCalledTimes(3)
+})
+
+it.each(['text', 'image'])(
+  'bounds old %s exchanges without losing instructions, the newest batch or duplicate protection',
+  async (kind) => {
+    const data = 'x'.repeat(4096)
+    const image = [{ type: 'image', source: { type: 'base64', data } }]
+    const execute = vi.fn(async () => ({ content: kind === 'text' ? data : image }))
+    const result = await runAgent<typeof image>({
+      prompt: 'keep me',
+      tools: [tool],
+      execute,
+      maxTurns: 2,
+      toolHistoryLimit: { textBytes: 1024, imageBytes: 2048 },
+      model: async ({ turn }) => (turn === 1 ? calls(lookup('a')) : calls(lookup('b'), lookup('c'))),
+    })
+    expect(result.history.messages).toMatchObject([
+      { role: 'user', content: 'keep me' },
+      { role: 'assistant', content: [lookup('b'), lookup('c')] },
+      {
+        role: 'user',
+        content: ['b', 'c'].map((tool_use_id) => ({ tool_use_id, content: kind === 'text' ? data : image })),
+      },
+    ])
+    await expect(
+      runAgent<typeof image>({
+        history: structuredClone(result.history),
+        tools: [tool],
+        execute,
+        model: async ({ historyTrimmed }) => {
+          expect(historyTrimmed).toBe(true)
+          return calls(lookup('a'))
+        },
+      }),
+    ).rejects.toThrow('Duplicate tool call ID')
+    expect(execute).toHaveBeenCalledTimes(3)
+  },
+)
+
+it('never executes or replays unconfirmed calls from a token-limited generation', async () => {
+  const execute = vi.fn()
+  const result = await runAgent({
+    tools: [tool],
+    prompt: 'test',
+    execute,
+    model: async () => ({ ...calls(lookup('a')), stop_reason: 'max_tokens' }),
+  })
+  expect(execute).not.toHaveBeenCalled()
+  expect(result.stop).toBe('limit')
+  expect(result.history.messages).toEqual([{ role: 'user', content: 'test' }])
+})
+
+it('settles started work, pairs skipped calls, and applies steering before another generation', async () => {
+  let controller = new AbortController()
+  const execute = vi.fn(async () => {
+    controller.abort()
+    return { content: 'committed' }
+  })
+  const result = await runAgent({
+    prompt: 'Original request',
+    tools: [tool],
+    execute,
+    steering: {
+      get signal() {
+        return controller.signal
+      },
+      async drain() {
+        controller = new AbortController()
+        return ['New request']
+      },
+      seal() {},
+    },
+    model: async ({ turn, messages }) => {
+      if (turn === 1) return calls(lookup('first'), lookup('second'))
+      expect(messages.at(-2)?.content).toMatchObject([
+        { tool_use_id: 'first', content: 'committed' },
+        { tool_use_id: 'second', is_error: true },
+      ])
+      expect(messages.at(-1)?.content).toBe('New request')
+      return answer('Updated')
+    },
+  })
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(result.text).toBe('Updated')
+})
+
+it('rolls up evicted exchanges, retains the latest and resumes with the previous summary', async () => {
+  let saved: History | undefined
+  const compact = vi.fn(async (previous: string, removed: History['messages']) => {
+    expect(saved?.messages.slice(-4, -2)).toEqual(removed)
+    expect(saved?.messages.at(-1)?.content).toMatchObject([{ tool_use_id: previous ? '3' : '2' }])
+    expect(removed).toHaveLength(2)
+    return previous + ' receipt'
+  })
+  const result = await runAgent({
+    prompt: 'Keep my brief',
+    beforeModel: async (history) => {
+      saved = history
+    },
+    tools: [tool],
+    compact,
+    toolHistoryLimit: { textBytes: 200, imageBytes: 10 },
+    execute: async () => ({ content: 'long'.repeat(100) }),
+    model: async ({ turn, messages }) => {
+      if (turn === 4) {
+        expect(messages[0]?.content).toContain('receipt receipt')
+        expect(messages[1]?.content).toBe('Keep my brief')
+        expect(messages.at(-1)?.content).toMatchObject([{ tool_use_id: '3' }])
+        return answer('Done')
+      }
+      return calls(lookup(String(turn)))
+    },
+  })
+  expect(compact).toHaveBeenCalledTimes(2)
+  expect(result.history.summary).toBe(' receipt receipt')
+  expect(result.history.retiredCallIds).toEqual(['1', '2'])
+})
+
+it('uses a tool-free summary request without thinking blocks or pixels and falls back on failure', async () => {
+  const { compact } = await import('../server/resident/compact.ts')
+  const run = vi.fn(async () => answer('The hero needs verification.'))
+  const history: import('../server/resident/checkpoint.ts').Transcript['messages'] = [
+    {
+      role: 'assistant',
+      content: [{ type: 'thinking', signature: 'signed', thinking: 'private thinking' }, lookup('one')],
+    },
+    {
+      role: 'user',
+      content: [
+        {
+          type: 'tool_result',
+          tool_use_id: 'one',
+          content: [
+            { type: 'text', text: 'created frame hero' },
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'private pixels' } },
+          ],
+        },
+      ],
+    },
+  ]
+  const signal = new AbortController().signal
+  expect(await compact('Previous', history, signal, run)).toBe('The hero needs verification.')
+  expect(run).toHaveBeenCalledWith(expect.objectContaining({ tools: [], signal }))
+  expect(JSON.stringify(run.mock.calls)).not.toContain('private')
+  run.mockRejectedValueOnce(new Error('unavailable'))
+  expect(await compact('Previous', history, signal, run)).toContain('created frame hero')
+})
+
+it('compacts after a provider context refusal without replaying successful tools', async () => {
+  const execute = vi.fn(async () => ({ content: 'ok' }))
+  const result = await runAgent({
+    prompt: 'Original',
+    tools: [tool],
+    execute,
+    toolHistoryLimit: { textBytes: 64000, imageBytes: 4096 },
+    compact: async () => 'Earlier operation succeeded',
+    contextExceeded: (e) => e instanceof Error && e.message === 'too large',
+    model: async ({ turn, messages }) => {
+      if (turn < 3) return calls(lookup('call-' + turn))
+      if (messages.length > 4) throw new Error('too large')
+      expect(messages[0]?.content).toContain('Earlier operation succeeded')
+      return answer('Done')
+    },
+  })
+  expect(result.text).toBe('Done')
+  expect(execute).toHaveBeenCalledTimes(2)
 })

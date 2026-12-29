@@ -173,6 +173,8 @@ export const panels = {
   chatWorking: 'Working on it…',
   chatDelivered: 'Feedback delivered.',
   chatDone: 'Done.',
+  chatActivity: 'Recent activity',
+  chatSteer: 'Steer',
   chatReply: 'Reply',
   chatReplyTo: 'Reply to “{prompt}”',
   chatCancelReply: 'Cancel reply',

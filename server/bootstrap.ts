@@ -49,14 +49,12 @@ export async function bootstrap(): Promise<persist.Hydrated> {
   await hydrateLibraries() // and the workspace library components they name
   billing.reportBillingConfig()
   /* before any canvas's tasks are read: what the last process left half done ends visibly */
-  await persist.settleInterruptedWork()
+  const recovered = await persist.settleInterruptedWork()
   /* a canvas's tasks, feedback, decisions and proposals are read when it opens, and let go when it is left alone */
   store.keepPerCanvas(actions.logsKeeper)
   if (firstRun && !imported) seed()
-  /* Never-attempted queued cards get their first pickup after boot. Interrupted
-     claimed cards were failed above, so they are excluded until a human
-     explicitly retries them. */
-  const pending = [...(await persist.canvasesWithWaitingCards())]
+  // Feedback can be the only recovered item on a canvas.
+  const pending = [...new Set([...recovered, ...(await persist.canvasesWithWaitingCards())])]
   pending.forEach((canvasId, i) => {
     setTimeout(
       () => {

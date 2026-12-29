@@ -1,37 +1,20 @@
 import { eq } from 'drizzle-orm'
 import type { Exchange, SessionOptions } from '../../packages/orbit/index.ts'
-import { isAutomationCard } from '../../shared/automations.ts'
-import type { AgentTask, TaskFeedback } from '../../shared/types.ts'
+import { resolveThread, type Thread } from './thread.ts'
 import * as actions from '../actions.ts'
 import { db } from '../db/index.ts'
 import { orbitSessions } from '../db/schema.ts'
 import { store } from '../store.ts'
 
-interface Thread {
-  canvasId: string
-  requesterId?: string
-  agent: string
-  provider: string
-  cards: AgentTask[]
-  claimed: TaskFeedback[]
-  tasks: AgentTask[]
-  commentCount: number
+function withGuidance(text: string, work: { guidance?: { text: string }[] } | undefined) {
+  return [text, ...(work?.guidance ?? []).map((g) => g.text)].join('\n\n')
 }
 
 export function conversation(thread: Thread): SessionOptions<string>['session'] {
-  const { canvasId, requesterId, agent, provider, cards, claimed, tasks, commentCount } = thread
-  if (!requesterId || commentCount || cards.length + claimed.length !== 1) return
-  const item = claimed[0]
-  const task = cards[0] ?? tasks.find((t) => t.id === item?.taskId)
-  if (task && (task.queuedByUserId !== requesterId || task.agentName !== agent || isAutomationCard(task))) return
-  if (
-    item &&
-    (item.canvasId !== canvasId ||
-      item.fromUserId !== requesterId ||
-      item.agentName !== agent ||
-      (task && (!task.endedAt || task.failedAt)))
-  )
-    return
+  const resolved = resolveThread(thread)
+  if (!resolved) return
+  const { task, item, requesterId } = resolved
+  const { canvasId, agent, provider } = thread
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return
   const taskId = item?.taskId ?? task!.id
@@ -39,7 +22,9 @@ export function conversation(thread: Thread): SessionOptions<string>['session'] 
   const scope = JSON.stringify([workspaceId, requesterId, agent, provider])
   let writable = !item
   return {
-    prompt: item?.text ?? task!.status,
+    get prompt() {
+      return withGuidance(item?.text ?? task!.status, item ?? task)
+    },
     store: {
       async load() {
         // A fresh run of a card starts over. Only an explicit reply resumes it.
@@ -84,7 +69,10 @@ export function conversation(thread: Thread): SessionOptions<string>['session'] 
             f.at < item.at,
         )
         .sort((a, b) => a.at - b.at)
-      return [{ prompt: task.status, reply: task.reply }, ...earlier.map((f) => ({ prompt: f.text, reply: f.reply! }))]
+      return [
+        { prompt: withGuidance(task.status, task), reply: task.reply },
+        ...earlier.map((f) => ({ prompt: withGuidance(f.text, f), reply: f.reply! })),
+      ]
     },
   }
 }

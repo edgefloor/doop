@@ -179,6 +179,8 @@ export const panels: Catalog['panels'] = {
   chatWorking: 'В работе…',
   chatDelivered: 'Отзыв доставлен.',
   chatDone: 'Готово.',
+  chatActivity: 'Недавние действия',
+  chatSteer: 'Направить',
   chatReply: 'Ответить',
   chatReplyTo: 'Ответ на «{prompt}»',
   chatCancelReply: 'Отменить ответ',

@@ -24,6 +24,14 @@ describe('resending a prompt', () => {
     return (await (await client.get('/api/agent-allowance')).json()).used
   }
 
+  it('rejects stale steering without creating or charging for a new card', async () => {
+    const url = path.replace(/cards$/, 'orbit/stale/steer')
+    const before = await used()
+    expect((await client.post(url, { requestId: 'one', text: 'Change course' })).status).toBe(409)
+    expect((await client.post(url, { requestId: 'two', text: '' })).status).toBe(400)
+    expect(await used()).toBe(before)
+  })
+
   it('charges only for starts, even across concurrent sends, retries and late HTTP replays', async () => {
     const first = await send('first')
     expect(first.submission).toBe('queue')

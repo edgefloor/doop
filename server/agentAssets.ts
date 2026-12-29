@@ -16,13 +16,15 @@ export async function uploadImage(
   canvasId: string,
   ownerId: string | undefined,
   uploadedBy: string,
-  input: { data?: string; source_url?: string; preview?: boolean },
+  input: { bytes?: Buffer; data?: string; source_url?: string; preview?: boolean },
 ) {
   try {
     const cap = uploadCap({ canvasId, userId: ownerId })
-    const buf = input.data
-      ? Buffer.from(input.data.replace(/^data:[^,]*;base64,/, ''), 'base64')
-      : await assets.fetchRemote(input.source_url!, cap.bytes)
+    const buf =
+      input.bytes ??
+      (input.data
+        ? Buffer.from(input.data.replace(/^data:[^,]*;base64,/, ''), 'base64')
+        : await assets.fetchRemote(input.source_url!, cap.bytes))
     const asset = await assets.createAsset(buf, { canvasId, ownerId, uploadedBy }, cap)
     const url = `${env.BETTER_AUTH_URL}/a/${asset.id}.${asset.ext}`
     // A vision run can judge the image from the bytes already in hand.

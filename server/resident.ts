@@ -1,3 +1,4 @@
+import { pendingRecovery, RecoveryError } from './orbit/recovery.ts'
 import { resolveOrbitContext, staleContext } from './orbit/context.ts'
 import { env } from './env.ts'
 import { canEditCanvas } from './access.ts'
@@ -12,7 +13,6 @@ import { AGENT_ROLES, roleDisplayName, DEFAULT_ROLE_ID, roleById, roleByAgentNam
 import { runnerKey } from '../shared/agentRunner.ts'
 import { referencedUrls } from './website.ts'
 import { isAutomationCard } from '../shared/automations.ts'
-import { markChecksSeen } from './changeChecks.ts'
 import { detached } from './journal.ts'
 import { DECISION_CAPTURE_OFF } from '../shared/designDecisions.ts'
 import type { AgentTask } from '../shared/types.ts'
@@ -23,9 +23,6 @@ import { getConnection as getPostHogConnection } from './posthog/connection.ts'
 import { crashReason, failureDetail } from './runFailure.ts'
 import {
   systemFor,
-  AD_BRIEF,
-  AD_DIRECTION,
-  REDESIGN_RE,
   type FeedbackItem,
   earlierInThread,
   followUpFrames,
@@ -78,11 +75,9 @@ export { execTool } from './resident/execTool.ts'
    pass it to Claude Code (clamped to 80), and the Gemini cloud worker's schema
    takes at most 200. Current desktop shells pass Claude Code no turn limit. */
 const HARNESS_MAX_TURNS = 200
-/* the agent's closing words when the limit stopped a run whose work was done */
-const CAPPED_SUMMARY = 'Done. The run ended before my write-up, so look at the canvas for what changed.'
 /* a sweep hands a card down its pipeline in place; the cap is a backstop
    against a card that somehow keeps requeueing itself */
-const MAX_SWEEP_RUNS = 24
+const MAX_RUNS_PER_ITEM = 24
 
 /* one run per canvas at a time; feedback arriving mid-run queues a re-run */
 const running = new Set<string>()
@@ -132,10 +127,11 @@ async function sweep(canvasId: string) {
     if (!(await actions.pendingWorkAgents(canvasId)).length) return
     await store.load(canvasId)
     release = store.hold(canvasId)
-    for (let i = 0; i < MAX_SWEEP_RUNS; i++) {
+    const attempts = new Map<string, number>()
+    for (;;) {
       const next = (await actions.pendingWorkAgents(canvasId)).find((name) => !idle.has(name))
       if (!next) break
-      const outcome = await runQueuedTask(canvasId, next, stalled)
+      const outcome = await runQueuedTask(canvasId, next, stalled, attempts)
       if (outcome === 'idle') {
         idle.add(next)
         continue
@@ -158,13 +154,24 @@ type RunOutcome = 'ran' | 'idle' | 'no-model'
  * the account behind the oldest claimable item, resolved BEFORE anything is
  * claimed so a server with no model at all leaves the queue untouched.
  */
-async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<string>): Promise<RunOutcome> {
+async function runQueuedTask(
+  canvasId: string,
+  agentName: string,
+  stalled: Set<string>,
+  attempts: Map<string, number>,
+): Promise<RunOutcome> {
   const roster = actions.canvasRoster(canvasId)
   /* the default agent is never switched off, but the built-in one stands in
      should a team's roster lack it */
   const role = roleByAgentName(agentName, roster) ?? roleById(DEFAULT_ROLE_ID, roster) ?? AGENT_ROLES[0]!
   const work = await actions.nextWork(canvasId, role.name, stalled)
   if (work === undefined) return 'idle'
+  const count = attempts.get(work.id) ?? 0
+  if (count >= MAX_RUNS_PER_ITEM) {
+    console.error('[resident] item kept requeueing', canvasId, work.id)
+    return 'idle'
+  }
+  attempts.set(work.id, count + 1)
   const { payer, runner, key } = work
   /* the run claims only work that agrees on the connection: a card sent to
      the Claude Plan and one sent to ChatGPT are two runs */
@@ -178,7 +185,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
     store.getCanvas(canvasId)?.workspaceId === workspaceId
   if (!(await allowed())) {
     stalled.add(key)
-    return 'idle'
+    return 'no-model'
   }
   const target = await pickRunner(payer || canvasOwner, runner)
   if (!target) {
@@ -202,17 +209,17 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
     stalled.add(key)
     return 'no-model'
   }
-  /* claim this agent's open work — the UI flips to "picked up" instantly.
-     Claiming happens before the try so an agent with nothing to do never
-     shows up in presence. */
-  const claimed = await actions.takeResidentFeedbackFor(canvasId, role.name, payer, runnerFilter)
-  const comments = actions.takeAgentCommentsFor(canvasId, role.name, payer, runnerFilter)
-  const allCards = await actions.takeQueuedCardsFor(canvasId, role.name, payer, runnerFilter)
-  if (claimed.length === 0 && comments.length === 0 && allCards.length === 0) {
-    /* nothing actually claimable for this payer — do not re-pick them */
-    stalled.add(key)
-    return 'no-model'
-  }
+  // A run owns one request. Recheck eligibility when claiming the exact item
+  // selected before the asynchronous access and model lookups.
+  const claimed =
+    work.kind === 'feedback'
+      ? await actions.takeResidentFeedbackFor(canvasId, role.name, payer, runnerFilter, work.id)
+      : []
+  const comments =
+    work.kind === 'comment' ? actions.takeAgentCommentsFor(canvasId, role.name, payer, runnerFilter, work.id) : []
+  const allCards =
+    work.kind === 'card' ? await actions.takeQueuedCardsFor(canvasId, role.name, payer, runnerFilter, work.id) : []
+  if (!claimed.length && !comments.length && !allCards.length) return 'ran'
   /* structured repo cards (the GitHub import) have their own runner with
      repo-reading tools; only prompt cards go through the chat loop below */
   const repoCards = allCards.filter((c) => c.kind)
@@ -370,21 +377,11 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       ...cards.map((card) => card.status),
       ...comments.map((comment) => comment.text),
     ].join('\n')
-    const adBrief =
-      role.id === DEFAULT_ROLE_ID &&
-      !role.briefByTeam &&
-      (AD_BRIEF.test(workText) || items.some((item) => AD_BRIEF.test(item.about)))
-    const urls = referencedUrls(workText)
-    /* A single answer cannot speak for other work in the same run or pipeline. */
+    const urls = referencedUrls(workText, env.BETTER_AUTH_URL)
+    /* A single answer cannot complete a pipeline. */
     const requireMutation = cards.length > 0 && !role.reviewer
     const automated = cards.some(isAutomationCard)
-    const allowNoChange =
-      requireMutation &&
-      !automated &&
-      cards.length === 1 &&
-      !claimed.length &&
-      !comments.length &&
-      actions.pipelineOf(cards[0]!).length === 1
+    const allowNoChange = requireMutation && !automated && actions.pipelineOf(cards[0]!).length === 1
     const canvasContext =
       `\n\nA link to a page is /c/${canvasId}?page=<id>. Use get_canvas for page management.` +
       (store.getCanvas(canvasId)?.decisionCaptureEnabled === false ? `\n\n${DECISION_CAPTURE_OFF}` : '') +
@@ -392,7 +389,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
         ? '\n\nThis canvas has design guidelines. Use list_guidelines and read each relevant guide with get_guidelines before editing. Follow its rules.'
         : '')
     const websiteContext = urls.length
-      ? 'Use view_website for research. Check linked product pages for facts and larger image candidates. Prefer the original photo over a thumbnail for upload_asset. Use import_webpage only when a snapshot belongs on the canvas. Mark reference imports as_reference=true and preserve them.'
+      ? 'Use view_website for read-only inspection or import_webpage for an editable snapshot. Mark reference imports as_reference=true and preserve them.'
       : ''
     const kickoff =
       sections.join('\n\n') +
@@ -410,19 +407,14 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       `[resident] run start canvas=${canvasId} agent=${role.name} model=${target.label}${target.userId ? ` on=${target.userId}` : ''} feedback=${claimed.length} comments=${comments.length} cards=${cards.length}`,
     )
     let closingText = ''
-    // A batch can cover unrelated pages. Only infer a page for a single
-    // request, including a follow-up to the original card.
-    const request =
-      cards.length + claimed.length === 1
-        ? (cards[0] ?? tasks.find((task) => task.id === claimed[0]?.taskId))
-        : undefined
+    const request = cards[0] ?? tasks.find((task) => task.id === claimed[0]?.taskId)
     const pageId = canvas && request && cardPageId(canvas, request)
     const runState = newRunState({
       signal: abort.signal,
       noChange: allowNoChange ? {} : undefined,
       vision: target.vision !== false,
       ...(role.id === DEFAULT_ROLE_ID && !role.briefByTeam && target.vision !== false
-        ? { designProofs: new Map(), review: adBrief ? 'ad' : REDESIGN_RE.test(workText) ? 'redesign' : 'design' }
+        ? { designProofs: new Map() }
         : {}),
       ...(target.userId ? { payerId: target.userId } : {}),
       ...(payer ? { requesterId: payer } : {}),
@@ -437,12 +429,11 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       }),
       automated,
     })
-    // A follow-up can be a question. Once it tries to write a design, a
-    // rejected edit or an unfinished rewrite needs a successful recovery.
-    const missingWork = () => {
-      const incompleteReply = claimed.length > 0 && (runState.failedFrameWrite || runState.rewriteDrafts.size > 0)
-      return (requireMutation || incompleteReply) && !deliveredWork(runState) && !runState.noChange?.answer
-    }
+    // An earlier success cannot satisfy a later rejected edit.
+    const missingWork = () =>
+      runState.failedFrameWrites.size > 0 ||
+      runState.rewriteDrafts.size > 0 ||
+      (requireMutation && !deliveredWork(runState) && !runState.noChange?.answer)
     /* What Glassray hears from the run, once: each distinct tool failure, and
        each reply the agent marked as a correction, in the person's own words.
        A reply it did not mark asks for something more, which is no complaint
@@ -488,11 +479,12 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       const runTools = toolsForRun(postHogConnected, allowNoChange)
       const skillsPrompt = canvas && requestedSkillsPrompt(canvas, { items, cards, comments }, role)
       const system = [{ text: systemFor(role, roster, !!target.runHarness), cache: true }]
-      if (adBrief) system.push({ text: AD_DIRECTION, cache: true })
       if (skillsPrompt) system.push({ text: skillsPrompt, cache: true })
       const granted = target.runHarness ? runTools.filter((tool) => tool.name !== 'generate_image') : runTools
       const execute = bindCanvasTools({ tools: granted, canvasId, actor, runState, allowed, canceled })
       if (target.runHarness) {
+        const work = cards[0] ?? claimed[0]
+        if (work && pendingRecovery.has(work)) throw new RecoveryError()
         const result = await target.runHarness({
           canvasId,
           prompt: kickoff,
@@ -503,19 +495,10 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
           maxTurns: HARNESS_MAX_TURNS,
           isCanceled: canceled,
           signal: abort.signal,
-          execute: async (block) => {
-            /* the harness has no turns to count: a screenshot answered before the next call
-               is taken as seen, since Claude Code asks for a call once the earlier results
-               are in front of the model (calls sent together in one message are the
-               exception, and only a run stopped at its limit reads this) */
-            markChecksSeen(runState)
-            return execute(block)
-          },
+          execute,
         })
         if (canceled()) return 'ran'
         finished = result.success
-        /* a run stopped at its turn limit is judged by its work below
-           (cappedDone), as the API loop's is, never called a crash */
         crashed = !result.success && !result.limitReached
         if (crashed && result.fromTondo) tondoReason = result.text
         else if (crashed) crashDetail = result.text
@@ -523,7 +506,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
         if (crashed) actions.agentSummary(canvasId, actor, result.text)
       } else {
         // Orbit can omit the task quote only after loading the accepted conversation.
-        const reply = claimed.length === 1 && !cards.length && !comments.length ? claimed[0] : undefined
+        const reply = claimed[0]
         const kickoffWithHistory = reply
           ? (correction ? `1. ${reply.from}: "${reply.text}"${correction}` : reply.text) +
             followUpFrames(
@@ -573,6 +556,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       if (canceled()) return 'ran'
       /* An API/tool crash becomes a visible, manually retryable failure. */
       crashed = true
+      if (err instanceof RecoveryError) tondoReason = err.message
       /* a dead credential is the one crash a human can actually fix, so it
          gets its own wording all the way through to the card — but only when
          the credential is theirs: a server-tier run has no account to
@@ -613,41 +597,31 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
     const blockedWebsiteAccess = [...runState.blockedWebsites.values()]
       .filter((blocked) => blocked.workThen === workNow)
       .pop()?.reason
-    /* the cap stopping a run whose work is delivered and checked (often on
-       a re-check after the last fix) is a finished run without its closing
-       words, not a failure. Only for a run about one piece of work, since
-       delivered work cannot say which of several cards it answers; with no
-       rewrite left half-written; and a frame counts as checked only once the
-       model has seen its screenshot and nothing has changed it since. */
-    const capped = !finished && !refused && !crashed
-    const cappedDone =
-      capped &&
-      cards.length + claimed.length + comments.length === 1 &&
-      runState.rewriteDrafts.size === 0 &&
-      deliveredWork(runState) &&
-      !blockedWebsiteAccess &&
-      uncheckedChanges(runState, canvasId, { seen: true }).length === 0
-    if (cappedDone) finished = true
-    const exhausted = capped && !cappedDone
+    const exhausted = !finished && !refused && !crashed
     if (exhausted)
       await actions.setAgentStatus(canvasId, actor, 'Hit its limit — waiting for a retry', { failed: true })
-    const noMutation = finished && missingWork() && !blockedWebsiteAccess
+    const incompleteWork = finished && missingWork() && !blockedWebsiteAccess
     const unverifiedMutation = finished && !blockedWebsiteAccess && uncheckedChanges(runState, canvasId).length > 0
     if (blockedWebsiteAccess && !staleAccount) {
       await actions.setAgentStatus(canvasId, actor, 'Website blocked — needs screenshots', { failed: true })
     }
-    if (noMutation)
-      await actions.setAgentStatus(canvasId, actor, 'Nothing changed — waiting for a retry', { failed: true })
-    if (unverifiedMutation)
+    const partial = incompleteWork && (deliveredWork(runState) || runState.rewriteDrafts.size > 0)
+    if (incompleteWork)
+      await actions.setAgentStatus(
+        canvasId,
+        actor,
+        partial ? 'Unfinished edit — waiting for a retry' : 'Nothing changed — waiting for a retry',
+        { failed: true },
+      )
+    else if (unverifiedMutation)
       await actions.setAgentStatus(canvasId, actor, 'Change not verified — waiting for a retry', { failed: true })
     console.log(
-      `[resident] run end canvas=${canvasId} agent=${role.name} turns=${turnsUsed} finished=${finished} capped=${capped} refused=${refused} crashed=${crashed} mutations=${runState.mutatedFrames.size} sources=${runState.sourceFrames.size} componentMains=${changed.length - designs.length} deliverables=${designs.length} verifiedDeliverables=${verifiedDesigns.length} imagesGenerated=${runState.imagesGenerated} tokenWrites=${runState.tokenWrites} arrangeWrites=${runState.arrangeWrites} componentWrites=${runState.componentWrites} verified=${runState.verifiedFrames.size}`,
+      `[resident] run end canvas=${canvasId} agent=${role.name} turns=${turnsUsed} finished=${finished} capped=${exhausted} refused=${refused} crashed=${crashed} mutations=${runState.mutatedFrames.size} sources=${runState.sourceFrames.size} componentMains=${changed.length - designs.length} deliverables=${designs.length} verifiedDeliverables=${verifiedDesigns.length} imagesGenerated=${runState.imagesGenerated} tokenWrites=${runState.tokenWrites} arrangeWrites=${runState.arrangeWrites} componentWrites=${runState.componentWrites} verified=${runState.verifiedFrames.size}`,
     )
     let summary = ''
-    if (finished) {
-      /* The closing summary remains useful when a no-op card is returned to
-         the queue: it tells the human why no deliverable was accepted. */
-      summary = runState.noChange?.answer ?? (cappedDone ? CAPPED_SUMMARY : closingText)
+    const accepted = finished && !blockedWebsiteAccess && !incompleteWork && !unverifiedMutation
+    if (accepted) {
+      summary = runState.noChange?.answer ?? closingText
       if (runState.imagesGenerated) {
         const count = runState.imagesGenerated
         summary = [summary.trim(), `Orbit generated ${count} ${count === 1 ? 'image' : 'images'} during this run.`]
@@ -665,7 +639,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       )
     }
     if (canceled()) return 'ran'
-    if (finished && !blockedWebsiteAccess && !noMutation && !unverifiedMutation) {
+    if (accepted) {
       // recordWorkReply trims and bounds the public answer. Keep exactly what the person saw.
       // A storage failure must never requeue already applied canvas writes.
       const reply = (cards[0] ?? claimed[0])?.reply
@@ -695,7 +669,9 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
           )
       } else if (exhausted) {
         reason = `${roleDisplayName(role)} hit its limit before the work was done. Anything it made is still on the canvas; retry to have it continue.`
-      } else if (noMutation) {
+      } else if (partial) {
+        reason = 'A frame edit failed or a rewrite was left unfinished. Check the current canvas before retrying.'
+      } else if (incompleteWork) {
         reason = `${roleDisplayName(role)} finished without changing a frame or a token. Retry when you are ready.`
       } else {
         reason = `${roleDisplayName(role)} changed a frame but could not verify it. Retry when you are ready.`

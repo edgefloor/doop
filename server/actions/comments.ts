@@ -288,11 +288,13 @@ export function takeAgentCommentsFor(
   agentName: string,
   payer?: string,
   runner?: string,
+  commentId?: string,
 ): ElementComment[] {
   if (runner) return []
   const roster = canvasRoster(canvasId)
   const pending = loadedComments(canvasId).filter(
     (c) =>
+      (commentId === undefined || c.id === commentId) &&
       c.forAgent &&
       !c.claimedBy &&
       !c.failedAt &&

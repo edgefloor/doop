@@ -18,6 +18,21 @@ Install the Node version in [`.node-version`](../.node-version) and the Bun vers
 
 The web server listens on port 4400 by default. Forward the whole origin, including WebSocket upgrades and OAuth discovery routes. Use a persistent `DATABASE_URL` for Postgres or persist the local data directory for PGlite. See the [configuration template](../.env.example) for storage, SMTP, sign-in and model options.
 
+## Direct host tools for Orbit
+
+This optional mode is for a trusted operator on a self-hosted installation. It gives native Orbit shell commands, persistent files, image inspection and a live local Chromium tab. Commands have the filesystem and network access of the Tondo OS account, including reachable LAN services. A site, package or file can influence the model. The selected model provider can receive file contents, command results and screenshots. Use this only where you trust the operator and accept that access. The working directory provides no isolation.
+
+1. Sign in as the operator. Read just `user.id` from the signed-in response to `/api/auth/get-session`. Keep the rest of the session private.
+2. Set `TONDO_ORBIT_HOST_USER_ID` to that exact ID. Leave it unset to disable host tools. Keep `TONDO_ORBIT_ENABLED=true`. Hosted membership deployments always disable host tools.
+3. For a Linux service, run Tondo under a non-root account. Provide a writable persistent directory outside public files with `TONDO_ORBIT_HOST_DIR` (default `data/orbit-workspaces`). Put the tools you want on the service PATH. Set `CHROME_PATH` if Chromium is outside the usual locations. Restart Tondo.
+4. For Compose, use the [host override](../docker-compose.orbit-host.yml) with the normal Compose file. It selects a non-root image with Chromium, Node, Bun, Git, curl and Python in the same service and adds a persistent workspace volume. Existing assets must be writable by the image's `node` user (UID 1000). Check permissions and back up the assets before switching. Commands run inside the application container.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.orbit-host.yml up -d --build
+```
+
+Choose an Orbit model and submit a fresh request in the canvas. Reply on the completed card to reuse its files. The browser and processes last for one run. Stop ends tracked commands, while files and saved canvas changes remain. To disable access, unset the ID and restart the service or return to the base Compose configuration. Workspace files and logs persist until you remove them. See [workspace operation and limits](architecture/orbit-sandboxes.md).
+
 ## Accounts
 
 The web app requires an account (better-auth, email/password — open signup). Your account

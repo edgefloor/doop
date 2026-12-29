@@ -50,10 +50,19 @@ export function websiteSummary(site: WebsiteView): string {
 
 /** URLs and bare domains mentioned in work-request text — the harness nudges
  *  the agent to inspect source pages. File names are not sites. */
-export function referencedUrls(text: string): string[] {
+export function referencedUrls(text: string, appOrigin: string): string[] {
   const NOT_SITES = /\.(png|jpe?g|gif|svg|webp|ico|css|js|ts|tsx|json|html?|md|pdf|txt|mp4|webm|woff2?)$/i
   const matches =
     text.match(/\bhttps?:\/\/[^\s"'<>()]+|\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/[^\s"'<>()]*)?/gi) ?? []
-  const urls = matches.map((m) => m.replace(/[.,;:!?]+$/, '')).filter((m) => !NOT_SITES.test(m))
+  // Don't send the agent to research a canvas link, a local development
+  // address or placeholder copy like studio.example in a UI brief.
+  const urls = matches
+    .map((m) => m.replace(/[.,;:!?]+$/, ''))
+    .filter((m) => {
+      const url = URL.parse(/^https?:\/\//i.test(m) ? m : 'https://' + m)
+      if (!url || NOT_SITES.test(url.pathname) || NOT_SITES.test(url.hostname)) return false
+      if (/(^|\.)(example|localhost|test|invalid)\.?$/i.test(url.hostname)) return false
+      return url.origin !== appOrigin || !url.pathname.startsWith('/c/')
+    })
   return [...new Set(urls)]
 }

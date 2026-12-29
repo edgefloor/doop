@@ -1,0 +1,253 @@
+import { stat } from 'node:fs/promises'
+import { RecoveryError } from '../orbit/recovery.ts'
+import sharp from 'sharp'
+import { z } from 'zod'
+import type Anthropic from '@anthropic-ai/sdk'
+import { HostWorkspace } from '../orbit/hostWorkspace.ts'
+import { env } from '../env.ts'
+import { store } from '../store.ts'
+import { narrateAgent } from '../actions.ts'
+import { TOOL_SHAPES } from '../agentToolShapes.ts'
+import { readFileBytes } from '../canvasFiles.ts'
+import { uploadImage } from '../agentAssets.ts'
+import { takeUploadSlot } from '../mcp/rateLimits.ts'
+import { uploadCap } from '../entitlements.ts'
+import { findBrowserPath } from '../screenshot.ts'
+import type { OrbitTask } from './session.ts'
+import { showOperation } from './progress.ts'
+import { recordFrameWrite } from './execTool.ts'
+import { jsonSchemaOf } from './toolSchemas.ts'
+import { MAX_REWRITE_CHARS } from './frameHtml.ts'
+import { imageBlocks } from './images.ts'
+
+const path = z.string().min(1).max(1024).describe('Relative to this conversation’s persistent working directory.')
+const wait_ms = z
+  .number()
+  .int()
+  .min(0)
+  .max(30000)
+  .optional()
+  .describe('Wait up to this many milliseconds, then return a running process ID. Default 10000.')
+const file = z.object({ path })
+const size = z.number().int().min(100).max(2560).optional()
+export const browserOptions = z.object({
+  url: z.url({ protocol: /^https?$/ }).optional(),
+  path: path.optional(),
+  width: size,
+  height: size,
+  script: z.string().max(24000).optional(),
+})
+
+type Reply = Anthropic.ToolResultBlockParam
+type WorkspaceCall = (call: Anthropic.ToolUseBlockParam, signal: AbortSignal) => Promise<Reply['content']>
+export type WorkspaceTools = ReturnType<typeof workspaceTools>
+
+export function workspaceTools(task: OrbitTask, user: string, root: string) {
+  const { canvasId, actor, runState } = task
+  const getCanvas = () => store.getCanvas(canvasId)
+  const workspaceId = getCanvas()?.workspaceId
+  const workspace = HostWorkspace.forThread(
+    env.TONDO_ORBIT_HOST_DIR,
+    [user, workspaceId ?? '', canvasId, root],
+    findBrowserPath(),
+  )
+  const tools: Anthropic.Tool[] = []
+  const calls = new Map<string, WorkspaceCall>()
+  const access = async (signal: AbortSignal) => {
+    signal.throwIfAborted()
+    if (
+      env.TONDO_HOSTED ||
+      env.TONDO_ORBIT_HOST_USER_ID !== user ||
+      !(await task.allowed()) ||
+      task.canceled() ||
+      getCanvas()?.workspaceId !== workspaceId
+    )
+      throw new Error('Host workspace access ended')
+    signal.throwIfAborted()
+  }
+  function tool<S extends z.ZodObject>(
+    name: string,
+    description: string,
+    schema: S,
+    run: (input: z.output<S>, signal: AbortSignal) => Promise<Reply['content']>,
+  ) {
+    tools.push({ name, description, input_schema: jsonSchemaOf(schema) })
+    calls.set(name, (block, signal) => run(schema.parse(block.input), signal))
+  }
+  function processResult(result: Awaited<ReturnType<HostWorkspace['poll']>>) {
+    if (!result.running && result.exitCode !== 0) throw new Error(JSON.stringify(result))
+    return JSON.stringify(result)
+  }
+  tool(
+    'workspace_exec',
+    'Run a shell command directly on the operator’s server with its filesystem and network access. The working directory persists across replies. Processes end with the run. Node require can load puppeteer-core and sharp. Use workspace_process for long commands. Output is the combined tail and a workspace log path.',
+    z.object({
+      command: z.string().min(1).max(64000),
+      wait_ms,
+      stdin_open: z.boolean().optional(),
+    }),
+    async ({ command, wait_ms, stdin_open }, signal) =>
+      processResult(await workspace.exec(command, wait_ms ?? 10000, !!stdin_open, signal)),
+  )
+  tool(
+    'workspace_process',
+    'Get more output from a running command, write stdin, send EOF or terminate its process group.',
+    z.object({
+      id: z.string(),
+      wait_ms,
+      stdin: z.string().max(64000).optional(),
+      eof: z.boolean().optional(),
+      stop: z.boolean().optional(),
+    }),
+    async ({ id, wait_ms, stdin, eof, stop }) =>
+      processResult(await workspace.poll(id, wait_ms ?? 10000, stdin, eof, stop)),
+  )
+  tool(
+    'workspace_write',
+    'Write or replace a UTF-8 file. Use workspace_exec to create directories.',
+    file.extend({ text: z.string().max(100000) }),
+    async ({ path, text }) => JSON.stringify(await workspace.write(path, text)),
+  )
+  tool(
+    'workspace_read',
+    'Read a UTF-8 file in chunks of 16000 characters. For large files use shell commands.',
+    file.extend({ offset: z.number().int().min(0).optional() }),
+    async ({ path, offset = 0 }) => {
+      const text = (await workspace.read(path, 5 * 1024 * 1024)).toString()
+      return JSON.stringify({
+        text: text.slice(offset, offset + 16000),
+        next_offset: offset + 16000 < text.length ? offset + 16000 : null,
+      })
+    },
+  )
+  if (runState.vision) {
+    tool('workspace_image', 'View an image from the working directory.', file, async ({ path }) => {
+      const data = await workspace.read(path, 32 * 1024 * 1024)
+      const image = await sharp(data, { limitInputPixels: 64_000_000 })
+        .autoOrient()
+        .resize(2400, 2400, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 90 })
+        .toBuffer()
+      return imageBlocks(image, true, path)
+    })
+    tool(
+      'workspace_browser',
+      'Use a live Chromium tab. Open a workspace HTML path or HTTP(S) URL including LAN and localhost. Omit both to stay on the page. Optionally evaluate a JavaScript expression in the page. Returns the result and viewport screenshot. Canvas changes still need screenshot_frame.',
+      browserOptions,
+      async (input, signal) => {
+        if (input.path && input.url) throw new Error('Choose a path or a URL')
+        const { image, text } = await workspace.browse(input, signal, env.CHROME_NO_SANDBOX)
+        return imageBlocks(image, true, text)
+      },
+    )
+  }
+  tool(
+    'workspace_download',
+    'Copy a selected file from list_files into the working directory (up to 5 MiB).',
+    file.extend({ id: TOOL_SHAPES.read_file.id, scope: TOOL_SHAPES.read_file.scope }),
+    async ({ path, id, scope }, signal) => {
+      const { bytes } = await readFileBytes({ userId: user, canvasId, scope }, id)
+      await access(signal)
+      return JSON.stringify(await workspace.write(path, bytes))
+    },
+  )
+  tool(
+    'workspace_get_frame',
+    'Save current canvas frame HTML to the working directory. Returns the revision for replacing it.',
+    file.extend({ frame_id: z.string() }),
+    async ({ path, frame_id }) => {
+      const f = store.getFrame(frame_id)
+      if (!f || f.canvasId !== canvasId || typeof f.html !== 'string')
+        throw new Error('Frame unavailable on this canvas')
+      return JSON.stringify({
+        updatedAt: new Date(f.updatedAt).toISOString(),
+        ...(await workspace.write(path, f.html)),
+      })
+    },
+  )
+  tool(
+    'workspace_upload',
+    'Upload a chosen workspace asset to this canvas and get its permanent public URL.',
+    file,
+    async ({ path }, signal) => {
+      const bytes = await workspace.read(path, uploadCap({ canvasId, userId: user }).bytes)
+      await access(signal)
+      const limited = takeUploadSlot(user)
+      if (limited) throw new Error(limited)
+      const result = await uploadImage(canvasId, user, actor.name, { bytes })
+      if (!result.ok) throw new Error(result.error)
+      runState.importedImages.add(result.data.asset_id)
+      return JSON.stringify(result.data)
+    },
+  )
+  const create = z
+    .object(TOOL_SHAPES.create_frame)
+    .omit({ html: true })
+    .extend({ path, width: z.number(), height: z.number() })
+  const replace = z
+    .object(TOOL_SHAPES.set_frame_html)
+    .omit({ html: true })
+    .extend({ path })
+    .required({ if_updated_at: true })
+  for (const [name, schema] of [
+    ['create_frame', create],
+    ['set_frame_html', replace],
+  ] as const) {
+    const alias = 'workspace_' + name
+    if (!task.runTools.some((t) => t.name === name)) continue
+    tools.push({
+      name: alias,
+      description:
+        'Use ' +
+        name +
+        ' from a complete workspace HTML file (up to ' +
+        MAX_REWRITE_CHARS +
+        ' characters), then check the actual frame with screenshot_frame.',
+      input_schema: jsonSchemaOf(schema),
+    })
+    calls.set(alias, async (block, signal) => {
+      // A malformed path or unreadable file is still an attempted frame edit.
+      // The canvas dispatcher clears this target only on a successful write.
+      delete runState.noChange
+      recordFrameWrite(runState, canvasId, name, block.input, true)
+      const { path, ...input } = schema.parse(block.input)
+      const html = (await workspace.read(path, 4 * MAX_REWRITE_CHARS)).toString()
+      await access(signal)
+      const out = await task.execute({ ...block, name, input: { ...input, html } }, true)
+      if (out.is_error) throw new Error(String(out.content))
+      return out.content
+    })
+  }
+  return {
+    tools,
+    async checkExisting() {
+      const dir = await stat(workspace.directory).catch(() => undefined)
+      if (!dir?.isDirectory())
+        throw new RecoveryError('The Orbit workspace is unavailable. Restore its directory before retrying.')
+    },
+    get active() {
+      return workspace.active
+    },
+    get pendingProcesses() {
+      return workspace.pendingProcesses
+    },
+    has: (name: string) => calls.has(name),
+    close: () => workspace.close(),
+    async execute(block: Anthropic.ToolUseBlockParam, signal: AbortSignal): Promise<Reply> {
+      const result = { type: 'tool_result' as const, tool_use_id: block.id }
+      try {
+        if (runState.noChange?.answer) throw new Error('Already answered without changes.')
+        await access(signal)
+        if (!workspace.active) {
+          narrateAgent(canvasId, actor, 'Opening workspace…')
+          await workspace.enter(signal)
+          await access(signal)
+        }
+        showOperation(canvasId, actor, block.name, undefined, runState.importedImages.size)
+        return { ...result, content: await calls.get(block.name)!(block, signal) }
+      } catch (err) {
+        return { ...result, is_error: true, content: err instanceof Error ? err.message : 'Workspace operation failed' }
+      }
+    },
+  }
+}

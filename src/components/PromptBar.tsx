@@ -602,7 +602,7 @@ function CanvasComposer({ canvasId, mobileChat }: PromptBarProps) {
           ref={inputRef}
           variant="bare"
           rows={1}
-          aria-label={reply ? t('panels.chatReply') : ask}
+          aria-label={reply?.orbitAttempt ? t('panels.chatSteer') : reply ? t('panels.chatReply') : ask}
           aria-describedby={reply ? replyLabel : undefined}
           className="block overflow-y-auto phone:max-h-[max(3rem,calc(var(--app-height)*0.15))] px-0.5 placeholder:text-ink-faint desktop:text-copy/5"
           value={text}

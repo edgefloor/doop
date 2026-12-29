@@ -1,4 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk'
+import { store } from '../store.ts'
 import * as actions from '../actions.ts'
 import { uncheckedKey } from '../changeChecks.ts'
 import { runOperation } from '../workBudget.ts'
@@ -10,46 +11,25 @@ import { canReadCanvas, readerOf, FRAME_NOT_READABLE, canvasReadElsewhere, withC
 import { compareDesigns } from './images.ts'
 import { showOperation } from './progress.ts'
 import { runResidentTool } from './toolHandlers.ts'
+import { CANVAS_READS } from './toolReads.ts'
 
 /* Only reads, status updates and reports to Tondo may precede an answer-only finish. Check before dispatch
    so even a malformed edit counts as an attempt, on both the API and desktop paths. */
 const BEFORE_ANSWER = new Set([
+  ...CANVAS_READS,
   'set_status',
   'mark_correction',
   'report_issue',
   'share_feedback',
-  'list_files',
-  'read_file',
-  'list_frames',
-  'get_canvas',
-  'get_markup_guide',
-  'get_frame_images',
-  'inspect_frame',
-  'get_frame_html',
-  'screenshot_frame',
-  'list_frame_versions',
-  'get_frame_version',
-  'get_prototype',
   'export_layer',
   'export_frame',
   'view_website',
-  'list_components',
-  'get_component',
-  'screenshot_component',
-  'list_guidelines',
-  'get_guidelines',
-  'list_fonts',
-  'get_tokens',
-  'list_backgrounds',
-  'search_icons',
-  'search_logos',
-  'search_images',
-  'search_inspiration',
   'list_posthog_pages',
   'get_page_insights',
 ])
 
 const FRAME_WRITES = new Set([
+  'update_frame',
   'create_frame',
   'edit_frame_html',
   'set_frame_html',
@@ -58,11 +38,27 @@ const FRAME_WRITES = new Set([
   'commit_frame_rewrite',
 ])
 
+export function recordFrameWrite(runState: RunState, canvasId: string, name: string, raw: unknown, failed: boolean) {
+  if (FRAME_WRITES.has(name)) {
+    const input = raw as { frame_id?: unknown } | null
+    // A bad or missing frame ID can be corrected on the next attempt.
+    const frame = typeof input?.frame_id === 'string' && store.getFrame(input.frame_id)
+    const target =
+      frame && frame.canvasId === canvasId ? (name === 'update_frame' ? `update_frame(${frame.id})` : frame.id) : name
+    if (failed) runState.failedFrameWrites.add(target)
+    else {
+      runState.failedFrameWrites.delete(target)
+      runState.failedFrameWrites.delete(name)
+    }
+  }
+}
+
 export async function execTool(
   given: Anthropic.ToolUseBlockParam,
   canvasId: string,
   actor: ReturnType<typeof actions.resolveActor>,
   runState: RunState,
+  fromWorkspace = false,
 ): Promise<Anthropic.ToolResultBlockParam> {
   const checked = checkedInput(given.name, given.input)
   const block = checked.ok ? { ...given, input: checked.input } : given
@@ -113,7 +109,7 @@ export async function execTool(
           block.name,
           () =>
             runOperation(`resident ${block.name}`, canvasId, () =>
-              runResidentTool(canvasId, block, actor, runState, input, elsewhere, ok, fail),
+              runResidentTool(canvasId, block, actor, runState, input, elsewhere, ok, fail, fromWorkspace),
             ).catch((error: unknown) => {
               if (error instanceof WriteRefusedError || error instanceof RetryLaterError) return fail(error.message)
               throw error
@@ -131,20 +127,16 @@ export async function execTool(
   if (
     toCheckBefore &&
     !toCheckAfter &&
-    runState.designProofs?.size &&
+    runState.designProofs &&
+    runState.designProofs.size > 1 &&
     Array.isArray(result.content) &&
     !result.is_error
   ) {
     // The last outstanding check may have been a component or reference.
-    const comparison = await compareDesigns(
-      canvasId,
-      runState.designProofs,
-      runState.verifiedFrames,
-      runState.review === 'ad',
-    )
+    const comparison = await compareDesigns(canvasId, runState.designProofs, runState.verifiedFrames)
     result.content.push(...comparison)
   }
-  if (result.is_error && FRAME_WRITES.has(block.name)) runState.failedFrameWrite = true
+  recordFrameWrite(runState, canvasId, block.name, input, !!result.is_error)
   /* a website the run could not reach, reached on a later call */
   if (WEBSITE_TOOLS.has(block.name) && !result.is_error) runState.blockedWebsites.delete(websiteOf(block))
   /* Only registered tool names can leave the run. The error text stays local
@@ -187,7 +179,7 @@ export function bindCanvasTools(options: {
   canceled(): boolean
 }) {
   const names = new Set(options.tools.map((tool) => tool.name))
-  return async (block: Anthropic.ToolUseBlockParam): Promise<Anthropic.ToolResultBlockParam> => {
+  return async (block: Anthropic.ToolUseBlockParam, fromWorkspace = false): Promise<Anthropic.ToolResultBlockParam> => {
     const fail = (content: string): Anthropic.ToolResultBlockParam => ({
       type: 'tool_result',
       tool_use_id: block.id,
@@ -197,6 +189,6 @@ export function bindCanvasTools(options: {
     if (!names.has(block.name)) return fail('Tool unavailable for this run.')
     if (!(await options.allowed())) return fail('Canvas editor access required.')
     if (options.canceled()) return fail('This task has been stopped.')
-    return execTool(block, options.canvasId, options.actor, options.runState)
+    return execTool(block, options.canvasId, options.actor, options.runState, fromWorkspace)
   }
 }

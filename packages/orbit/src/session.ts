@@ -12,6 +12,8 @@ export interface Exchange {
 }
 
 export interface SessionOptions<T> extends Omit<AgentOptions<T>, 'history'> {
+  /** A private in-flight checkpoint, separate from the public transcript. */
+  resume?: History<T>
   /** Alternate prompt when a restored or seeded transcript supplies the context. */
   promptWithHistory?: string
   session?: {
@@ -33,7 +35,7 @@ function transcript<T>(exchanges: Exchange[]): History<T> {
   return { messages }
 }
 
-function restore(snapshot: string): { exchanges: Exchange[]; cacheKey?: string } {
+function restore(snapshot: string): { exchanges: Exchange[]; cacheKey?: string; earlier?: string } {
   const data = JSON.parse(snapshot)
   if (
     data?.version !== 1 ||
@@ -41,34 +43,71 @@ function restore(snapshot: string): { exchanges: Exchange[]; cacheKey?: string }
     !data.exchanges.every((e: Exchange) => typeof e?.prompt === 'string' && typeof e.reply === 'string')
   )
     throw new Error('Invalid Orbit session')
-  return { exchanges: data.exchanges, cacheKey: data.cacheKey }
+  return {
+    exchanges: data.exchanges,
+    cacheKey: data.cacheKey,
+    earlier: typeof data.earlier === 'string' ? data.earlier.slice(-8000) : undefined,
+  }
 }
 
+// Keep short corrections regardless of turn count. Under pressure keep the
+// original request and the newest whole exchanges, including the latest reply.
+const THREAD_BYTES = 64 * 1024
 function recent(exchanges: Exchange[]) {
-  return exchanges.length > 5 ? [exchanges[0]!, ...exchanges.slice(-4)] : exchanges
+  if (exchanges.length <= 2) return exchanges
+  const size = ({ prompt, reply }: Exchange) => Buffer.byteLength(prompt) + Buffer.byteLength(reply) + 32
+  let start = exchanges.length - 1
+  let bytes = size(exchanges[0]!) + size(exchanges[start]!)
+  while (start > 1) {
+    bytes += size(exchanges[start - 1]!)
+    if (bytes > THREAD_BYTES) break
+    start--
+  }
+  return start === 1 ? exchanges : [exchanges[0]!, ...exchanges.slice(start)]
+}
+
+// Keep short user corrections from older accepted exchanges. This record
+// may enter a public session, so derive it exclusively from published text.
+function archive(previous: string | undefined, all: Exchange[], kept: Exchange[]) {
+  const dropped = all.slice(1, 1 + all.length - kept.length)
+  return [previous, ...dropped.map((e) => JSON.stringify([e.prompt.slice(0, 800), e.reply.slice(0, 250)]))]
+    .filter(Boolean)
+    .join('\n')
+    .slice(-8000)
 }
 
 /** Run a turn sequence and let the host accept the final answer after verification. */
-export async function runSession<T = string>({ session, promptWithHistory, ...options }: SessionOptions<T>) {
+export async function runSession<T = string>({ session, promptWithHistory, resume, ...options }: SessionOptions<T>) {
   const snapshot = await session?.store.load()
   const saved = snapshot === undefined ? undefined : restore(snapshot)
-  const exchanges = recent(saved?.exchanges ?? (await session?.seed?.()) ?? [])
+  const all = saved?.exchanges ?? (await session?.seed?.()) ?? []
+  const exchanges = recent(all)
+  const earlier = options.compact ? archive(saved?.earlier, all, exchanges) : undefined
   const prompt = exchanges.length ? (promptWithHistory ?? options.prompt) : options.prompt
   const result = await runAgent({
     ...options,
-    prompt,
-    history: { ...transcript<T>(exchanges), cacheKey: saved?.cacheKey },
+    prompt: resume ? undefined : prompt,
+    history: resume ?? { ...transcript<T>(exchanges), cacheKey: saved?.cacheKey, summary: earlier },
   })
   return {
     ...result,
     async commit(reply: string) {
-      if (!session || options.signal?.aborted || result.stop === 'refusal' || result.stop === 'aborted') return
+      if (!session || options.signal?.aborted || result.stop !== 'complete') return
       // Imported exchanges may carry extra host fields. Keep only the public text.
-      const next = recent([...exchanges, { prompt: session.prompt, reply }]).map(({ prompt, reply }) => ({
+      const accepted = [...exchanges, { prompt: session.prompt, reply }]
+      const next = recent(accepted).map(({ prompt, reply }) => ({
         prompt,
         reply,
       }))
-      await session.store.save(JSON.stringify({ version: 1, cacheKey: result.history.cacheKey, exchanges: next }))
+      const record = options.compact && archive(earlier, accepted, next)
+      await session.store.save(
+        JSON.stringify({
+          version: 1,
+          cacheKey: result.history.cacheKey,
+          exchanges: next,
+          ...(record && { earlier: record }),
+        }),
+      )
     },
   }
 }

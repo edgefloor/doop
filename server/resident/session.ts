@@ -1,14 +1,20 @@
+import { pendingRecovery, RecoveryError } from '../orbit/recovery.ts'
 import { loadOrbit } from '../orbitRuntime.ts'
 import { env } from '../env.ts'
 import { scopeTargets } from '../../shared/cardScope.ts'
 import { isAgentsTask } from '../../shared/agentIdentity.ts'
 import { store } from '../store.ts'
-import { markChecksSeen } from '../changeChecks.ts'
 import type { AgentModel, AgentTurnRequest } from '../agentModel.ts'
 import { REDESIGN_RE } from './prompts.ts'
 import { type RunState, websiteOf, uncheckedChanges, stillToCheckOn } from './runState.ts'
 import { LARGE_FRAME_HINT } from './frameHtml.ts'
 import { drafting } from './progress.ts'
+import { runOnHost } from '../orbit/hostAccess.ts'
+import type { WorkspaceTools } from './workspace.ts'
+import type { Thread } from './thread.ts'
+import { openRun } from './liveRun.ts'
+import { compact } from './compact.ts'
+import { PARALLEL_READS } from './toolReads.ts'
 import { conversation } from './conversation.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
@@ -100,7 +106,7 @@ async function currentStatus(canvasId: string, actor: Actor): Promise<string> {
   return (await actions.tasks(canvasId)).find((t) => isAgentsTask(t, actor) && !t.endedAt && !t.queuedBy)?.status ?? ''
 }
 
-interface OrbitTask {
+export interface OrbitTask {
   target: AgentModel
   canvasId: string
   actor: Actor
@@ -119,7 +125,7 @@ interface OrbitTask {
   abort: AbortController
   missingWork(): boolean
   connectionErrors: WeakSet<object>
-  execute(block: Anthropic.ToolUseBlockParam): Promise<Anthropic.ToolResultBlockParam>
+  execute(block: Anthropic.ToolUseBlockParam, fromWorkspace?: boolean): Promise<Anthropic.ToolResultBlockParam>
 }
 
 /** Keyed API providers can reuse the common tools and instructions across
@@ -131,6 +137,46 @@ function cacheGroup({ canvasId, target, runState, actor }: OrbitTask) {
 }
 
 export async function runOrbitTask(task: OrbitTask) {
+  const user = task.runState.requesterId
+  const thread = task.runState.automated
+    ? undefined
+    : {
+        canvasId: task.canvasId,
+        cards: task.cards,
+        claimed: task.claimed,
+        tasks: task.tasks,
+        commentCount: task.commentCount,
+        requesterId: user,
+        agent: task.actor.name,
+        provider: task.target.provider,
+      }
+  const live = thread && (await openRun(thread, task))
+  const work = task.cards[0] ?? task.claimed[0]
+  if (!live && work && pendingRecovery.has(work)) throw new RecoveryError()
+  try {
+    const root = live?.hostRoot
+    if (!root || !user) return await driveSession(task, thread, undefined, live)
+    return await runOnHost(task.abort, async () => {
+      const { workspaceTools } = await import('./workspace.ts')
+      const workspace = workspaceTools(task, user, root)
+      try {
+        if (live.saved?.workspaceUsed) await workspace.checkExisting()
+        return await driveSession(task, thread, workspace, live)
+      } finally {
+        await workspace.close()
+      }
+    })
+  } finally {
+    await live?.close()
+  }
+}
+
+async function driveSession(
+  task: OrbitTask,
+  thread: Thread | undefined,
+  workspace: WorkspaceTools | undefined,
+  live: Awaited<ReturnType<typeof openRun>>,
+) {
   const group = cacheGroup(task)
   const { runSession } = await loadOrbit()
   const {
@@ -175,6 +221,7 @@ export async function runOrbitTask(task: OrbitTask) {
   }
   let interruptedStatus: string | undefined
   let importFailure: string | undefined
+  if (live?.saved) actions.narrateAgent(canvasId, actor, 'Resuming saved work…')
   const codeMode = env.TONDO_ORBIT_CODE_MODE ? canvasCodeMode(runTools, direct) : undefined
   if (codeMode)
     system.push({
@@ -183,28 +230,51 @@ export async function runOrbitTask(task: OrbitTask) {
     })
   return runSession<Anthropic.ToolResultBlockParam['content']>({
     prompt: kickoff,
+    resume: live?.saved?.history,
+    steering: live?.steering,
+    beforeModel: live && ((history, turns) => live.beforeModel(history, turns, workspace)),
+    compact: async (previous, removed, signal) => {
+      actions.narrateAgent(canvasId, actor, 'Summarizing earlier work…')
+      const summary = await compact(previous, removed, signal, runModel)
+      if (!signal.aborted) actions.narrateAgent(canvasId, actor, 'Continuing with saved context…')
+      return summary
+    },
+    contextExceeded: (error) =>
+      error instanceof Error &&
+      /context_length_exceeded|maximum context length|exceeds? (?:the |your )?(?:model.s )?context window|prompt is too long/i.test(
+        error.message,
+      ),
     promptWithHistory: task.kickoffWithHistory,
-    session: runState.automated
-      ? undefined
-      : conversation({ ...task, requesterId: runState.requesterId, agent: actor.name, provider: target.provider }),
-    tools: runTools,
-    maxTurns,
+    session: thread && conversation(thread),
+    tools: workspace ? [...runTools, ...workspace.tools] : runTools,
+    toolHistoryLimit: { textBytes: 256 * 1024, imageBytes: 8 * 1024 * 1024 },
+    maxTurns: maxTurns - (live?.saved?.turns ?? 0),
     deadline,
     signal: abort.signal,
     codeMode,
-    model: async ({ messages, tools, signal, cacheKey }) => {
+    model: async ({ messages, tools, signal, cacheKey, historyTrimmed }) => {
       if (canceled()) abort.abort()
       signal.throwIfAborted()
       importFailure = undefined
-      markChecksSeen(runState)
       const started = Date.now()
       return runModel({
+        onCommentary: live?.activity.turn(signal),
         onToolStart(name) {
           if (!signal.aborted && !canceled()) drafting(canvasId, actor, name)
         },
         cacheKey: group ?? cacheKey,
         maxTokens: 16000,
-        system: [...system, ...noVisionBlock],
+        system: [
+          ...system,
+          ...noVisionBlock,
+          ...(historyTrimmed
+            ? [
+                {
+                  text: 'Earlier tool exchanges were omitted for space. Their side effects still apply. Check current canvas state before repeating an operation.',
+                },
+              ]
+            : []),
+        ],
         tools,
         messages,
         signal,
@@ -221,17 +291,21 @@ export async function runOrbitTask(task: OrbitTask) {
       if (response.usage) {
         console.log('[resident] token usage', { provider: target.provider, turn, ...response.usage })
       }
-      const names = response.content.filter((block) => block.type === 'tool_use').map((block) => block.name)
+      const calls = response.content.filter((block) => block.type === 'tool_use')
+      const names = calls.map((c) => c.name)
+      if (calls.length) await live?.executing(calls)
       console.log(
         `[resident] response canvas=${canvasId} turn=${turn} stop=${response.stop_reason} tools=${names.join(',') || 'none'}`,
       )
     },
     async onRetry(attempt, turn) {
+      live?.activity.archive()
       console.warn(`[resident] model connection interrupted canvas=${canvasId} turn=${turn} retry=${attempt}`)
       interruptedStatus ??= await currentStatus(canvasId, actor)
       await actions.setAgentStatus(canvasId, actor, `Model connection interrupted — reconnecting (${attempt}/2)…`)
     },
     // Imports must reach the model before a dependent design change can execute.
+    parallelRead: (block) => PARALLEL_READS.has(block.name),
     priority: (block) => (block.name === 'import_webpage' ? 1 : 0),
     blocked(block, batch) {
       if (canceled()) return 'This task has been stopped.'
@@ -239,10 +313,11 @@ export async function runOrbitTask(task: OrbitTask) {
       if (block.name !== 'import_webpage' && batch.some((other) => other.name === 'import_webpage'))
         return 'The website import must be inspected before any design changes. Continue on the next turn by calling screenshot_frame on the imported source.'
     },
-    async execute(block) {
+    async execute(block, signal) {
+      runState.signal = signal
       const frameId = (block.input as { frame_id?: unknown } | null)?.frame_id
       const started = Date.now()
-      const answer = await direct(block)
+      const answer = workspace?.has(block.name) ? await workspace.execute(block, signal) : await direct(block)
       const frame = typeof frameId === 'string' && /^[\w-]{1,100}$/.test(frameId) ? ` frame=${frameId}` : ''
       console.log(
         `[resident] tool canvas=${canvasId} name=${block.name}${frame} outcome=${answer.is_error ? 'error' : 'ok'} durationMs=${Date.now() - started}`,
@@ -257,7 +332,7 @@ export async function runOrbitTask(task: OrbitTask) {
         outputLimitNudgeSent = true
         return runState.noChange
           ? 'Your response reached the output limit. Finish concisely. Only edit if the person requested changes.'
-          : `Your response reached the output limit before producing an executable edit. ${LARGE_FRAME_HINT} Verify the result with screenshot_frame.`
+          : `Your response reached the output limit. Earlier edits still apply. ${LARGE_FRAME_HINT} Verify the result with screenshot_frame.`
       }
       if (
         missingWork() &&
@@ -269,6 +344,9 @@ export async function runOrbitTask(task: OrbitTask) {
         )
       ) {
         mutationNudgeSent = true
+        const unfinished = new Set([...runState.failedFrameWrites, ...runState.rewriteDrafts.keys()])
+        if (unfinished.size)
+          return `Failed edits or unfinished rewrites remain for ${[...unfinished].join(', ')}. Check the current state and complete the requested work before finishing.`
         return (
           (runState.noChange
             ? 'For an answer, a pause or a necessary clarification before editing, call finish_without_changes with your reply. '

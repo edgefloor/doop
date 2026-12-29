@@ -35,7 +35,7 @@ RUN bun install --frozen-lockfile --production
 # ---- runtime ----
 # Node, not bun: the server runs on Node, and puppeteer-core, PGlite and ws
 # are exercised on Node in CI and in every dev session.
-FROM node:26.15.1-slim
+FROM node:26.15.1-slim AS runtime
 WORKDIR /app
 
 # Chromium for get_frame_screenshot (puppeteer-core drives the system browser).
@@ -66,3 +66,16 @@ HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://localhost:'+p
 # Node runs the TypeScript source itself (type stripping); no loader, no wrapper process,
 # so `docker stop` signals the server directly and it flushes its writes before exiting
 CMD ["node", "server/index.ts"]
+
+# Optional single-operator image, selected by docker-compose.orbit-host.yml.
+FROM runtime AS orbit-host
+COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends git python3 python3-venv curl \
+  && rm -rf /var/lib/apt/lists/* \
+  && mkdir -p /app/data/assets /app/data/orbit-workspaces \
+  && chown -R node:node /app/data
+USER node
+
+# Keep the normal self-host and hosted images unchanged.
+FROM runtime AS default-runtime
