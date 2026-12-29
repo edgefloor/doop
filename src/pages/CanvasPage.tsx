@@ -128,6 +128,14 @@ import { ImportModal } from '../components/import/ImportModal'
 const editorSheet =
   'max-h-[calc(var(--app-height)-16px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 pb-[env(safe-area-inset-bottom)] shadow-pop data-[side=bottom]:h-[min(78dvh,680px)]'
 
+/* After a dialog closes, Tab on the body would select another frame.
+   Focus the sheet itself to avoid opening a tooltip or the software
+   keyboard on the first control. */
+function focusEditorSheet(event: Event) {
+  event.preventDefault()
+  if (event.target instanceof HTMLElement) event.target.focus({ preventScroll: true })
+}
+
 /* Radix gives the last dialog mounted the pointer and Escape, even when
    drawn underneath. On entry to the phone layout, let an existing dialog
    finish before turning desktop panels into sheets. Once mounted, a sheet
@@ -1170,10 +1178,7 @@ export function CanvasPage({
             <SheetContent
               side="bottom"
               showCloseButton={false}
-              /* the first focusable is the panel's close button, whose
-                 tooltip would pop on the sheet's auto-focus; the finger is
-                 the focus on a phone anyway */
-              onOpenAutoFocus={(e) => e.preventDefault()}
+              onOpenAutoFocus={focusEditorSheet}
               className={editorSheet}
             >
               <SheetTitle className="sr-only">{t('canvas.layers')}</SheetTitle>
@@ -1204,9 +1209,7 @@ export function CanvasPage({
             <SheetContent
               side="bottom"
               showCloseButton={false}
-              /* no focus ring on the first tab or field as the sheet rises,
-                 as in the Layers sheet: the finger is the focus on a phone */
-              onOpenAutoFocus={(e) => e.preventDefault()}
+              onOpenAutoFocus={focusEditorSheet}
               className={editorSheet}
             >
               <SheetTitle className="sr-only">{t('canvas.frameInspector')}</SheetTitle>
@@ -1217,9 +1220,7 @@ export function CanvasPage({
             <SheetContent
               side="bottom"
               showCloseButton={false}
-              /* no focus ring on the first tab or field as the sheet rises,
-                 as in the Layers sheet: the finger is the focus on a phone */
-              onOpenAutoFocus={(e) => e.preventDefault()}
+              onOpenAutoFocus={focusEditorSheet}
               className={editorSheet}
             >
               <SheetTitle className="sr-only">{t('canvas.canvasActivity')}</SheetTitle>

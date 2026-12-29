@@ -371,6 +371,16 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     expect(fits).toBe(true)
   })
 
+  const sheet = '[data-slot="sheet-content"][data-state="open"]'
+
+  async function tabIntoSheet(page: Page) {
+    // The sheet takes focus without summoning the software keyboard. On
+    // the body, Tab would walk the frame selection behind the sheet.
+    await page.waitForSelector(sheet + ':focus')
+    await page.keyboard.press('Tab')
+    await page.waitForSelector(sheet + ' :focus')
+  }
+
   it('keeps the first phone tap and Escape with Export when Agents becomes a sheet', async () => {
     const page = await pages.open()
     await resize(page, 1440, 'touch')
@@ -389,14 +399,15 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     await page.keyboard.press('Escape')
     await page.waitForSelector(move + ':focus')
     await page.keyboard.press('Escape')
-    await page.waitForSelector('[data-slot="sheet-content"] textarea[aria-label="Ask Orbit"]')
+    await page.waitForSelector(sheet + ' textarea[aria-label="Ask Orbit"]')
     expect(await page.$('[data-slot="modal"][data-state="open"]')).toBeNull()
+    await tabIntoSheet(page)
   })
 
   it('keeps a focused draft through repeated layout changes with both desktop panels open', async () => {
     const page = await pages.open()
     await resize(page, 1440, 'touch')
-    await openCanvasPage(page, [board], '?frame=board')
+    await openCanvasPage(page, [board, { ...board, id: 'flyer', name: 'Flyer', x: 360 }], '?frame=board')
     await page.locator('button[title^="You are"]').click()
     await page.waitForSelector('#display-name')
     await page.focus('#display-name')
@@ -419,11 +430,13 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     await page.waitForSelector('[aria-label="Canvas tools"][aria-orientation="horizontal"]')
     await page.touchscreen.tap(10, 10)
     await page.waitForSelector('[data-slot="modal"]', { hidden: true })
-    const sheet = '[data-slot="sheet-content"][data-state="open"]'
     await page.waitForSelector(sheet + ' textarea[aria-label="Ask Orbit"]')
     expect(await page.$$(sheet)).toHaveLength(1)
+    await tabIntoSheet(page)
+    expect(await page.evaluate(() => window.canvasPageHarness.selectedIds())).toEqual(['board'])
     await page.keyboard.press('Escape')
     await page.waitForSelector(sheet + ' ::-p-text(Frame inspector)')
+    await tabIntoSheet(page)
     expect(await page.evaluate(() => window.canvasPageHarness.selectedIds())).toEqual(['board'])
   })
 
