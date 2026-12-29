@@ -203,10 +203,15 @@ describe.skipIf(!findBrowserPath())('render counts in the canvas editor', () => 
 
     it('renders none of them while a frame moves, and the Inspector follows it', async () => {
       /* a click on the frame's name selects it and opens the Inspector */
-      const at = await titleOf('B')
-      await page.mouse.click(at.x, at.y)
+      const before = await titleOf('B')
+      await page.mouse.click(before.x, before.y)
       await page.waitForSelector('[aria-label="X position"]')
       expect(await inspectorX()).toBe(260)
+      await nextFrames(page)
+      // Opening the Inspector can refit the board. Start the drag at
+      // the title's current position, as in frameDragRenders.
+      const at = await titleOf('B')
+      await page.mouse.move(at.x, at.y)
       await nextFrames(page)
       await resetRenderCounts(page)
 
