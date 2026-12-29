@@ -212,6 +212,9 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(peak).toBeLessThanOrEqual(3)
     expect(requests).toHaveLength(20)
     expect(requests.every((url) => new URL(url).searchParams.get('edge') === '256')).toBe(true)
+    const sources = () =>
+      page.$$eval('[data-frame-preview] img', (images) => images.map((el) => (el as HTMLImageElement).src).sort())
+    const originals = await sources()
     const pixels = await page.$$eval('[data-frame-preview] img', (images) =>
       images.reduce(
         (sum, el) => sum + (el as HTMLImageElement).naturalWidth * (el as HTMLImageElement).naturalHeight,
@@ -237,6 +240,20 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
         samples.push({ index, Documents, Nodes, JSHeapUsedSize })
       }
     }
+    // Remounts reuse decoded previews. Changing shared styles must
+    // invalidate them even though no frame revision changed.
+    expect(requests).toHaveLength(20)
+    expect(await sources()).toEqual(originals)
+    await page.evaluate(() =>
+      window.room.deliver({
+        type: 'tokens',
+        tokens: [],
+        themes: ['dark'],
+        actor: { name: 'Designer', kind: 'agent', color: '#765' },
+      }),
+    )
+    await expect.poll(() => requests.length, { timeout: 3500 }).toBe(40)
+    await expect.poll(async () => (await sources()).filter((src) => originals.includes(src))).toHaveLength(0)
     if (profile) {
       console.table(samples)
       await profile.detach()

@@ -251,6 +251,9 @@ page: [INDEX.md](INDEX.md).
   `src/components/StagePreview.tsx` loads and decodes up to three previews at once. It keeps the last
   image during streaming and swaps it once the settled revision decodes. `shared/stagePreview.ts`
   sizes previews by screen pixels and density with a four-megapixel target across the view.
+  The stage reuses decoded images across pans and zooms within 256 entries, 2 MiB of JPEGs and
+  four megapixels. Frame versions and preview sizes have separate keys. A page, canvas, token,
+  theme or component change starts a fresh cache. Unmounting detaches images from old stage nodes.
   `src/lib/frameBridge.ts` releases request timers on reply and settles outstanding requests on unmount.
   Browsers without `moveBefore` also unmount distant frames on desktop, with half a stage of overscan.
   Remounting starts the design's scripts again with the latest HTML.

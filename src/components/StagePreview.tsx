@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { StageEdge } from '../../shared/stagePreview'
 import type { Frame } from '../../shared/types'
+import { StagePreviewCache } from '../lib/stagePreviewCache'
 import { useStore } from '../lib/store'
 
 // Match the server's thumbnail slots. Limit simultaneous requests and
@@ -17,7 +18,20 @@ function pump() {
   }
 }
 
-function loadPreview(host: HTMLElement, url: string) {
+// Shared styles can change without a new frame version. Start fresh on
+// those changes and when the stage switches canvas or page.
+export function useStagePreviewCache() {
+  const canvas = useStore((s) => s.canvas?.id)
+  const page = useStore((s) => s.activePageId)
+  const tokens = useStore((s) => s.canvas?.tokens)
+  const themes = useStore((s) => s.canvas?.tokenThemes)
+  const components = useStore((s) => s.canvas?.components)
+  // These are invalidation keys. The cache itself holds no canvas or style data.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => new StagePreviewCache(), [canvas, page, tokens, themes, components])
+}
+
+function loadPreview(host: HTMLElement, url: string, cache: StagePreviewCache) {
   let cancelled = false
   let retried = false
   let loading: AbortController | undefined
@@ -50,7 +64,9 @@ function loadPreview(host: HTMLElement, url: string) {
       img.className = 'size-full'
       img.src = objectUrl
       await img.decode()
-      if (!cancelled) host.replaceChildren(img)
+      if (cancelled) return
+      cache.put(url, img, blob.size)
+      host.replaceChildren(img)
     } catch {
       if (!cancelled && !retried) {
         retried = true
@@ -76,21 +92,24 @@ function loadPreview(host: HTMLElement, url: string) {
 
 /** Keep an existing preview during a stream. Only the settled revision
  * requests a new render, even when many chunks arrive in the meantime. */
-export function StagePreview({ frame, edge }: { frame: Frame; edge: StageEdge }) {
+export function StagePreview({ frame, edge, cache }: { frame: Frame; edge: StageEdge; cache: StagePreviewCache }) {
   const host = useRef<HTMLSpanElement>(null)
+  // A cached image must never retain the detached stage through its parent.
+  useLayoutEffect(() => {
+    const el = host.current
+    return () => el?.replaceChildren()
+  }, [])
   const streaming = useStore((s) => !!s.streams[frame.id])
-  // Shared styles can change without a new frame version. The server
-  // revalidates the dependencies of each cached image on the next read.
-  const tokens = useStore((s) => s.canvas?.tokens)
-  const themes = useStore((s) => s.canvas?.tokenThemes)
-  const components = useStore((s) => s.canvas?.components)
   const url = streaming
     ? null
     : `/i/${frame.id}.jpg?preview=stage&edge=${edge}&v=${frame.updatedAt}&r=${frame.rendered ?? 0}`
-  useEffect(() => {
-    if (!url || !host.current) return
-    return loadPreview(host.current, url)
-  }, [url, tokens, themes, components])
+  useLayoutEffect(() => {
+    const el = host.current
+    if (!url || !el) return
+    const cached = cache.get(url)
+    if (cached) el.replaceChildren(cached)
+    else return loadPreview(el, url, cache)
+  }, [url, cache])
   return (
     <>
       <span ref={host} className="peer absolute inset-0" />

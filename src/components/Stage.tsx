@@ -84,7 +84,7 @@ import { visibleFrameZoom } from '../lib/visibleFrameZoom'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, layoutZoomFor, MAX_ZOOM, MIN_ZOOM } from '../lib/layoutZoom'
 import { useHoldAnimationsWhileZooming } from '../hooks/use-hold-animations'
 import { useFrameWindow } from '../hooks/use-frame-window'
-import { StagePreview } from './StagePreview'
+import { StagePreview, useStagePreviewCache } from './StagePreview'
 import { useParkedFrames } from '../hooks/use-parked-frames'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { NO_INSETS, fitBox, fitColumnStart, type StageInsets } from '../lib/viewFit'
@@ -1534,6 +1534,7 @@ const FrameStack = memo(function FrameStack({
   const frames = usePageCanvas()?.frames ?? NO_FRAMES
   const pending = useStore((s) => s.pendingFrames)
   const shown = useFrameWindow(stage, frames, mobile)
+  const previews = useStagePreviewCache()
   const mounted = useMemo(
     () => frames.filter((f) => !shown || f.hidden || shown.has(f.id)).sort(byCreation),
     [frames, shown],
@@ -1564,7 +1565,7 @@ const FrameStack = memo(function FrameStack({
             }}
             onClick={() => useStore.getState().select(f.id)}
           >
-            {typeof mode === 'number' ? <StagePreview frame={f} edge={mode} /> : f.name}
+            {typeof mode === 'number' ? <StagePreview frame={f} edge={mode} cache={previews} /> : f.name}
           </Pressable>
         ) : (
           /* one frame that fails to draw shows in its own box; the rest of
