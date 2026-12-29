@@ -582,10 +582,12 @@ export function Stage({
         s.setInspectorOpen(false)
         s.pickElement({ frameId: f.id, selector })
       } else {
-        s.setInspectorOpen(true)
+        // The phone inspector is a modal sheet. Leave the linked design
+        // visible until its recipient taps the frame name.
+        s.setInspectorOpen(!isPhone)
       }
     },
-    [setViewport, select, fitView],
+    [setViewport, select, fitView, isPhone],
   )
 
   const followFrameLink = useCallback(

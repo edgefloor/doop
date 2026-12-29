@@ -70,6 +70,17 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     expect(await camera()).toBe(chosen)
   })
 
+  it('opens a shared frame on a phone with the design visible until its title is tapped', async () => {
+    const page = await pages.open()
+    await resize(page, 390, 'touch')
+    await openCanvasPage(page, [board], '?frame=board')
+    await page.waitForFunction(() => window.canvasPageHarness.selectedIds()[0] === 'board')
+    await page.waitForSelector('iframe[title="Board"]', { visible: true })
+    expect(await page.$('[role="dialog"]')).toBeNull()
+    await page.tap('[data-frame-title]')
+    await page.waitForSelector('[role="dialog"] ::-p-text(Frame inspector)')
+  })
+
   it('shows the original welcome frame as Tondo above the phone tools', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 400, height: 710, isMobile: true, hasTouch: true })
@@ -404,12 +415,7 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
       await resize(page, width, pointer)
       const second = { ...board, id: 'flyer', name: 'Flyer', x: 360 }
       await openCanvasPage(page, [board, second], '?frame=board')
-      if (pointer === 'touch') {
-        const inspector = '[data-slot="sheet-content"]'
-        await page.waitForSelector(inspector)
-        await page.keyboard.press('Escape')
-        await page.waitForSelector(inspector, { hidden: true })
-      }
+      if (pointer === 'touch') expect(await page.$('[data-slot="sheet-content"]')).toBeNull()
       const modal = '[data-slot="modal"][data-state="open"]'
       expect(await page.evaluate(() => window.canvasPageHarness.selectedIds())).toEqual(['board'])
       if (width < 901) await page.click(ACTIONS)
