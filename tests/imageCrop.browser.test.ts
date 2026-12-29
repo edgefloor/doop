@@ -124,6 +124,11 @@ describe.skipIf(!findBrowserPath())('image crop mode', () => {
       return !el.style.getPropertyValue('object-view-box') && getComputedStyle(el).objectPosition === '50% 50%'
     })
 
+    await page.evaluate(() => (window as unknown as CropWindow).elementPanelHarness.redo())
+    await frame.waitForFunction(() =>
+      getComputedStyle(document.querySelector('#photo')!).getPropertyValue('object-view-box').startsWith('inset('),
+    )
+
     // Reload the page from scratch with the cropped HTML and verify the crop survives reload
     await page.reload()
     await page.waitForFunction(() => 'elementPanelHarness' in window)

@@ -11,6 +11,7 @@ import { gesture } from '../lib/gesture'
 import { commitVersionedFrame } from '../lib/frameMutations'
 import { useT } from '../lib/i18n'
 import {
+  MAX_CROP_ZOOM,
   clampImagePan,
   cropToShellPatch,
   cropToStylePatch,
@@ -26,10 +27,11 @@ import {
   type Rect,
   type Size,
 } from '../lib/imageCrop'
-import { isModalTarget, isTypingTarget } from '../lib/keys'
-import { useStore } from '../lib/store'
+import { isControlTarget, isModalTarget, isTypingTarget, pressedKey } from '../lib/keys'
+import { canEditOpenCanvas, useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { Button } from './ui/button'
+import { NumberField } from './ui/property-field'
 import { Slider } from './ui/slider'
 
 export interface ImageCropSource {
@@ -109,7 +111,7 @@ export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promis
     height: Math.max(1, box.height - boxInset.top - boxInset.bottom),
   }
   const rotation = shellBox ? 0 : hit.rotation
-  const naturalRaw =
+  const natural =
     hit.naturalWidth && hit.naturalHeight
       ? { width: hit.naturalWidth, height: hit.naturalHeight }
       : await loadNaturalSize(hit.src, paintedBox)
@@ -117,15 +119,13 @@ export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promis
   const initialImage = initialCropImageRect({
     kind,
     box: paintedBox,
-    natural: naturalRaw,
+    natural,
     size: hit.size,
     repeat: hit.repeat,
     position: hit.position,
     viewBox: hit.viewBox,
     shellBox,
   })
-  // For a squished standalone shell (`object-fit: fill`), preserve its stretched aspect ratio while cropping/zooming.
-  const natural = shellFit === 'fill' ? { width: initialImage.width, height: initialImage.height } : naturalRaw
   return {
     selector: hit.selector,
     kind,
@@ -172,6 +172,22 @@ async function saveShellCrop(
   )
 }
 
+const NUDGE: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+}
+
+function sameRect(a: Rect, b: Rect) {
+  return (
+    Math.abs(a.x - b.x) < 0.001 &&
+    Math.abs(a.y - b.y) < 0.001 &&
+    Math.abs(a.width - b.width) < 0.001 &&
+    Math.abs(a.height - b.height) < 0.001
+  )
+}
+
 function handlePos(handle: ResizeHandle): { left: string; top: string } {
   return {
     left: handle.includes('w') ? '0%' : handle.includes('e') ? '100%' : '50%',
@@ -200,17 +216,23 @@ export function ImageCropEditor({
 
   const boxRef = useRef(boxRect)
   const imageRef = useRef(imageRect)
-  const dirtyRef = useRef(false)
+  const controls = useRef<HTMLDivElement>(null)
+  const zoomOrigin = useRef(initial.initialImage)
+  const redo = useRef<{ box: Rect; image: Rect } | null>(null)
   const closedRef = useRef(false)
   const cleanupDragRef = useRef<(() => void) | null>(null)
 
   const stage = document.querySelector<HTMLElement>('.stage')
+  // A squished shell or an explicitly stretched background scales in its drawn proportions.
+  const proportions = initial.initialImage
   const screenTurn = initial.rotation + (frame.rotation ?? 0)
 
-  const updateCrop = useCallback((nextBox: Rect, nextImage: Rect) => {
+  const updateCrop = useCallback((nextBox: Rect, nextImage: Rect, zooming = false) => {
+    if (sameRect(nextBox, boxRef.current) && sameRect(nextImage, imageRef.current)) return
+    if (!zooming) zoomOrigin.current = nextImage
+    redo.current = null
     boxRef.current = nextBox
     imageRef.current = nextImage
-    dirtyRef.current = true
     setBoxRect(nextBox)
     setImageRect(nextImage)
   }, [])
@@ -228,14 +250,21 @@ export function ImageCropEditor({
     closedRef.current = true
     cleanupDragRef.current?.()
     cleanupDragRef.current = null
-    if (!dirtyRef.current) {
+    if (sameRect(boxRef.current, initial.initialBox) && sameRect(imageRef.current, initial.initialImage)) {
       onClose()
       return
     }
     setSaving(true)
     try {
-      const latest = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
-      if (!latest || latest.locked || latest.hidden || latest.html !== initial.initialHtml) {
+      const state = useStore.getState()
+      const latest = state.canvas?.frames.find((f) => f.id === frame.id)
+      if (
+        !canEditOpenCanvas(state) ||
+        !latest ||
+        latest.locked ||
+        latest.hidden ||
+        latest.html !== initial.initialHtml
+      ) {
         useStore.getState().pushNotice(t('inspector.imageDesignChanged'))
         return
       }
@@ -278,6 +307,7 @@ export function ImageCropEditor({
   }, [frame, initial, onClose, t])
 
   useEffect(() => {
+    controls.current?.focus({ preventScroll: true })
     void requestFrame(frame.id, 'tondo:crop-editing', { selector: initial.selector, kind: initial.runtimeKind })
     return () => {
       cleanupDragRef.current?.()
@@ -294,6 +324,7 @@ export function ImageCropEditor({
         state.canvas?.id !== frame.canvasId ||
         state.activePageId !== page ||
         state.tool !== 'select' ||
+        !canEditOpenCanvas(state) ||
         !current ||
         current.locked ||
         current.hidden ||
@@ -305,24 +336,71 @@ export function ImageCropEditor({
     const onOutsidePointerDown = (event: PointerEvent) => {
       if (
         event.button !== 0 ||
+        !event.isPrimary ||
         useStore.getState().panMode ||
         (event.target as Element | null)?.closest('[data-crop-editor]')
       ) {
         return
       }
+      // Commit a typed zoom before the outside press saves the draft.
+      if (document.activeElement instanceof HTMLInputElement && controls.current?.contains(document.activeElement)) {
+        document.activeElement.blur()
+      }
       void applyAndClose()
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || isModalTarget(event.target) || isTypingTarget(event.target)) return
-      if (event.key === 'Enter') {
-        event.preventDefault()
+      const target = event.target
+      if (event.isComposing || isModalTarget(target) || closedRef.current) return
+      const inBar = target instanceof Element && controls.current?.contains(target)
+      if (!inBar && isControlTarget(target)) return
+      if (event.key === 'Tab' && inBar) {
         event.stopImmediatePropagation()
-        void applyAndClose()
-      } else if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        cancelAndClose()
+        return
       }
+      const claim = () => {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      }
+      if (event.key === 'Escape') {
+        claim()
+        cancelAndClose()
+        return
+      }
+      // A typed percentage commits on Enter. Buttons keep native activation.
+      const range = target instanceof HTMLInputElement && target.type === 'range'
+      if (isTypingTarget(target) && !range) return
+      if (event.key === 'Enter' && !(target instanceof HTMLButtonElement)) {
+        claim()
+        void applyAndClose()
+        return
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        claim()
+        return
+      }
+      // The pending crop is one edit. Undo and redo stay inside it until Save.
+      const key = pressedKey(event)
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')) {
+        claim()
+        cleanupDragRef.current?.()
+        if (key === 'y' || event.shiftKey) {
+          if (redo.current) updateCrop(redo.current.box, redo.current.image)
+        } else if (!redo.current) {
+          const draft = { box: boxRef.current, image: imageRef.current }
+          updateCrop(initial.initialBox, initial.initialImage)
+          redo.current = draft
+        }
+        return
+      }
+      const arrow = Object.hasOwn(NUDGE, event.key) ? NUDGE[event.key] : undefined
+      if (!arrow || range || event.ctrlKey || event.metaKey || event.altKey) return
+      claim()
+      if (cleanupDragRef.current) return
+      const step = event.shiftKey ? 10 : 1
+      const { dx, dy } = derotateDelta({ dx: arrow[0] * step, dy: arrow[1] * step }, screenTurn)
+      const image = imageRef.current
+      const box = boxRef.current
+      updateCrop(box, clampImagePan({ ...image, x: image.x + dx, y: image.y + dy }, box))
     }
     window.addEventListener('pointerdown', onOutsidePointerDown, true)
     window.addEventListener('keydown', onKeyDown, true)
@@ -331,7 +409,7 @@ export function ImageCropEditor({
       window.removeEventListener('pointerdown', onOutsidePointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [frame.id, frame.canvasId, initial.initialHtml, applyAndClose, cancelAndClose])
+  }, [frame.id, frame.canvasId, initial, applyAndClose, cancelAndClose, updateCrop, screenTurn])
 
   function startDrag(event: ReactPointerEvent, mode: 'pan' | 'image' | 'box', handle?: ResizeHandle) {
     if (
@@ -347,6 +425,7 @@ export function ImageCropEditor({
     event.preventDefault()
     event.stopPropagation()
     cleanupDragRef.current?.()
+    controls.current?.focus({ preventScroll: true })
     const target = event.currentTarget
     const pointerId = event.pointerId
     if (target.setPointerCapture) target.setPointerCapture(pointerId)
@@ -368,6 +447,12 @@ export function ImageCropEditor({
     }
 
     const applyMove = (ev: PointerEvent) => {
+      // A tap must not snap a carefully nudged picture back to centre.
+      if (ev.clientX === startX && ev.clientY === startY) {
+        updateCrop(startBox, startImage)
+        setSnapped({ x: false, y: false })
+        return
+      }
       const zoom = useCamera.getState().viewport.zoom
       const delta = derotateDelta({ dx: (ev.clientX - startX) / zoom, dy: (ev.clientY - startY) / zoom }, screenTurn)
       if (mode === 'pan') {
@@ -377,7 +462,7 @@ export function ImageCropEditor({
         setSnapped({ x: snap.x, y: snap.y })
         updateCrop(startBox, snap.image)
       } else if (mode === 'image' && handle) {
-        const nextImage = resizeCropImage(handle, startImage, startBox, initial.natural, delta, {
+        const nextImage = resizeCropImage(handle, startImage, startBox, proportions, delta, {
           fromCenter: ev.altKey,
         })
         updateCrop(startBox, nextImage)
@@ -389,19 +474,18 @@ export function ImageCropEditor({
 
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return
-      if (gesture.pinching) {
-        stop()
-        return
-      }
+      if (gesture.pinching) return onCancel(ev)
       applyMove(ev)
     }
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return
-      if (!gesture.pinching) applyMove(ev)
+      if (gesture.pinching) return onCancel(ev)
+      applyMove(ev)
       stop()
     }
     const onCancel = (ev: Event) => {
       if (ev instanceof PointerEvent && ev.pointerId !== pointerId) return
+      updateCrop(startBox, startImage)
       stop()
     }
 
@@ -412,13 +496,15 @@ export function ImageCropEditor({
     target.addEventListener('lostpointercapture', onCancel)
   }
 
-  function setZoom(share: number) {
-    if (saving) return
-    const nextImage = zoomCropImage(imageRef.current, boxRef.current, initial.natural, sliderToZoom(share))
-    updateCrop(boxRef.current, nextImage)
+  function setZoom(factor: number) {
+    if (closedRef.current) return
+    // Zooming out may clamp a subject at the edge. Zooming back must recover it.
+    const nextImage = zoomCropImage(zoomOrigin.current, boxRef.current, proportions, factor)
+    updateCrop(boxRef.current, nextImage, true)
   }
 
-  const zoomFactor = cropZoomFactor(imageRect, { width: boxRect.width, height: boxRect.height }, initial.natural)
+  const zoomFactor = cropZoomFactor(imageRect, boxRect, proportions)
+  const zoomPercent = Math.round(zoomFactor * 100)
   const place = selectionBox(initial.rect, initial.rotation, initial.box)
 
   return (
@@ -656,23 +742,51 @@ export function ImageCropEditor({
         createPortal(
           <div
             data-crop-editor=""
-            className="absolute bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-control bg-surface py-1.5 pr-1.5 pl-3 text-label text-ink shadow-pop"
+            ref={controls}
+            role="group"
+            aria-label={t('inspector.cropImage')}
+            tabIndex={-1}
+            className="absolute bottom-24 left-1/2 z-40 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-1.5 rounded-control bg-surface py-1.5 pr-1.5 pl-3 xs:gap-2 text-label text-ink shadow-pop outline-none"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <span className="pr-1 font-medium">{saving ? t('stage.saving') : t('inspector.cropImage')}</span>
-            <span aria-hidden className="h-5 w-px bg-line" />
+            <span className="hidden shrink-0 pr-1 font-medium xs:block">
+              {saving ? t('stage.saving') : t('inspector.cropImage')}
+            </span>
             <Slider
               label={t('stage.cropZoom')}
-              valueText={`${Math.round(zoomFactor * 100)}%`}
+              className="min-w-0 flex-initial rounded-row has-focus-visible:ring-2 has-focus-visible:ring-brand phone:h-9"
+              valueText={`${zoomPercent}%`}
               value={zoomToSlider(zoomFactor)}
               disabled={saving}
-              onValueChange={setZoom}
+              onValueChange={(share) => setZoom(sliderToZoom(share))}
             />
-            <span aria-hidden className="h-5 w-px bg-line" />
-            <Button variant="ghost" size="sm" disabled={saving} onClick={cancelAndClose}>
+            <NumberField
+              label={t('stage.cropZoom')}
+              className="w-16 flex-none phone:h-9 phone:w-18"
+              value={zoomPercent}
+              unit="%"
+              min={100}
+              max={MAX_CROP_ZOOM * 100}
+              disabled={saving}
+              onCommit={(percent) => setZoom(percent / 100)}
+            />
+            <span aria-hidden className="hidden h-5 w-px bg-line xs:block" />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="phone:h-9 max-xs:px-2"
+              disabled={saving}
+              onClick={cancelAndClose}
+            >
               {t('common.cancel')}
             </Button>
-            <Button variant="brand" size="sm" disabled={saving} onClick={() => void applyAndClose()}>
+            <Button
+              variant="primary"
+              size="sm"
+              className="phone:h-9 max-xs:px-2"
+              disabled={saving}
+              onClick={() => void applyAndClose()}
+            >
               {t('common.save')}
             </Button>
           </div>,

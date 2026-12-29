@@ -197,7 +197,11 @@ page: [INDEX.md](INDEX.md).
   its box, dragging pans it, dragging handles scales or crops it (writing `object-fit: cover` + `object-position`
   and `object-view-box: inset(...)` for `<img>`, `background-size` + `background-position` for backgrounds, or
   percentage shell coordinates for standalone pasted images), Enter, Save or clicking outside applies as one undo step,
-  and Esc or Cancel discards. A panned picture snaps to the box's centre (Alt bypasses); the bar's zoom is a `Slider`. Tests: `imageCrop.test.ts`, `imageCrop.browser.test.ts`.
+  and Esc or Cancel discards. A drag snaps the picture to the box's centre (Alt bypasses). Arrow keys pan by one
+  design pixel, or ten with Shift, without snapping. The bar pairs a zoom slider with a percentage field.
+  Enter in the field previews its value. Undo and redo while cropping switch between the opening crop and the
+  pending edit. A tap or a round trip to the starting crop leaves the artwork and its history unchanged.
+  Tests include `imageCrop.test.ts`, `imageCrop.browser.test.ts` and `imageCropControls.browser.test.ts`.
   The frame Inspector's X / Y / W / H are the same `NumberField` the element panel uses
   (`src/components/ui/property-field.tsx`): the field's icon is the drag handle, the unit when it
   has none (`useValueScrub`, `data-scrub`; Shift ×10, Alt ×0.1, Esc cancels) and ↑/↓ nudge. A click on the
