@@ -256,17 +256,23 @@ const SCOPE_MARK = new RegExp(`^${SCOPE}$`)
 /* the move a scoped part names */
 const SCOPE_VALUE = new RegExp(`${TONDO_ATTR.carriedScope}="([^"]*)"`)
 
-/* the selector's parts with an earlier move's wrapper taken off — only
-   where that move's mark is on the subtree or above it; a part scoped to
-   some other layer in the frame is not this layer's rule and is dropped */
-function unscope(selector: string, marks: Set<string>): string[] {
-  const parts: string[] = []
-  for (const part of splitSelectors(selector)) {
-    const m = SCOPED.exec(part)
-    if (!m) parts.push(part)
-    else if (marks.has(SCOPE_VALUE.exec(part)?.[1] ?? '')) parts.push(`${m[1]}${m[2]}`)
-  }
-  return parts
+type ScopeLocations = Map<string, 'enclosing' | 'nested'>
+
+/* A copied group can itself hold earlier copies. Remove only wrappers
+   that cover the entire selection. Keep a child's wrapper around its own
+   rules and skip unrelated copies without matching against the whole tree. */
+function unscope(selector: string, marks: ScopeLocations): string[] {
+  return splitSelectors(selector).flatMap((part) => {
+    let match = SCOPED.exec(part)
+    while (match) {
+      const location = marks.get(SCOPE_VALUE.exec(part)?.[1] ?? '')
+      if (!location) return []
+      if (location === 'nested') break
+      part = `${match[1]}${match[2]}`
+      match = SCOPED.exec(part)
+    }
+    return [part]
+  })
 }
 
 /* (ids, classes and the like, types) of one compound selector; a functional
@@ -567,9 +573,9 @@ function animationNames(value: string): string[] {
 type Deferred = {
   keyframes: { rule: CSSRule; wrappers: string[] }[]
   fonts: { rule: CSSRule; wrappers: string[] }[]
-  /* declaration blocks that may define custom properties the subtree
-     inherits: root rules, `*` resets and rules matching an ancestor */
-  roots: { body: string; wrappers: string[]; rank: number }[]
+  /* Local definitions already travel in their own rule (null wrappers).
+     Follow their font and animation references without hoisting them. */
+  variables: { body: string; wrappers: string[] | null; rank: number }[]
 }
 
 /* A nested style rule read flat: `&` stands for the parent, a child with no
@@ -596,7 +602,7 @@ function keepRules(
   els: Element[],
   localEls: Element[],
   ancestors: Element[],
-  marks: Set<string>,
+  marks: ScopeLocations,
   scope: string,
   uses: Uses,
   deferred: Deferred,
@@ -621,7 +627,9 @@ function keepRules(
          in the source: the root's own `*` first, then each ancestor by
          distance, the document's root rules last */
       const global = selectors.filter(
-        (s) => /^(:root|html|body|\*)$/i.test(s) || (SCOPE_MARK.test(s) && marks.has(/"([^"]*)"/.exec(s)?.[1] ?? '')),
+        (s) =>
+          /^(:root|html|body|\*)$/i.test(s) ||
+          (SCOPE_MARK.test(s) && marks.get(SCOPE_VALUE.exec(s)?.[1] ?? '') === 'enclosing'),
       )
       const own = selectors.filter((s) => !global.includes(s))
       const nearest = own.length ? ancestors.findIndex((el) => matchesAny([el], own.join(', '))) : -1
@@ -631,7 +639,7 @@ function keepRules(
           : nearest >= 0
             ? nearest
             : ancestors.length + 1
-        deferred.roots.push({ body, wrappers, rank })
+        deferred.variables.push({ body, wrappers, rank })
       }
       const matching = own.filter((part) => matchesAny(els, part))
       if (matching.length) {
@@ -648,6 +656,7 @@ function keepRules(
           .join(', ')
         if (local) {
           out.push(`${scopeSelector(local, scope)} { ${body} }`)
+          if (body.includes('--')) deferred.variables.push({ body, wrappers: null, rank: -1 })
           noteUses(uses, `{${body}}`)
         }
       }
@@ -776,10 +785,12 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
   const localEls = [localRoot, ...localRoot.querySelectorAll('*')]
   const ancestors: Element[] = []
   for (let el = root.parentElement; el && el !== doc.documentElement; el = el.parentElement) ancestors.push(el)
-  /* the marks of earlier moves this subtree is under: their rules are its */
-  const marks = new Set(
-    [...els, ...ancestors].map((el) => el.getAttribute(TONDO_ATTR.carriedScope)).filter((m): m is string => !!m),
-  )
+  /* Only the root and its ancestors can supply inherited custom properties. */
+  const marks: ScopeLocations = new Map()
+  for (const el of [...els, ...ancestors]) {
+    const mark = el.getAttribute(TONDO_ATTR.carriedScope)
+    if (mark) marks.set(mark, el.contains(root) ? 'enclosing' : 'nested')
+  }
   const uses: Uses = {
     fonts: new Set(),
     animations: new Set(),
@@ -792,7 +803,7 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
     const inline = el.getAttribute('style')
     if (inline) noteUses(uses, `{${inline}}`)
   }
-  const deferred: Deferred = { keyframes: [], fonts: [], roots: [] }
+  const deferred: Deferred = { keyframes: [], fonts: [], variables: [] }
   const out: string[] = []
   /* every sheet of the frame, sheets carried in earlier included (they are
      scoped again for this subtree); one inside the subtree travels with the
@@ -823,9 +834,10 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
   /* custom properties: what the kept rules and inline styles read, plus
      what those values read in turn; every definition is kept in its own
      group (a dark-mode @media keeps its override), on the moved root */
-  const defined = new Map<string, { value: string; wrappers: string[] }[]>()
+  type Definition = { value: string; wrappers: string[] | null }
+  const defined = new Map<string, Definition[]>()
   /* farthest source first, nearest last, so the nearest wins as it did */
-  const sources = deferred.roots.map((root, order) => ({ ...root, order }))
+  const sources = deferred.variables.map((root, order) => ({ ...root, order }))
   sources.sort((a, b) => b.rank - a.rank || a.order - b.order)
   for (const { body, wrappers } of sources)
     for (const m of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)) {
@@ -833,7 +845,7 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
       list.push({ value: m[2]!.trim(), wrappers })
       defined.set(m[1]!, list)
     }
-  const vars = new Map<string, { value: string; wrappers: string[] }[]>()
+  const vars = new Map<string, Definition[]>()
   const queue = [...uses.vars]
   while (queue.length) {
     const name = queue.pop()!
@@ -856,6 +868,7 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
   const byGroup = new Map<string, { wrappers: string[]; lines: string[] }>()
   for (const [name, definitions] of vars)
     for (const { value, wrappers } of definitions) {
+      if (!wrappers) continue
       const key = wrappers.join('|')
       const group = byGroup.get(key) ?? { wrappers, lines: [] }
       group.lines.push(`  ${name}: ${value};`)

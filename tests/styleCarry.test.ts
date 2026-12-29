@@ -427,6 +427,50 @@ describe('carriedCss on a layer moved before', () => {
     expect(css).not.toContain('blue')
   })
 
+  it('keeps sibling scopes separate through a group copy, then releases only the extracted child’s scope', () => {
+    const card = (name: string, color: string) => {
+      const mark = `[data-tondo-carried-scope="${name}"]`
+      return `${mark} { --ink: ${color}; }
+        :is(${mark}, ${mark} *):is(.card:hover)::before { color: var(--ink); }`
+    }
+    const head = `<style data-tondo-carried>${card('warm', 'red')}${card('cool', 'blue')}</style>`
+    const pair = `<div class="card" data-tondo-carried-scope="warm"></div>
+      <div class="card" data-tondo-carried-scope="cool"></div>`
+    const css = carriedCss(page(head, `<section>${pair}</section>`), 'section', 's')
+    for (const name of ['warm', 'cool']) {
+      const mark = `[data-tondo-carried-scope="${name}"]`
+      expect(css).toContain(S(mark))
+      expect(css).toContain(`${S(`:is(${mark}, ${mark} *):is(.card:hover)`)}::before`)
+    }
+
+    const grouped = page(
+      `<style data-tondo-carried>${css}</style>`,
+      `<section data-tondo-carried-scope="s">${pair}</section>`,
+    )
+    const extracted = carriedCss(grouped, '.card', 'next')
+    expect(extracted).toContain('--ink: red')
+    expect(extracted).toContain(':is(.card:hover)::before')
+    expect(extracted).not.toMatch(/warm|cool|blue/)
+  })
+
+  it('keeps font faces and animations named by a nested layer’s variables without applying them to its group', () => {
+    const child = '[data-tondo-carried-scope="kid"]'
+    const head = `<style data-tondo-carried>
+      ${child} { --face: Inter; --motion: pop; }
+      :is(${child}, ${child} *):is(.card) { font-family: var(--face); animation: var(--motion) 1s; }
+      @font-face { font-family: Inter; src: url(inter.woff2) }
+      @keyframes pop { from { opacity: 0 } }
+    </style>`
+    const css = carriedCss(
+      page(head, '<section><div class="card" data-tondo-carried-scope="kid"></div></section>'),
+      'section',
+      's',
+    )
+    expect(css).toContain('@font-face')
+    expect(css).toContain('@keyframes pop')
+    expect(css).not.toContain(`${ROOT} {`)
+  })
+
   it('scopes the carried rules once, under the new mark only', () => {
     const head = `<style data-tondo-carried>
       [data-tondo-carried-scope="old"] { --ink: red; }
