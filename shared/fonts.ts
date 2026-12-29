@@ -82,10 +82,12 @@ export function usesFamily(html: string, family: string): boolean {
   const name = family.trim().split(/\s+/).map(escapeRegExp).join('\\s+')
   /* both patterns contain the name itself, so a text without it is settled by one quick scan:
      a restyle asks this of every frame for every hosted family, and most name none of them */
+  if (family.includes('&') && html.includes('&amp;')) html = html.replaceAll('&amp;', '&')
   if (!new RegExp(name, 'i').test(html)) return false
   const quoted = new RegExp(`(?<!${MADE_UP}=)(["'])\\s*${name}\\s*\\1(?!\\s*:)`, 'i')
   const bare = new RegExp(`(?<![\\w-])(?<!${MADE_UP}=["'])${name}(?![\\w-])\\s*(?!["']\\s*:)(?=[,;}"'!]|$)`, 'im')
-  return quoted.test(html) || bare.test(html)
+  const fallback = new RegExp(`\\bvar\\(\\s*--[^,()]*,\\s*${name}\\s*\\)`, 'i')
+  return quoted.test(html) || bare.test(html) || fallback.test(html)
 }
 
 /**
@@ -177,16 +179,12 @@ export function libraryBrief(library: readonly CustomFont[]): string {
   )
 }
 
-/** The weights a library family really has, as the weight menu offers them:
- *  each static face's, and every hundred inside a variable face's range.
- *  Null when the family is not in the library, so the menu keeps its full
- *  scale for fonts it knows nothing about. */
-export function familyWeights(library: readonly CustomFont[], family: string): string[] | null {
-  const faces = library.filter((font) => font.family.toLowerCase() === family.trim().toLowerCase())
-  if (!faces.length) return null
+/** Static weights plus the ends and every hundred of each variable range. */
+export function faceWeights(faces: readonly Pick<CustomFont, 'weight'>[]): string[] {
   const weights = new Set<number>()
   for (const { weight } of faces) {
     const [min = 400, max = min] = weight.split(' ').map(Number)
+    if (!(min >= 1 && max <= 1000 && min <= max)) continue
     weights.add(min)
     weights.add(max)
     for (let w = Math.ceil(min / 100) * 100; w <= max; w += 100) weights.add(w)

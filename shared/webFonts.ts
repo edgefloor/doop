@@ -74,6 +74,19 @@ export function webFontByFamily(family: string): WebFont | undefined {
   return WEB_FONTS.find((font) => font.family.toLowerCase() === key)
 }
 
+/** The same CSS2 request drives the weight menu before a sheet arrives. */
+export function webFontFaces(font: WebFont) {
+  const [names, tuples] = font.axes.split('@')
+  const axes = names!.split(',')
+  return tuples!.split(';').map((tuple) => {
+    const values = tuple.split(',')
+    return {
+      weight: values[axes.indexOf('wght')]!.replace('..', ' '),
+      style: values[axes.indexOf('ital')] === '1' ? 'italic' : 'normal',
+    }
+  })
+}
+
 /** A stack to write into `font-family`: the family, then its generic. */
 export function webFontStack(font: WebFont): string {
   return `"${font.family}", ${GENERIC[font.category]}`
@@ -168,7 +181,7 @@ export function webFontsBrief(): string {
         .join(', ')}`,
   )
   return (
-    `Hosted fonts, which render identically for every viewer and in every export (${groups.join('; ')}): ` +
+    `Hosted fonts, available to viewers and exports that can reach Google Fonts (${groups.join('; ')}): ` +
     `use one by naming it in CSS (font-family: "Family", sans-serif); Tondo links it from Google Fonts by itself, ` +
     `so do not add the <link> yourself and keep the <link data-tondo-webfonts> it adds. OS fonts such as Georgia, ` +
     `Verdana or Helvetica render differently on each machine and in exports; prefer these or the canvas's custom fonts.`

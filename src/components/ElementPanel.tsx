@@ -47,11 +47,11 @@ import {
   sizeMode,
   type SizeMode,
 } from '../lib/cssValues'
-import { flexSizeAxis } from '../lib/flexLayout'
+import { fillFlexItem, flexSizeAxis } from '../lib/flexLayout'
 import { cn } from '@/lib/utils'
 import { RepeatStyle } from './RepeatStyle'
 import { LayerKindIcon } from './LayerKindIcon'
-import { FlexLayoutControls, PaddingControls } from './FlexLayoutControls'
+import { FlexBaseSize, FlexLayoutControls, GapField, PaddingControls } from './FlexLayoutControls'
 import {
   Panel,
   PanelBody,
@@ -77,10 +77,9 @@ import { frameHtmlReady } from '../lib/pages'
 import { partSelection, commitPartStyles, previewParts, localStyleRows, type PartSelection } from '../lib/partStyles'
 import { ComponentSection, DraftNotice, ResetPropertyButton } from './ComponentSection'
 import { Tooltip } from './ui/tooltip'
-import { familyWeights, fontStack, libraryFamilies } from '../../shared/fonts'
-import { WEB_FONTS, webFontStack } from '../../shared/webFonts'
-import { useCanvasFonts } from '../lib/customFonts'
-import { DEVICE_FONTS } from '../lib/deviceFonts'
+import { samePrimaryFamily } from '../lib/fontFaces'
+import { fontFamilyPatch } from '../lib/richText'
+import { FontNotice, ItalicButton, useFontChoices } from './FontControls'
 import {
   aliasOf,
   effectiveValue,
@@ -119,8 +118,6 @@ import {
   RotationIcon,
   TextSizeIcon,
   StrokeWidthIcon,
-  ColumnGapIcon,
-  RowGapIcon,
   DropletIcon,
   RadiusIcon,
   EyeIcon,
@@ -280,7 +277,7 @@ export function ElementPanel({
       offSelection()
       if (timer) window.clearTimeout(timer)
     }
-  }, [frame.id, frame.html, selector, multiple, linked])
+  }, [frame.id, frame.html, frame.width, frame.height, selector, multiple, linked])
 
   function updateRead(request: Promise<ElementInfo | null>) {
     request
@@ -505,7 +502,6 @@ const DISPLAYS: { value: string; label: string }[] = [
   { value: 'none', label: 'none' },
 ]
 const POSITIONS = ['static', 'relative', 'absolute', 'fixed', 'sticky']
-const WEIGHTS = ['100', '200', '300', '400', '500', '600', '700', '800', '900']
 const LAYER_ALIGNS = [
   { axis: 'x', edge: 'start', label: 'inspector.alignLayerLeft', Icon: AlignStartVerticalIcon },
   { axis: 'x', edge: 'center', label: 'inspector.centerLayerHorizontally', Icon: AlignCenterVerticalIcon },
@@ -527,52 +523,6 @@ const BORDER_SIDES: Record<string, PlainMessageKey> = {
   left: 'inspector.sideLeft',
 }
 
-function fontName(value: string) {
-  return (
-    value
-      .match(/^(?:"([^"]+)"|'([^']+)'|([^,]+))/)
-      ?.slice(1)
-      .find(Boolean)
-      ?.trim() ?? value
-  )
-}
-
-/** Keep the current stack intact, and offer fonts already supplied by the
- *  frame alongside system faces that need no additional font download. The
- *  canvas's custom fonts lead, in a group of their own; picking one is all it
- *  takes, since the save adds its @font-face to the frame. */
-function fontOptions(
-  info: ElementInfo,
-  custom: readonly string[],
-  groups: { custom: string; frame: string; web: string; device: string },
-  deviceLabel: (key: PlainMessageKey) => string,
-) {
-  const current = fontName(info.fontFamily).toLowerCase()
-  const library = custom.map((family) => ({
-    /* the computed stack, when it is this family, so the select shows it */
-    value: family.toLowerCase() === current ? info.fontFamily : fontStack(family),
-    label: family,
-    group: groups.custom,
-  }))
-  const frame = [info.fontFamily, ...info.fontFamilies].map((value) => ({
-    value,
-    label: fontName(value),
-    group: groups.frame,
-  }))
-  const web = WEB_FONTS.map((font) => ({
-    value: font.family.toLowerCase() === current ? info.fontFamily : webFontStack(font),
-    label: font.family,
-    group: groups.web,
-  }))
-  const device = DEVICE_FONTS.map((o) => ({ value: o.value, label: deviceLabel(o.label), group: groups.device }))
-  const seen = new Set<string>()
-  return [...library, ...frame, ...web, ...device].filter(({ value }) => {
-    const family = fontName(value).toLowerCase()
-    if (seen.has(family)) return false
-    seen.add(family)
-    return true
-  })
-}
 const SIZE_MODES: { value: SizeMode; label: PlainMessageKey }[] = [
   { value: 'auto', label: 'inspector.sizeAuto' },
   { value: 'fixed', label: 'inspector.sizeFixed' },
@@ -1219,18 +1169,24 @@ export function PickedDesign({
     },
     [frame.id],
   )
+  const inspectedSize = useRef({ width: frame.width, height: frame.height })
   useEffect(() => {
-    void send(targets, 'read')
     let timer: number | undefined
-    const off = onFrameChange(frame.id, () => {
+    const refresh = () => {
       window.clearTimeout(timer)
       timer = window.setTimeout(() => void send(targets, 'read'), INSPECT_DELAY_MS)
-    })
+    }
+    // A resize can change wrapping and media queries without changing the HTML.
+    // Give the iframe time to settle and coalesce a drag into one read.
+    if (inspectedSize.current.width !== frame.width || inspectedSize.current.height !== frame.height) refresh()
+    else void send(targets, 'read')
+    inspectedSize.current = { width: frame.width, height: frame.height }
+    const off = onFrameChange(frame.id, refresh)
     return () => {
       off()
       window.clearTimeout(timer)
     }
-  }, [frame.id, frame.html, targets, send])
+  }, [frame.id, frame.html, frame.width, frame.height, targets, send])
 
   if (guarded && (!selected || (layers && layers.length !== picks.length)))
     return single ? (
@@ -1388,14 +1344,7 @@ function sizing(info: ElementInfo) {
         ...(ratio === null ? {} : fixedSize(other, axis === 'width' ? value / ratio : value * ratio)),
       }
     } else if (mode === 'fill' && axis === flexAxis) {
-      return {
-        ...paired,
-        [axis]: 'auto',
-        'flex-grow': '1',
-        'flex-shrink': '1',
-        'flex-basis': '0px',
-        [`min-${axis}`]: '0px',
-      }
+      return { ...paired, ...fillFlexItem(info, axis) }
     } else if (mode === 'fill') {
       // A 100% content box would overflow by its own padding and borders.
       const extra = info.boxSizing === 'border-box' ? 0 : info.boxExtras[axis]
@@ -1443,19 +1392,18 @@ function DesignTab({
 }) {
   const picked = layers?.map((layer) => layer.info)
   const selection = picked ?? [info]
-  const library = useCanvasFonts((state) => state.fonts)
-  const customFamilies = libraryFamilies(library)
   const { chip, menu } = useTokenFields(
     frame,
     selection.map((el) => (el.metricBindings ? { ...el, inline: { ...el.inline, ...el.metricBindings } } : el)),
     apply,
   )
-  /* a library family offers only the weights it was uploaded with; picking
-     one it lacks would just show the browser's faux bold */
-  const weights = familyWeights(library, fontName(info.fontFamily)) ?? WEIGHTS
   /* runs that disagree show "Mixed", as Figma does for a text layer */
-  const textMixed = (key: 'fontSize' | 'fontWeight' | 'fontFamily' | 'color') =>
+  const mixedFamily = selection.some(
+    (el) => el.textMixed?.fontFamily || !samePrimaryFamily(el.fontFamily, info.fontFamily),
+  )
+  const textMixed = (key: 'fontSize' | 'fontWeight' | 'fontStyle' | 'color') =>
     selection.some((el) => el.textMixed?.[key] || el[key] !== info[key])
+  const fonts = useFontChoices(info, mixedFamily, textMixed('fontStyle'))
   const t = useT()
   const multiple = selection.length > 1
   const common = <V,>(read: (el: ElementInfo) => V) => commonValue(selection, read)
@@ -1510,22 +1458,12 @@ function DesignTab({
           <PropertyRow label={t('inspector.rowFont')}>
             <SelectField
               label={t('inspector.fontFamily')}
-              value={textMixed('fontFamily') ? null : info.fontFamily}
+              value={mixedFamily ? null : info.fontFamily}
               placeholder={t('inspector.mixed')}
-              options={fontOptions(
-                info,
-                customFamilies,
-                {
-                  custom: t('inspector.fontGroupCustom'),
-                  frame: t('inspector.fontGroupFrame'),
-                  web: t('inspector.fontGroupWeb'),
-                  device: t('inspector.fontGroupDevice'),
-                },
-                t,
-              )}
+              options={fonts.options}
               token={chip('font-family', (el) => el.fontFamily)}
               trailing={menu('font-family', ['fontFamily'], (el) => el.fontFamily)}
-              onChange={(v) => apply({ 'font-family': v })}
+              onChange={(v) => apply((el) => fontFamilyPatch(v, el))}
             />
           </PropertyRow>
           <PropertyRow label={t('inspector.rowSize')}>
@@ -1545,14 +1483,14 @@ function DesignTab({
               label={t('inspector.fontWeight')}
               value={textMixed('fontWeight') ? null : info.fontWeight}
               placeholder={t('inspector.mixed')}
-              options={[...new Set([...weights, info.fontWeight])]
-                .sort((a, b) => Number(a) - Number(b))
-                .map((w) => ({ value: w, label: w }))}
+              options={fonts.weights.map((w) => ({ value: w, label: w }))}
               token={chip('font-weight', (el) => el.fontWeight)}
               trailing={menu('font-weight', ['fontWeight'], (el) => el.fontWeight)}
               onChange={(v) => apply({ 'font-weight': v })}
             />
+            <ItalicButton info={info} mixed={textMixed('fontStyle')} apply={apply} />
           </PropertyRow>
+          {!multiple && <FontNotice info={info} missing={fonts.missing} apply={apply} />}
           {(['lineHeight', 'letterSpacing'] as const).map((key) => {
             const leading = key === 'lineHeight'
             const property = leading ? 'line-height' : 'letter-spacing'
@@ -1759,8 +1697,10 @@ function DesignTab({
             </div>
           ))}
         </div>
+        <FlexBaseSize selection={selection} apply={apply} />
         <PropertyRow label={t('inspector.rowMinWidth')}>
           <LengthField
+            property="min-width"
             label={t('inspector.minimumWidth')}
             value={minWidth}
             placeholder={minWidth === null ? t('inspector.mixed') : 'auto'}
@@ -1780,21 +1720,17 @@ function DesignTab({
           <>
             {selection.every((el) => el.display.includes('grid')) && (
               <PropertyRow label={t('inspector.rowGap')}>
-                <NumberField
+                <GapField
                   label={t('inspector.rowGapLabel')}
-                  prefix={<RowGapIcon size="rail" />}
-                  value={common((el) => el.rowGap ?? 0)}
-                  placeholder={placeholder}
-                  unit="px"
-                  onCommit={(v) => apply({ 'row-gap': `${Math.max(0, v)}px` })}
+                  selection={selection}
+                  apply={apply}
+                  property={() => 'row-gap'}
                 />
-                <NumberField
+                <GapField
                   label={t('inspector.columnGap')}
-                  prefix={<ColumnGapIcon size="rail" />}
-                  value={common((el) => el.columnGap ?? 0)}
-                  placeholder={placeholder}
-                  unit="px"
-                  onCommit={(v) => apply({ 'column-gap': `${Math.max(0, v)}px` })}
+                  selection={selection}
+                  apply={apply}
+                  property={() => 'column-gap'}
                 />
               </PropertyRow>
             )}

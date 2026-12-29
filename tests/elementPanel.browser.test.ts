@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { Page } from 'puppeteer-core'
@@ -79,6 +79,8 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
         })
         return
       }
+      // No live Google dependency. The unavailable stylesheet is itself a test case.
+      if (new URL(request.url()).hostname === 'fonts.googleapis.com') return request.abort()
       // The delayed-font test releases this stylesheet after the panel's first read.
       if (new URL(request.url()).pathname === '/tests/fixtures/late-font.css') return
       if (new URL(request.url()).pathname === '/api/canvases/c/tokens' && request.method() === 'POST') {
@@ -173,6 +175,10 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     /* a hosted font rides along as its stylesheet link */
     await expect.poll(() => saved.html).toContain('data-tondo-webfonts')
     expect(saved.html).toContain('family=Lora:')
+    await page.waitForSelector('::-p-text(No Lora face)')
+    expect(
+      await page.$$eval('select[aria-label="Font weight"] option', (all) => all.map((o) => o.textContent)),
+    ).toEqual(['400', '500', '600', '700'])
     await page.evaluate(() => window.elementPanelHarness.undo())
     await page.waitForFunction(
       (value) => document.querySelector<HTMLSelectElement>('select[aria-label="Font family"]')?.value === value,
@@ -213,6 +219,237 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     await frame.waitForFunction(() => getComputedStyle(document.querySelector('#rtl-end')!).textAlign === 'center')
     expect(await frame.$eval('#text', (el) => getComputedStyle(el).textAlign)).toBe('justify')
   }, 30_000)
+
+  it('reports an unavailable variant without offering to detach a nested token', async () => {
+    const bytes = readFileSync(new URL('./fixtures/fonts/nunito-sans-bold-italic.woff2', import.meta.url))
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        @font-face { font-family: Edition; src: url(data:font/woff2;base64,${bytes.toString('base64')}); font-weight: 700 }
+        body { --display: 900 }
+      </style><body><p style="font-family: Edition, serif; width: 120px">
+        <span style="font-weight: var(--display)"><span>Title</span></span>
+      </p></body>`,
+      'p',
+    )
+    await page.waitForSelector('::-p-text(900 Normal isn’t available)')
+    expect(await page.$('button::-p-text(Use 700)')).toBeNull()
+    await number('Font size', 21)
+    await expect.poll(() => saved.html).toContain('font-size: 21px')
+    expect(saved.html).toContain('var(--display)')
+    await seedPanel(saved.html, 'p')
+    await frame.evaluate(() => document.body.style.setProperty('--display', '600'))
+    expect(await frame.$eval('p span span', (el) => getComputedStyle(el).fontWeight)).toBe('600')
+  })
+
+  it('protects the pending weight of a partially overridden font shorthand', async () => {
+    const bytes = readFileSync(new URL('./fixtures/fonts/nunito-sans-bold-italic.woff2', import.meta.url))
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        @font-face { font-family: Edition; src: url(data:font/woff2;base64,${bytes.toString('base64')}); font-weight: 700 }
+        body { --weight: 900 }
+      </style><body><p style="width: 120px">
+        <span style="font: var(--weight) 24px Edition; line-height: 1.2">Title</span>
+      </p></body>`,
+      'p',
+    )
+    await page.waitForSelector('::-p-text(900 Normal isn’t available)')
+    expect(await page.$('button::-p-text(Use 700)')).toBeNull()
+    expect(framePatches).toEqual([])
+    await frame.evaluate(() => document.body.style.setProperty('--weight', '600'))
+    expect(await frame.$eval('p span', (el) => getComputedStyle(el).fontWeight)).toBe('600')
+  })
+
+  it('replaces a token primary while keeping the fallback token and generated icon font live', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        .icon { font-family: Icons }
+        .icon::before { content: "\\e001" }
+      </style><body style="--primary: Original; --arabic: Amiri"><p style="width: 120px">
+        <i class="icon"></i>News <span lang="ar" style="font-family: var(--primary), var(--arabic), serif">خبر</span>
+      </p></body>`,
+      'p',
+    )
+    const icon = () => frame.$eval('i', (el) => [getComputedStyle(el, '::before').fontFamily, el.getAttribute('style')])
+    const stack = () => frame.$eval('span', (el) => getComputedStyle(el).fontFamily)
+    await page.select('select[aria-label="Font family"]', 'system-ui, sans-serif')
+    await expect.poll(stack).toBe('system-ui, Amiri, serif')
+    expect(await icon()).toEqual(['Icons', null])
+    await expect.poll(() => saved.html).toContain('system-ui')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(stack).toBe('Original, Amiri, serif')
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(stack).toBe('system-ui, Amiri, serif')
+    await expect.poll(() => saved.html).toContain('system-ui')
+    await seedPanel(saved.html, 'p')
+    await frame.evaluate(() => document.body.style.setProperty('--arabic', 'Scheherazade'))
+    expect(await stack()).toBe('system-ui, Scheherazade, serif')
+    expect(await icon()).toEqual(['Icons', null])
+  })
+
+  it('keeps named fallbacks inside a primary token and a separate live fallback token', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><body style="--brand: Original, Amiri; --greek: 'Greek, Text'">
+        <p style="width: 120px; font-family: var(--brand), Georgia, serif">News
+          <span lang="el" style="font-family: var(--brand), var(--greek), serif">Είδηση</span>
+        </p></body>`,
+      'p',
+    )
+    const stacks = () => frame.$$eval('p, p span', (runs) => runs.map((el) => getComputedStyle(el).fontFamily))
+    const original = await stacks()
+    const changed = ['system-ui, Amiri, Georgia, serif', 'system-ui, Amiri, "Greek, Text", serif']
+    await page.select('select[aria-label="Font family"]', 'system-ui, sans-serif')
+    await expect.poll(stacks).toEqual(changed)
+    await expect.poll(() => saved.html).toContain('system-ui')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(stacks).toEqual(original)
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(stacks).toEqual(changed)
+    await expect.poll(() => saved.html).toContain('system-ui')
+    await seedPanel(saved.html, 'p')
+    await frame.evaluate(() => document.body.style.setProperty('--greek', 'GFS'))
+    expect(await stacks()).toEqual([changed[0], 'system-ui, Amiri, GFS, serif'])
+  })
+
+  it('keeps a generated icon in its original tag through italic, undo and reopen', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>i.icon::before { content: "\\e001" }</style>
+       <body><p style="width: 120px"><i class="icon" style="font-style: normal"></i>News</p></body>`,
+      'p',
+    )
+    const icon = () => frame.$eval('.icon', (el) => [el.outerHTML, getComputedStyle(el, '::before').content])
+    const original = await icon()
+    expect(original[1]).toContain('\ue001')
+    const italic = () => frame.$eval('p', (el) => getComputedStyle(el).fontStyle)
+    await page.click('[aria-label="Italic"]')
+    await expect.poll(italic).toBe('italic')
+    expect(await icon()).toEqual(original)
+    await expect.poll(() => saved.html).toContain('font-style: italic')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(italic).toBe('normal')
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(italic).toBe('italic')
+    await expect.poll(() => saved.html).toContain('font-style: italic')
+    await seedPanel(saved.html, 'p')
+    expect(await icon()).toEqual(original)
+  })
+
+  it('keeps distinct multilingual fallback stacks through a family edit, undo and reopen', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><body style="--arabic: 'Noto Naskh Arabic'; --inset: 4px"><p style="width: 120px">
+        <span style="font-family: Original, Georgia, serif">Archive</span>
+        <span lang="ar" style="font-family: Original, var(--arabic), serif; padding: var(--inset); padding-top: 2px">أرشيف</span>
+      </p></body>`,
+      'p',
+    )
+    const stacks = () => frame.$$eval('p span', (runs) => runs.map((el) => getComputedStyle(el).fontFamily))
+    const original = await stacks()
+    const changed = ['system-ui, Georgia, serif', 'system-ui, "Noto Naskh Arabic", serif']
+    await page.select('select[aria-label="Font family"]', 'system-ui, sans-serif')
+    await expect.poll(stacks).toEqual(changed)
+    await expect.poll(() => saved.html).toContain('system-ui')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(stacks).toEqual(original)
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(stacks).toEqual(changed)
+    await expect.poll(() => saved.html).toContain('system-ui')
+    await seedPanel(saved.html, 'p')
+    expect(await stacks()).toEqual(changed)
+    await frame.evaluate(() => {
+      document.body.style.setProperty('--arabic', 'Amiri')
+      document.body.style.setProperty('--inset', '9px')
+    })
+    expect(await frame.$eval('[lang="ar"]', (el) => getComputedStyle(el).padding)).toBe('2px 9px 9px')
+    expect(await stacks()).toEqual([changed[0], 'system-ui, Amiri, serif'])
+  })
+
+  it.each([
+    ['900', '400', 'italic', '700'],
+    ['600', '800', 'normal', '500'],
+  ])(
+    'reports the failed face for weight %s even with another variant loaded',
+    async (request, failed, style, loaded) => {
+      const bytes = readFileSync(new URL('./fixtures/fonts/nunito-sans-bold-italic.woff2', import.meta.url))
+      const frame = await seedPanel(
+        `<!doctype html><style>
+        @font-face { font-family: Edition; src: url(data:font/woff2;base64,AAAA); font-weight: ${failed} }
+        @font-face { font-family: Edition; src: url(data:font/woff2;base64,${bytes.toString('base64')}); font-weight: ${loaded}; font-style: ${style} }
+      </style><body><p style="width: 120px; font: ${request} 18px Edition, serif">Title</p>
+        <aside style="font: ${style} ${loaded} 14px Edition, serif">Caption</aside></body>`,
+        'p',
+      )
+      await frame.waitForFunction(() => [...document.fonts].map((face) => face.status).join() === 'error,loaded')
+      await page.waitForSelector('::-p-text(Couldn’t load Edition)')
+      expect(await page.$(`button::-p-text(Use ${failed})`)).toBeNull()
+      expect(framePatches).toEqual([])
+    },
+  )
+
+  it('keeps the requested variant until a correction, with a separate script warning through undo and return', async () => {
+    const bytes = readFileSync(new URL('./fixtures/fonts/nunito-sans-bold-italic.woff2', import.meta.url))
+    const text = 'Árvíz · مرحبا · Буквы'
+    const frame = await seedPanel(
+      `<html><head><style>
+        @font-face { font-family: "Nunito Sans"; src: url(data:font/woff2;base64,${bytes.toString('base64')});
+          font-weight:700; font-style:italic; unicode-range:U+0000-024F }
+      </style></head><body>
+        <p id="sample" style="width:120px;font-family:'Nunito Sans', Georgia, serif;font-weight:900">${text}</p>
+      </body></html>`,
+      '#sample',
+    )
+    const status = () => page.$eval('[role="status"]', (el) => el.textContent)
+    const weights = () => page.$$eval('select[aria-label="Font weight"] option', (all) => all.map((o) => o.textContent))
+    await page.waitForSelector('button::-p-text(Use 700 Italic)')
+    expect(await status()).toContain('Arabic and Cyrillic')
+    expect(await weights()).toEqual(['900'])
+    expect(framePatches).toEqual([])
+    await page.click('button::-p-text(Use 700 Italic)')
+    await expect.poll(() => saved.html).toContain('font-style: italic')
+    expect(saved.html).toContain('font-weight: 700')
+    expect(saved.html).toContain(text)
+    expect(await frame.$eval('#sample', (el) => getComputedStyle(el).fontFamily)).toBe('"Nunito Sans", Georgia, serif')
+    await expect.poll(weights).toEqual(['700'])
+    expect(await status()).toContain('Arabic and Cyrillic')
+    expect(await status()).not.toContain('isn’t available')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await page.waitForSelector('button::-p-text(Use 700 Italic)')
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(weights).toEqual(['700'])
+    await expect.poll(() => saved.html).toContain('font-style: italic')
+    await page.reload()
+    await page.waitForFunction(() => !!window.elementPanelHarness)
+    await page.evaluate((frame) => window.elementPanelHarness.seed(frame), saved)
+    const returned = (await (await page.waitForSelector('iframe'))!.contentFrame())!
+    await returned.waitForSelector('#sample')
+    await selectLayer('#sample')
+    await page.waitForSelector('[aria-label="Italic"][aria-pressed="true"]')
+    expect(await status()).toContain('Arabic and Cyrillic')
+    expect(
+      await returned.evaluate(async () => {
+        await document.fonts.ready
+        return [...document.fonts].map((face) => face.status)
+      }),
+    ).toEqual(['loaded'])
+  }, 30_000)
+
+  it('reports a broken face, ignores an unused subset, and respects a frame’s own narrower variable range', async () => {
+    const bytes = readFileSync(new URL('./fixtures/fonts/nunito-sans-bold-italic.woff2', import.meta.url))
+    await seedPanel(
+      `<html><head><style>
+      @font-face { font-family:Lora; src:url(data:font/woff2;base64,AAAA); font-weight:350 675; unicode-range:U+00?? }
+      @font-face { font-family:Lora; src:local("Missing"); font-weight:350 675; unicode-range:U+04?? }
+      @font-face { font-family:Lora; src:url(data:font/woff2;base64,${bytes.toString('base64')}); font-weight:800; font-style:italic }
+      </style></head><body><p id="broken" style="width:120px;font:475 18px Lora,serif">École</p></body></html>`,
+      '#broken',
+    )
+    await page.waitForSelector('::-p-text(Couldn’t load Lora)')
+    expect(
+      await page.$$eval('select[aria-label="Font weight"] option', (all) => all.map((o) => o.textContent)),
+    ).toEqual(['350', '400', '475', '500', '600', '675'])
+    await page.click('[aria-label="Italic"]')
+    await page.waitForSelector('button::-p-text(Use 800 Italic)')
+    await page.select('select[aria-label="Font family"]', 'system-ui, sans-serif')
+    await page.waitForSelector('button::-p-text(Use 800 Italic)', { hidden: true })
+  })
 
   it('offers unused fonts when a linked stylesheet arrives after inspection', async () => {
     const stylesheetRequest = page.waitForRequest(
@@ -714,7 +951,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
       'Mixed',
     )
     expect(await page.$eval('[aria-label="Horizontal padding"]', (el) => (el as HTMLInputElement).value)).toBe('')
-    await page.click('[aria-label="Space between"]')
+    await page.select('[aria-label="Flex spacing"]', 'space-between')
     await frame.waitForFunction(
       () => getComputedStyle(document.querySelector('#flex')!).justifyContent === 'space-between',
     )
@@ -934,6 +1171,287 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     )
     expect(await frame.$eval('#modern', (el) => (el as HTMLElement).style.backgroundColor)).toContain('oklch')
   }, 20_000)
+
+  it('only raises the priority of a gap edit when the container query is active', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        section { container: news / inline-size; width: 700px }
+        .deck { display: flex; flex-wrap: wrap; @container (width < 440px) {
+          & { column-gap: 8px !important }
+        } }
+        @container news (width < 440px) { .deck { row-gap: 10px !important } }
+      </style><body><section><main class="deck" style="width: 120px; column-gap: 1rem; row-gap: 2rem">Notes</main></section></body>`,
+      'main',
+    )
+    const field = (label: string) => page.$eval(`input[aria-label="${label}"]`, (el) => (el as HTMLInputElement).value)
+    const gap = () =>
+      frame.$eval('main', (el) => [getComputedStyle(el).columnGap, el.style.getPropertyPriority('column-gap')])
+    expect(await field('Gap')).toBe('1')
+    expect(await field('Line gap')).toBe('2')
+    await number('Gap', 2)
+    await expect.poll(gap).toEqual(['32px', ''])
+    await expect.poll(() => framePatches.length).toBeGreaterThan(0)
+    await seedPanel(saved.html.replace('width: 700px', 'width: 400px'), 'main')
+    await expect.poll(() => field('Gap')).toBe('8')
+    expect(await field('Line gap')).toBe('10')
+    expect(await gap()).toEqual(['8px', ''])
+    await number('Gap', 12)
+    await expect.poll(gap).toEqual(['12px', 'important'])
+    await expect.poll(() => saved.html).toContain('column-gap: 12px !important')
+    expect(saved.html).not.toContain('--tondo-query')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(gap).toEqual(['8px', ''])
+    const leaked = await frame.evaluate(() =>
+      document.adoptedStyleSheets.some((sheet) =>
+        Array.from(sheet.cssRules).some((rule) => rule.cssText.includes('--tondo-query')),
+      ),
+    )
+    expect(leaked).toBe(false)
+  })
+
+  it('reads and edits responsive gaps inside nested style and media rules', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        .deck, .grid { display: flex; @media (max-width: 440px) {
+          & { column-gap: 8px !important }
+          & > article { flex-basis: 100px !important }
+        } }
+        .other { & { column-gap: 20px !important } }
+      </style><body><main class="deck" style="width: 120px; column-gap: 1rem">
+        <article style="flex: 1 1 15rem">Notes</article>
+      </main></body>`,
+      'main',
+    )
+    const field = (label: string) => page.$eval(`input[aria-label="${label}"]`, (el) => (el as HTMLInputElement).value)
+    expect(await field('Gap')).toBe('1')
+    saved = { ...saved, width: 400 }
+    await page.evaluate((next) => window.elementPanelHarness.remote(next), saved)
+    await expect.poll(() => field('Gap')).toBe('8')
+    await selectLayer('article')
+    await expect.poll(() => field('Base width')).toBe('100')
+    await selectLayer('main')
+    await expect.poll(() => field('Gap')).toBe('8')
+    expect(framePatches).toEqual([])
+    await number('Gap', 12)
+    await expect.poll(() => saved.html).toContain('column-gap: 12px !important')
+    const gap = () => frame.$eval('main', (el) => getComputedStyle(el).columnGap)
+    expect(await gap()).toBe('12px')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(gap).toBe('8px')
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(gap).toBe('12px')
+  })
+
+  it('follows responsive bases and gaps without losing the winning inline units on return', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        body { margin: 0 }
+        main { display: flex; flex-wrap: wrap }
+        @media (max-width: 440px) {
+          article { flex-basis: 120px !important }
+          aside { width: 110px !important }
+          main { gap: 8px !important }
+        }
+      </style><body><main style="gap: 16px; row-gap: 2rem !important">
+        <article style="flex: 1 1 240px">Field notes</article>
+        <aside style="flex: 1 1 auto; width: 15rem">Dispatches from the archive</aside>
+      </main></body>`,
+      'main',
+      '600',
+    )
+    const field = (label: string) =>
+      page.$eval(
+        `label:has(input[aria-label="${label}"])`,
+        (el) => el.querySelector('input')!.value + el.querySelector('[data-unit]')!.textContent,
+      )
+    async function resize(width: number) {
+      saved = { ...saved, width }
+      await page.evaluate((next) => window.elementPanelHarness.remote(next), saved)
+    }
+    await expect.poll(() => field('Gap')).toBe('16px')
+    await resize(400)
+    await expect.poll(() => field('Gap')).toBe('8px')
+    expect(await field('Line gap')).toBe('2rem')
+    expect(await frame.$eval('main', (el) => getComputedStyle(el).gap)).toBe('32px 8px')
+    await selectLayer('article')
+    await expect.poll(() => field('Base width')).toBe('120px')
+    expect(await frame.$eval('article', (el) => getComputedStyle(el).flexBasis)).toBe('120px')
+    await selectLayer('aside')
+    await expect.poll(() => field('Base width')).toBe('110px')
+    await resize(600)
+    await expect.poll(() => field('Base width')).toBe('15rem')
+    await selectLayer('article')
+    await expect.poll(() => field('Base width')).toBe('240px')
+    await selectLayer('main')
+    await expect.poll(() => field('Gap')).toBe('16px')
+    expect(framePatches).toEqual([])
+  })
+
+  it('keeps logical padding before a token shorthand through preview, cancellation, undo and reopen', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><body style="--pad: 8px">
+        <main style="all: unset; width: 120px; display: flex; padding-inline-start: 40px; padding: var(--pad)">Index</main>
+      </body>`,
+      'main',
+    )
+    const padding = () => frame.$eval('main', (el) => getComputedStyle(el).padding)
+    expect(await padding()).toBe('8px')
+    await page.click('[aria-label="Individual padding"]')
+    const { x, y } = await startScrub('Padding top')
+    await page.mouse.move(x + 12, y)
+    await expect.poll(padding).toBe('20px 8px 8px')
+    // A design script can change an unrelated property during the gesture.
+    await frame.$eval('main', (el) => el.style.setProperty('width', '125px'))
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect.poll(padding).toBe('8px')
+    expect(await frame.$eval('main', (el) => el.style.width)).toBe('125px')
+    expect(framePatches).toEqual([])
+    await number('Padding top', 18)
+    await expect.poll(() => saved.html).toContain('padding-top: 18px')
+    expect(saved.html).toMatch(/padding-inline-start:\s*40px;\s*padding:\s*var\(--pad\)/)
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(padding).toBe('8px')
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(padding).toBe('18px 8px 8px')
+    await expect.poll(() => saved.html).toContain('padding-top: 18px')
+    await seedPanel(saved.html, 'main', '125')
+    await frame.$eval('main', (el) => el.parentElement!.style.setProperty('--pad', '13px'))
+    expect(await padding()).toBe('18px 13px 13px')
+  })
+
+  it('fills each wrapped row from authored widths, remeasures after resizing and restores the group in one undo', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        body { margin: 0 }
+        main { display: flex; flex-wrap: wrap; gap: 12px 15px }
+        section { display: contents }
+        article { width: 180px; padding: 12px; box-sizing: border-box; overflow-wrap: anywhere }
+        #b { min-width: 90px }
+      </style><body><main><section><article id="a">One</article><article id="b">Two</article>
+      <article id="c" style="width: 11.25rem; flex-shrink: 0">Three</article></section></main></body>`,
+      '#a',
+      '180',
+    )
+    await page.evaluate(() => {
+      window.elementPanelHarness.pickAlso('#b')
+      window.elementPanelHarness.pickAlso('#c')
+    })
+    await page.waitForSelector('[aria-label="Width"][placeholder="Mixed"]')
+    await page.select('[aria-label="Width sizing"]', 'fill')
+    const widths = () => frame.$$eval('article', (cards) => cards.map((card) => card.getBoundingClientRect().width))
+    await expect.poll(widths).toEqual([190, 190, 190])
+    await expect.poll(() => saved.html.match(/flex-grow: 1/g)).toHaveLength(3)
+    expect(saved.html).toContain('width: 11.25rem')
+    expect(await frame.$eval('#b', (el) => getComputedStyle(el).minWidth)).toBe('90px')
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(widths).toEqual([180, 180, 180])
+    await page.evaluate(() => window.elementPanelHarness.redo())
+    await expect.poll(widths).toEqual([190, 190, 190])
+    await expect.poll(() => saved.html.match(/flex-grow: 1/g)).toHaveLength(3)
+    const resize = async (width: number) => {
+      saved = {
+        ...saved,
+        width,
+        html: saved.html.replace('>Two<', '>A much longer description with averylongidentifierthatstillneedstofit.<'),
+      }
+      await page.evaluate((next) => window.elementPanelHarness.remote(next), saved)
+    }
+    await resize(405)
+    await expect.poll(widths).toEqual([195, 195, 405])
+    await frame.waitForFunction(() => document.querySelector('#b')!.textContent!.includes('longer'))
+    await resize(140)
+    await expect.poll(widths).toEqual([140, 140, 140])
+    expect(await frame.$eval('main', (el) => el.scrollWidth)).toBe(140)
+    const readWidth = () => page.$eval('[aria-label="Width"]', (el) => (el as HTMLInputElement).value)
+    await expect.poll(readWidth).toBe('140')
+    await resize(600)
+    await expect.poll(readWidth).toBe('190')
+    await selectLayer('#a')
+    await page.waitForFunction(
+      () => document.querySelector<HTMLInputElement>('[aria-label="Base width"]')?.value === '180',
+    )
+    await resize(405)
+    await expect.poll(readWidth).toBe('195')
+  }, 20_000)
+
+  it('sets one starting height for mixed column items and keeps their individual grow factors', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>
+        main { display: flex; flex-flow: column-reverse wrap; height: 300px; gap: 20px; width: 300px }
+        article { width: 120px; min-height: 0 }
+      </style><body><main><article id="first" style="flex: 1 1 80px">One</article>
+      <article id="next" style="flex: 2 1 100px">Two</article></main></body>`,
+      '#first',
+    )
+    await page.evaluate(() => window.elementPanelHarness.pickAlso('#next'))
+    await page.waitForSelector('[aria-label="Base height"][placeholder="Mixed"]')
+    const sizes = () =>
+      frame.$$eval('article', (els) =>
+        els.map((el) => {
+          const css = getComputedStyle(el)
+          return [css.flexGrow, css.flexBasis, Math.round(el.getBoundingClientRect().height)]
+        }),
+      )
+    await number('Base height', 150)
+    await expect.poll(sizes).toEqual([
+      ['1', '150px', 300],
+      ['2', '150px', 300],
+    ])
+    await expect.poll(() => saved.html.match(/150px/g)).toHaveLength(2)
+    await page.evaluate(() => window.elementPanelHarness.undo())
+    await expect.poll(sizes).toEqual([
+      ['1', '80px', 113],
+      ['2', '100px', 167],
+    ])
+  })
+
+  it('edits the base size without flattening flex tokens, including cancel, save and a second edit', async () => {
+    const frame = await seedPanel(
+      `<!doctype html><style>main { display: flex; flex-wrap: wrap; width: 120px; --card: 2 3 100px }</style>
+      <body><main><article id="card" style="flex: var(--card) !important; min-width: 0">Copy</article></main></body>`,
+      '#card',
+    )
+    const flex = () => frame.$eval('#card', (el) => getComputedStyle(el).flex)
+    const original = saved.html
+    await number('Base width', '-10px')
+    expect(await page.$eval('[aria-label="Base width"]', (el) => (el as HTMLInputElement).value)).toBe('100')
+    const handle = await startScrub('Base width')
+    await page.mouse.move(handle.x + 12, handle.y)
+    await expect.poll(flex).toBe('2 3 112px')
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect.poll(flex).toBe('2 3 100px')
+    expect(saved.html).toBe(original)
+    await number('Base width', '8rem')
+    await expect.poll(flex).toBe('2 3 128px')
+    await expect.poll(() => saved.html).toContain('flex-basis: 8rem')
+    expect(saved.html).toContain('flex: var(--card) !important')
+    await seedPanel(saved.html, '#card')
+    await number('Base width', 9)
+    await expect.poll(() => saved.html).toContain('flex-basis: 9rem')
+    await selectLayer('main')
+    await frame.$eval('main', (el) => (el as HTMLElement).style.setProperty('--card', '4 5 80px'))
+    expect(await flex()).toBe('4 5 144px')
+  }, 15_000)
+
+  it('shows percentage gaps and keeps a tokenized line gap independent from distribution', async () => {
+    const frame = await seedPanel(
+      `<body style="--space: 8px 5%;--flow: row-reverse nowrap"><main id="deck" style="width:120px;display:flex;flex-flow:var(--flow);gap:var(--space);justify-content:space-between"><div>A</div><div>B</div></main></body>`,
+      '#deck',
+    )
+    expect(await page.$eval('label:has([aria-label="Gap"]) [data-unit]', (el) => el.textContent)).toBe('%')
+    await page.click('[aria-label="Wrap children"]')
+    await page.waitForSelector('[aria-label="Line gap"]')
+    await number('Gap', 7)
+    await expect.poll(() => saved.html).toContain('column-gap: 7%')
+    expect(saved.html).toContain('gap: var(--space)')
+    await seedPanel(saved.html, '#deck')
+    expect(await frame.$eval('#deck', (el) => getComputedStyle(el).flexFlow)).toBe('row-reverse wrap')
+    expect(await frame.$eval('#deck', (el) => [getComputedStyle(el).gap, getComputedStyle(el).justifyContent])).toEqual(
+      ['8px 7%', 'space-between'],
+    )
+  })
 
   it('reads stylesheet sizes and switches between flex fill, fixed, and content sizing', async () => {
     const frame = await seedPanel(
@@ -1333,8 +1851,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     await page.keyboard.type('auto')
     await page.keyboard.press('Enter')
     await frame.waitForFunction(() => (document.querySelector('#scrub') as HTMLElement).style.minWidth === 'auto')
-    const unit = (await page.$('label:has(input[aria-label="Minimum width"]) > span'))!
-    expect(await unit.evaluate((el) => getComputedStyle(el).cursor)).not.toBe('ew-resize')
+    expect(await page.$('label:has(input[aria-label="Minimum width"]) [data-unit]')).toBeNull()
     await expect.poll(() => saved.html).toContain('min-width: auto')
   }, 15_000)
 

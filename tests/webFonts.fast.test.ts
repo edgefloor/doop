@@ -4,6 +4,7 @@ import {
   WEB_FONTS,
   webFontByFamily,
   webFontStack,
+  webFontFaces,
   webFontsBrief,
   webFontsUrl,
   withWebFontLinks,
@@ -38,6 +39,20 @@ describe('the roster', () => {
     expect(webFontStack(webFontByFamily('JetBrains Mono')!)).toBe('"JetBrains Mono", monospace')
   })
 
+  it('reads the actual css2 tuples, including non-weight axes and gaps', () => {
+    expect(webFontFaces(INTER)).toEqual([
+      { style: 'normal', weight: '100 900' },
+      { style: 'italic', weight: '100 900' },
+    ])
+    expect(
+      webFontFaces(webFontByFamily('Lato')!)
+        .filter((face) => face.style === 'italic')
+        .map((face) => face.weight),
+    ).toEqual(['100', '300', '400', '700', '900'])
+    expect(webFontFaces(webFontByFamily('Space Grotesk')!)).toEqual([{ style: 'normal', weight: '300 700' }])
+    for (const font of WEB_FONTS) for (const face of webFontFaces(font)) expect(face.weight).toMatch(/^\d+( \d+)?$/)
+  })
+
   it('builds one css2 URL for several families', () => {
     const url = webFontsUrl([INTER, webFontByFamily('Space Grotesk')!])
     expect(url.startsWith('https://fonts.googleapis.com/css2?family=Inter:')).toBe(true)
@@ -59,6 +74,11 @@ describe('withWebFontLinks', () => {
     expect(link).toContain('family=Inter:')
     expect(link).toContain('rel="stylesheet"')
     expect(html.indexOf(link)).toBeLessThan(html.indexOf('<title>'))
+  })
+
+  it('finds an unquoted family in a CSS variable fallback', () => {
+    expect(linkOf(withWebFontLinks('<p style="font-family:var(--brand, Inter)">Hi</p>'))).toContain('family=Inter:')
+    expect(linkOf(withWebFontLinks('<style>div{background:url(Inter)}</style>'))).toBe('')
   })
 
   it('returns the very same string when nothing roster-named is used', () => {

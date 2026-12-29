@@ -4,6 +4,7 @@
  * page (the element properties panel) reaches the live document through
  * these calls instead of holding an iframe ref of its own.
  */
+import type { Face } from './fontFaces'
 import type { DropTarget, FlowPlacement } from './layers'
 import type { Interaction } from '../../shared/prototype'
 import type { TextFormatCommand } from './richText'
@@ -77,10 +78,11 @@ export interface ElementInfo {
     className: string
     display: string
     flexDirection: string
+    flexWrap: string
     writingMode: string
   } | null
   /** Nearest ancestor with a layout box, skipping display: contents wrappers. */
-  layoutParent?: { display: string; flexDirection: string; writingMode: string } | null
+  layoutParent?: { display: string; flexDirection: string; flexWrap: string; writingMode: string } | null
   /** 1-based place among the parent's children, and how many there are */
   index: number
   count: number
@@ -114,14 +116,18 @@ export interface ElementInfo {
   widthValue: string
   heightValue: string
   flexGrow: number | null
+  flexShrink: number
+  /** Winning basis, or the main size supplying an auto basis, before growth. */
+  flexBase: string
   boxSizing: string
   /** Unrounded computed padding and border sums, for content-box sizing. */
   boxExtras: { width: number; height: number }
   aspectRatio: string
   naturalAspectRatio: number | null
   minWidth: string
-  rowGap: number | null
-  columnGap: number | null
+  minHeight: string
+  rowGap: string
+  columnGap: string
   padding: [number | null, number | null, number | null, number | null]
   opacity: number | null
   visibility: string
@@ -158,7 +164,19 @@ export interface ElementInfo {
   color: string
   fontSize: number | null
   fontWeight: string
+  fontStyle: string
   fontFamily: string
+  /** Runs may share a primary family but use different named fallbacks. */
+  mixedFontStacks?: boolean
+  /** Variant properties bound to a variable on any affected text run. */
+  fontBindings?: ('font-weight' | 'font-style')[]
+  /** Declarations for the selected family, with subsets folded by variant. */
+  fontFaces: Face[]
+  fontLoad?: 'loading' | 'error'
+  /** Every subset of the proposed variant failed, even if none was sampled. */
+  fontVariantFailed?: boolean
+  /** Scripts with letters outside the advertised ranges, empty if unknown. */
+  fontExcluded?: string[]
   /** CSS literals including unitless line heights, relative lengths and normal. */
   lineHeight: string
   letterSpacing: string
@@ -167,7 +185,7 @@ export interface ElementInfo {
   /** Text properties whose runs disagree (the selected run's while editing,
    *  else the whole layer's); the Design panel shows "Mixed" for them. */
   textMixed?: Partial<
-    Record<'fontFamily' | 'fontSize' | 'fontWeight' | 'lineHeight' | 'letterSpacing' | 'color', boolean>
+    Record<'fontFamily' | 'fontSize' | 'fontWeight' | 'fontStyle' | 'lineHeight' | 'letterSpacing' | 'color', boolean>
   >
   /** Background and group opacity from the text layer out to html. On the first
    * layer uncertainFill means a color edit might not change the glyphs. */

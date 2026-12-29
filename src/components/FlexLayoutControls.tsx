@@ -1,11 +1,10 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import type { ElementInfo, StylePatch } from '../lib/frameBridge'
-import { commonValue } from '../lib/cssValues'
-import { flexAlignmentAt, flexAxes } from '../lib/flexLayout'
+import { commonValue, lengthValue } from '../lib/cssValues'
+import { flexAlignmentAt, flexAxes, flexSizeAxis, wrapsInParent } from '../lib/flexLayout'
 import { cn } from '../lib/utils'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { Button } from './ui/button'
-import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
 import {
   ArrowDownIcon,
@@ -18,7 +17,7 @@ import {
   VerticalPaddingIcon,
   WrapTextIcon,
 } from './ui/icons'
-import { NumberField, PropertyRow, PropertySection, SelectField } from './ui/property-field'
+import { LengthField, NumberField, PropertySection, SelectField } from './ui/property-field'
 import { Segmented, SegmentedItem } from './ui/segmented'
 
 const control = 'h-[26px] min-h-0 rounded-row bg-sub p-0 text-ink-soft'
@@ -116,23 +115,80 @@ export function PaddingControls({
   )
 }
 
-export function FlexLayoutControls({
-  selection,
-  apply,
-}: {
+type Gap = 'row-gap' | 'column-gap'
+type LayoutProps = {
   selection: ElementInfo[]
   apply: (styles: StylePatch | ((el: ElementInfo) => StylePatch)) => void
+}
+
+export function GapField({
+  selection,
+  apply,
+  property,
+  label,
+}: LayoutProps & {
+  property: (el: ElementInfo) => Gap
+  label: string
 }) {
   const t = useT()
-  const spacingName = useId()
+  const name = commonValue(selection, property)
+  const gap = commonValue(selection, (el) => {
+    const key = property(el)
+    const value = key === 'row-gap' ? el.rowGap : el.columnGap
+    return value === 'normal' ? '0px' : value
+  })
+  const commit = (value: string | null) => apply((el) => ({ [property(el)]: value }))
+  const length = /^([\d.]+)([a-z%]+)$/.exec(gap ?? '')
+  if (gap && !length)
+    return <LengthField property="row-gap" label={label} value={gap} onCommit={(value) => commit(lengthValue(value))} />
+  const unit = length?.[2] ?? 'px'
+  return (
+    <NumberField
+      label={label}
+      prefix={name && (name === 'row-gap' ? <RowGapIcon size="rail" /> : <ColumnGapIcon size="rail" />)}
+      value={length ? Number(length[1]) : null}
+      placeholder={t('inspector.mixed')}
+      unit={unit}
+      onCommit={(value) => commit(`${value}${unit}`)}
+    />
+  )
+}
+
+/** Fill still shows the rendered dimensions above. Edit the size the flex
+ * algorithm starts from independently, without turning growth off. */
+export function FlexBaseSize({ selection, apply }: { selection: ElementInfo[]; apply: (styles: StylePatch) => void }) {
+  const t = useT()
+  const axis = commonValue(selection, flexSizeAxis)
+  if (!axis || !selection.every((el) => (el.flexGrow ?? 0) > 0)) return null
+  const label = axis === 'width' ? t('inspector.baseWidth') : t('inspector.baseHeight')
+  const base = commonValue(selection, (el) => el.flexBase)
+  return (
+    <>
+      <div className="mt-1.5 flex items-center gap-1.5">
+        <span className="min-w-[58px] text-caption text-ink-faint">{label}</span>
+        <LengthField
+          property="flex-basis"
+          label={label}
+          value={base}
+          placeholder={t('inspector.mixed')}
+          onCommit={(value) => apply({ 'flex-basis': lengthValue(value) })}
+        />
+      </div>
+      {selection.every(wrapsInParent) && (
+        <p className="mt-1 text-caption text-ink-faint">{t('inspector.baseSizeHint')}</p>
+      )}
+    </>
+  )
+}
+
+export function FlexLayoutControls({ selection, apply }: LayoutProps) {
+  const t = useT()
   const common = <V,>(read: (el: ElementInfo) => V) => commonValue(selection, read)
   const column = common((el) => el.flexDirection.startsWith('column'))
   const reverse = common((el) => el.flexDirection.endsWith('-reverse'))
   const wrapping = common((el) => el.flexWrap !== 'nowrap')
   const distributed = common((el) => el.justifyContent.startsWith('space-'))
   const mode = common((el) => (el.justifyContent.startsWith('space-') ? el.justifyContent : 'fixed'))
-  const gap = common((el) => (el.flexDirection.startsWith('column') ? el.rowGap : el.columnGap) ?? 0)
-  const crossGap = common((el) => (el.flexDirection.startsWith('column') ? el.columnGap : el.rowGap) ?? 0)
   const align = common((el) => (el.alignItems === 'normal' ? 'stretch' : el.alignItems))
   const crossOptions = crossAlignments.map(({ value, label }) => ({ value, label: t(label) }))
   const keptKey = spacing.find(([value]) => value === mode)?.[1]
@@ -145,7 +201,10 @@ export function FlexLayoutControls({
         <Button
           variant="bare"
           size="icon-sm"
-          className={cn('size-6 rounded-row text-ink-faint', wrapping && 'bg-paper-deep text-ink')}
+          className={cn(
+            'h-6 w-auto gap-1 rounded-row px-1.5 text-caption text-ink-faint',
+            wrapping && 'bg-paper-deep text-ink',
+          )}
           aria-label={t('inspector.wrapChildren')}
           title={
             common((el) => el.flexWrap) === 'wrap-reverse' ? t('inspector.wrapReverse') : t('inspector.wrapChildren')
@@ -154,6 +213,7 @@ export function FlexLayoutControls({
           onClick={() => apply({ 'flex-wrap': wrapping ? 'nowrap' : 'wrap' })}
         >
           <WrapTextIcon size="rail" />
+          {t('inspector.wrap')}
         </Button>
       }
     >
@@ -260,51 +320,41 @@ export function FlexLayoutControls({
             />
           </div>
         </div>
-        <div>
-          <div className={caption}>{t('inspector.gap')}</div>
-          <div role="radiogroup" aria-label={t('inspector.flexSpacing')} className="space-y-1">
-            {spacing.map(([value, label]) => (
-              <div key={value} className="flex h-[26px] items-center gap-1.5">
-                <label className="flex min-w-0 cursor-pointer items-center gap-1.5 text-caption text-ink-soft">
-                  <Input
-                    variant="bare"
-                    inputSize="auto"
-                    type="radio"
-                    className="size-3 shrink-0 accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                    name={spacingName}
-                    aria-label={t(label)}
-                    checked={mode === value}
-                    onChange={() => apply({ 'justify-content': value === 'fixed' ? 'flex-start' : value })}
-                  />
-                  {value !== 'fixed' && t(label)}
-                </label>
-                {value === 'fixed' && (
-                  <NumberField
-                    label={t('inspector.gap')}
-                    prefix={column ? <RowGapIcon size="rail" /> : <ColumnGapIcon size="rail" />}
-                    value={gap}
-                    placeholder={t('inspector.mixed')}
-                    unit="px"
-                    onCommit={(value) => apply((el) => ({ [flexAxes(el).gap]: `${Math.max(0, value)}px` }))}
-                  />
-                )}
-              </div>
-            ))}
+        <div className="flex min-w-0 flex-col gap-1">
+          <div>
+            <div className={caption}>{t('inspector.distribution')}</div>
+            <div className="flex">
+              <SelectField
+                label={t('inspector.flexSpacing')}
+                value={mode}
+                placeholder={t('inspector.mixed')}
+                options={spacing.map(([value, label]) => ({ value, label: t(label) }))}
+                onChange={(value) => apply({ 'justify-content': value === 'fixed' ? 'flex-start' : value })}
+              />
+            </div>
           </div>
+          <div>
+            <div className={caption}>{distributed ? t('inspector.minimumGap') : t('inspector.gap')}</div>
+            <GapField
+              label={t('inspector.gap')}
+              selection={selection}
+              apply={apply}
+              property={(el) => flexAxes(el).gap}
+            />
+          </div>
+          {wrapping && (
+            <div>
+              <div className={caption}>{t('inspector.lineGap')}</div>
+              <GapField
+                label={t('inspector.lineGap')}
+                selection={selection}
+                apply={apply}
+                property={(el) => flexAxes(el).crossGap}
+              />
+            </div>
+          )}
         </div>
       </div>
-      {wrapping && (
-        <PropertyRow label={t('inspector.lineGap')}>
-          <NumberField
-            label={t('inspector.lineGap')}
-            prefix={column ? <ColumnGapIcon size="rail" /> : <RowGapIcon size="rail" />}
-            value={crossGap}
-            placeholder={t('inspector.mixed')}
-            unit="px"
-            onCommit={(value) => apply((el) => ({ [flexAxes(el).crossGap]: `${Math.max(0, value)}px` }))}
-          />
-        </PropertyRow>
-      )}
       <PaddingControls selection={selection} apply={apply} />
     </PropertySection>
   )

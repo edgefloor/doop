@@ -1,4 +1,4 @@
-import type { ElementInfo } from './frameBridge'
+import type { ElementInfo, StylePatch } from './frameBridge'
 
 type FlexInfo = Pick<ElementInfo, 'flexDirection' | 'flexWrap' | 'writingMode' | 'direction'>
 
@@ -16,7 +16,7 @@ export function flexAxes(info: FlexInfo) {
     // CSS gap follows logical rows/columns even in vertical writing.
     gap: column ? 'row-gap' : 'column-gap',
     crossGap: column ? 'column-gap' : 'row-gap',
-  }
+  } as const
 }
 
 export function flexAlignmentAt(info: FlexInfo, x: number, y: number) {
@@ -38,4 +38,21 @@ export function flexSizeAxis(
   if (info.position === 'absolute' || info.position === 'fixed' || !parent?.display.includes('flex')) return null
   const verticalWriting = /^(vertical|sideways)-/.test(parent.writingMode)
   return parent.flexDirection.startsWith('column') !== verticalWriting ? 'height' : 'width'
+}
+
+export function wrapsInParent(info: ElementInfo) {
+  const parent = info.layoutParent ?? info.parent
+  return parent?.flexWrap === 'wrap' || parent?.flexWrap === 'wrap-reverse'
+}
+
+export function fillFlexItem(info: ElementInfo, axis: 'width' | 'height'): StylePatch {
+  const minimum = axis === 'width' ? info.minWidth : info.minHeight
+  return {
+    ...((info.flexGrow ?? 0) <= 0 && { 'flex-grow': '1' }),
+    ...(info.flexShrink === 0 && { 'flex-shrink': '1' }),
+    // In a single line, share the whole track. In a wrapping group keep
+    // the authored basis and size so another line can form.
+    ...(!wrapsInParent(info) && { [axis]: 'auto', 'flex-basis': '0px' }),
+    ...(minimum === 'auto' && { [`min-${axis}`]: '0px' }),
+  }
 }

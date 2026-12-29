@@ -1,8 +1,11 @@
+import { flexSizeAxis } from '../lib/flexLayout'
+import { sheetOutranksInline } from './inlineStyle'
 import { designRect } from './bleed'
 import type { ElementInfo, FrameFill } from '../lib/frameBridge'
 import { isLocked, styleTarget } from './dom'
 import { colorAlphaOf, px } from './cssValues'
 import { elementGeometry, renderedBox, renderScale } from './geometry'
+import { inspectFonts } from './fontInspection'
 import { imageFill } from './images'
 import { isTextBlock, textStyleSummary } from './text'
 import { textPaint } from './textPaint'
@@ -14,14 +17,32 @@ import { vectorInfo } from './vector'
 
 type BorderSide = 'Top' | 'Right' | 'Bottom' | 'Left'
 
-function dimensionValue(el: Element, axis: 'width' | 'height', cs: CSSStyleDeclaration): string {
+// Keep rem, percentages and tokens editable while the inline declaration
+// wins. A matching !important rule can take over at a breakpoint. Reading
+// the cascade must not change the style attribute, even temporarily.
+function layoutValue(el: HTMLElement, property: string, computed: string) {
+  const authored = el.style.getPropertyValue(property)
+  if (!authored || authored === computed) return computed
+  // These units survive computation. A difference already proves an override,
+  // even when a cross-origin stylesheet hides its rules from the CSSOM.
+  if (/^[\d.]+(?:px|%)$/.test(authored)) return computed
+  if (el.style.getPropertyPriority(property)) return authored
+  return sheetOutranksInline(el, property, authored) ? computed : authored
+}
+
+function dimensionValue(el: HTMLElement, axis: 'width' | 'height', cs: CSSStyleDeclaration): string {
   // Unlike getComputedStyle's used px size, Typed OM retains stylesheet percentages/auto.
   try {
     if (el.computedStyleMap) return String(el.computedStyleMap().get(axis))
   } catch {
     /* an engine without Typed OM for this property */
   }
-  return (el as HTMLElement).style.getPropertyValue(axis) || cs[axis]
+  // Without Typed OM the browser returns a stretched rectangle even when a
+  // percentage still wins, so check the cascade before using that fallback.
+  const authored = el.style.getPropertyValue(axis)
+  return authored && (el.style.getPropertyPriority(axis) || !sheetOutranksInline(el, axis, authored))
+    ? authored
+    : cs[axis]
 }
 
 /* Chrome 158 computes flex-start and flex-end as flow-start and flow-end; the
@@ -71,6 +92,20 @@ export function inspect(selector: unknown, includeTextPaint = true): ElementInfo
     layoutParent = layoutParent.parentElement
     layoutStyle = layoutParent ? getComputedStyle(layoutParent) : null
   }
+  const layout = layoutStyle
+    ? {
+        display: layoutStyle.display,
+        flexDirection: layoutStyle.flexDirection,
+        flexWrap: layoutStyle.flexWrap,
+        writingMode: layoutStyle.writingMode,
+      }
+    : null
+  const widthValue = dimensionValue(el, 'width', cs)
+  const heightValue = dimensionValue(el, 'height', cs)
+  const axis = flexSizeAxis({ position: cs.position, layoutParent: layout, parent: null })
+  // With an auto basis, line breaking uses the main size before stretching.
+  let flexBase = layoutValue(el, 'flex-basis', cs.flexBasis)
+  if (axis && flexBase === 'auto') flexBase = layoutValue(el, axis, axis === 'width' ? widthValue : heightValue)
   const siblings = parentEl ? parentEl.children : [el]
   let index = 0
   for (let i = 0; i < siblings.length; i++) if (siblings[i] === el) index = i + 1
@@ -88,13 +123,12 @@ export function inspect(selector: unknown, includeTextPaint = true): ElementInfo
   const classes = (el.getAttribute('class') || '').trim().split(/[ ]+/).filter(Boolean)
   let text = ''
   for (let n = el.firstChild; n; n = n.nextSibling) if (n.nodeType === 3) text += n.nodeValue
-  const fontFamilies: string[] = []
-  document.fonts.forEach((font) => {
-    if (fontFamilies.indexOf(font.family) === -1) fontFamilies.push(font.family)
-  })
   const textSummary = textStyleSummary(el)
   const textValues = textSummary.values || cs
   const paint = includeTextPaint && textPaint(el)
+  const fontStyle = textValues.fontStyle!.split(' ')[0]!
+  const fontFamily = textValues.fontFamily!
+  const fontWeight = textValues.fontWeight!
   let drawn: BorderSide = 'Top'
   for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
     if (Number(px(cs[`border${side}Width`])) > 0 && cs[`border${side}Style`] !== 'none') {
@@ -115,16 +149,11 @@ export function inspect(selector: unknown, includeTextPaint = true): ElementInfo
             className: (parentEl.getAttribute('class') || '').trim().split(/[ ]+/)[0] || '',
             display: pcs!.display,
             flexDirection: pcs!.flexDirection,
+            flexWrap: pcs!.flexWrap,
             writingMode: pcs!.writingMode,
           }
         : null,
-    layoutParent: layoutStyle
-      ? {
-          display: layoutStyle.display,
-          flexDirection: layoutStyle.flexDirection,
-          writingMode: layoutStyle.writingMode,
-        }
-      : null,
+    layoutParent: layout,
     index,
     count: siblings.length,
     inline,
@@ -142,9 +171,11 @@ export function inspect(selector: unknown, includeTextPaint = true): ElementInfo
     writingMode: cs.writingMode,
     width: px(cs.width),
     height: px(cs.height),
-    widthValue: dimensionValue(el, 'width', cs),
-    heightValue: dimensionValue(el, 'height', cs),
+    widthValue,
+    heightValue,
     flexGrow: px(cs.flexGrow),
+    flexShrink: Number(cs.flexShrink),
+    flexBase,
     boxSizing: cs.boxSizing,
     boxExtras: {
       width:
@@ -166,8 +197,9 @@ export function inspect(selector: unknown, includeTextPaint = true): ElementInfo
           ? media.videoWidth / media.videoHeight
           : null,
     minWidth: cs.minWidth,
-    rowGap: px(cs.rowGap),
-    columnGap: px(cs.columnGap),
+    minHeight: cs.minHeight,
+    rowGap: layoutValue(el, 'row-gap', cs.rowGap),
+    columnGap: layoutValue(el, 'column-gap', cs.columnGap),
     padding: [px(cs.paddingTop), px(cs.paddingRight), px(cs.paddingBottom), px(cs.paddingLeft)],
     opacity: px(cs.opacity),
     visibility: cs.visibility,
@@ -186,14 +218,17 @@ export function inspect(selector: unknown, includeTextPaint = true): ElementInfo
     vector: vectorInfo(el),
     color: textValues.color!,
     fontSize: px(textValues.fontSize!),
-    fontWeight: textValues.fontWeight!,
+    fontWeight,
+    fontStyle,
     lineHeight: textValues.lineHeight!,
     letterSpacing: textValues.letterSpacing!,
-    fontFamily: textValues.fontFamily!,
+    fontFamily,
     metricBindings: textSummary.values ? textSummary.metricBindings : undefined,
+    fontBindings: textSummary.fontBindings,
+    mixedFontStacks: textSummary.mixedFontStacks,
     textMixed: textSummary.mixed,
     ...(paint && { textPaint: paint }),
-    fontFamilies,
+    ...inspectFonts(fontFamily, fontWeight, fontStyle, textSummary.sample),
     textAlign: cs.textAlign,
     direction: cs.direction,
   }

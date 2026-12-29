@@ -307,6 +307,13 @@ page: [INDEX.md](INDEX.md).
   and token changes. Gradients, unresolved transparency, overlapping layers, mixed runs and
   unsupported effects can leave contrast unavailable. See `tests/textContrast.browser.test.ts`
   and `tests/textPaint.browser.test.ts`.
+- Flex layout separates distribution from the gap between items and the gap between lines.
+  With Wrap on, selecting Fill keeps the item's starting size and shares free space on each
+  line. With Wrap off, Fill starts at zero. Base width or Base height edits the starting size
+  of growing items without fixing their rendered dimensions. A zero base allows equal shares.
+  The panel remeasures after a frame resize. Bases and gaps keep their inline units until a
+  responsive rule wins. Editing one side of tokenized padding keeps the order of the other
+  declarations, including logical sides. See `tests/elementPanel.browser.test.ts`.
 - Repeat style (`RepeatStyle.tsx`, `lib/repeatStyle.ts`) reviews up to 100 other layers of the same
   tag and class set in the frame. The review skips hidden, locked, ambiguous and component
   targets. Plain text shares type and ink. Other groups cover background color, corner radius,

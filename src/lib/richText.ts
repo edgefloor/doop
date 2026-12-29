@@ -1,3 +1,12 @@
+import { withFallbacks } from './fontFaces'
+import type { ElementInfo } from './frameBridge'
+
+/** Mixed stacks need the original choice: the runtime merges it with each
+ * run, including runs with only a generic fallback. */
+export function fontFamilyPatch(choice: string, info: ElementInfo) {
+  return { 'font-family': info.mixedFontStacks ? choice : withFallbacks(choice, info.fontFamily) }
+}
+
 /** Native editing commands shared by the iframe runtime and its toolbar. */
 export const TEXT_FORMAT_COMMANDS = [
   'bold',
@@ -17,6 +26,7 @@ export const TEXT_STYLE_PROPERTIES = [
   'font-family',
   'font-size',
   'font-weight',
+  'font-style',
   'line-height',
   'letter-spacing',
   'color',
