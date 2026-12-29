@@ -3,6 +3,7 @@ import type { ElementInfo, FrameFill } from '../lib/frameBridge'
 import { isLocked, styleTarget } from './dom'
 import { colorAlphaOf, px } from './cssValues'
 import { elementGeometry, renderedBox, renderScale } from './geometry'
+import { inspectFonts } from './fontInspection'
 import { imageFill } from './images'
 import { isTextBlock, textStyleSummary } from './text'
 import { vectorInfo } from './vector'
@@ -87,12 +88,11 @@ export function inspect(selector: unknown): ElementInfo | null {
   const classes = (el.getAttribute('class') || '').trim().split(/[ ]+/).filter(Boolean)
   let text = ''
   for (let n = el.firstChild; n; n = n.nextSibling) if (n.nodeType === 3) text += n.nodeValue
-  const fontFamilies: string[] = []
-  document.fonts.forEach((font) => {
-    if (fontFamilies.indexOf(font.family) === -1) fontFamilies.push(font.family)
-  })
   const textSummary = textStyleSummary(el)
   const textValues = textSummary.values || cs
+  const fontStyle = textValues.fontStyle!.split(' ')[0]!
+  const fontFamily = textValues.fontFamily!
+  const fontWeight = textValues.fontWeight!
   let drawn: BorderSide = 'Top'
   for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
     if (Number(px(cs[`border${side}Width`])) > 0 && cs[`border${side}Style`] !== 'none') {
@@ -184,13 +184,14 @@ export function inspect(selector: unknown): ElementInfo | null {
     vector: vectorInfo(el),
     color: textValues.color!,
     fontSize: px(textValues.fontSize!),
-    fontWeight: textValues.fontWeight!,
+    fontWeight,
+    fontStyle,
     lineHeight: textValues.lineHeight!,
     letterSpacing: textValues.letterSpacing!,
-    fontFamily: textValues.fontFamily!,
+    fontFamily,
     metricBindings: textSummary.values ? textSummary.metricBindings : undefined,
     textMixed: textSummary.mixed,
-    fontFamilies,
+    ...inspectFonts(fontFamily, fontWeight, fontStyle, textSummary.sample),
     textAlign: cs.textAlign,
     direction: cs.direction,
   }

@@ -56,12 +56,21 @@ export interface TextRunEdit {
 }
 
 export interface TextStyleSummary {
+  sample: string
   values: Partial<Record<TextStyleKey, string>> | null
   mixed: Partial<Record<TextStyleKey, boolean>>
   metricBindings: Record<'line-height' | 'letter-spacing', string>
 }
 
-const textStyleKeys = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'color'] as const
+const textStyleKeys = [
+  'fontFamily',
+  'fontSize',
+  'fontWeight',
+  'fontStyle',
+  'lineHeight',
+  'letterSpacing',
+  'color',
+] as const
 type TextStyleKey = (typeof textStyleKeys)[number]
 
 const textProps: readonly string[] = TEXT_STYLE_PROPERTIES
@@ -128,11 +137,18 @@ export function textMetric(
    selected run's while editing, else the first run's, with a flag for each
    property whose runs disagree (Figma's "Mixed"). */
 export function textStyleSummary(el: HTMLElement): TextStyleSummary {
-  const nodes = textNodesIn(el, selectedTextRange(el))
+  const range = selectedTextRange(el)
+  const nodes = textNodesIn(el, range)
+  let sample = ''
   const mixed: TextStyleSummary['mixed'] = {}
   const metricBindings = { 'line-height': '', 'letter-spacing': '' }
   let values: TextStyleSummary['values'] = null
   nodes.forEach((node) => {
+    if (sample.length < 2048) {
+      const start = node === range?.startContainer ? range.startOffset : 0
+      const end = node === range?.endContainer ? range.endOffset : node.length
+      sample += node.data.slice(start, Math.min(end, start + 2048 - sample.length))
+    }
     const run = node.parentElement!
     const cs = getComputedStyle(run)
     const first = !values
@@ -151,7 +167,7 @@ export function textStyleSummary(el: HTMLElement): TextStyleSummary {
       else if (value !== seen[key]) mixed[key] = true
     })
   })
-  return { values, mixed, metricBindings }
+  return { values, mixed, metricBindings, sample }
 }
 
 export function isTextPatch(styles: StylePatch): boolean {

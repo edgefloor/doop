@@ -443,6 +443,27 @@ describe.skipIf(!findBrowserPath())('rich text editing', { timeout: 30_000 }, ()
     await expect.poll(savedHtml).toContain('&lt;b&gt;literal&lt;/b&gt;')
   })
 
+  it('inspects just the highlighted script and applies a variant to that range only', async () => {
+    await render(`<style>@font-face{font-family:Sample;src:local("Missing");unicode-range:U+0000-024F}</style>
+      <p id="text" style="margin:0;font:24px Sample,serif">Hello Буквы</p>`)
+    await select(6, 11)
+    expect((await inspect())?.fontExcluded).toEqual(['Cyrl'])
+    await select(0, 5)
+    expect((await inspect())?.fontExcluded).toBeUndefined()
+    await style({ 'font-style': 'italic', 'font-weight': '700' })
+    expect(
+      await frame.$eval('#text', (el) => {
+        const run = el.firstElementChild!
+        return [
+          run.textContent,
+          getComputedStyle(run).fontStyle,
+          getComputedStyle(run).fontWeight,
+          getComputedStyle(el).fontStyle,
+        ]
+      }),
+    ).toEqual(['Hello', 'italic', '700', 'normal'])
+  })
+
   it('scopes Design panel text styles to the selected run and reports the layer as mixed', async () => {
     await render('<p id="text" style="margin:0;font:24px Arial">Hello world</p>')
     await select(0, 5)

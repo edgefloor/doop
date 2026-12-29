@@ -1,16 +1,11 @@
 import { useState } from 'react'
 import type { ElementInfo, StylePatch } from '../lib/frameBridge'
 import { useT } from '../lib/i18n'
+import { withFallbacks } from '../lib/fontFaces'
+import { FontNotice, ItalicButton, useFontChoices } from './FontControls'
+import { SelectField } from './ui/property-field'
 import { IconButton } from './ui/icon-button'
-import {
-  AlignCenterIcon,
-  AlignJustifyIcon,
-  AlignLeftIcon,
-  AlignRightIcon,
-  BoldIcon,
-  MinusIcon,
-  PlusIcon,
-} from './ui/icons'
+import { AlignCenterIcon, AlignJustifyIcon, AlignLeftIcon, AlignRightIcon, MinusIcon, PlusIcon } from './ui/icons'
 import { Input } from './ui/input'
 import { Segmented, SegmentedItem } from './ui/segmented'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
@@ -67,10 +62,17 @@ export function MobileTypeControls({ info, apply }: { info: ElementInfo; apply: 
     commit(Math.max(1, Number((base + delta).toFixed(2))))
   }
 
-  const weights = new Set(['100', '200', '300', '400', '500', '600', '700', '800', '900'])
-  if (info.fontWeight) weights.add(info.fontWeight)
+  const fonts = useFontChoices(info, info.textMixed?.fontFamily, info.textMixed?.fontStyle)
   return (
     <div className="grid min-w-0 gap-2">
+      <SelectField
+        label={t('inspector.fontFamily')}
+        value={info.textMixed?.fontFamily ? null : info.fontFamily}
+        placeholder={t('inspector.mixed')}
+        className="h-11 min-h-11 rounded-control px-3 text-copy [&_select]:h-full"
+        options={fonts.options}
+        onChange={(value) => apply({ 'font-family': withFallbacks(value, info.fontFamily) })}
+      />
       <div className="flex items-center gap-1">
         <label className="flex min-w-0 flex-1 items-center gap-2 rounded-control bg-sub px-3 text-label text-ink-soft focus-within:bg-surface focus-within:shadow-elevation-1-focus">
           <span className="flex-none">{t('inspector.rowSize')}</span>
@@ -122,20 +124,18 @@ export function MobileTypeControls({ info, apply }: { info: ElementInfo; apply: 
           value={info.textMixed?.fontWeight ? '' : info.fontWeight}
           onValueChange={(value) => apply({ 'font-weight': value })}
         >
-          <SelectTrigger aria-label={t('inspector.fontWeight')} className="h-11 w-26 gap-1 px-2">
-            <BoldIcon className="flex-none text-ink-soft" />
+          <SelectTrigger aria-label={t('inspector.fontWeight')} className="h-11 w-20 gap-1 px-2">
             <SelectValue placeholder={t('inspector.mixed')} />
           </SelectTrigger>
           <SelectContent>
-            {[...weights]
-              .sort((a, b) => Number(a) - Number(b))
-              .map((weight) => (
-                <SelectItem key={weight} value={weight} className="min-h-11 font-mono">
-                  {weight}
-                </SelectItem>
-              ))}
+            {fonts.weights.map((weight) => (
+              <SelectItem key={weight} value={weight} className="min-h-11 font-mono">
+                {weight}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
+        <ItalicButton info={info} mixed={info.textMixed?.fontStyle} mobile apply={apply} />
         <Segmented
           className="min-w-0 flex-1 p-0.5"
           aria-label={t('inspector.textAlignment')}
@@ -147,13 +147,14 @@ export function MobileTypeControls({ info, apply }: { info: ElementInfo; apply: 
               key={value}
               value={value}
               aria-label={t(label)}
-              className="grid h-10 place-items-center p-0 sm:flex-1"
+              className="grid h-10 min-w-0 place-items-center p-0 sm:flex-1"
             >
               <Icon />
             </SegmentedItem>
           ))}
         </Segmented>
       </div>
+      <FontNotice info={info} missing={fonts.missing} mobile apply={apply} />
     </div>
   )
 }

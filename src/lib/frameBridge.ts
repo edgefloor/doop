@@ -4,6 +4,7 @@
  * page (the element properties panel) reaches the live document through
  * these calls instead of holding an iframe ref of its own.
  */
+import type { Face } from './fontFaces'
 import type { DropTarget, FlowPlacement } from './layers'
 import type { Interaction } from '../../shared/prototype'
 import type { TextFormatCommand } from './richText'
@@ -158,7 +159,13 @@ export interface ElementInfo {
   color: string
   fontSize: number | null
   fontWeight: string
+  fontStyle: string
   fontFamily: string
+  /** Declarations for the selected family, with subsets folded by variant. */
+  fontFaces: Face[]
+  fontLoad?: 'loading' | 'error'
+  /** Scripts with letters outside the advertised ranges, empty if unknown. */
+  fontExcluded?: string[]
   /** CSS literals including unitless line heights, relative lengths and normal. */
   lineHeight: string
   letterSpacing: string
@@ -167,7 +174,7 @@ export interface ElementInfo {
   /** Text properties whose runs disagree (the selected run's while editing,
    *  else the whole layer's); the Design panel shows "Mixed" for them. */
   textMixed?: Partial<
-    Record<'fontFamily' | 'fontSize' | 'fontWeight' | 'lineHeight' | 'letterSpacing' | 'color', boolean>
+    Record<'fontFamily' | 'fontSize' | 'fontWeight' | 'fontStyle' | 'lineHeight' | 'letterSpacing' | 'color', boolean>
   >
   /** Font faces declared by this frame, including linked web fonts. */
   fontFamilies: string[]

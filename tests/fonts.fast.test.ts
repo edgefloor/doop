@@ -5,7 +5,7 @@ import { readFontFile } from '../server/fontFile.ts'
 import {
   describeLibrary,
   faceLabel,
-  familyWeights,
+  faceWeights,
   fontFaceRule,
   libraryBrief,
   usesFamily,
@@ -148,6 +148,12 @@ describe('withFontFaces', () => {
     expect(html).not.toContain(SERIF.url)
   })
 
+  it('keeps an ampersand in a family through an inline editor save', () => {
+    const face = font('École & Co')
+    const html = page('font-family: &quot;École &amp; Co&quot;, serif')
+    expect(withFontFaces(html, [face])).toContain(fontFaceRule(face))
+  })
+
   it('returns the very same string when nothing is missing', () => {
     const plain = page('color: red')
     expect(withFontFaces(plain, LIBRARY)).toBe(plain)
@@ -208,8 +214,8 @@ describe('library descriptions', () => {
 
   it('offers only the weights a library family has', () => {
     const italic = font('Brand Sans', { style: 'italic', weight: '700', id: 'bi' })
-    expect(familyWeights([...LIBRARY, italic], 'brand sans')).toEqual(['400', '700'])
-    expect(familyWeights([font('Flex', { weight: '250 780' })], 'Flex')).toEqual([
+    expect(faceWeights([BRAND, BRAND_BOLD, italic])).toEqual(['400', '700'])
+    expect(faceWeights([font('Flex', { weight: '250 780' })])).toEqual([
       '250',
       '300',
       '400',
@@ -218,7 +224,7 @@ describe('library descriptions', () => {
       '700',
       '780',
     ])
-    expect(familyWeights(LIBRARY, 'Georgia')).toBeNull()
+    expect(faceWeights([])).toEqual([])
   })
 
   it('names faces the way a type menu does', () => {
