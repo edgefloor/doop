@@ -68,7 +68,7 @@ import type {
 } from '../../shared/types'
 import type { Automation, AutomationRun, AutomationTrigger, Schedule, Step } from '../../shared/automations'
 import type { BillingInterval, Plan } from '../../shared/billing'
-import type { CanvasRole, LinkAccess } from '../../shared/canvasRole'
+import { isLinkAccess, type CanvasRole, type LinkAccess } from '../../shared/canvasRole'
 import type { CommentAnchorInput } from '../../shared/comments'
 import type { ComponentCode, ComponentProp, ComponentSnapshot, WireComponentDef } from '../../shared/components'
 
@@ -195,6 +195,12 @@ export interface CanvasPerson {
   image?: string
 }
 
+export interface CanvasSharing {
+  members: CanvasMember[]
+  canManage: boolean
+  linkAccess: LinkAccess
+}
+
 export interface CanvasMember {
   userId: string
   name: string
@@ -204,6 +210,8 @@ export interface CanvasMember {
   owner: boolean
   /** what an invited member may do; unset for the owner */
   role?: CanvasRole
+  /** Workspace or folder access apart from the invitation and link. Null for none, omitted when undisclosed. */
+  inherited?: { source: 'workspace' | 'folder'; role: CanvasRole } | null
 }
 
 /** A write-only design-sync key: apps embed its secret in the tondo-sync
@@ -770,7 +778,13 @@ export const api = {
   copyCommunityCanvas: (id: string) =>
     req<Pick<ClientCanvas, 'id' | 'name'>>(`/api/community/${id}/copy`, { method: 'POST' }),
   /* collaborators: the owner plus invited members */
-  listMembers: (canvasId: string) => req<CanvasMember[]>(`/api/canvases/${canvasId}/members`),
+  canvasSharing: async (canvasId: string) => {
+    const data = await req<CanvasSharing>(`/api/canvases/${canvasId}/members?access=1`)
+    // An older server may return a plain member list. It cannot confirm that a link is restricted.
+    if (!Array.isArray(data.members) || !isLinkAccess(data.linkAccess) || typeof data.canManage !== 'boolean')
+      throw new Error('Missing canvas access details')
+    return data
+  },
   inviteMember: (canvasId: string, email: string, role: CanvasRole = 'edit') =>
     req<CanvasMember>(`/api/canvases/${canvasId}/members`, { method: 'POST', body: JSON.stringify({ email, role }) }),
   setMemberRole: (canvasId: string, userId: string, role: CanvasRole) =>

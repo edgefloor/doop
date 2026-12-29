@@ -9,9 +9,23 @@ const link = `${modal} button[aria-label^="What anyone with the link"]`
 const copy = `${modal} button::-p-text(Copy link)`
 const email = `${modal} input[type=email]`
 const member = `${modal} button[aria-label^="What Mateo"]`
+const editor = '[data-slot=popover-content]'
+const choice = (role: string) => `${editor} [data-slot=segmented-item]::-p-text(${role})`
+const save = `${editor} button::-p-text(Save)`
+const remove = `${editor} button::-p-text(Remove)`
 const workspace = `${modal} [aria-label="Workspace this canvas lives in"]`
 
-type Scenario = 'owner' | 'admin' | 'member' | 'locked' | 'offline' | 'folder'
+type Scenario =
+  | 'owner'
+  | 'admin'
+  | 'member'
+  | 'locked'
+  | 'offline'
+  | 'folder'
+  | 'overlap'
+  | 'stale'
+  | 'linkOnly'
+  | 'legacy'
 
 async function share(page: Page, scenario: Scenario, phone = false) {
   const ownerId = scenario === 'admin' || scenario === 'member' ? 'a' : 'u'
@@ -45,6 +59,12 @@ async function share(page: Page, scenario: Scenario, phone = false) {
       let workspaceFailed = false
       let linkFailed = false
       let inviteFailed = false
+      let invited: object | undefined
+      let direct = 'view'
+      let removed = false
+      let moved = false
+      let failedChange = false
+      let failedRemoval = false
       const failure = () => Response.json({ error: 'Please retry' }, { status: 503 })
       window.fetch = async (input, init) => {
         const url = String(input)
@@ -57,29 +77,75 @@ async function share(page: Page, scenario: Scenario, phone = false) {
         }
         if (url === '/api/workspaces/w/folders')
           return Response.json({ folders: [{ id: 'f', name: 'Campaign', access: 'view' }] })
-        if (url === '/api/canvases/c/members') {
+        if (url === '/api/canvases/c/members/m') {
+          if (scenario === 'stale') {
+            removed = true
+            return Response.json({ error: 'not a collaborator' }, { status: 404 })
+          }
+          if (init?.method === 'PATCH') {
+            if (scenario === 'overlap' && !failedChange) {
+              failedChange = true
+              return failure()
+            }
+            direct = JSON.parse(String(init.body)).role
+          } else if (init?.method === 'DELETE') {
+            if (scenario === 'overlap' && !failedRemoval) {
+              failedRemoval = true
+              return failure()
+            }
+            removed = true
+          }
+          return Response.json({ ok: true })
+        }
+        if (url === '/api/canvases/c/members' || url === '/api/canvases/c/members?access=1') {
           if (init?.method === 'POST') {
             if (!inviteFailed) {
               inviteFailed = true
               return failure()
             }
-            return Response.json({ userId: 'new', name: 'Avery', owner: false, ...JSON.parse(String(init.body)) })
+            invited = { userId: 'new', name: 'Avery', owner: false, inherited: null, ...JSON.parse(String(init.body)) }
+            return Response.json(invited)
           }
+          if (scenario === 'legacy') return Response.json([])
           if (scenario === 'offline' && !peopleFailed) {
             peopleFailed = true
             return failure()
           }
-          return Response.json([
-            { userId: ownerId, name: 'Mia Chen', email: 'mia@northwind.test', owner: true },
-            { userId: 'm', name: 'Mateo García', email: 'mateo@northwind.test', owner: false, role: 'view' },
-            {
-              userId: ownerId === 'u' ? 'c' : 'u',
-              name: 'Clara',
-              email: 'clara@northwind.test',
-              owner: false,
-              role: 'comment',
-            },
-          ])
+          const inherited =
+            scenario === 'overlap'
+              ? { source: 'workspace', role: 'edit' }
+              : scenario === 'folder' && !moved
+                ? { source: 'folder', role: 'comment' }
+                : null
+          const mateo = {
+            userId: 'm',
+            name: 'Mateo García',
+            email: 'mateo@northwind.test',
+            owner: false,
+            role: direct,
+            inherited,
+          }
+          return Response.json({
+            canManage: scenario !== 'linkOnly' && scenario !== 'member',
+            linkAccess: !moved && (scenario === 'folder' || scenario === 'linkOnly') ? 'edit' : 'none',
+            members: [
+              { userId: ownerId, name: 'Mia Chen', email: 'mia@northwind.test', owner: true },
+              ...(removed ? [] : [mateo]),
+              ...(invited ? [invited] : []),
+              {
+                userId: ownerId === 'u' ? 'c' : 'u',
+                name: 'Clara',
+                email: 'clara@northwind.test',
+                owner: false,
+                role: 'comment',
+                inherited: null,
+              },
+            ],
+          })
+        }
+        if (url === '/api/canvases/c/workspace' && init?.method === 'PUT') {
+          moved = true
+          return Response.json({ ok: true })
         }
         if (url === '/api/canvases/c' && init?.method === 'PATCH') {
           if (!linkFailed) {
@@ -158,7 +224,7 @@ describe.skipIf(!findBrowserPath())('canvas sharing', () => {
     expect(await page.$(`${modal} input[type=checkbox]`)).toBeNull()
     expect(await page.$(`${modal} button[type=submit]:disabled`)).not.toBeNull()
     await page.click(`${modal} [role=alert] button`)
-    await page.waitForSelector(link)
+    await page.waitForSelector(`${modal} [role=alert]::-p-text(load the people)`)
     await page.click(`${modal} [role=alert] button`)
     await page.waitForSelector(member)
     await page.click(`${modal} [aria-label="What the person you invite can do"]`)
@@ -207,10 +273,13 @@ describe.skipIf(!findBrowserPath())('canvas sharing', () => {
     if (scenario === 'admin') {
       await page.waitForSelector(email)
       await page.click(member)
-      await page.locator('[role=menuitemradio]::-p-text(Can edit)').click()
+      await page.locator(choice('Edit')).click()
+      await page.locator(save).click()
       await expect.poll(() => page.$eval(member, (el) => el.textContent)).toBe('Can edit')
       await page.click(member)
-      await page.locator('[role=menuitem]::-p-text(Remove Mateo García)').click()
+      await page.locator(choice('None')).click()
+      await page.waitForSelector(`${editor} [role=status] ::-p-text(No access)`)
+      await page.locator(remove).click()
       await page.waitForSelector(member, { hidden: true })
     } else {
       expect(await page.$(email)).toBeNull()
@@ -221,20 +290,99 @@ describe.skipIf(!findBrowserPath())('canvas sharing', () => {
     }
   })
 
-  it('shows stronger link access beside a limited invite and existing grants on a phone', async () => {
+  it('does not present an unverified link as restricted on a plain member response', async () => {
+    const page = await pages.open()
+    await share(page, 'legacy')
+    await page.waitForSelector(`${modal} [role=alert] button`)
+    expect(await page.$eval(modal, (el) => el.textContent)).not.toContain('Restricted')
+    expect(await page.$(link)).toBeNull()
+    expect(await page.$(`${modal} button[type=submit]:disabled`)).not.toBeNull()
+  })
+
+  it('uses the current link and withholds management when the creator can only edit through it', async () => {
+    const page = await pages.open()
+    await share(page, 'linkOnly')
+    await page.waitForSelector(`${modal} ::-p-text(Sign in to edit)`)
+    expect(await page.$(link)).toBeNull()
+    expect(await page.$(member)).toBeNull()
+    expect(await page.$(email)).toBeNull()
+    expect(await page.$(workspace)).toBeNull()
+    expect(await page.$(`${modal} input[type=checkbox]`)).toBeNull()
+  })
+
+  it('separates direct access from the link and folder on a small phone', async () => {
     const page = await pages.open()
     await share(page, 'folder', true)
-    await page.waitForSelector(member)
-    const notices = () =>
-      page.$$eval(
-        '[data-slot=modal] [role=status]',
-        (els) => els.filter((el) => el.textContent?.includes('link still allows editing')).length,
-      )
-    expect(await notices()).toBe(2)
+    await page.waitForSelector(`${member}[aria-label$="Can edit · via link"]`)
+    await page.locator(member).click()
+    await page.waitForSelector(`${editor} [data-state=on]::-p-text(View)`)
+    await page.waitForSelector(`${editor} ::-p-text(Folder)`)
+    await page.waitForSelector(`${editor} ::-p-text(Can comment)`)
+    await page.waitForSelector(`${editor} ::-p-text(Canvas link)`)
+    await page.locator(choice('None')).click()
+    await page.waitForSelector(`${editor} [role=status] ::-p-text(Can edit)`)
+    expect(await page.$eval(remove, (button) => button.getBoundingClientRect().bottom <= innerHeight)).toBe(true)
+    expect(await page.$eval(editor, (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(`${member}:focus`)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`${editor} [data-state=on]::-p-text(View)`)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(`${member}:focus`)
     await page.click(`${modal} [aria-label="What the person you invite can do"]`)
     await page.locator('[role=option]::-p-text(Can comment)').click()
-    expect(await notices()).toBe(3)
+    await page.waitForSelector(`${modal} [role=status]::-p-text(link still allows editing)`)
     expect(await page.$eval(modal, (dialog) => dialog.scrollWidth <= dialog.clientWidth)).toBe(true)
+  })
+
+  it('previews the remaining grant, keeps failed changes for retry and reopens with the saved role', async () => {
+    const page = await pages.open()
+    await share(page, 'overlap')
+    const retry = `${editor} button::-p-text(Try again)`
+    const open = async () => {
+      await page.waitForSelector(`${member}[aria-label$="Can edit · via workspace"]`)
+      await page.focus(member)
+      await page.keyboard.press('Enter')
+      await page.waitForSelector(editor)
+    }
+    await open()
+    await page.waitForSelector(`${editor} [data-state=on]::-p-text(View)`)
+    await page.locator(choice('Comment')).click()
+    await page.waitForSelector(`${editor} [role=status] ::-p-text(After saving)`)
+    await page.waitForSelector(`${editor} [role=status] ::-p-text(Can edit)`)
+    await page.locator(save).click()
+    await page.waitForSelector(`${editor} [role=alert]`)
+    await page.waitForSelector(`${editor} [data-state=on]::-p-text(Comment)`)
+    await page.locator(retry).click()
+    await page.waitForSelector(`${modal} [role=status] ::-p-text(Direct access for Mateo García set to “Can comment”)`)
+    await page.waitForSelector(`${member}:focus`)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(modal, { hidden: true })
+    await page.locator('[data-slot="top-bar"] button::-p-text(Share)').click()
+    await open()
+    await page.waitForSelector(`${editor} [data-state=on]::-p-text(Comment)`)
+    await page.locator(choice('None')).click()
+    await page.waitForSelector(`${editor} [role=status] ::-p-text(Can edit)`)
+    await page.locator(remove).click()
+    await page.waitForSelector(`${editor} [role=alert]`)
+    expect(await page.$(member)).not.toBeNull()
+    await page.locator(retry).click()
+    await page.waitForSelector(`${modal} [role=status] ::-p-text(Direct access removed for Mateo García)`)
+    await page.waitForSelector(`${modal} [role=status]:focus ::-p-text(Can edit · via workspace)`)
+    expect(await page.$(member)).toBeNull()
+  })
+
+  it('refreshes a grant that disappeared without submitting an invitation or losing the email draft', async () => {
+    const page = await pages.open()
+    await share(page, 'stale')
+    await page.type(email, 'devon@northwind.test')
+    await page.locator(member).click()
+    await page.locator(choice('Edit')).click()
+    await page.locator(save).click()
+    await page.locator(`${editor} button::-p-text(Refresh people)`).click()
+    await page.waitForSelector(`${modal} button[aria-label^="What Clara"]`)
+    expect(await page.$(member)).toBeNull()
+    expect(await page.$eval(email, (el) => (el as HTMLInputElement).value)).toBe('devon@northwind.test')
   })
 
   it('clears the old folder, public link and gallery when moving to a locked workspace', async () => {
@@ -247,6 +395,7 @@ describe.skipIf(!findBrowserPath())('canvas sharing', () => {
     expect(await page.$eval(link, (el) => el.textContent)).toBe('Restricted')
     expect(await page.$(`${modal} input[type=checkbox]`)).toBeNull()
     expect(await page.$eval(workspace, (el) => el.textContent)).toBe('Archive')
+    await page.waitForSelector(`${member}[aria-label$="Can view"]`)
     expect(await page.$eval(modal, (el) => el.textContent)).not.toContain('Campaign')
     expect(await page.$eval(modal, (el) => el.textContent)).not.toContain('link still allows')
   })

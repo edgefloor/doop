@@ -156,8 +156,12 @@ export async function accessOn(userId: string, canvasId: string): Promise<[Perso
   return [person.access, access]
 }
 
-/** Several people's access, read now (never from the cache): four queries whatever their number. */
-export async function readPeopleAccess(userIds: readonly string[]): Promise<Map<string, PersonAccess>> {
+/** Several people's access, read now (never from the cache): four queries whatever their number.
+ *  Share only needs memberships and folders in the canvas's own workspace. */
+export async function readPeopleAccess(
+  userIds: readonly string[],
+  workspaceId?: string,
+): Promise<Map<string, PersonAccess>> {
   const ids = [...new Set(userIds)]
   const found = new Map<string, PersonAccess>(
     ids.map((userId) => [userId, { userId, workspaces: new Map(), folders: new Map(), grants: new Map() }]),
@@ -171,7 +175,13 @@ export async function readPeopleAccess(userIds: readonly string[]): Promise<Map<
     })
     .from(t.workspaceMembers)
     .innerJoin(t.workspaces, eq(t.workspaces.id, t.workspaceMembers.workspaceId))
-    .where(and(inArray(t.workspaceMembers.userId, ids), env.TONDO_HOSTED ? activeSeat() : undefined))
+    .where(
+      and(
+        inArray(t.workspaceMembers.userId, ids),
+        workspaceId === undefined ? undefined : eq(t.workspaceMembers.workspaceId, workspaceId),
+        env.TONDO_HOSTED ? activeSeat() : undefined,
+      ),
+    )
   const workspaceIds = [...new Set(memberships.map((m) => m.workspaceId))]
   if (!workspaceIds.length) return found
   const groupsOf = db

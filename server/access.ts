@@ -439,10 +439,39 @@ export async function ownsCanvas(userId: string | undefined, canvas: Canvas): Pr
  *  work done in its space. */
 export async function canManageCanvas(userId: string | undefined, canvas: Canvas): Promise<boolean> {
   if (!userId) return false
-  const [person, access] = await both(userId, canvas)
+  return managesFrom(...(await both(userId, canvas)))
+}
+
+function managesFrom(person: PersonAccess | undefined, access: CanvasAccess | undefined): boolean {
   if (env.TONDO_HOSTED) return ownsFrom(person, access)
   const role = access?.workspaceId ? person?.workspaces.get(access.workspaceId) : undefined
   return (!!role && role !== 'member') || ownsFrom(person, access)
+}
+
+type InheritedAccess = { source: 'workspace' | 'folder'; role: CanvasRole }
+
+/** Only self-hosted managers see what each invitee keeps through the workspace,
+ *  independent of their invitation and the share link. A missing entry is undisclosed. */
+export async function canvasSharing(userId: string, canvasId: string) {
+  const [viewer, access] = await accessOn(userId, canvasId)
+  if (!access || !roleFrom(viewer, access)) return
+  const canManage = !env.TONDO_HOSTED && managesFrom(viewer, access)
+  const inherited = new Map<string, InheritedAccess | null>()
+  const linkAccess = env.TONDO_HOSTED ? 'none' : (sharedLinkLevel(access) ?? 'none')
+  const { ownerId, invites, workspaceId, folderId } = access
+  const sharing = { ownerId, invites, canManage, linkAccess, inherited }
+  if (!canManage) return sharing
+  if (!workspaceId) {
+    for (const id of invites.keys()) inherited.set(id, null)
+    return sharing
+  }
+  const people = await readPeopleAccess([...invites.keys()], workspaceId)
+  for (const [id, person] of people) {
+    const role = workspaceRoleOn(person, access)
+    const source = folderId && person.workspaces.get(workspaceId) === 'member' ? 'folder' : 'workspace'
+    inherited.set(id, role ? { source, role: canvasRoleOf(role) } : null)
+  }
+  return sharing
 }
 
 /* ---- folders ---- */
