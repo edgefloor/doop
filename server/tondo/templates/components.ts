@@ -1,17 +1,25 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { USE_TAG, type ComponentDef } from '../../../shared/components.ts'
+import type { ComponentDef } from '../../../shared/components.ts'
 import { isRecord } from '../../../shared/frameCommands.ts'
 import { TONDO_ATTR } from '../../../shared/tondoAttrs.ts'
 import type { Frame } from '../../../shared/types.ts'
-import { attrOf, kidsOf, partsOfShared, rootFragment } from '../../componentEngine.ts'
+import {
+  attrOf,
+  contextOfDefs,
+  kidsOf,
+  partsOfShared,
+  rootFragment,
+  splice,
+  useAssignments,
+} from '../../componentEngine.ts'
 
-const markers = new RegExp(`<${USE_TAG}\\b|${TONDO_ATTR.instance}|${TONDO_ATTR.component}`, 'i')
+const markers = new RegExp(`${TONDO_ATTR.instance}|${TONDO_ATTR.component}`, 'i')
 
 /** A subset shares only selected mains and the components its contents use.
  * Inspect actual elements, never examples in text, scripts or unrelated attributes. */
 export function requiredComponents(components: ComponentDef[], frames: Frame[], frameIds: ReadonlySet<string>) {
   const byId = new Map(components.map((def) => [def.id, def]))
-  const byName = new Map(components.map((def) => [def.name.toLowerCase(), def]))
+  const ctx = contextOfDefs(() => components)
   const keep = new Set<ComponentDef>()
   const markup = frames.map((frame) => frame.html)
 
@@ -23,20 +31,9 @@ export function requiredComponents(components: ComponentDef[], frames: Frame[], 
     return def
   }
 
-  // Expanded markers always hold IDs. Only compact uses and swaps also accept names.
-  function resolve(ref: string | undefined) {
-    if (ref) return byId.get(ref) ?? byName.get(ref.trim().toLowerCase())
-  }
-
   // A hidden child has no rendered marker. Its swap and any assignments
   // inside it survive on the owner, keyed by parts of that owner's template.
-  function followOverrides(owner: ComponentDef, raw: string) {
-    let parts: unknown
-    try {
-      parts = JSON.parse(raw)
-    } catch {
-      return
-    }
+  function followOverrides(owner: ComponentDef, parts: unknown) {
     const pending = [{ owner, parts }]
     while (pending.length) {
       const current = pending.pop()!
@@ -46,8 +43,8 @@ export function requiredComponents(components: ComponentDef[], frames: Frame[], 
         const target = template.get(key)
         if (!target || !isRecord(part)) continue
         if (target.isUse) {
-          const swap = typeof part.swap === 'string' ? resolve(part.swap) : undefined
-          const child = include(swap ?? resolve(attrOf(target.el, 'component')))
+          const swap = typeof part.swap === 'string' ? ctx.find(part.swap) : undefined
+          const child = include(swap ?? ctx.find(attrOf(target.el, 'component') ?? ''))
           if (child && isRecord(part.use)) pending.push({ owner: child, parts: part.use.parts })
         } else if (typeof part.html === 'string') markup.push(part.html)
         else if (target.isSlot && typeof part.slot === 'string') markup.push(part.slot)
@@ -56,15 +53,30 @@ export function requiredComponents(components: ComponentDef[], frames: Frame[], 
   }
 
   function follow(html: string) {
+    // Consume a whole reference together. The HTML parser alone would
+    // treat a self-closing use as the parent of its following siblings.
+    const uses = []
+    for (const { start, end, def, parts } of useAssignments(html, ctx)) {
+      include(def)
+      if (def && parts) followOverrides(def, parts)
+      uses.push({ start, end, text: ' ' })
+    }
     if (!markers.test(html)) return
-    const nodes = kidsOf(rootFragment(html))
+    const nodes = kidsOf(rootFragment(uses.length ? splice(html, uses) : html))
     while (nodes.length) {
       const el = nodes.pop()!
       include(byId.get(attrOf(el, TONDO_ATTR.component) ?? ''))
-      const use = el.tagName === USE_TAG
-      const owner = include(use ? resolve(attrOf(el, 'component')) : byId.get(attrOf(el, TONDO_ATTR.instance) ?? ''))
-      const raw = attrOf(el, use ? 'overrides' : TONDO_ATTR.overrides)
-      if (owner && raw) followOverrides(owner, raw)
+      const owner = include(byId.get(attrOf(el, TONDO_ATTR.instance) ?? ''))
+      const raw = attrOf(el, TONDO_ATTR.overrides)
+      if (owner && raw) {
+        let parts: unknown
+        try {
+          parts = JSON.parse(raw)
+        } catch {
+          // The renderer also ignores malformed override JSON.
+        }
+        if (parts) followOverrides(owner, parts)
+      }
       const content = el.tagName === 'template' && 'content' in el ? (el as Tree.Template).content : el
       for (const child of kidsOf(content)) nodes.push(child)
     }

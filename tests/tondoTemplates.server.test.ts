@@ -198,9 +198,7 @@ async function publishAndCopyFrame(canvasId: string, frame: { id: string; pageId
   }
 }
 
-it('keeps private definitions and assets out of selections with unrelated HTML attributes', async () => {
-  const source = await ok(owner.post('/api/canvases', { name: 'Plans' }))
-  const url = '/api/canvases/' + source.id
+async function privatePricing(url: string) {
   const image = await ok(
     owner.req(url + '/assets', {
       method: 'POST',
@@ -210,6 +208,27 @@ it('keeps private definitions and assets out of selections with unrelated HTML a
   )
   await component(url, 'Rate', `<span>Internal rate<img src="${image.url}"></span>`)
   await component(url, 'Pricing', '<section><tondo-use component="Rate"></tondo-use></section>')
+}
+
+async function revealPart(copy: Canvas): Promise<string> {
+  // Edit only the hidden flag in the copy’s own compact reference.
+  const frame = copy.frames[0]!
+  const reference = compactDocument(
+    frame.html,
+    contextOfDefs(() => copy.components!),
+  )
+  expect(reference).toContain('<tondo-use')
+  const html = reference.replace('&quot;hidden&quot;:true', '&quot;hidden&quot;:false')
+  expect(html).not.toBe(reference)
+  await ok(owner.patch('/api/frames/' + frame.id, { html }))
+  const edited = await ok(owner.get('/api/canvases/' + copy.id))
+  return edited.frames[0].html
+}
+
+it('keeps private definitions and assets out of selections with unrelated HTML attributes', async () => {
+  const source = await ok(owner.post('/api/canvases', { name: 'Plans' }))
+  const url = '/api/canvases/' + source.id
+  await privatePricing(url)
   await ok(owner.post(url + '/frames', { name: 'Draft', html: '<tondo-use component="Pricing"></tondo-use>' }))
   const frame = await ok(
     owner.post(url + '/frames', {
@@ -268,19 +287,45 @@ it('preserves a hidden nested swap and its dependencies when publishing or copyi
     }
     expect(html).not.toContain('<tondo-use')
   }
-  // Edit just the hidden flag in the copy’s own compact reference. Neither
-  // replacement ID nor any of their markup is supplied by the source again.
-  const profile = copy.frames[0]!
-  const reference = compactDocument(
-    profile.html,
-    contextOfDefs(() => copy.components!),
+  const revealed = await revealPart(copy)
+  expect(revealed).toContain('Gold star')
+  expect(revealed).not.toContain('Default')
+})
+
+it('follows only the compact uses that can render when hidden HTML is revealed', async () => {
+  const source = await ok(owner.post('/api/canvases', { name: 'Details' }))
+  const url = '/api/canvases/' + source.id
+  await privatePricing(url)
+  await component(url, 'Badge', '<em>Member</em>')
+  await component(url, 'Star', '<i>Gold star</i>')
+  await component(url, 'Award', '<strong><tondo-use component="Star"></tondo-use></strong>')
+  await component(url, 'Label', '<small>Winner</small>')
+  await component(url, 'Row', '<div><span data-tondo-slot="name"></span></div>')
+  await component(url, 'Panel', '<article><div data-tondo-part="details"></div></article>')
+  const html = [
+    '<tondo-use component="Badge"><tondo-use component="Pricing"></tondo-use></tondo-use>',
+    '<tondo-use component=Award/>',
+    '<tondo-use component="Row"><template slot="name"><tondo-use component="Label"></tondo-use></template></tondo-use>',
+  ].join('')
+  const overrides = JSON.stringify({ details: { hidden: true, html } })
+  const frame = await ok(
+    owner.post(url + '/frames', {
+      name: 'Summary',
+      html: `<tondo-use component="Panel" overrides='${overrides}'></tondo-use>`,
+    }),
   )
-  expect(reference).toContain('<tondo-use')
-  const html = reference.replace('&quot;hidden&quot;:true', '&quot;hidden&quot;:false')
-  await ok(owner.patch('/api/frames/' + profile.id, { html }))
-  const edited = await ok(owner.get('/api/canvases/' + copy.id))
-  expect(edited.frames[0].html).toContain('Gold star')
-  expect(edited.frames[0].html).not.toContain('Default')
+  const { selected, selectedFiles, copy } = await publishAndCopyFrame(source.id, frame)
+  expect(selectedFiles).toEqual([])
+  expect(await server.sql(`SELECT ext FROM assets WHERE canvas_id = '${copy.id}'`)).toEqual([])
+  for (const canvas of [selected, copy]) {
+    expect
+      .soft(canvas.components?.map((def) => def.name).sort())
+      .toEqual(['Award', 'Badge', 'Label', 'Panel', 'Row', 'Star'])
+    expect.soft(JSON.stringify(canvas)).not.toContain('Internal rate')
+  }
+  const revealed = await revealPart(copy)
+  for (const text of ['Member', 'Gold star', 'Winner']) expect(revealed).toContain(text)
+  expect(revealed).not.toContain('Internal rate')
 })
 
 it('previews only published metadata and copies reviewed pages and frames from that exact version', async () => {
