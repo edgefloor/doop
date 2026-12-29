@@ -38,6 +38,14 @@ import { readCanvasLayout, singleRightColumn } from '../hooks/use-mobile'
 
 export type PanelTab = 'tasks' | 'comments' | 'activity' | 'memory'
 
+interface CommentFilters {
+  query: string
+  pageOnly: boolean
+  filter: 'open' | 'resolved'
+}
+
+const DEFAULT_COMMENT_FILTERS: CommentFilters = { query: '', pageOnly: false, filter: 'open' }
+
 export interface CommentReplyDraft {
   text: string
   mentions: readonly Mentionable[]
@@ -249,6 +257,9 @@ export interface State {
     | { view: Viewport; pageId: string; at: number }
     | null
   openCommentThreadId: string | null
+  /** A search result can open at an earlier message instead of the newest reply. */
+  commentTargetId: string | null
+  commentFilters: CommentFilters
   /** a request for a frame to enter image crop mode on one of its layers (from the Image popover) */
   cropRequest: { frameId: string; selector: string; at: number } | null
   /** when the "Design it" composer in the Agents tab was last asked to take
@@ -383,7 +394,8 @@ export interface State {
   requestFlyTo(frameId: string, focus?: 'result' | 'selection'): void
   /** glide the camera to a world point at the current zoom (a peer's cursor) */
   requestFlyToPoint(x: number, y: number): void
-  setOpenCommentThread(id: string | null): void
+  setOpenCommentThread(id: string | null, messageId?: string): void
+  setCommentFilters(change: Partial<CommentFilters>): void
   /** open crop mode on an image layer in its owning frame */
   requestImageCrop(frameId: string, selector: string): void
   clearCropRequest(): void
@@ -549,9 +561,12 @@ const UNFOLLOW = { following: null, followedAgent: null }
 function withComments(state: State, comments: ElementComment[]) {
   const live = (id: string) => comments.some((c) => c.id === id && !c.parentId && !c.resolvedAt)
   const open = state.openCommentThreadId
+  const root = open ? comments.find((c) => c.id === open && !c.parentId) : undefined
+  const resolved = root?.resolvedAt && !state.comments.find((c) => c.id === open)?.resolvedAt
   return {
     comments,
-    openCommentThreadId: open && comments.some((c) => c.id === open && !c.parentId) ? open : null,
+    openCommentThreadId: root?.id ?? null,
+    ...(resolved && { commentFilters: { ...state.commentFilters, filter: 'resolved' as const } }),
     commentReplyDrafts: Object.fromEntries(Object.entries(state.commentReplyDrafts).filter(([id]) => live(id))),
   }
 }
@@ -572,6 +587,7 @@ export const useStore = create<State>((set, get) => ({
   feedback: [],
   comments: [],
   commentReplyDrafts: {},
+  commentFilters: DEFAULT_COMMENT_FILTERS,
   decisions: [],
   proposals: [],
   panelTab: 'tasks',
@@ -581,6 +597,7 @@ export const useStore = create<State>((set, get) => ({
   flyTo: null,
   followedAgent: null,
   openCommentThreadId: null,
+  commentTargetId: null,
   cropRequest: null,
   composerFocusAt: 0,
   composerDrafts: {},
@@ -650,8 +667,10 @@ export const useStore = create<State>((set, get) => ({
           !canvasPages(canvas).some((p) => p.id === s.findOrigin?.pageId) && { findOrigin: null }),
         ...(canvas?.id !== s.canvas?.id && {
           commentReplyDrafts: {},
+          commentFilters: DEFAULT_COMMENT_FILTERS,
           lastComparison: undefined,
           openCommentThreadId: null,
+          commentTargetId: null,
           flyTo: null,
           find: null,
           findOrigin: null,
@@ -717,7 +736,9 @@ export const useStore = create<State>((set, get) => ({
        each page's camera) still reads the outgoing page's camera */
     set({
       activePageId: id,
+      flyTo: null,
       openCommentThreadId: null,
+      commentTargetId: null,
       selectedId: null,
       selectedIds: [],
       selectedElement: null,
@@ -758,7 +779,9 @@ export const useStore = create<State>((set, get) => ({
         ...(s.findOrigin && !pages.some((p) => p.id === s.findOrigin?.pageId) && { findOrigin: null }),
         ...(activePageId !== s.activePageId
           ? {
+              flyTo: null,
               openCommentThreadId: null,
+              commentTargetId: null,
               selectedId: null,
               selectedIds: [],
               selectedElement: null,
@@ -816,7 +839,11 @@ export const useStore = create<State>((set, get) => ({
     const leader = following ? get().presences[following] : undefined
     const pageId = following ? get().peerViewports[following]?.pageId : undefined
     if (pageId) get().setActivePage(pageId)
-    set({ following: leader || !following ? following : null, followedAgent: leader?.kind === 'agent' ? leader : null })
+    set({
+      following: leader?.clientId ?? null,
+      followedAgent: leader?.kind === 'agent' ? leader : null,
+      ...(leader && { flyTo: null }),
+    })
   },
   setViewportFollowing: (viewport) => useCamera.setState({ viewport, source: 'follow' }),
   setCursor: (clientId, x, y) => set((s) => ({ cursors: { ...s.cursors, [clientId]: { x, y } } })),
@@ -1080,14 +1107,30 @@ export const useStore = create<State>((set, get) => ({
   },
   setLimitWall: (limitWall) => set({ limitWall }),
   allowanceChanged: () => set((s) => ({ allowanceVersion: s.allowanceVersion + 1 })),
+  /* Hand the camera over when the jump is requested. A queued follow step could
+     otherwise move it before the first animation frame and cancel the jump. */
   requestFlyTo: (frameId, focus) => {
     const s = get()
     const frame = s.canvas?.frames.find((f) => f.id === frameId)
-    if (frame && s.canvas) s.setActivePage(framePageId(s.canvas, frame))
-    set({ flyTo: { frameId, at: Date.now(), focus } })
+    if (!frame || !s.canvas) return
+    s.setActivePage(framePageId(s.canvas, frame))
+    set({ ...UNFOLLOW, flyTo: { frameId, at: Date.now(), focus } })
   },
-  requestFlyToPoint: (x, y) => set({ flyTo: { point: { x, y }, at: Date.now() } }),
-  setOpenCommentThread: (id) => set({ openCommentThreadId: id }),
+  requestFlyToPoint: (x, y) => set({ ...UNFOLLOW, flyTo: { point: { x, y }, at: Date.now() } }),
+  /* A pin opens in place. Let the reader stay there when the other person moves. */
+  setOpenCommentThread: (id, messageId) =>
+    set((s) => ({
+      openCommentThreadId: id,
+      commentTargetId: messageId ?? null,
+      ...(id && {
+        commentFilters: {
+          ...s.commentFilters,
+          filter: s.comments.find((c) => c.id === id)?.resolvedAt ? 'resolved' : 'open',
+        },
+      }),
+      ...(id && s.following && UNFOLLOW),
+    })),
+  setCommentFilters: (change) => set((s) => ({ commentFilters: { ...s.commentFilters, ...change } })),
   requestImageCrop: (frameId, selector) => set({ cropRequest: { frameId, selector, at: Date.now() } }),
   clearCropRequest: () => set({ cropRequest: null }),
   requestComposerFocus: () => set({ composerFocusAt: Date.now() }),
@@ -1237,7 +1280,7 @@ export const useStore = create<State>((set, get) => ({
     s.closeFind()
     s.select(null)
     s.setActivePage(origin.pageId)
-    set({ findOrigin: null, flyTo: { pageId: origin.pageId, view: origin.viewport, at: Date.now() } })
+    set({ ...UNFOLLOW, findOrigin: null, flyTo: { pageId: origin.pageId, view: origin.viewport, at: Date.now() } })
   },
   closeFind: () => set((s) => (s.find ? (s.find.panelWasShut ? LAYERS_CLOSED : { find: null }) : s)),
   setFindQuery: (findQuery) => set({ findQuery }),

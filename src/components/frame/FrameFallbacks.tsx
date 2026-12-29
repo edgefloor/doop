@@ -1,6 +1,7 @@
-import type { Frame } from '../../../shared/types'
+import type { ElementComment, Frame } from '../../../shared/types'
 import { useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
+import { CanvasThread, CommentPin } from '../CommentPopovers'
 import { ErrorFallback } from '../ui/error-boundary'
 import { EyeClosedIcon } from '../ui/icons'
 
@@ -10,18 +11,40 @@ import { EyeClosedIcon } from '../ui/icons'
    these expressions exactly. */
 const COUNTER_SCALE = '[transform:scale(min(calc(1/var(--zoom,1)),2.4))]'
 
-/** A hidden frame's place on the stage: nothing, unless it is selected —
+/** A hidden frame's place on the stage: nothing, unless selected or reviewing a comment —
  *  then a dashed box with its name, so a pick from the Layers panel still
  *  shows where the frame sits. It takes no pointer events: there is nothing
  *  to drag, and the eye in the Layers panel is the way back. */
 export function HiddenFrameView({ frame, stack }: { frame: Frame; stack?: number }) {
   const selected = useStore((s) => s.selectedIds.includes(frame.id))
-  if (!selected) return null
+  const root = useStore((s) =>
+    s.openCommentThreadId
+      ? s.comments.find((c) => c.id === s.openCommentThreadId && c.frameId === frame.id && !c.parentId)
+      : undefined,
+  )
+  const comments = useStore((s) => (root ? s.comments : null))
+  if (!selected && !root) return null
+  const thread: [ElementComment, ...ElementComment[]] | null =
+    root && comments ? [root, ...comments.filter((c) => c.parentId === root.id).sort((a, b) => a.at - b.at)] : null
   return (
     <div
       className="pointer-events-none absolute"
       style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, zIndex: stack }}
     >
+      {thread && (
+        <div data-comment-ui>
+          <CommentPin
+            thread={thread}
+            fixed
+            open
+            left={frame.width / 2}
+            top={frame.height / 2}
+            onToggle={() => useStore.getState().setOpenCommentThread(null)}
+          >
+            <CanvasThread thread={thread} />
+          </CommentPin>
+        </div>
+      )}
       <div
         className={cn(
           'absolute -top-[26px] left-0 flex origin-bottom-left items-center gap-1.5 whitespace-nowrap text-label/4.5 font-semibold text-ink-faint',

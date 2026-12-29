@@ -1,6 +1,6 @@
 import { agentDisplayName, commentAuthor } from '../lib/roleDisplayName'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { colorFor } from '../../shared/types'
+import { memo, useEffect, useMemo, useRef } from 'react'
+import { colorFor, type ElementComment } from '../../shared/types'
 import { Avatar } from './ui/avatar'
 import { useCommentReply } from '../hooks/use-comment-reply'
 import { readCanvasLayout } from '../hooks/use-mobile'
@@ -9,13 +9,23 @@ import { useThreadActions } from './useThreadActions'
 import { timeAgo } from '../lib/time'
 import { isComposingEnter } from '../lib/keys'
 import { isCanvasComment } from '../../shared/comments'
-import { pageThreads, threadState, type CommentThreadGroup, type ThreadState } from '../lib/comments'
+import { canvasThreads, matchThread, threadState, type CommentThreadGroup } from '../lib/comments'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
 import { Pressable } from './ui/pressable'
 import { PanelBody } from './ui/panel'
-import { CheckIcon, LinkIcon } from './ui/icons'
+import { SearchField } from './ui/search-field'
+import { MenuButton } from './ui/menu-button'
+import { IconButton } from './ui/icon-button'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+} from './ui/dropdown-menu'
+import { CheckIcon, ChevronRightIcon, LinkIcon, XIcon } from './ui/icons'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
 import { MentionText, useMentionPicker } from './MentionPicker'
 import { copyCommentLink } from '../lib/commentLink'
@@ -24,33 +34,32 @@ import { useT } from '../lib/i18n'
 
 const emptyNote = 'px-4 py-6 text-center text-label text-ink-faint'
 
-/** Every comment thread on the current page — pinned to a frame or to the
- *  canvas itself — open ones first. Clicking a thread flies to its pin and
- *  opens it; replying and resolving work from here too, so a review pass
- *  never has to hunt pins across the canvas. */
+/* The sheet closes when a phone opens a pin. Keep the search and scope with
+   this canvas so reopening it returns to the same set of conversations. */
 export function CommentsPanel() {
   const comments = useStore((s) => s.comments)
   const canvas = useStore((s) => s.canvas)
   const activePageId = useStore((s) => s.activePageId)
   const openId = useStore((s) => s.openCommentThreadId)
   const canComment = useStore(canCommentOpenCanvas)
-  const [filter, setFilter] = useState<ThreadState>('open')
+  const { query, pageOnly, filter } = useStore((s) => s.commentFilters)
+  const update = useStore((s) => s.setCommentFilters)
+  const field = useRef<HTMLInputElement>(null)
   const t = useT()
+  const multiple = (canvas?.pages?.length ?? 0) > 1
+  const threads = useMemo(() => canvasThreads(comments, canvas), [comments, canvas])
+  const needle = query.trim()
+  const results = useMemo(() => {
+    const matches = { open: [] as ThreadMatch[], resolved: [] as ThreadMatch[] }
+    for (const thread of threads) {
+      if (pageOnly && activePageId && thread.page.id !== activePageId) continue
+      const message = matchThread(thread, needle)
+      if (message) matches[threadState(thread)].push({ thread, message })
+    }
+    return matches
+  }, [threads, pageOnly, activePageId, needle])
 
-  const threads = useMemo(() => pageThreads(comments, canvas, activePageId), [comments, canvas, activePageId])
-  const current = threads.find((thread) => thread.root.id === openId)
-  const selected = current && threadState(current)
-  const [seen, setSeen] = useState<string>()
-  const key = current && `${current.root.id}:${selected}`
-  if (seen !== key) {
-    setSeen(key)
-    if (selected) setFilter(selected)
-  }
-  const counts = { open: 0, resolved: 0 }
-  for (const thread of threads) counts[threadState(thread)] += 1
-  const shown = threads.filter((thread) => threadState(thread) === filter)
-
-  if (threads.length === 0) {
+  if (!threads.length) {
     return (
       <PanelBody className="py-2">
         <div className={emptyNote}>{canComment ? t('stage.noComments') : t('stage.noCommentsViewer')}</div>
@@ -59,23 +68,94 @@ export function CommentsPanel() {
   }
 
   return (
-    <PanelBody className="pb-2">
-      {/* the same quiet segmented switch as the panel's own tabs */}
-      <div role="group" aria-label={t('stage.commentFilter')} className="flex gap-0.5 px-3 pt-2 pb-1">
-        <FilterTab active={filter === 'open'} count={counts.open} onClick={() => setFilter('open')}>
+    <>
+      <div className="flex items-center gap-1 px-2.5 pt-2">
+        <SearchField
+          ref={field}
+          className="min-w-0 flex-1 phone:h-10"
+          placeholder={t('stage.searchComments')}
+          aria-label={t('stage.searchComments')}
+          value={query}
+          onChange={(e) => update({ query: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
+              e.stopPropagation()
+              update({ query: '' })
+            }
+          }}
+          trailing={
+            query && (
+              <IconButton
+                size="sm"
+                className="-mr-1.5 phone:size-9"
+                aria-label={t('rail.clearSearch')}
+                onClick={() => {
+                  update({ query: '' })
+                  field.current?.focus()
+                }}
+              >
+                <XIcon size={13} />
+              </IconButton>
+            )
+          }
+        />
+        {multiple && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <MenuButton variant="quiet" className="phone:h-10">
+                {t(pageOnly ? 'stage.thisPage' : 'stage.allPages')}
+              </MenuButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent width="sm">
+              <DropdownMenuRadioGroup
+                value={pageOnly ? 'page' : 'all'}
+                onValueChange={(scope) => update({ pageOnly: scope === 'page' })}
+              >
+                <DropdownMenuRadioItem value="all">{t('stage.allPages')}</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="page">{t('stage.thisPage')}</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+      <div role="group" aria-label={t('stage.commentFilter')} className="flex gap-0.5 px-2.5 pt-2 pb-1">
+        <FilterTab active={filter === 'open'} count={results.open.length} onClick={() => update({ filter: 'open' })}>
           {t('stage.filterOpen')}
         </FilterTab>
-        <FilterTab active={filter === 'resolved'} count={counts.resolved} onClick={() => setFilter('resolved')}>
+        <FilterTab
+          active={filter === 'resolved'}
+          count={results.resolved.length}
+          onClick={() => update({ filter: 'resolved' })}
+        >
           {t('stage.filterResolved')}
         </FilterTab>
       </div>
-      {shown.length === 0 ? (
-        <div className={emptyNote}>{t(filter === 'open' ? 'stage.noOpenThreads' : 'stage.noResolvedThreads')}</div>
-      ) : (
-        shown.map((thread) => <ThreadRow key={thread.root.id} thread={thread} active={thread === current} />)
-      )}
-    </PanelBody>
+      <PanelBody className="pb-2">
+        {results[filter].length === 0 ? (
+          <div role="status" className={emptyNote}>
+            {needle
+              ? t('stage.noMatchingComments')
+              : t(filter === 'open' ? 'stage.noOpenThreads' : 'stage.noResolvedThreads')}
+          </div>
+        ) : (
+          results[filter].map(({ thread, message }) => (
+            <ThreadRow
+              key={thread.root.id}
+              thread={thread}
+              active={thread.root.id === openId}
+              showPage={multiple && !pageOnly}
+              match={needle ? message : undefined}
+            />
+          ))
+        )}
+      </PanelBody>
+    </>
   )
+}
+
+interface ThreadMatch {
+  thread: CommentThreadGroup
+  message: ElementComment
 }
 
 function FilterTab({
@@ -109,13 +189,25 @@ function FilterTab({
 /** One thread, in the same shape as a task row: who and when on the first
  *  line, the comment under it, then where it is pinned and how many replies.
  *  Open threads carry a reply field and a Resolve action. */
-function ThreadRow({ thread, active }: { thread: CommentThreadGroup; active: boolean }) {
+const ThreadRow = memo(function ThreadRow({
+  thread,
+  active,
+  showPage,
+  match,
+}: {
+  thread: CommentThreadGroup
+  active: boolean
+  showPage: boolean
+  match?: ElementComment
+}) {
   const { root, frame } = thread
   const resolved = threadState(thread) === 'resolved'
   /* a view link reads threads; it neither replies nor resolves */
   const canComment = useStore(canCommentOpenCanvas)
   const t = useT()
   const last = thread.replies.at(-1)
+  const preview = match?.parentId ? match : resolved ? undefined : last
+  const page = showPage ? thread.page.name : undefined
   const row = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (active) row.current?.scrollIntoView({ block: 'nearest' })
@@ -138,7 +230,7 @@ function ThreadRow({ thread, active }: { thread: CommentThreadGroup; active: boo
       s.requestFlyToPoint(root.x, root.y)
     }
     if (readCanvasLayout() === 'phone') s.setAgentsOpen(false)
-    s.setOpenCommentThread(root.id)
+    s.setOpenCommentThread(root.id, match?.id)
   }
 
   return (
@@ -161,7 +253,14 @@ function ThreadRow({ thread, active }: { thread: CommentThreadGroup; active: boo
               focus="none"
               className="absolute inset-0 -z-10 rounded-control"
               aria-current={active || undefined}
-              aria-label={`${commentAuthor(root)}: ${root.text}`}
+              aria-label={[
+                `${commentAuthor(root)}: ${root.text}`,
+                match?.parentId && `${commentAuthor(match)}: ${match.text}`,
+                page,
+                frame?.name,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             />
             <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
               <Avatar name={commentAuthor(root)} color={colorFor(root.from)} size={18} />
@@ -175,18 +274,24 @@ function ThreadRow({ thread, active }: { thread: CommentThreadGroup; active: boo
             <span className={cn('col-span-2 min-w-0 break-words pl-[24px] text-ink-soft', !resolved && 'line-clamp-3')}>
               <MentionText text={root.text} />
             </span>
-            {!resolved && last && (
+            {preview && (
               <span className="col-span-2 ml-[24px] my-1 line-clamp-2 min-w-0 border-l-2 border-line pl-2 break-words text-ink-soft">
-                <b className="font-medium text-ink">{commentAuthor(last)}</b> <MentionText text={last.text} />
+                <b className="font-medium text-ink">{commentAuthor(preview)}</b> <MentionText text={preview.text} />
               </span>
             )}
-            {(frame || resolved || last) && (
+            {(page || frame || resolved || last) && (
               <span className="col-span-2 flex min-w-0 items-center gap-[7px] pl-[24px] text-caption text-ink-faint">
                 {resolved && (
                   <span className="grid size-3 flex-none place-items-center rounded-full bg-ink text-paper">
                     <CheckIcon className="size-[8px]" strokeWidth={2.4} />
                   </span>
                 )}
+                {page && (
+                  <span className="min-w-0 truncate" title={page}>
+                    {page}
+                  </span>
+                )}
+                {page && frame && <ChevronRightIcon size={11} className="-mx-1 shrink-0" />}
                 {frame && (
                   <span className="min-w-0 truncate" title={frame.name}>
                     {frame.name}
@@ -194,13 +299,13 @@ function ThreadRow({ thread, active }: { thread: CommentThreadGroup; active: boo
                 )}
                 {!resolved && last && (
                   <span className="shrink-0">
-                    {frame && '· '}
+                    {(page || frame) && '· '}
                     {t('stage.replies', { count: thread.replies.length })}
                   </span>
                 )}
                 {resolved && root.resolvedBy && (
                   <span className="min-w-0 truncate">
-                    {frame ? '· ' : ''}
+                    {page || frame ? '· ' : ''}
                     {t('stage.resolvedBy', { name: agentDisplayName(root.resolvedBy) })}
                   </span>
                 )}
@@ -298,4 +403,4 @@ function ThreadRow({ thread, active }: { thread: CommentThreadGroup; active: boo
       )}
     </div>
   )
-}
+})
