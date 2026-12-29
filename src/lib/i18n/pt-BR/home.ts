@@ -85,6 +85,7 @@ export const home: Catalog['home'] = {
   moveToTrash: 'Mover para a lixeira',
   trashHint: 'Oculta só para sua conta neste navegador. Outras pessoas mantêm o acesso.',
   trashed: 'Movido para a lixeira deste navegador',
+  restoreUnavailable: 'Este canvas foi excluído ou você perdeu o acesso.',
   restored: 'Restaurado na página inicial',
   temporaryChange: 'Só até recarregar a página',
   sortHidden: 'Ocultados recentemente',

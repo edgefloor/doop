@@ -1,4 +1,4 @@
-import { checkPropertyCommit } from './propertyCommit.ts'
+import { checkCanvasDeletion, checkPropertyCommit } from './propertyCommit.ts'
 import { CanvasLifecycle, type HoldScope, type PageScope, framesOf } from './canvasLifecycle.ts'
 import { upsertTokens, keepThemes, moveTheme } from './tokenState.ts'
 import type { PrintColor } from '../shared/printColors.ts'
@@ -265,6 +265,7 @@ class Store {
   /** Put these fields of the canvas back if the transaction is undone. `deep` for the ones
    *  whose items are changed in place (tokens, guideline docs). */
   private remember(c: Canvas, keys: readonly (keyof Canvas)[], deep = false) {
+    checkCanvasDeletion(c.id)
     if (!inTransaction()) return
     const fields = c as unknown as Record<string, unknown>
     const before = keys.map((key) => {
@@ -1359,6 +1360,7 @@ class Store {
     const next = [...canvasPages(canvas)]
     const at = next.findIndex((candidate) => candidate.id === source.id)
     next.splice(at === -1 ? next.length : at + 1, 0, page)
+    checkCanvasDeletion(canvasId)
     await persist.savePageCopy(
       {
         ...canvas,
@@ -1869,6 +1871,9 @@ class Store {
       if (replaced) c.components![now] = replaced
       else c.components!.splice(now, 1)
     })
+    // A library sync can change only the definition, leaving all frame and token stamps alone.
+    this.touchCanvas(c, nextVersion(Date.now(), c.updatedAt))
+    this.saveCanvasLater(c)
     /* a definition replaced again before the commit was never the stored one */
     afterCommit(() => {
       if (this.canvases.get(canvasId) !== c || !c.components?.includes(def)) return
@@ -1885,6 +1890,8 @@ class Store {
     requireFeeder(canvasId, 'store.deleteComponent')
     bumpStyle(canvasId, componentDependency(id))
     const [removed] = c.components.splice(at, 1)
+    this.touchCanvas(c, nextVersion(Date.now(), c.updatedAt))
+    this.saveCanvasLater(c)
     recordUndo(() => {
       const list = (c.components ??= [])
       if (removed && !list.some((def) => def.id === id)) list.splice(Math.min(at, list.length), 0, removed)
@@ -1953,6 +1960,7 @@ class Store {
     const doc = c?.guidelines?.find((d) => d.name === name)
     if (!c || !doc) return undefined
     requireBoundary('store.patchGuideline')
+    checkCanvasDeletion(canvasId)
     const before = { x: doc.x, y: doc.y, title: doc.title }
     recordUndo(() => Object.assign(doc, before))
     if (patch.x !== undefined) doc.x = patch.x
@@ -2169,6 +2177,7 @@ class Store {
     if (input.locked) frame.locked = true
     if (input.rotation) frame.rotation = input.rotation
     requireBoundary('store.createFrame')
+    checkCanvasDeletion(canvasId)
     requireFeeder(canvasId, 'store.createFrame')
     c.frames.push(frame)
     c.frames.sort(byStack)
@@ -2191,6 +2200,7 @@ class Store {
     const c = this.getCanvas(canvasId)
     if (!c || this.frameIndex.has(made.id)) return undefined
     requireBoundary('store.adoptFrame')
+    checkCanvasDeletion(canvasId)
     requireFeeder(canvasId, 'store.adoptFrame')
     const frame: Frame = { ...made, canvasId }
     c.frames.push(frame)

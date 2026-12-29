@@ -33,6 +33,7 @@ vi.mock('../server/db/persist.ts', () => ({
   deleteFrame: () => {},
   dropFrameSaves: () => {},
   deleteCanvas: () => {},
+  deleteCanvasRow: vi.fn(),
   frameWritePending: () => false,
   componentWritePending: () => false,
   getFrameVersion: async () => undefined,
@@ -143,6 +144,44 @@ describe('browser saves', () => {
     put.mockRejectedValueOnce(new Error('upload failed'))
     await expect(save(frame, { html })).rejects.toThrow('upload failed')
     expect(frame).toMatchObject({ html: doc('last'), updatedAt: version })
+  })
+
+  it.each([true, false])('serializes a frame creation with permanent deletion (commits %s)', async (commit) => {
+    const { deleteCanvasRow } = await import('../server/db/persist.ts')
+    const { PropertyCommitPending } = await import('../server/propertyCommit.ts')
+    const canvas = store.getCanvas(canvasId)!
+    const version = canvas.updatedAt
+    let finish!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(deleteCanvasRow).mockImplementationOnce(async (_, review) => {
+      if (!review?.(version)) return false
+      // The row is locked and checked. Hold the member delete until the other writer runs.
+      await blocked
+      if (!commit) throw new Error('database refused')
+      return true
+    })
+    const deletion = actions.deleteCanvas(canvasId, version)
+    const creation = runCanvasWrite(canvasId, { type: 'create-frame', input: { name: 'Late' }, actor: user })
+    const during = canvas.frames.length
+    const direct = () => store.createFrame(canvasId, { name: 'Already in flight' }, user.name)
+    try {
+      expect(direct).toThrow(PropertyCommitPending)
+      expect(during).toBe(0)
+    } finally {
+      finish()
+      await Promise.allSettled([deletion, creation])
+    }
+    if (commit) {
+      expect(await deletion).toBe(true)
+      expect(await creation).toBeUndefined()
+      expect(canvas.frames).toHaveLength(0)
+    } else {
+      await expect(deletion).rejects.toThrow('save')
+      expect(await creation).toMatchObject({ name: 'Late' })
+      expect(canvas.frames).toHaveLength(1)
+    }
   })
 
   it('protects the commit round trip from legacy writes and rechecks delayed documents', async () => {

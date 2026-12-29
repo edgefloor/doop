@@ -113,6 +113,8 @@ page: [INDEX.md](INDEX.md).
   management decision. Home sends the reviewed `updatedAt` with permanent deletion. The server
   rechecks management rights and refuses a changed version with 409. Successful deletion and
   folder renames tell affected Home sessions to refetch through the existing canvases event.
+  Restore checks a fresh list before changing local IDs or offering Open. Component saves advance
+  the canvas timestamp. Deletion holds the local write guard from the locked check through commit.
   Home keeps the selected view in `/?scope=` (`mine`, `shared`, `trash`, `ws:<id>` or `ws:<id>/<folderId>`, with
   `/` for All canvases). Signing in returns to the Home link. Creating an account there still opens the
   first canvas. A missing folder falls back to its workspace, a missing workspace to All canvases.

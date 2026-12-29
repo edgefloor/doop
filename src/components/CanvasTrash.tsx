@@ -32,6 +32,7 @@ export function CanvasTrash({
   grid,
   onOpen,
   onRestore,
+  restoring,
   deletingId,
   onDelete,
   onClear,
@@ -42,6 +43,7 @@ export function CanvasTrash({
   grid: boolean
   onOpen: (canvas: CanvasMeta, item: HTMLElement) => void
   onRestore: (canvas: CanvasMeta) => void
+  restoring: boolean
   deletingId?: string
   onDelete: (id: string, expectedUpdatedAt: number) => void
   onClear: () => void
@@ -165,7 +167,7 @@ export function CanvasTrash({
                   size="sm"
                   className="pointer-coarse:min-h-10"
                   aria-describedby={infoId}
-                  disabled={deletingId === canvas.id}
+                  disabled={restoring || !!deletingId}
                   onClick={() => onRestore(canvas)}
                 >
                   <HistoryIcon aria-hidden /> {t('home.restoreCanvas')}
@@ -177,7 +179,7 @@ export function CanvasTrash({
                         aria-label={t('home.actionsFor', { name: canvas.name })}
                         aria-describedby={infoId}
                         className="pointer-coarse:size-10"
-                        disabled={!!deletingId}
+                        disabled={restoring || !!deletingId}
                       >
                         <MoreHorizontalIcon size={19} />
                       </IconButton>

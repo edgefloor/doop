@@ -167,6 +167,7 @@ export function Home() {
   /* the upgrade wall, aimed at one workspace, with what they were doing */
   const [upgrade, setUpgrade] = useState<{ workspaceId: string; reason?: string } | null>(null)
   const [deletingId, setDeletingId] = useState<string>()
+  const [restoring, setRestoring] = useState(false)
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null)
   /* All creation paths share one lock, including the desktop shortcut. */
   const [starting, setStarting] = useState(false)
@@ -458,6 +459,19 @@ export function Home() {
     requestAnimationFrame(() => toastAction.current?.focus({ preventScroll: true }))
   }
 
+  async function restoreCanvas(canvas: CanvasMeta) {
+    if (restoring || deletingId) return
+    setRestoring(true)
+    // An event may have arrived without its refreshed list. Only a fresh, authorized
+    // listing can offer Open. A failed check leaves this account's local IDs alone.
+    const list = await refreshCanvases()
+    setRestoring(false)
+    if (!list) return
+    const available = list.find((item) => item.id === canvas.id)
+    if (!available) return showToast(t('home.restoreUnavailable'))
+    changeTrash(available, false)
+  }
+
   function undoTrash(canvas: CanvasMeta) {
     const saved = setTrashed(canvas.id, false)
     setToast(undefined)
@@ -524,35 +538,50 @@ export function Home() {
 
   /* A slow response must not reintroduce a canvas after access was revoked,
      even when the most recent refresh failed. */
-  const reloadSeq = useRef(0)
+  const canvasSeq = useRef(0)
 
-  function reload() {
-    const seq = ++reloadSeq.current
-    api
+  // An old account's pending Restore must not write preferences after Home unmounts.
+  useEffect(
+    () => () => {
+      canvasSeq.current++
+    },
+    [],
+  )
+
+  function refreshCanvases() {
+    const seq = ++canvasSeq.current
+    return api
       .listCanvases()
       .then((list) => {
-        if (seq !== reloadSeq.current) return
+        if (seq !== canvasSeq.current) return
         setListFailed(false)
         setCanvases(list)
         /* every fresh list is a chance to drop tabs for canvases that are
            gone — deleted here, in another session, or by someone else */
         pruneTabs(new Set(list.map((c) => c.id)))
+        return list
       })
       .catch(() => {
-        if (seq !== reloadSeq.current) return
+        if (seq !== canvasSeq.current) return
         setCanvases(null)
         setListFailed(true)
       })
+  }
+
+  const workspaceSeq = useRef(0)
+  function reload() {
+    void refreshCanvases()
+    const seq = ++workspaceSeq.current
     api
       .listWorkspaces()
       .then((res) => {
-        if (seq !== reloadSeq.current) return
+        if (seq !== workspaceSeq.current) return
         setWorkspaces(res.workspaces)
         setWorkspacesLoaded(true)
         setSpacesFailed(false)
       })
       .catch(() => {
-        if (seq === reloadSeq.current) setSpacesFailed(true)
+        if (seq === workspaceSeq.current) setSpacesFailed(true)
       })
   }
 
@@ -1027,7 +1056,8 @@ export function Home() {
                 query={trashQuery}
                 grid={view === 'grid'}
                 onOpen={openListed}
-                onRestore={(canvas) => changeTrash(canvas, false)}
+                onRestore={restoreCanvas}
+                restoring={restoring}
                 deletingId={deletingId}
                 onDelete={deletePermanently}
                 onClear={() => searchTrash('')}

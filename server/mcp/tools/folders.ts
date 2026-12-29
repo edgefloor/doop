@@ -263,7 +263,8 @@ export function registerFolderTools(server: McpServer, ctx: ToolContext): void {
         return err(
           `canvas ${canvas.id} is named "${canvas.name}", not "${name}". Nothing was deleted: check the id against list_canvases before trying again.`,
         )
-      await actions.deleteCanvas(canvas.id)
+      if (!(await actions.deleteCanvas(canvas.id)))
+        return err('The canvas changed or is no longer available. Check it again before deleting.')
       return text({ deleted: true, id: canvas.id, name: canvas.name })
     },
   )

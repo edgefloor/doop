@@ -84,6 +84,7 @@ export const home: Catalog['home'] = {
   moveToTrash: '移至回收站',
   trashHint: '仅对当前账号在此浏览器中隐藏，其他人仍可访问。',
   trashed: '已移至此浏览器的回收站',
+  restoreUnavailable: '画布已删除，或你已无权访问。',
   restored: '已恢复到首页',
   temporaryChange: '仅在重新加载此页面前有效',
   sortHidden: '最近隐藏',

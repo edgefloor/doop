@@ -1,5 +1,6 @@
 import { afterCommit, atomic } from '../journal.ts'
 import { store } from '../store.ts'
+import { holdPropertyCommit, pendingPropertyCommit } from '../propertyCommit.ts'
 import { notifyUsers } from '../userEvents.ts'
 import { workspaceMemberIds } from '../workspaces.ts'
 import * as persist from '../db/persist.ts'
@@ -20,12 +21,25 @@ export async function deleteCanvas(canvasId: string, expectedUpdatedAt?: number)
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return false
   if (expectedUpdatedAt !== undefined && canvas.updatedAt !== expectedUpdatedAt) return false
-  const reviewed =
-    expectedUpdatedAt === undefined
-      ? undefined
-      : (storedUpdatedAt: number) =>
-          storedUpdatedAt === expectedUpdatedAt && store.canvasIfLoaded(canvasId)?.updatedAt === expectedUpdatedAt
-  if (!(await accessWrite(persist.deleteCanvasRow(canvasId, reviewed)))) return false
+  // A row lock alone cannot stop a live editor. Take the same guard as a property
+  // commit at the final check, after queued saves drain, and keep it through COMMIT.
+  let release: (() => void) | undefined
+  const beginDelete = (storedUpdatedAt: number) => {
+    if (pendingPropertyCommit(canvasId) || store.canvasIfLoaded(canvasId) !== canvas) return false
+    if (
+      expectedUpdatedAt !== undefined &&
+      (storedUpdatedAt !== expectedUpdatedAt || canvas.updatedAt !== expectedUpdatedAt)
+    )
+      return false
+    release = holdPropertyCommit(canvasId, 'delete')
+    return true
+  }
+  try {
+    if (!(await accessWrite(persist.deleteCanvasRow(canvasId, beginDelete)))) return false
+  } finally {
+    // Drop synchronously before any waiting command can resume. On failure it can retry.
+    release?.()
+  }
   if (!dropCanvas(canvasId)) return false
   // Home tabs have no canvas room. Send only a refresh ping, even for restricted folders.
   afterCommit(() =>

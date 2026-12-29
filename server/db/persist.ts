@@ -238,18 +238,18 @@ export async function writeCanvasListing(
  *  `deleteCanvas`. */
 export async function deleteCanvasRow(
   canvasId: string,
-  reviewed?: (storedUpdatedAt: number) => boolean,
+  beforeDelete?: (storedUpdatedAt: number) => boolean,
 ): Promise<boolean> {
   await pendingRowWrites(canvasId, t.canvases)
   return db.transaction(async (tx) => {
     // Check both the locked row and live copy after waiting for queued saves and the row lock.
-    if (reviewed) {
+    if (beforeDelete) {
       const [row] = await tx
         .select({ updatedAt: t.canvases.updatedAt })
         .from(t.canvases)
         .where(eq(t.canvases.id, canvasId))
         .for('update')
-      if (!row || !reviewed(row.updatedAt)) return false
+      if (!row || !beforeDelete(row.updatedAt)) return false
     }
     await tx.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId))
     await tx.delete(t.canvases).where(eq(t.canvases.id, canvasId))

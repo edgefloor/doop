@@ -399,6 +399,46 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     }
   })
 
+  it('rechecks Restore when the deletion refresh in another tab is delayed', async () => {
+    const name = 'Missing proof'
+    const { id, ownerId } = await (await owner.post('/api/canvases', { name })).json()
+    await page.goto(web.origin)
+    await trashFromHome(name)
+    await reviewDeletion(name)
+    const second = await page.browserContext().newPage()
+    try {
+      await second.setViewport({ width: 1280, height: 900 })
+      await second.goto(page.url())
+      const item = '[data-home-id="' + id + '"]'
+      await second.waitForSelector(item)
+      // Keep just the next list request pending, as on a slow connection.
+      await second.setRequestInterception(true)
+      let held = false
+      second.on('request', (request) => {
+        if (!held && new URL(request.url()).pathname === '/api/canvases') {
+          held = true
+          return
+        }
+        void request.continue()
+      })
+      await page.bringToFront()
+      await confirmDeletion()
+      await page.waitForSelector(item, { hidden: true })
+      await expect.poll(() => held).toBe(true)
+      await second.bringToFront()
+      await second.locator('::-p-aria(Restore[role="button"])').click()
+      await second.waitForSelector('[data-slot=toast]')
+      expect(await second.$('[data-slot=toast-action]')).toBeNull()
+      expect(
+        await second.evaluate((key) => JSON.parse(localStorage.getItem(key)!), 'tondo.trash.' + ownerId),
+      ).toContain(id)
+      await second.waitForSelector(item, { hidden: true })
+      await second.waitForSelector('[data-slot=toast] ::-p-text(This canvas was deleted)')
+    } finally {
+      await second.close()
+    }
+  })
+
   it('refreshes Trash search and deletion details immediately after a folder rename', async () => {
     const folders = '/api/workspaces/' + workspaceId + '/folders'
     const folder = await (await owner.post(folders, { name: 'Preflight' })).json()

@@ -84,6 +84,7 @@ export const home = {
   moveToTrash: 'Move to Trash',
   trashHint: 'Hide for your account in this browser. Others keep access.',
   trashed: 'Moved to Trash in this browser',
+  restoreUnavailable: 'This canvas was deleted or you no longer have access.',
   restored: 'Restored to Home',
   temporaryChange: 'Only until this page reloads',
   sortHidden: 'Recently hidden',

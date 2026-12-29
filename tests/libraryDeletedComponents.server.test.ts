@@ -212,9 +212,15 @@ describe('deleted components and the workspace library', () => {
     it('keeps it frozen when the component built from it is synced', async () => {
       const consumer = consumers[0]!
       expect((await libraryOf(consumer.id)).updates.map((entry) => entry.name)).toEqual(['Panel'])
+      const path = '/api/canvases/' + consumer.id
+      const { updatedAt } = await (await owner.get(path)).json()
       const res = await owner.post(`/api/canvases/${consumer.id}/components/${panelId}/sync`, {})
       expect(res.status, await res.clone().text()).toBe(200)
       await expectFrozen(consumer)
+      // The sync changed only the definition. Propagation preserves the instance frame's timestamp.
+      const stale = await owner.req(path, { method: 'DELETE', body: JSON.stringify({ expectedUpdatedAt: updatedAt }) })
+      expect(stale.status).toBe(409)
+      expect((await owner.get(path)).ok).toBe(true)
     })
 
     it('keeps it frozen when the library updates every canvas', async () => {
