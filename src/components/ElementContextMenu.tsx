@@ -1,9 +1,9 @@
 import { scopeFromTargets } from '../../shared/cardScope'
 import { elementTarget } from '../lib/orbitContext'
 import { OrbitMenuItems } from './OrbitMenuItems'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Frame } from '../../shared/types'
-import { copyElementLink } from '../lib/elementLink'
+import { copyLayerLink } from '../lib/actions/registry'
 import { copyElementPng, type ElementTarget } from '../lib/frameExport'
 import { useExportSettings } from '../lib/exportSettings'
 import { writePickedClipboard, hasElementClip, pasteFrameClip, pasteLayer } from '../lib/elementClipboard'
@@ -21,7 +21,7 @@ import {
 } from '../lib/layerEdits'
 import { elementExportTarget, elementHtml, isElementHidden, isElementLocked } from '../lib/layers'
 import { MOD_KEY } from '../lib/keys'
-import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import { canEditOpenCanvas, canEditSelection, pickedSelectors, useStore } from '../lib/store'
 import { useT } from '../lib/i18n'
 import { saveInstanceChange } from '../lib/propertyEdits'
 import {
@@ -41,7 +41,7 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from './ui/context-menu'
-import { ActionHint, ActionMenuItem, MoveToPageMenu } from './ActionMenuItem'
+import { ActionHint, ActionMenuItem, EditMenuItem, MoveToPageMenu } from './ActionMenuItem'
 import { MenuHint } from './ui/menu'
 import { trackPngCopy } from '../lib/exportEvents'
 import { FrameExportModal } from './FrameExportModal'
@@ -130,7 +130,9 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
   }
   const { scale } = useExportSettings()
   const frameClip = hasFrameClip()
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const readOnly = useStore((s) => !canEditSelection(s))
+  const inspecting = useStore((s) => s.tool === 'inspect')
+  const canGoToMain = useStore(canEditOpenCanvas)
   /* the multi-pick the right-click landed in, else the clicked layer alone */
   const picked = state.selectedElement?.frameId === frame.id ? pickedSelectors(state) : []
   const selectors = selector && picked.includes(selector) ? picked : selector ? [selector] : []
@@ -161,7 +163,7 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
         <MenuHint>{MOD_KEY}C</MenuHint>
       </ContextMenuItem>
       {!readOnly && !internal && (
-        <ContextMenuItem
+        <EditMenuItem
           disabled={!exists || locked}
           onSelect={() => {
             if (asFrames) cutFrames(shapeFrames)
@@ -170,7 +172,7 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
         >
           {t('common.cut')}
           <MenuHint>{MOD_KEY}X</MenuHint>
-        </ContextMenuItem>
+        </EditMenuItem>
       )}
       {selector && exists && (
         <OrbitMenuItems
@@ -188,42 +190,39 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
         />
       )}
       {selector && exists && (
-        <ContextMenuSub>
-          <ContextMenuSubTrigger>{t('stage.copyPasteAs')}</ContextMenuSubTrigger>
-          <ContextMenuSubContent>
-            <ContextMenuItem onSelect={() => void copyElementLink(frame, { selector, ...hit })}>
-              {t('stage.copyLinkToElement')}
-              <ActionHint id="copy-link" />
-            </ContextMenuItem>
-            <ContextMenuItem
-              onSelect={() => {
-                const html = elementHtml(frame.html, selector)
-                if (html) navigator.clipboard.writeText(html).catch(console.error)
-              }}
-            >
-              {t('stage.copyHtml')}
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={() => navigator.clipboard.writeText(selector).catch(console.error)}>
-              {t('stage.copySelector')}
-            </ContextMenuItem>
-            <ContextMenuItem
-              onSelect={() => {
-                trackPngCopy('element', 'element_menu')
-                void copyElementPng(frame, elementExportTarget(frame, selector), scale)
-              }}
-            >
-              {t('stage.copyAsPng')}
-              <ActionHint id="copy-as-png" />
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ActionMenuItem id="copy-properties" />
-            {!internal && <ActionMenuItem id="paste-properties" disabled={locked} />}
-          </ContextMenuSubContent>
-        </ContextMenuSub>
+        <CopyOptions inline={inspecting}>
+          <ContextMenuItem onSelect={() => copyLayerLink(frame, { selector, ...hit })}>
+            {t(inspecting ? 'stage.copyLink' : 'stage.copyLinkToElement')}
+            <ActionHint id="copy-link" />
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() => {
+              const html = elementHtml(frame.html, selector)
+              if (html) navigator.clipboard.writeText(html).catch(console.error)
+            }}
+          >
+            {t('stage.copyHtml')}
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => navigator.clipboard.writeText(selector).catch(console.error)}>
+            {t('stage.copySelector')}
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() => {
+              trackPngCopy('element', 'element_menu')
+              void copyElementPng(frame, elementExportTarget(frame, selector), scale)
+            }}
+          >
+            {t('stage.copyAsPng')}
+            <ActionHint id="copy-as-png" />
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ActionMenuItem id="copy-properties" />
+          {!readOnly && !internal && <ActionMenuItem id="paste-properties" disabled={locked} />}
+        </CopyOptions>
       )}
       {!readOnly && !internal && (
         <>
-          <ContextMenuItem
+          <EditMenuItem
             disabled={frameClip ? false : locked || !hasElementClip() || (!!selector && !exists)}
             onSelect={() => {
               if (frameClip) pasteFrameClip(frame.canvasId, frame)
@@ -232,7 +231,7 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
           >
             {t('stage.paste')}
             <MenuHint>{MOD_KEY}V</MenuHint>
-          </ContextMenuItem>
+          </EditMenuItem>
           {selector && exists && (
             <>
               <ActionMenuItem id="paste-replace" disabled={locked} />
@@ -257,27 +256,29 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
           {internal && allPickedLocked && (
             <ActionMenuItem id="toggle-locked" label={t('stage.unlock')} disabled={!!frame.locked} />
           )}
-          {component && !isDeleted(component.def) && (
-            <ContextMenuItem onSelect={() => goToMain(component.def)}>
-              {t('components.goToMainComponent')}
-            </ContextMenuItem>
-          )}
+        </>
+      )}
+      {selector && exists && component && !isDeleted(component.def) && canGoToMain && (
+        <ContextMenuItem onSelect={() => goToMain(component.def)}>{t('components.goToMainComponent')}</ContextMenuItem>
+      )}
+      {selector && exists && !readOnly && (
+        <>
           {component && isDeleted(component.def) && (
-            <ContextMenuItem onSelect={() => void restoreDeletedComponent(component.def)}>
+            <EditMenuItem onSelect={() => void restoreDeletedComponent(component.def)}>
               {t('components.restoreComponent')}
-            </ContextMenuItem>
+            </EditMenuItem>
           )}
           {component?.kind === 'instance' && (
             <>
-              <ContextMenuItem
+              <EditMenuItem
                 disabled={locked || isDeleted(component.def)}
                 onSelect={() => void changeWholeInstance('reset')}
               >
                 {t('components.resetOverrides')}
-              </ContextMenuItem>
-              <ContextMenuItem disabled={locked} onSelect={() => void changeWholeInstance('detach')}>
+              </EditMenuItem>
+              <EditMenuItem disabled={locked} onSelect={() => void changeWholeInstance('detach')}>
                 {t('components.detachInstance')}
-              </ContextMenuItem>
+              </EditMenuItem>
             </>
           )}
           <ContextMenuSeparator />
@@ -333,12 +334,30 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
       {selector && !exists && hit?.elementId && (
         <>
           <ContextMenuSeparator />
-          <ContextMenuItem onSelect={() => void copyElementLink(frame, { selector, ...hit })}>
+          <ContextMenuItem onSelect={() => copyLayerLink(frame, { selector, ...hit })}>
             {t('stage.copyLinkToElement')}
           </ContextMenuItem>
         </>
       )}
     </>
+  )
+}
+
+// The short Inspect menu can offer the read actions directly.
+function CopyOptions({ inline, children }: { inline: boolean; children: ReactNode }) {
+  const t = useT()
+  if (inline)
+    return (
+      <>
+        <ContextMenuSeparator />
+        {children}
+      </>
+    )
+  return (
+    <ContextMenuSub>
+      <ContextMenuSubTrigger>{t('stage.copyPasteAs')}</ContextMenuSubTrigger>
+      <ContextMenuSubContent>{children}</ContextMenuSubContent>
+    </ContextMenuSub>
   )
 }
 
@@ -358,7 +377,7 @@ function ShapeVisibilityItems({ frames }: { frames: Frame[] }) {
   const allLocked = frames.every((f) => f.locked || ownLocked(f))
   return (
     <>
-      <ContextMenuItem
+      <EditMenuItem
         disabled={frames.some((f) => f.locked)}
         onSelect={() => {
           if (!allHidden) return setFramesHidden(frames, true)
@@ -374,8 +393,8 @@ function ShapeVisibilityItems({ frames }: { frames: Frame[] }) {
       >
         {allHidden ? t('stage.show') : t('stage.hide')}
         <ActionHint id="toggle-hidden" />
-      </ContextMenuItem>
-      <ContextMenuItem
+      </EditMenuItem>
+      <EditMenuItem
         onSelect={() => {
           if (!allLocked) return setFramesLocked(frames, true)
           for (const f of frames) {
@@ -390,7 +409,7 @@ function ShapeVisibilityItems({ frames }: { frames: Frame[] }) {
       >
         {allLocked ? t('stage.unlock') : t('stage.lock')}
         <ActionHint id="toggle-locked" />
-      </ContextMenuItem>
+      </EditMenuItem>
     </>
   )
 }

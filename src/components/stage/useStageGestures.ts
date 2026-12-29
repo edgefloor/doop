@@ -27,6 +27,7 @@ export function useStageGestures(
   ref: RefObject<HTMLDivElement | null>,
   insetsRef: RefObject<StageInsets>,
   minZoom: number,
+  zooming: boolean,
 ) {
   usePinch(ref, minZoom)
   const watch = usePointerGesture()
@@ -47,7 +48,7 @@ export function useStageGestures(
 
   function onPointerDown(e: React.PointerEvent) {
     const tap = frameTaps.get(e.nativeEvent)
-    if (tap) return startPan(e, false, tap)
+    if (tap && !zooming) return startPan(e, false, tap)
     const target = e.target as HTMLElement
     /* a locked frame lets the press through (framePress), and the
        stage treats it as empty canvas: a click clears, a drag marquees. So
@@ -59,7 +60,7 @@ export function useStageGestures(
       !!target.closest('[data-frame-locked], [data-frame-failed]')
     const s = useStore.getState()
     const action = resolvePointerAction({
-      tool: s.tool,
+      tool: zooming ? 'zoom' : s.tool,
       target: isBackground ? 'background' : 'frame',
       button: e.button,
       pointerType: e.pointerType,

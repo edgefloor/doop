@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ElementInfo } from '../src/lib/frameBridge'
 
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 
-const { ACTIONS, dispatchActionKey, setActionHost } = await import('../src/lib/actions/registry')
+const { ACTIONS, actionById, dispatchActionKey, isEnabled, runAction, setActionHost } =
+  await import('../src/lib/actions/registry')
 const { TOOLS } = await import('../src/lib/tools')
 const { boundOn } = await import('../src/lib/actions/chords')
 const { useStore } = await import('../src/lib/store')
@@ -167,6 +169,76 @@ describe('dispatchActionKey', () => {
       expect(compare(['shape', 'a'])).toBe(false)
       expect(host.openFrameComparison).toHaveBeenCalledTimes(2)
     } finally {
+      useStore.setState(before)
+    }
+  })
+
+  const nestedFrame = {
+    id: 'f',
+    canvasId: 'c1',
+    name: 'Page',
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+    html: '<div data-tondo-id="abc123"><span>Text</span></div>',
+    createdAt: 0,
+    updatedAt: 0,
+    updatedBy: 'Tester',
+  }
+
+  it('copies existing layer ids and falls back to the frame without stamping in Inspect', async () => {
+    const { api } = await import('../src/lib/api')
+    const stamp = vi.spyOn(api, 'ensureElementId').mockResolvedValue({ elementId: 'stamped' })
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    const before = useStore.getState()
+    try {
+      before.setCanvas({ id: 'c1', name: 'Canvas', frames: [nestedFrame], createdAt: 0, updatedAt: 0, role: 'edit' })
+      before.select('f')
+      before.setTool('inspect')
+      before.pickElement({ frameId: 'f', selector: 'span' })
+      runAction(actionById('copy-link'))
+      expect(write).toHaveBeenLastCalledWith(`${location.origin}/c/c1?frame=f`)
+      before.pickElement({ frameId: 'f', selector: 'div' })
+      dispatchActionKey(keyEvent('l', { metaKey: true }), false, true)
+      expect(write).toHaveBeenLastCalledWith(`${location.origin}/c/c1?frame=f&element=abc123`)
+      expect(stamp).not.toHaveBeenCalled()
+      await Promise.resolve()
+    } finally {
+      stamp.mockRestore()
+      write.mockRestore()
+      useStore.setState(before)
+    }
+  })
+
+  it('rechecks Inspect after measuring a nested layer and before dispatching a cached edit', async () => {
+    const bridge = await import('../src/lib/frameBridge')
+    const measure = vi.spyOn(bridge, 'inspectElement').mockResolvedValue({ fontSize: 16 } as ElementInfo)
+    const style = vi.spyOn(bridge, 'styleElement').mockResolvedValue(null)
+    const before = useStore.getState()
+    try {
+      before.setCanvas({ id: 'c1', name: 'Canvas', frames: [nestedFrame], createdAt: 0, updatedAt: 0, role: 'edit' })
+      before.select('f')
+      before.pickElement({ frameId: 'f', selector: 'span' })
+      const bigger = actionById('font-bigger')
+      expect(isEnabled(bigger)).toBe(true)
+      runAction(bigger)
+      expect(measure).toHaveBeenCalledOnce()
+      before.setTool('inspect')
+      await Promise.resolve()
+      expect(style).not.toHaveBeenCalled()
+      runAction(bigger)
+      dispatchActionKey(keyEvent('>', { metaKey: true, shiftKey: true }, 'Period'), false, true)
+      expect(measure).toHaveBeenCalledOnce()
+      expect(isEnabled(actionById('copy-properties'))).toBe(true)
+      expect(isEnabled(actionById('select-parent'))).toBe(true)
+      before.setTool('select')
+      runAction(bigger)
+      await Promise.resolve()
+      expect(style).toHaveBeenCalledWith('f', 'span', { 'font-size': '17px' })
+    } finally {
+      style.mockRestore()
+      measure.mockRestore()
       useStore.setState(before)
     }
   })

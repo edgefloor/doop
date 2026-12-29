@@ -10,6 +10,7 @@ import { openUpgrade } from '../upgrade'
 import { offersFeedback, openFeedback } from '../feedback'
 import { currentPageCanvas } from '../pages'
 import { comparisonIds } from '../frameComparison'
+import type { Frame } from '../../../shared/types'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
 import { runViewCommand } from '../viewMenu'
@@ -25,7 +26,7 @@ import {
   toggleSelectionHidden,
 } from '../layerEdits'
 import { enterSelection, exitSelection, reorderSelection, selectAll } from '../selectionKeys'
-import { copyElementLink } from '../elementLink'
+import { copyElementLink, type LinkTarget } from '../elementLink'
 import { copyElementPng, copyFramePng } from '../frameExport'
 import { getExportSettings } from '../exportSettings'
 import { trackPngCopy } from '../exportEvents'
@@ -191,15 +192,21 @@ function duplicate(): boolean {
   return true
 }
 
+/** A layer link normally stamps a missing id. Inspect only reads existing
+ *  ids, including when a menu opened before the tool changed. */
+export function copyLayerLink(frame: Frame, target: LinkTarget) {
+  if (store().tool !== 'inspect' || target.elementId) return void copyElementLink(frame, target)
+  const elementId = elementIdAt(frame.html, target.selector)
+  if (elementId) void copyElementLink(frame, { ...target, elementId })
+  else copyFrameLink(frame.id, frame.canvasId)
+}
+
 /** ⌘L: a link to the picked layer, else to the one selected frame. */
 function copyLink(): boolean {
   const p = pickedLayers()
   const selector = p?.selectors[p.selectors.length - 1]
   if (p && selector) {
-    // During inspection a link must never stamp the design.
-    const elementId = store().tool === 'inspect' ? elementIdAt(p.frame.html, selector) : undefined
-    if (elementId === null) return copyFrameLink(p.frame.id, p.frame.canvasId)
-    void copyElementLink(p.frame, { selector, elementId })
+    copyLayerLink(p.frame, { selector })
     return true
   }
   const frames = selectedFrames()

@@ -268,7 +268,8 @@ export function useFrameDrag({
     if (touch) window.addEventListener('blur', onBlur)
     unsubscribe = useStore.subscribe((state, previous) => {
       if (state.activePageId !== pageId || state.canvas?.id !== frame.canvasId) return cancel()
-      if (touch && (!canEditOpenCanvas(state) || state.pendingFrames[frame.id])) return cancel()
+      if (state.tool === 'inspect' || (touch && (!canEditOpenCanvas(state) || state.pendingFrames[frame.id])))
+        return cancel()
       if (mode === 'resize' && state.canvas.frames !== previous.canvas?.frames) {
         const live = state.canvas.frames.find((f) => f.id === frame.id)
         if (!live || framePageId(state.canvas, live) !== framePage) cancel()

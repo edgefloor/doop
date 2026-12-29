@@ -3,7 +3,7 @@ import type { ClientCanvas, CanvasPageInfo, Frame } from '../../shared/types'
 import { canvasPages, framePageId, samePages } from '../../shared/pages'
 import { stackOf } from '../../shared/frameStack'
 import { api, ApiError } from './api'
-import { canEditOpenCanvas, useStore } from './store'
+import { canEditOpenCanvas, canEditSelection, useStore } from './store'
 import { t } from './i18n'
 import { isStackLocked } from './layerEdits'
 import { upsertRoomFrame } from './ws'
@@ -93,7 +93,11 @@ function stillAtSource(before: Frame, source: string, destination: string) {
 export function moveFramesToPage(canvas: ClientCanvas, ids: string[], pageId: string) {
   const mutation = beginMutation(canvas.id)
   const task = (async () => {
-    const { selectedIds, activePageId: source } = useStore.getState()
+    // Check the tool once at dispatch. A move already submitted in Edit
+    // keeps its undo step and finishes the batch while inspecting.
+    const state = useStore.getState()
+    if (!canEditSelection(state)) return
+    const { selectedIds, activePageId: source } = state
     if (!source || source === pageId) return
     let follow = true
     /* Moving off the page prunes the selection in the same store update as

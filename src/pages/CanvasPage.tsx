@@ -5,7 +5,7 @@ import { useCanvasClipboard } from '../hooks/use-canvas-clipboard'
 import { useCanvasDrop } from '../hooks/use-canvas-drop'
 import { clearCaptureStyles } from '../lib/captureStyleAssets'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
+import { canEditOpenCanvas, canEditSelection, pickedSelectors, roleOf, useStore } from '../lib/store'
 import { followPageInUrl } from '../lib/pageUrl'
 import { useCanvasDocumentTitle } from '../lib/canvasDocumentTitle'
 import { takeSideButtons } from '../lib/sideButtons'
@@ -249,6 +249,8 @@ export function CanvasPage({
   /* a guest is read-only from the first paint; anyone else until their role
      arrives with the canvas (roleOf reads a missing canvas as edit) */
   const readOnly = useStore((s) => guest || !canEditOpenCanvas(s))
+  const inspecting = useStore((s) => s.tool === 'inspect')
+  const canChangeDesign = !readOnly && !inspecting
   const editorReady = useStore((s) => !guest && s.canvas?.id === canvasId && canEditOpenCanvas(s))
   const canvasLayout = useCanvasLayout()
   const isPhone = canvasLayout === 'phone'
@@ -326,7 +328,7 @@ export function CanvasPage({
   }
   /* what this person can do from the bar, for each layout to draw (CanvasActions) */
   const offered: (CanvasAction | false)[] = [
-    !readOnly && {
+    canChangeDesign && {
       id: 'import',
       Icon: ImportIcon,
       label: t('canvas.import'),
@@ -493,7 +495,7 @@ export function CanvasPage({
   function openAgent(focus = true) {
     const state = useStore.getState()
     /* the composer is an editor's: readers (and guests) have none */
-    if (guest || !state.canvas || !canEditOpenCanvas(state)) return
+    if (guest || !state.canvas || !canEditSelection(state)) return
     state.setAgentsOpen(true)
     if (state.uiHidden) state.toggleUiHidden()
     state.setPanelTab('tasks')
@@ -603,8 +605,9 @@ export function CanvasPage({
   }, [latestDecision])
 
   async function addFrame() {
-    if (readOnly) return
-    const n = (useStore.getState().canvas?.frames.length ?? 0) + 1
+    const state = useStore.getState()
+    if (guest || !canEditSelection(state) || state.canvas?.id !== canvasId) return
+    const n = state.canvas.frames.length + 1
     const frame = await createCenteredFrame(canvasId, `Frame ${n}`, STARTER_HTML)
     select(frame.id)
   }
@@ -660,7 +663,6 @@ export function CanvasPage({
     !historyFrame
       ? selectedElement
       : null
-  const inspecting = useStore((s) => s.tool === 'inspect')
   const singleLayer = useStore(
     (s) => s.tool === 'inspect' && s.selectedIds.length === 1 && pickedSelectors(s).length === 1,
   )
@@ -844,7 +846,7 @@ export function CanvasPage({
                 </Button>
               }
             />
-            <CanvasName readOnly={readOnly} />
+            <CanvasName readOnly={!canChangeDesign} />
             {readOnly && (
               <Badge tone="outline" title={t('canvas.readOnlyBadgeTitle')}>
                 {role === 'comment' ? t('canvas.canComment') : t('canvas.viewOnly')}
@@ -886,7 +888,7 @@ export function CanvasPage({
                 </>
               )}
             </BarPill>
-            {editorReady && (
+            {editorReady && !inspecting && (
               <Button
                 variant="primary"
                 className={cn(
@@ -1269,7 +1271,7 @@ export function CanvasPage({
         <CommandPalette
           onClose={() => setPaletteOpen(false)}
           onAsk={
-            guest || readOnly
+            !canChangeDesign
               ? null
               : (prompt) => {
                   useStore.getState().setComposerDraft(canvasId, prompt)
@@ -1324,7 +1326,7 @@ export function CanvasPage({
           const files = [...(e.target.files ?? [])]
           e.target.value = ''
           const incoming = splitIncoming(files)
-          if (readOnly || !hasIncoming(incoming)) return
+          if (guest || !canEditSelection(useStore.getState()) || !hasIncoming(incoming)) return
           const file = singlePdf(incoming)
           if (file) return setShowImport({ file, via: 'picker' })
           pasteFilesCentered(canvasId, incoming).catch((err: Error) =>
@@ -1355,13 +1357,13 @@ export function CanvasPage({
       )}
       {exporting && (
         <ExportModal
-          readOnly={readOnly}
+          readOnly={!canChangeDesign}
           frames={exporting.frames}
           initialSelection={exporting.selected}
           onClose={() => setExporting(null)}
         />
       )}
-      {showImport && editorReady && (
+      {showImport && editorReady && !inspecting && (
         <ImportModal
           canvasId={canvasId}
           installPass={ghInstallPass}

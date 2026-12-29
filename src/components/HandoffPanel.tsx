@@ -241,7 +241,7 @@ function Layer({ frame, info }: { frame: Frame; info: HandoffInfo }) {
         </div>
         <span className="block truncate text-caption text-ink-soft">{frame.name}</span>
         {frame.approval && (
-          <div className="mt-1 overflow-hidden">
+          <div className="mt-1 overflow-hidden empty:hidden">
             <FrameApprovalBadge frame={frame} />
           </div>
         )}

@@ -285,6 +285,25 @@ describe.skipIf(!findBrowserPath())('rulers and guides', { timeout: 30_000 }, ()
     expect((await state()).frames).toHaveLength(1)
   })
 
+  it('keeps a guide when Inspect interrupts a selection or drag', async () => {
+    await addGuide()
+    const before = (await state()).guides
+    await page.mouse.click(...screen(300, 460))
+    await page.waitForSelector('[data-guide][data-selected]')
+    await page.keyboard.press('KeyI')
+    expect((await state()).selectedGuideId).toBeNull()
+    await page.keyboard.press('Delete')
+    expect((await state()).guides).toEqual(before)
+    await page.keyboard.press('KeyV')
+    await page.mouse.down()
+    await page.mouse.move(...screen(400, 460))
+    await page.waitForSelector('[data-guide-position]')
+    await page.keyboard.press('KeyI')
+    await page.mouse.up()
+    expect((await state()).guides).toEqual(before)
+    expect(guideRequests).toHaveLength(1)
+  })
+
   it('lets go of a guide once it is hidden, so Delete leaves it alone', async () => {
     await addGuide()
     await page.mouse.click(...screen(300, 460))

@@ -81,7 +81,7 @@ describe('Find in the Layers tab', () => {
         frame('f3', 'Plan details', '<p>plan</p>', 'p2'),
       ],
     } as Canvas)
-    useStore.setState({ selectedId: null, selectedIds: [], selectedElement: null, layersOpen: true })
+    useStore.setState({ tool: 'select', selectedId: null, selectedIds: [], selectedElement: null, layersOpen: true })
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -376,6 +376,30 @@ describe('Find in the Layers tab', () => {
     act(() => store().openFind('find'))
     expect(field('Replace with')).toBeNull()
     clock.mockRestore()
+  })
+
+  it('keeps search and stepping available but stops an open Replace when entering Inspect', () => {
+    act(() => store().openFind('replace'))
+    type(field(), 'plan')
+    type(field('Replace with'), 'tier')
+    press(field(), 'Enter')
+    const replace = field('Replace with')
+    const all = button('Replace all')
+    // An event can reach the old controls before React removes them.
+    act(() => {
+      store().setTool('inspect')
+      replace.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      all.click()
+    })
+    expect(updateFrame).not.toHaveBeenCalled()
+    expect(field('Replace with')).toBeNull()
+    expect(field().value).toBe('plan')
+    press(field(), 'Enter')
+    expect(count()).toBe('2 of 5')
+    const request = store().find
+    press(field(), 'f', { code: 'KeyF', metaKey: true, altKey: true })
+    expect(store().find).toBe(request)
+    expect(choose(null).join(' ')).not.toContain('Replace')
   })
 
   it('offers no replace to someone who cannot edit', () => {

@@ -126,17 +126,20 @@ describe.skipIf(!findBrowserPath())('a frame drag step', { timeout: 30_000 }, ()
     await expect.poll(async () => (await state()).snapGuides).toHaveLength(0)
   })
 
-  it('puts the group back and clears its guides when Escape ends the drag', async () => {
-    await dragToSnap()
-    expect((await state()).snapGuides).not.toHaveLength(0)
-    await page.keyboard.press('Escape')
-    await expect.poll(positions).toEqual([
-      ['a', 50, 50],
-      ['b', 50, 300],
-    ])
-    expect((await state()).snapGuides).toHaveLength(0)
-    await page.mouse.up()
-  })
+  it.each(['Escape', 'KeyI'] as const)(
+    'puts the group back and clears its guides when %s ends the drag',
+    async (key) => {
+      await dragToSnap()
+      expect((await state()).snapGuides).not.toHaveLength(0)
+      await page.keyboard.press(key)
+      await expect.poll(positions).toEqual([
+        ['a', 50, 50],
+        ['b', 50, 300],
+      ])
+      expect((await state()).snapGuides).toHaveLength(0)
+      await page.mouse.up()
+    },
+  )
 
   it('leaves a stand-in of each frame where it was while ⌥ is held', async () => {
     await page.keyboard.down('Alt')

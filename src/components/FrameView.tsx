@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { Frame } from '../../shared/types'
 import { canEditSelection, useStore } from '../lib/store'
 import { isCanvasElement } from '../lib/drawing'
-import { isModalTarget } from '../lib/keys'
+import { isMenuTarget, isModalTarget } from '../lib/keys'
 import { cn } from '../lib/utils'
 import { useElementMove } from './ElementMove'
 import { useFrameEditors } from './frame/useFrameEditors'
@@ -175,7 +175,10 @@ export const FrameView = memo(function FrameView({
   useEffect(() => {
     if (!probe) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !isModalTarget(e.target)) closePopovers()
+      if (e.key !== 'Escape' || isModalTarget(e.target)) return
+      // Dismissing a menu must not also discard the layer being measured.
+      if (useStore.getState().tool === 'inspect' && (e.defaultPrevented || isMenuTarget(e.target))) return
+      closePopovers()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

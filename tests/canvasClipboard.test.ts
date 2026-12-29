@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { isCanvasClipboard, writeCanvasClipboard } from '../src/lib/canvasClipboard'
+import { isCanvasClipboard, pendingCanvasCopy, writeCanvasClipboard } from '../src/lib/canvasClipboard'
 import { useStore } from '../src/lib/store'
 import { setLocale } from '../src/lib/i18n'
 
@@ -49,4 +49,24 @@ it('does not invalidate a newer copy when an older clipboard write fails late', 
   expect(isCanvasClipboard(newer)).toBe(true)
   expect(copyNewer).toHaveBeenCalledOnce()
   expect(older).not.toHaveBeenCalled()
+})
+
+it('finishes copying without deleting when Inspect opens during a cut', async () => {
+  const remove = vi.fn()
+  const data = new DataTransfer()
+  writeCanvasClipboard(
+    () => true,
+    data,
+    remove,
+    () => Promise.resolve(),
+  )
+  const pending = pendingCanvasCopy(data.getData('text/plain'))
+  useStore.getState().setTool('inspect')
+  try {
+    expect(await pending).toBe(true)
+    expect(isCanvasClipboard(data)).toBe(true)
+    expect(remove).not.toHaveBeenCalled()
+  } finally {
+    useStore.getState().setTool('select')
+  }
 })

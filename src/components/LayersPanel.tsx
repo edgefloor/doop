@@ -637,7 +637,7 @@ export function LayersPanel({
     const onUp = (ev: PointerEvent) => {
       const wasActive = active
       finish()
-      if (!wasActive) return
+      if (!wasActive || !canEditSelection(useStore.getState())) return
       const target = dropAt(row, group, ev.clientX, ev.clientY)
       const over = target && rowsRef.current.find((r) => r.key === target.key)
       if (!target) return
@@ -1118,8 +1118,7 @@ function FrameRow({
         onClick={(e) => onActivate(e.shiftKey ? 'range' : e.metaKey || e.ctrlKey ? 'toggle' : undefined)}
         onDoubleClick={startRename}
         onContextMenu={(e) => {
-          /* every item in the frame menu is an edit */
-          if (readOnly) return
+          if (readOnly && useStore.getState().tool !== 'inspect') return
           pasteAt.current = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
           if (!useStore.getState().selectedIds.includes(frame.id)) onActivate()
           openMenu(e)
@@ -1276,7 +1275,7 @@ function NodeRow({
         if (!isLayerLocked(frame, node.selector)) startRename()
       }}
       onContextMenu={(e) => {
-        if (readOnly) return
+        if (readOnly && useStore.getState().tool !== 'inspect') return
         openMenu(e)
         /* a right-click inside a multi-selection keeps the selection, so
                the menu's commands act on all of it, with the clicked layer

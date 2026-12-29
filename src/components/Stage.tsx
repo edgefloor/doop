@@ -331,11 +331,16 @@ export function Stage({
   const setTool = useStore((s) => s.setTool)
   /* Z held down: the tool to go back to on release */
   const zoomHeld = useRef<{ previous: Tool } | null>(null)
+  // Inspect stays active under a temporary zoom. Switching tools would
+  // enable edits and replace the measurements with editable properties.
+  const [inspectZoom, setInspectZoom] = useState(false)
+  const zooming = tool === 'zoom' || (tool === 'inspect' && inspectZoom)
   const [altHeld, setAltHeld] = useState(false)
   const { panning, marquee, composeAt, dismissCompose, onPointerDown, toWorld } = useStageGestures(
     ref,
     insetsRef,
     MIN_ZOOM,
+    zooming,
   )
   /* where the background menu opened, so Paste drops the frame there */
   const bgAt = useRef({ x: 0, y: 0 })
@@ -1069,6 +1074,7 @@ export function Stage({
      changes the typed character on macOS. */
   useEffect(() => {
     function release() {
+      setInspectZoom(false)
       const held = zoomHeld.current
       if (!held) return
       zoomHeld.current = null
@@ -1095,6 +1101,7 @@ export function Stage({
       if (!next) return
       e.preventDefault()
       const previous = useStore.getState().tool
+      if (next === 'zoom' && previous === 'inspect') return setInspectZoom(true)
       if (next === 'zoom') zoomHeld.current ??= { previous }
       else zoomHeld.current = null
       useStore.getState().setTool(next)
@@ -1111,7 +1118,7 @@ export function Stage({
 
   /* ⌥ turns the Zoom tool's cursor into zoom-out, the way a click would go */
   useEffect(() => {
-    if (tool !== 'zoom') return
+    if (!zooming) return
     const sync = (e: KeyboardEvent) => setAltHeld(e.altKey)
     const reset = () => setAltHeld(false)
     window.addEventListener('keydown', sync)
@@ -1123,7 +1130,7 @@ export function Stage({
       window.removeEventListener('blur', reset)
       reset()
     }
-  }, [tool])
+  }, [zooming])
 
   function onPointerMove(e: React.PointerEvent) {
     drawing.onPointerMove(e)
@@ -1171,7 +1178,7 @@ export function Stage({
               ? 'cursor-grabbing! [&_*]:cursor-grabbing!'
               : panMode || tool === 'hand'
                 ? 'cursor-grab! [&_*]:cursor-grab!'
-                : tool === 'zoom'
+                : zooming
                   ? ZOOM_CURSOR[altHeld ? 'out' : 'in']
                   : tool === 'comment'
                     ? COMMENT_CURSOR

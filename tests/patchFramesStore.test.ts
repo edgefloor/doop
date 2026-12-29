@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
 import type { SnapGuide } from '../src/lib/snap'
-import { useStore } from '../src/lib/store'
+import { hasUnconfirmedDesign, useStore } from '../src/lib/store'
 
 /* A frame drag's step patches its whole group and sets the snap guides. Every store update has
    every subscriber on the canvas (each frame, each Layers row) check again, so the step is one
@@ -39,6 +39,34 @@ afterEach(() => unsubscribe())
 const xs = () => useStore.getState().canvas!.frames.map((f) => [f.id, f.x])
 
 describe('patchFramesLocal', () => {
+  it('keeps sign-off with the approved design across local patches and metadata updates', () => {
+    const approved: Frame = {
+      ...frame('a', 0),
+      approval: {
+        status: 'ready_for_dev',
+        approvedBy: 'Designer',
+        approvedByUserId: 'tester',
+        approvedAt: 123,
+        approvedFrameUpdatedAt: 0,
+      },
+    }
+    const state = useStore.getState()
+    const current = () => useStore.getState().canvas!.frames.find((f) => f.id === 'a')!
+    state.upsertFrame(approved)
+    state.patchFrameLocal('a', { x: 40 })
+    expect(hasUnconfirmedDesign(current())).toBe(false)
+    state.patchFrameLocal('a', { width: 140 })
+    state.patchFrameLocal('a', { name: 'Resized' })
+    expect(hasUnconfirmedDesign(current())).toBe(true)
+    state.patchFrameLocal('a', { width: 100 })
+    expect(hasUnconfirmedDesign(current())).toBe(false)
+    state.patchFrameLocal('a', { html: '<p>New</p>' })
+    state.upsertFrameMeta({ ...approved, name: 'Title' })
+    expect(hasUnconfirmedDesign(current())).toBe(true)
+    state.upsertFrame({ ...approved, html: '<p>New</p>', updatedAt: 10 })
+    expect(hasUnconfirmedDesign(current())).toBe(false)
+  })
+
   it('moves several frames and sets the guides in one update', () => {
     useStore.getState().patchFramesLocal({ a: { x: 10 }, b: { x: 210 } }, [GUIDE])
     expect(updates).toBe(1)

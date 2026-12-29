@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { AgentTask } from '../../shared/types'
 import { scopeTargets } from '../../shared/cardScope'
 import { agentDisplayName } from '../lib/roleDisplayName'
-import { canEditOpenCanvas, useStore, type State } from '../lib/store'
+import { canEditSelection, useStore, type State } from '../lib/store'
 import { authClient } from '../lib/auth'
 import { timeAgo } from '../lib/time'
 import { taskFrameId } from '../lib/taskFrame'
@@ -49,7 +49,7 @@ export function AgentChat({ className }: { className?: string }) {
   const feedback = useStore((s) => s.feedback)
   const { data: session } = authClient.useSession()
   const userId = session?.user.id
-  const canEdit = useStore(canEditOpenCanvas)
+  const canEdit = useStore(canEditSelection)
   const disabled = useReplyDisabled(userId)
   const turns = useMemo(() => chatTurns(tasks, feedback, userId), [tasks, feedback, userId])
   const names = useMemo(() => frameNameSelector(), [])

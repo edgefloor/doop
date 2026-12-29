@@ -14,7 +14,7 @@ const receipt = {
     approvedAt: 12345,
     approvedFrameUpdatedAt: 0,
   },
-  html: `<!doctype html><style>
+  html: `<!doctype html><html><style>
  body{margin:0;background:#f4f3ef;font:16px/1.5 Arial;color:#18342e}
  main{margin:32px;background:white;padding:32px;border-radius:22px;box-shadow:0 6px 24px #132f210c}
  header,footer,p{display:flex;justify-content:space-between;align-items:center;margin:0}
@@ -26,7 +26,7 @@ const receipt = {
  </style><main><header><small>FERN &amp; FIELD</small><small>02 / 03</small></header>
  <h2>Review your order</h2><p>Linen throw <span>$84.00</span></p><p>Delivery <span>$6.00</span></p>
  <hr><footer>Total <span>$90.00</span></footer>
- <button class="checkout" data-tondo-locked><span>Continue to payment</span><span>→</span></button></main>`,
+ <button class="checkout" data-tondo-locked><span>Continue to payment</span><span>→</span></button></main></html>`,
 }
 
 async function point(page: Page, x: number, y: number) {
@@ -120,6 +120,59 @@ describe.skipIf(!findBrowserPath())('Inspect', () => {
     await page.keyboard.press('Escape')
     await page.waitForSelector('[data-handoff]', { hidden: true })
   })
+  it('copies design fills and shadows with Outlines on, then leaves the overlay intact', async () => {
+    const page = await open()
+    const frame = await page.waitForSelector('iframe[title="Checkout · Review"]')
+    const doc = await frame!.contentFrame()
+    await frame!.evaluate((el) =>
+      (el as HTMLIFrameElement).contentWindow!.postMessage({ type: 'tondo:outlines', on: true }, '*'),
+    )
+    const fill = () => doc!.$eval('.checkout', (el) => getComputedStyle(el).backgroundColor)
+    await expect.poll(fill).toBe('rgba(0, 0, 0, 0)')
+    const p = await point(page, 295, 335)
+    await page.mouse.click(p.x, p.y)
+    await page.waitForSelector('[data-css-property="background-color"]')
+    await page.click('[data-css-property="background-color"]')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('#185445')
+    await page.click('[data-handoff] [aria-label="Select parent"]')
+    await page.waitForSelector('[data-css-property="box-shadow"]')
+    expect(await fill()).toBe('rgba(0, 0, 0, 0)')
+    expect(await doc!.$eval('main', (el) => getComputedStyle(el).boxShadow)).toBe('none')
+  })
+  it('withholds approval for a pending and then failed design edit across returns to Inspect', async () => {
+    const page = await open(false, 'edit')
+    const badge = '[data-handoff] [aria-label="Approved"]'
+    const p = await point(page, 295, 335)
+    await page.mouse.click(p.x, p.y)
+    await page.waitForSelector(badge)
+    await page.click('[role="radio"][aria-label="Edit mode"]')
+    await page.evaluate(() => {
+      window.canvasPageHarness.setTokens([], ['Evening'])
+      const request = window.fetch
+      window.fetch = async (input, init) => {
+        if (!String(input).endsWith('/frames/order') || init?.method !== 'PATCH') return request(input, init)
+        document.body.dataset.saving = 'true'
+        await new Promise((resolve) => window.addEventListener('reject-edit', resolve, { once: true }))
+        return Response.json({ error: 'Theme edit failed' }, { status: 400 })
+      }
+    })
+    await page.click('[role="tab"][title="Tokens"]')
+    await page.click('[role="radio"]::-p-text(Evening)')
+    await page.waitForSelector('body[data-saving]')
+    await page.click(inspect)
+    await page.mouse.click(p.x, p.y)
+    await page.waitForSelector(padding)
+    expect(await page.$('[aria-label="Approved"]')).toBeNull()
+    await page.evaluate(() => window.dispatchEvent(new Event('reject-edit')))
+    await page.waitForFunction(() => document.body.textContent?.includes('Theme edit failed'))
+    await page.click('[role="radio"][aria-label="Edit mode"]')
+    await page.click(inspect)
+    await page.waitForSelector(padding)
+    expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('order'))).toContain('Evening')
+    expect(await page.$('[aria-label="Approved"]')).toBeNull()
+    await page.evaluate((html) => window.canvasPageHarness.patchFrame('order', { html }), receipt.html)
+    await page.waitForSelector(badge)
+  })
   it('touch inspection opens details without losing the selection', async () => {
     const page = await open(true, 'comment')
     // A tap on the visible text picks the nested span first.
@@ -200,5 +253,123 @@ describe.skipIf(!findBrowserPath())('Inspect', () => {
     await page.waitForSelector('[data-css-property="font-family"]')
     expect(await page.evaluate(() => window.canvasPageHarness.tool())).toBe('inspect')
     expect(writes).toEqual([])
+  })
+
+  it('navigates pages and reads nested context menus without moving or changing the design', async () => {
+    const page = await open(false, 'edit')
+    const move = '[aria-label="Move selection to page"]'
+    const shop = '[data-page-id="c:page1"] button'
+    const drafts = '[data-page-id="drafts"] button'
+    const menu = '[role="menu"]'
+    const closeMenu = async () => {
+      await page.keyboard.press('Escape')
+      await page.waitForSelector(menu, { hidden: true })
+    }
+    await page.evaluate(() =>
+      window.canvasPageHarness.setPages([
+        { id: 'c:page1', name: 'Storefront' },
+        { id: 'drafts', name: 'Explorations' },
+      ]),
+    )
+    await page.click(drafts)
+    await page.waitForSelector(drafts + '[aria-current]')
+    await page.click(shop)
+    await waitForFrameZoom(page, 1)
+    const p = await point(page, 120, 110)
+    await page.mouse.click(p.x, p.y)
+    await page.waitForSelector('[data-handoff] [title="h2"]')
+    expect(await page.$(move + ', [aria-label="Add page"], [aria-label="New frame"]')).toBeNull()
+    await page.click(shop, { button: 'right' })
+    await page.waitForSelector(menu)
+    expect(await page.$eval(menu, (el) => el.textContent)).toBe('Copy link to page')
+    await closeMenu()
+    await page.click('[role="treeitem"][aria-selected="true"]', { button: 'right' })
+    await page.waitForSelector(menu)
+    const layerMenu = await page.$eval(menu, (el) => el.textContent)
+    expect(layerMenu).toContain('Copy selector')
+    expect(layerMenu).not.toMatch(/Paste|Cut|Duplicate|Delete|Hide|Lock/)
+    await page.click('[role="menuitem"]::-p-text(Copy selector)')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/h2/i)
+    await page.waitForSelector(menu, { hidden: true })
+    await page.mouse.click(p.x, p.y, { button: 'right' })
+    await page.waitForSelector(menu)
+    const frameMenu = await page.$eval(menu, (el) => el.textContent)
+    expect(frameMenu).toContain('Version history')
+    expect(frameMenu).not.toMatch(/Move to page|Set status|Delete|Cut|Duplicate/)
+    await closeMenu()
+    await page.waitForSelector('[data-handoff] [title="h2"]')
+
+    // A move actually submitted in Edit still finishes if Inspect opens before its reply.
+    await page.click('[role="radio"][aria-label="Edit mode"]')
+    await page.waitForSelector(move)
+    await page.evaluate((frame) => {
+      const request = window.fetch
+      window.fetch = async (input, init) => {
+        if (!String(input).endsWith('/frames/order') || init?.method !== 'PATCH') return request(input, init)
+        const { pageId } = JSON.parse(String(init.body))
+        await new Promise((resolve) => window.addEventListener('finish-move', resolve, { once: true }))
+        return Response.json({ ...frame, pageId, updatedAt: 1 })
+      }
+    }, receipt)
+    await page.click(move)
+    await page.locator('[role="option"]').click()
+    await page.click(inspect)
+    await page.evaluate(() => window.dispatchEvent(new Event('finish-move')))
+    await page.waitForSelector(drafts + '[aria-current]')
+    await page.waitForSelector('[data-frame-title]')
+    expect(await page.$(move)).toBeNull()
+    expect(await page.evaluate(() => window.canvasPageHarness.tool())).toBe('inspect')
+  })
+
+  it('keeps Find and theme previews local, including during temporary zoom and role changes', async () => {
+    const page = await open(false, 'edit')
+    const field = 'input[aria-label="Find"]'
+    const replacement = 'input[aria-label="Replace with"]'
+    const writes: string[] = []
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname
+      if (path.startsWith('/api/frames/') && request.method() !== 'GET') writes.push(path)
+    })
+    await page.click('button[aria-label="Find"]')
+    await page.type(field, 'Linen')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-handoff] [title="p"]')
+    await page.click('[aria-label="Find options"]')
+    await page.waitForSelector('[role="menu"]')
+    expect(await page.$eval('[role="menu"]', (menu) => menu.textContent)).not.toContain('Replace')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[role="menu"]', { hidden: true })
+    await page.keyboard.down('Control')
+    await page.keyboard.down('Alt')
+    await page.keyboard.press('f')
+    await page.keyboard.up('Alt')
+    await page.keyboard.up('Control')
+    expect(await page.$(replacement)).toBeNull()
+    await page.click('[aria-label="Close find"]')
+    await page.evaluate(() => window.canvasPageHarness.setTokens([], ['Evening']))
+    await page.click('[role="tab"][title="Tokens"]')
+    await page.click('[role="radio"]::-p-text(Evening)')
+    expect(await page.$('[aria-label="Add a theme"]')).toBeNull()
+    await page.keyboard.down('KeyZ')
+    await page.keyboard.press('Delete')
+    await page.waitForSelector('[data-handoff] [title="p"]')
+    const zoom = () => page.$eval('[aria-label="Zoom level"] span', (el) => parseInt(el.textContent!, 10))
+    const before = await zoom()
+    const p = await point(page, 145, 180)
+    await page.mouse.click(p.x, p.y)
+    await page.keyboard.up('KeyZ')
+    await expect.poll(zoom).toBeGreaterThan(before)
+    expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('order'))).toBe(receipt.html)
+    expect(writes).toEqual([])
+    for (const role of ['view', 'comment', 'edit'] as const) {
+      await page.evaluate((role) => window.canvasPageHarness.setRole(role), role)
+      await page.waitForSelector(inspect + '[aria-checked="true"]')
+      expect(!!(await page.$('[role="radio"][aria-label^="Comment mode"]'))).toBe(role !== 'view')
+      expect(await page.$('[aria-label="Add a theme"]')).toBeNull()
+    }
+    await page.click('[role="radio"][aria-label="Edit mode"]')
+    await page.waitForSelector('[aria-label="Add a theme"]')
+    await page.click('[role="radio"]::-p-text(Evening)')
+    await expect.poll(() => writes).toEqual(['/api/frames/order'])
   })
 })

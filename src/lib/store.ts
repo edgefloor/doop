@@ -1,7 +1,8 @@
 import type { OrbitContext } from '../../shared/orbitContext'
 import { create } from 'zustand'
 import { noteLocalHtml } from './localEdits'
-import type { FrameStatus } from '../../shared/frameStatuses'
+import { isDesignChange } from '../../shared/frameFields'
+import { isApproved, type FrameStatus } from '../../shared/frameStatuses'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { openingPageId } from './pageLink'
 import { editorOpeningSearch } from './editorSession'
@@ -766,7 +767,11 @@ export const useStore = create<State>((set, get) => ({
     set((s) => {
       if (!s.canvas || (canvasId !== undefined && s.canvas.id !== canvasId)) return {}
       const firstId = canvasPages(s.canvas)[0]!.id
-      const canvas = { ...s.canvas, pages, frames: s.canvas.frames.map((f) => ({ ...f, pageId: f.pageId ?? firstId })) }
+      const canvas = {
+        ...s.canvas,
+        pages,
+        frames: s.canvas.frames.map((f) => (f.pageId ? f : carrySignOff(f, { ...f, pageId: firstId }))),
+      }
       /* a deleted page takes its guides with it, as it does on the server */
       if (canvas.guides?.some((g) => !pages.some((p) => p.id === g.pageId)))
         canvas.guides = canvas.guides.filter((g) => pages.some((p) => p.id === g.pageId))
@@ -937,7 +942,7 @@ export const useStore = create<State>((set, get) => ({
       if (!s.canvas || wire.canvasId !== s.canvas.id) return {}
       const held = s.canvas.frames.find((x) => x.id === wire.id)
       const { html: _html, ...fields } = wire
-      const f: Frame = { ...fields, html: held?.html ?? '' }
+      const f = carrySignOff(held, { ...fields, html: held?.html ?? '' })
       const frames = sortByStack(held ? s.canvas.frames.map((x) => (x.id === f.id ? f : x)) : [...s.canvas.frames, f])
       const pageId = framePageId(s.canvas, f)
       /* the HTML here is current when the frame was on a page this browser keeps current */
@@ -1003,7 +1008,9 @@ export const useStore = create<State>((set, get) => ({
       }
       const frames = canvas.frames.map((f) => {
         const local = locals.get(f.id)
-        return local ? { ...f, ...local } : f
+        if (!local) return f
+        const next = { ...f, ...local }
+        return 'approval' in local ? next : carrySignOff(f, next)
       })
       const restack = Object.values(patches).some((patch) => 'z' in patch)
       return { canvas: { ...canvas, frames: restack ? sortByStack(frames) : frames }, ...guides }
@@ -1159,7 +1166,8 @@ export const useStore = create<State>((set, get) => ({
   setTool: (tool) =>
     set((s) => {
       if (!toolAllowed(tool, roleOf(s))) return s
-      if (tool === 'inspect') return { ...roomForPanel(), tool, prototypeMode: false, agentsOpen: false }
+      if (tool === 'inspect')
+        return { ...roomForPanel(), tool, selectedGuideId: null, prototypeMode: false, agentsOpen: false }
       return { ...(tool === 'frame' && roomForPanel()), tool }
     }),
   setRole: (role, approver) =>
@@ -1391,8 +1399,8 @@ export function canEditOpenCanvas(s: Pick<State, 'canvas'>): boolean {
   return roleAllows(roleOf(s), 'edit')
 }
 
-/** Inspect borrows the viewer's canvas gestures. Keep the actual role
- *  intact for pending saves, comments and other workspace actions. */
+/** May this interaction start a design edit? Inspect is read-only even for
+ *  editors. Pending saves, comments and workspace actions keep the real role. */
 export function canEditSelection(s: Pick<State, 'canvas' | 'tool'>): boolean {
   return s.tool !== 'inspect' && canEditOpenCanvas(s)
 }
@@ -1450,10 +1458,27 @@ function mergeRead(held: Frame, read: Frame): Frame {
   }
 }
 
+// A local preview can outlive a failed save. Remember which design the
+// approval covered through successive patches, including drag cancellation.
+// A frame supplied by the room carries its own authoritative status.
+const signedDesign = new WeakMap<Frame, Frame>()
+
+export function hasUnconfirmedDesign(frame: Frame): boolean {
+  return signedDesign.has(frame)
+}
+
+function carrySignOff(frame: Frame | undefined, next: Frame): Frame {
+  if (frame && isApproved(next.approval)) {
+    const signed = signedDesign.get(frame) ?? frame
+    if (isDesignChange(next, signed)) signedDesign.set(next, signed)
+  }
+  return next
+}
+
 function withHtml(frame: Frame | WireFrame, canvas: ClientCanvas | null): Frame {
   if (typeof frame.html === 'string') return frame as Frame
-  const kept = canvas?.id === frame.canvasId ? canvas.frames.find((f) => f.id === frame.id)?.html : undefined
-  return { ...frame, html: kept ?? '' }
+  const kept = canvas?.id === frame.canvasId ? canvas.frames.find((f) => f.id === frame.id) : undefined
+  return carrySignOff(kept, { ...frame, html: kept?.html ?? '' })
 }
 
 function withoutPage(pages: Record<string, true>, pageId: string): Record<string, true> {

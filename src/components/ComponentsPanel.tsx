@@ -8,7 +8,7 @@ import { useT } from '../lib/i18n'
 import type { useCanvasLibrary } from '../lib/library'
 import { useLibraryResume } from '../lib/libraryResume'
 import { cn } from '@/lib/utils'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canEditSelection, useStore } from '../lib/store'
 import { ImportBrowser } from './ComponentImport'
 import { ComponentPreviewDialog } from './ComponentPreviewDialog'
 import { Pressable } from './ui/pressable'
@@ -88,7 +88,7 @@ export function ComponentsPanel({
   const canvasId = useStore((s) => s.canvas?.id)
   const components = useStore((s) => s.canvas?.components)
   const canvasName = useStore((s) => s.canvas?.name)
-  const canEdit = useStore(canEditOpenCanvas)
+  const canEdit = useStore(canEditSelection)
   const previewStamp = usePreviewStamp()
   /* the publish dialog (`only` = opened from that component's menu) and the way to a library */
   const [publishing, setPublishing] = useState<{ only?: string } | null>(null)
@@ -147,6 +147,7 @@ export function ComponentsPanel({
     return entries.filter((entry) => entry !== false)
   }
   const run = (def: WireComponentDef, action: CardAction['id']) => {
+    if (action !== 'main' && !canEditSelection(useStore.getState())) return
     switch (action) {
       case 'insert':
         trackComponentInteraction('insert_instance')
@@ -182,7 +183,7 @@ export function ComponentsPanel({
     event.preventDefault()
     setRenaming(def.id)
   }
-  if (browsing)
+  if (canEdit && browsing)
     return (
       <ImportBrowser
         key={canvasId}
@@ -260,7 +261,7 @@ export function ComponentsPanel({
                       ) : (
                         <ComponentIcon size="rail" className="flex-none text-brand" />
                       )}
-                      {renaming === def.id ? (
+                      {canEdit && renaming === def.id ? (
                         <ComponentNameInput def={def} onDone={() => setRenaming(null)} />
                       ) : (
                         <span
@@ -394,7 +395,7 @@ export function ComponentsPanel({
           onConfirm={() => {
             const target = confirmDelete
             setConfirmDelete(null)
-            if (target) void removeComponent(target)
+            if (target && canEditSelection(useStore.getState())) void removeComponent(target)
           }}
         />
       </div>

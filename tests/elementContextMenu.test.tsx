@@ -207,6 +207,15 @@ it.each([true, false])('retains whole-instance actions for an older attribute ov
     expect(items.some((item) => item?.startsWith('Cut'))).toBe(!enabled)
     expect(items).toContain('Reset overrides')
     expect(items).toContain('Detach instance')
+
+    act(() => useStore.getState().setTool('inspect'))
+    const inspecting = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)
+    expect(inspecting).toContain('Go to main component')
+    expect(inspecting).toContain('Copy selector')
+    expect(inspecting).not.toContain('Copy/Paste as')
+    expect(inspecting).not.toContain('Reset overrides')
+    expect(inspecting).not.toContain('Detach instance')
+    expect(inspecting.some((item) => item?.startsWith('Cut'))).toBe(false)
   } finally {
     act(() => root.unmount())
     container.remove()

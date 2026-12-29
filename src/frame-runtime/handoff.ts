@@ -4,6 +4,7 @@ import { cssPath } from './geometry'
 import { colorAlphaOf } from './cssValues'
 import { isLocked, styleTarget } from './dom'
 import { flexAlignment } from './inspect'
+import { holdStill, releaseStill, vOutlineSheet } from './sheets'
 import { isTextBlock } from './text'
 
 const sides = ['top', 'right', 'bottom', 'left']
@@ -120,6 +121,20 @@ function typography(cs: CSSStyleDeclaration) {
 export function handoff(selector: unknown): HandoffInfo | null {
   const el = styleTarget(selector)
   if (!el || el === document.documentElement) return null
+  // Read every live CSSOM value before restoring the editor's wireframe.
+  const outlines = vOutlineSheet
+  if (!outlines || outlines.disabled || !document.adoptedStyleSheets.includes(outlines)) return snapshot(el)
+  holdStill()
+  try {
+    outlines.disabled = true
+    return snapshot(el)
+  } finally {
+    outlines.disabled = false
+    releaseStill()
+  }
+}
+
+function snapshot(el: Element): HandoffInfo {
   const cs = getComputedStyle(el)
   return {
     tag: el.tagName.toLowerCase(),

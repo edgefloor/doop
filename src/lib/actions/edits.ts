@@ -137,7 +137,7 @@ async function infosOf(frame: Frame, selectors: string[]) {
 async function arrangeLayers(p: Picked, place: (boxes: Box[]) => Spot[], min = 2): Promise<boolean> {
   if (p.frame.locked) return false
   const items = await infosOf(p.frame, p.selectors)
-  if (items.length < min) return false
+  if (!canEdit() || items.length < min) return false
   const spots = place(items.map(({ info }) => info.rect))
   await Promise.all(
     items.map(async ({ selector, info }, i) => {
@@ -237,6 +237,7 @@ export function rotateBy(by: number): boolean {
   if (p && !p.standalone) {
     if (p.frame.locked) return false
     void infosOf(p.frame, p.selectors).then((items) => {
+      if (!canEdit()) return
       for (const { selector, info } of items) {
         if (info.geometry.rotation === null) continue
         const edit: GeometryEdit = { kind: 'rotate', value: info.geometry.rotation + by }
@@ -275,6 +276,7 @@ export function groupSelection(kind: 'group' | 'frame'): boolean {
  *  in; null (with a notice) when an edit landed meanwhile, since positional
  *  layer paths may then name other layers. */
 function unchangedFrame(picked: Frame): Frame | null {
+  if (!canEdit()) return null
   const live = useStore.getState().canvas?.frames.find((f) => f.id === picked.id)
   if (live && live.html === picked.html && !live.locked) return live
   notice(t('actions.frameChanged'))
@@ -619,6 +621,7 @@ export async function addAutoLayout(): Promise<boolean> {
     const info = await inspectElement(frame.id, selector)
     if (info && children.length && !/flex|grid/.test(info.display)) {
       const { direction, gap } = flowOf(await rectsOf(frame.id, children.slice(0, 2)))
+      if (!canEdit()) return false
       const [lead, trail] = flowMargins(direction)
       await styleElement(frame.id, selector, { display: 'flex', 'flex-direction': direction, gap: `${gap}px` })
       /* only the margins between children: the gap takes their place, and the
@@ -690,7 +693,7 @@ function styleEach(styles: StylePatch | ((info: ElementInfo) => StylePatch | nul
     }
     void inspectElement(p.frame.id, selector).then((info) => {
       const patch = info && styles(info)
-      if (patch) void styleElement(p.frame.id, selector, patch)
+      if (patch && canEdit()) void styleElement(p.frame.id, selector, patch)
     })
   }
   return true
@@ -787,7 +790,7 @@ export function pasteProperties(): boolean {
   if (!p || p.frame.locked) return false
   for (const selector of p.selectors) {
     void inspectElement(p.frame.id, selector).then((info) => {
-      if (!info) return
+      if (!info || !canEdit()) return
       const text = clip.text && info.hasText ? clip.text : null
       void styleElement(p.frame.id, selector, { ...clip.visual, ...text }, { uniformText: !!text })
     })
@@ -829,6 +832,7 @@ export function pickedLink(): string | null {
 
 /** ⇧⌘U: link the picked layers to `href`, or unlink them with null. */
 export function linkSelection(href: string | null): boolean {
+  if (!canEdit()) return false
   const p = pickedLayers()
   if (!p || p.frame.locked) return false
   const open = p.selectors.filter((selector) => !isLayerLocked(p.frame, selector))

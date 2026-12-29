@@ -4,13 +4,14 @@ import {
   DEFAULT_FRAME_STATUSES,
   FRAME_STATUS_CATEGORIES,
   frameStatusOf,
+  isApproved,
   isReopened,
   isSignOff,
   type FrameStatus,
   type FrameStatusCategory,
 } from '../../shared/frameStatuses'
 import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
-import { canApproveOpenCanvas, useStore } from '../lib/store'
+import { canApproveOpenCanvas, hasUnconfirmedDesign, useStore } from '../lib/store'
 import { getLocale, useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { useFrameSaves } from '../lib/frameSaves'
 import { Badge } from './ui/badge'
@@ -60,9 +61,17 @@ export function StatusDot({ status }: { status: FrameStatus }) {
 
 /** The frame's status as a tag, shown once it has left the first draft status. */
 export function FrameApprovalBadge({ frame, compact = false }: { frame: Frame; compact?: boolean }) {
+  if (!frame.approval) return null
+  return <StatusBadge frame={frame} compact={compact} />
+}
+
+function StatusBadge({ frame, compact }: { frame: Frame; compact: boolean }) {
   const t = useT()
   const statuses = useFrameStatuses()
-  if (!frame.approval) return null
+  const inspecting = useStore((s) => s.tool === 'inspect')
+  const streaming = useStore((s) => !!s.streams[frame.id])
+  const saving = useFrameSaves((s) => !!s.pending[frame.id])
+  if (inspecting && isApproved(frame.approval) && (saving || streaming || hasUnconfirmedDesign(frame))) return null
   const status = frameStatusOf(frame.approval, statuses)
   const reopened = isReopened(frame.approval)
   const label = reopened ? t('stage.changedSinceApproval') : status.name

@@ -134,7 +134,8 @@ export function useFrameMenu({
         /* the element menu keeps the pick and its outline until its hit
            answers: a right-click inside a multi-pick keeps it (the hit's
            effect above decides) */
-        if (elementMenu) closeElementPopovers()
+        // Reading the frame menu should leave the inspected layer in place.
+        if (elementMenu || store.tool === 'inspect') closeElementPopovers()
         else {
           closePopovers()
           store.pickElement(null)
