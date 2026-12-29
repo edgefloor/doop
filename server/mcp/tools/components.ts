@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { canvasesFor } from '../../access.ts'
+import { canvasRole, canvasesFor } from '../../access.ts'
 import { roleAllows } from '../../../shared/canvasRole.ts'
 import { captureFeature } from '../../featureEvents.ts'
 import { findComponent } from '../../componentActions.ts'
@@ -34,12 +34,16 @@ export function registerComponentTools(server: McpServer, ctx: ToolContext): voi
         if (!canvas) return noCanvas(canvasId)
         arrive(canvasId, agent)
         const actor = actorFrom(agent)
+        // The source is held for the call. A later consumer can leave memory while
+        // earlier pulls drain, so decide its access by id before opening it again.
+        const roleFor = (id: string) =>
+          tool.name === 'update_library_everywhere' && id !== canvasId ? canvasRole(ownerId, { id }) : roleOn(id)
         const outcome = await runComponentTool(tool.name, raw, {
           canvas,
           actor,
           /* the other canvases a tool reaches (libraries, sources) are read as it reaches each */
-          canRead: async (id) => roleAllows(await roleOn(id), 'view'),
-          canEdit: async (id) => roleAllows(await roleOn(id), 'edit'),
+          canRead: async (id) => roleAllows(await roleFor(id), 'view'),
+          canEdit: async (id) => roleAllows(await roleFor(id), 'edit'),
           readableCanvases: async () => (ownerId ? await canvasesFor(ownerId) : []),
           userId: ownerId,
         })

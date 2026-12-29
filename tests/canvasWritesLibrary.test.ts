@@ -66,6 +66,9 @@ const { openTransaction } = await import('../server/journal.ts')
 const { runOperation, WorkBudgetError } = await import('../server/workBudget.ts')
 const { withArgsCanvases } = await import('../server/toolLoads.ts')
 const { execTool, newRunState } = await import('../server/resident.ts')
+const { bindCanvasTools } = await import('../server/resident/execTool.ts')
+const { toolsForRun } = await import('../server/resident/toolSchemas.ts')
+const { canEditCanvas } = await import('../server/access.ts')
 const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
 
 /* The workspace library through the canvas write entry (server/canvasWrites.ts): taking a
@@ -445,6 +448,73 @@ describe('update everywhere, one write per canvas', () => {
       release()
     }
   })
+
+  it('rechecks the resident requester’s source grant after the consumer waits', async () => {
+    const requesterId = 'editor'
+    const library = store.getCanvas(libraryId)!
+    const consumer = store.getCanvas(consumerId)!
+    library.memberIds = [requesterId]
+    consumer.memberIds = [requesterId]
+    const before = chipOn(consumerId)!.rev
+    const execute = bindCanvasTools({
+      tools: toolsForRun(false, false),
+      canvasId: libraryId,
+      actor: actions.resolveActor({ name: roleName(DEFAULT_ROLE_ID), kind: 'agent' }),
+      runState: newRunState({ requesterId, payerId: OWNER }),
+      allowed: () => canEditCanvas(requesterId, library),
+      canceled: () => false,
+    })
+    const load = vi.spyOn(store, 'load')
+    const release = holdPropertyCommit(consumerId)
+    const result = execute({ type: 'tool_use', id: 'update', name: 'update_library_everywhere', input: {} })
+    try {
+      await vi.waitFor(() => expect(load).toHaveBeenCalledWith(consumerId))
+      library.memberRoles = { [requesterId]: 'view' }
+      expect(await canEditCanvas(requesterId, library)).toBe(false)
+      expect(await canEditCanvas(requesterId, consumer)).toBe(true)
+    } finally {
+      release()
+    }
+    const answer = await result
+    expect(answer.is_error).not.toBe(true)
+    expect(chipOn(consumerId)!.rev).toBe(before)
+    expect(String(answer.content)).toContain('"canvases":[]')
+    expect(String(answer.content)).toContain('"reason":"no_edit_access"')
+  })
+
+  it.each([true, false])(
+    'waits for a property commit started during authorization and checks again (edit %s)',
+    async (editable) => {
+      const before = chipOn(secondId)!.rev
+      let checks = 0
+      const report = await runOperation('racing property save', libraryId, () =>
+        updateLibraryConsumers(libraryId, user, {
+          ...options,
+          reviewed: [target(consumerId), target(secondId)],
+          canEdit: async (id) => {
+            if (id !== secondId || ++checks === 1) return true
+            if (checks === 2) {
+              // A property writer entered its commit window while access was being read.
+              const release = holdPropertyCommit(id)
+              setImmediate(release)
+              return true
+            }
+            return editable
+          },
+        }),
+      )
+      expect(checks).toBe(3)
+      expect(report.canvases.map((entry) => entry.canvas_id)).toEqual(editable ? [consumerId, secondId] : [consumerId])
+      expect(chipOn(consumerId)!.template).toContain(edited)
+      if (editable) {
+        expect(chipOn(secondId)!.template).toContain(edited)
+        expect(report.skipped).toEqual([])
+      } else {
+        expect(chipOn(secondId)!.rev).toBe(before)
+        expect(report.skipped).toMatchObject([{ canvas_id: secondId, reason: 'no_edit_access' }])
+      }
+    },
+  )
 
   it('answers identically for unreadable targets after a budget stop, regardless of membership', async () => {
     const unrelated = await workspaceCanvas('Other')

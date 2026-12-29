@@ -36,6 +36,8 @@ vi.mock('../server/workspaces.ts', async (original) => ({
 }))
 
 import { buildMcpServer } from '../server/mcp.ts'
+import * as accessReads from '../server/accessReads.ts'
+import * as propagation from '../server/propagation.ts'
 import { store } from '../server/store.ts'
 import { unpublishLibrary } from '../server/componentLibrary.ts'
 
@@ -313,6 +315,58 @@ describe('workspace library tools', () => {
       { canvas_id: landing.id, canvas_name: 'Landing', components: ['Card'] },
       { canvas_id: pricing.id, canvas_name: 'Pricing', components: ['Card'] },
     ])
+  })
+
+  it('reopens an evicted MCP consumer after the first pull commits', async () => {
+    const workspace = createWorkspace('Team', OWNER)
+    const library = await workspaceCanvas('Design system', workspace.id)
+    const first = await workspaceCanvas('Landing', workspace.id)
+    const later = await workspaceCanvas('Pricing', workspace.id)
+    await card(library.id)
+    await call('publish_library', { canvas_id: library.id })
+    for (const canvas of [first, later]) {
+      await call('create_frame', {
+        canvas_id: canvas.id,
+        name: 'Screen',
+        html: '<!doctype html><html><head></head><body><tondo-use component="Card"></tondo-use></body></html>',
+      })
+    }
+    await call('update_component', { canvas_id: library.id, component: 'Card', find: 'Title', replace: 'Heading' })
+    await call('publish_library', { canvas_id: library.id })
+
+    // Stand in for the database. Its access row survives eviction and open reloads the canvas.
+    const accessOn = accessReads.accessOn
+    const row = await accessOn(OWNER, later.id)
+    const access = vi
+      .spyOn(accessReads, 'accessOn')
+      .mockImplementation(async (userId, id) => (id === later.id && userId === OWNER ? row : accessOn(userId, id)))
+    const open = store.open.bind(store)
+    let reopened = false
+    const opening = vi.spyOn(store, 'open').mockImplementation(async (id) => {
+      if (id === later.id && !store.canvasIfLoaded(id)) {
+        reopened = true
+        store.canvases.set(id, later)
+      }
+      return open(id)
+    })
+    const idle = propagation.whenCanvasIdle
+    const drain = vi.spyOn(propagation, 'whenCanvasIdle').mockImplementation(async (id) => {
+      const result = await idle(id)
+      if (id === first.id) store.canvases.delete(later.id)
+      return result
+    })
+    try {
+      const result = await call('update_library_everywhere', { canvas_id: library.id })
+      expect(result.isError, result.text).toBe(false)
+      expect(reopened).toBe(true)
+      expect(result.data.canvases).toMatchObject([{ canvas_id: first.id }, { canvas_id: later.id }])
+      expect(later.frames[0]!.html).toContain('Heading')
+    } finally {
+      drain.mockRestore()
+      opening.mockRestore()
+      access.mockRestore()
+      store.canvases.set(later.id, later)
+    }
   })
 
   it('rechecks MCP edit access after loading the consumer and withholds its identity on revocation', async () => {

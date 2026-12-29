@@ -622,7 +622,14 @@ const libraryHost = {
     return { waiting: waiting.length, updated, ...(frames ? { frames } : {}) }
   },
   'pull-library': async (canvasId, command) => {
-    if (command.authorize) await command.authorize()
+    // A property commit may start while access is being read. After any wait,
+    // reauthorize and keep the last gate check synchronous with the pull.
+    while (command.authorize) {
+      await command.authorize()
+      const committing = pendingPropertyCommit(canvasId)
+      if (!committing) break
+      await committing
+    }
     const canvas = store.getCanvas(canvasId)
     const library = store.getCanvas(command.library)
     if (!canvas || !library) return { update: undefined, refusal: undefined }
