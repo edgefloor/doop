@@ -270,7 +270,7 @@ export function NumberField({
     if (typed && draft.trim() !== '' && Number.isFinite(n) && n !== value) {
       const next = Math.min(max, Math.max(min, n))
       setDraft(String(next))
-      onCommit(next)
+      if (next !== value) onCommit(next)
     } else setDraft(shown)
   }
   // Percentage fields show the changing number alone, including during a drag.
@@ -379,7 +379,8 @@ export function NumberField({
                 const next = Math.min(max, Math.max(min, n + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1)))
                 setTyped(false)
                 setDraft(String(next))
-                onCommit(next)
+                // At a limit, even rewriting the same number can detach inherited CSS.
+                if (value === null || next !== (typed ? value : n)) onCommit(next)
               }
             }}
           />
@@ -624,6 +625,8 @@ type PickerOptions = {
   /** Space between the swatch and its popover, including any preceding fields. */
   sideOffset?: number
   opacity?: ReactNode
+  /** Supplementary reading follows the spectrum while a deferred edit is in progress. */
+  details?: (preview: string | null) => ReactNode
   /** Page and multi-selection edits save a drag as one change on release. */
   commitOnEnd?: boolean
   onPreview?: (color: string | null) => void
@@ -749,6 +752,7 @@ export function ColorSwatch({
   label,
   sideOffset = 24,
   opacity,
+  details,
   disabled,
   className,
   commitOnEnd,
@@ -795,6 +799,7 @@ export function ColorSwatch({
         <ColorPicker
           color={!value ? '#ffffff' : hexToRgb(value) ? value : initial}
           opacity={opacity}
+          details={details}
           commitOnEnd={commitOnEnd}
           onPreview={onPreview}
           onChange={onCommit}
@@ -813,6 +818,7 @@ export function ColorPicker({
   onPreview,
   hexField,
   opacity,
+  details,
 }: Omit<PickerOptions, 'sideOffset'> & {
   color: string
   onChange: (hex: string) => void
@@ -912,9 +918,12 @@ export function ColorPicker({
                   onCommit={(n) => changeChannel(i, n)}
                 />
               ))}
-          {opacity && <div className="flex w-[50px] shrink-0">{opacity}</div>}
+          {opacity && (
+            <div className={cn('flex w-[50px] shrink-0', details && 'pointer-coarse:w-[58px]')}>{opacity}</div>
+          )}
         </div>
       </div>
+      {details?.(preview)}
     </div>
   )
 }

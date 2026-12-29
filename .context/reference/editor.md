@@ -298,6 +298,15 @@ page: [INDEX.md](INDEX.md).
   stylesheet. Drag the icon or use the arrow keys to adjust, with Shift for a larger step
   or Alt for a smaller one. Inline units and token bindings survive inspection. A selection
   inside text scopes the change to its runs. See `tests/textMetrics.browser.test.ts`.
+- Text color edits preserve the color’s alpha. The desktop and phone pickers edit that percentage
+  separately from layer opacity. For a single plain text layer with a known solid backdrop, the
+  Design panel and picker show WCAG AA contrast. The frame reports nested backgrounds and group
+  opacities, and the picker compares the composites with and without ink. The target is 4.5:1,
+  or 3:1 from 18pt or 14pt bold. A suggested hex changes lightness and keeps alpha. Apply it
+  with a click or Enter and undo like any other color edit. The reading follows frame themes
+  and token changes. Gradients, unresolved transparency, overlapping layers, mixed runs and
+  unsupported effects can leave contrast unavailable. See `tests/textContrast.browser.test.ts`
+  and `tests/textPaint.browser.test.ts`.
 - Repeat style (`RepeatStyle.tsx`, `lib/repeatStyle.ts`) reviews up to 100 other layers of the same
   tag and class set in the frame. The review skips hidden, locked, ambiguous and component
   targets. Plain text shares type and ink. Other groups cover background color, corner radius,

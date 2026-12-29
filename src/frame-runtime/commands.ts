@@ -275,7 +275,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
       endStyleEdit(edit.selector, d.phase === 'cancel')
     if (d.phase === 'begin' || d.phase === 'preview') return answer('tondo:design-selection-result', d.reqId, {})
     const layers = selectors.flatMap((selector) => {
-      const info = !isLocked(styleTarget(selector)) && inspect(selector)
+      const info = !isLocked(styleTarget(selector)) && inspect(selector, selectors.length === 1)
       return info ? [{ selector, info }] : []
     })
     answer('tondo:design-selection-result', d.reqId, { layers })

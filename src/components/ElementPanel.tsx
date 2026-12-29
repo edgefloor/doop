@@ -140,6 +140,7 @@ import {
   StaticField,
 } from './ui/property-field'
 import { useT, type PlainMessageKey } from '../lib/i18n'
+import { TextContrast, textColor, textPicker } from './TextContrast'
 import { TextMetricField } from './TextMetricField'
 import { LayerExportSection } from './LayerExportSection'
 import { BackgroundFill } from './fill/BackgroundFill'
@@ -419,7 +420,7 @@ export function ElementPanel({
                   key={`${standIn.frameId}:${standIn.selector}`}
                   frame={frame}
                   selector={standIn.selector}
-                  info={standIn.info}
+                  info={{ ...standIn.info, textPaint: undefined }}
                   apply={() => {}}
                   editGeometry={() => {}}
                 />
@@ -1570,15 +1571,21 @@ function DesignTab({
           })}
           <PropertyRow label={t('inspector.rowColor')}>
             <ColorField
-              value={textMixed('color') ? null : rgbToHex(info.color)}
-              picker={{ commitOnEnd: !!picked }}
+              label={t('canvas.textColor')}
+              value={textMixed('color') ? null : rgbToHex(info.color, true)}
+              picker={{
+                sideOffset: 96,
+                commitOnEnd: !!picked,
+                ...(!multiple && textPicker(info, (color) => apply({ color }))),
+              }}
               mixed={multiple && textMixed('color')}
               placeholder={t('inspector.mixed')}
               token={chip('color', textLiteral)}
               trailing={menu('color', ['color'], textLiteral)}
-              onCommit={(v) => apply({ color: v })}
+              onCommit={(v) => apply((el) => ({ color: textColor(el, v) }))}
             />
           </PropertyRow>
+          {!multiple && <TextContrast info={info} />}
           <PropertyRow label={t('inspector.rowAlign')}>
             <Segmented
               aria-label={t('inspector.textAlignment')}

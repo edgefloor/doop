@@ -5,6 +5,7 @@ import { colorAlphaOf, px } from './cssValues'
 import { elementGeometry, renderedBox, renderScale } from './geometry'
 import { imageFill } from './images'
 import { isTextBlock, textStyleSummary } from './text'
+import { textPaint } from './textPaint'
 import { vectorInfo } from './vector'
 
 /* The Design panel cannot read computed styles across the sandbox, so it
@@ -58,7 +59,7 @@ function background(el: HTMLElement, cs: CSSStyleDeclaration, inline: Record<str
   return { image, backgroundColor: cs.backgroundColor, backgroundImage, backgroundLayers }
 }
 
-export function inspect(selector: unknown): ElementInfo | null {
+export function inspect(selector: unknown, includeTextPaint = true): ElementInfo | null {
   const el = styleTarget(selector)
   if (!el || el === document.documentElement) return null
   const cs = getComputedStyle(el)
@@ -93,6 +94,7 @@ export function inspect(selector: unknown): ElementInfo | null {
   })
   const textSummary = textStyleSummary(el)
   const textValues = textSummary.values || cs
+  const paint = includeTextPaint && textPaint(el)
   let drawn: BorderSide = 'Top'
   for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
     if (Number(px(cs[`border${side}Width`])) > 0 && cs[`border${side}Style`] !== 'none') {
@@ -190,6 +192,7 @@ export function inspect(selector: unknown): ElementInfo | null {
     fontFamily: textValues.fontFamily!,
     metricBindings: textSummary.values ? textSummary.metricBindings : undefined,
     textMixed: textSummary.mixed,
+    ...(paint && { textPaint: paint }),
     fontFamilies,
     textAlign: cs.textAlign,
     direction: cs.direction,
