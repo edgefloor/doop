@@ -1523,9 +1523,11 @@ function SelectedFrame({ children }: { children: (frame: Frame) => ReactNode }) 
 function CanvasShare({ canvasId, onClose, onCopied }: { canvasId: string; onClose: () => void; onCopied: () => void }) {
   const canvas = useStore((s) => s.canvas)
   if (!canvas) return null
+  const visit = editorSession()
   return (
     <ShareModal
       key={canvas.id}
+      isCurrentVisit={() => !visit.disposed && visit.canvasId === canvasId}
       canvas={canvas}
       onChange={(patch) => {
         const current = useStore.getState().canvas

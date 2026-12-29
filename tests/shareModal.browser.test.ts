@@ -495,6 +495,35 @@ describe.skipIf(!findBrowserPath())('canvas sharing', () => {
     await page.waitForSelector(modal, { hidden: true })
   })
 
+  it('keeps confirmed Community listing changes when Share closes before the response', async () => {
+    const page = await pages.open()
+    await share(page, 'owner')
+    await page.evaluate(() => {
+      const original = window.fetch
+      window.fetch = async (input, init) => {
+        if (String(input) !== '/api/canvases/c/publish') return original(input, init)
+        await new Promise<void>((resolve) =>
+          window.addEventListener('release-listing', () => resolve(), { once: true }),
+        )
+        return Response.json(
+          init?.method === 'PUT' ? { publishedAt: 123, ...JSON.parse(String(init.body)) } : { ok: true },
+        )
+      }
+    })
+    const checkbox = `${modal} input[type=checkbox]`
+    for (const published of [true, false]) {
+      await page.locator(`${modal} label:has(input[type=checkbox])`).click()
+      await page.waitForSelector(`${checkbox}:disabled`)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector(modal, { hidden: true })
+      await page.evaluate(() => window.dispatchEvent(new Event('release-listing')))
+      await page.locator('[data-slot="top-bar"] button::-p-text(Share)').click()
+      await page.waitForSelector(`${checkbox}:enabled`)
+      expect(await page.$eval(checkbox, (el) => (el as HTMLInputElement).checked)).toBe(published)
+      expect(!!(await page.$(`${modal} textarea`))).toBe(published)
+    }
+  })
+
   it('clears the old folder, public link and gallery when moving to a locked workspace', async () => {
     const page = await pages.open()
     await share(page, 'folder')

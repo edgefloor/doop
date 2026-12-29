@@ -90,6 +90,8 @@ type ShareProps = {
   onChange: (patch: SharePatch) => void
   onClose: () => void
   onCopied: () => void
+  /** An open editor keeps its canvas after dismissal. Home fetches a new copy on each open. */
+  isCurrentVisit?: () => boolean
 }
 export function ShareModal(props: ShareProps) {
   const hosted = useTondo()
@@ -241,7 +243,13 @@ function SelfHostedShare(props: ShareProps) {
   )
 }
 
-function ShareControls({ canvas, onChange: applyChange, onCopied, meId }: ShareProps & { meId: string }) {
+function ShareControls({
+  canvas,
+  onChange: applyChange,
+  onCopied,
+  meId,
+  isCurrentVisit,
+}: ShareProps & { meId: string }) {
   const t = useT()
   const active = useRef(false)
   useLayoutEffect(() => {
@@ -252,6 +260,10 @@ function ShareControls({ canvas, onChange: applyChange, onCopied, meId }: ShareP
   }, [])
   function onChange(patch: SharePatch) {
     if (active.current) applyChange(patch)
+  }
+  // Unlike grants, publication state isn't refreshed by reopening Share in the editor.
+  function onListingChange(patch: SharePatch) {
+    if (isCurrentVisit ? isCurrentVisit() : active.current) applyChange(patch)
   }
   const sharing = useShareResource(useCallback(() => api.canvasSharing(canvas.id), [canvas.id]))
   const members = sharing.data?.members
@@ -578,7 +590,7 @@ function ShareControls({ canvas, onChange: applyChange, onCopied, meId }: ShareP
       )}
       {creator && sharing.data?.canManage !== false && policyKnown && !sharingOff && (
         <div hidden={!isOwner}>
-          <CommunityListing canvas={canvas} busy={busy || !isOwner} run={run} onChange={onChange} />
+          <CommunityListing canvas={canvas} busy={busy || !isOwner} run={run} onChange={onListingChange} />
         </div>
       )}
       {failure('gallery')}
