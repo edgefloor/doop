@@ -2,9 +2,9 @@ import type { DesignTokenInput, TokenType } from './designTokens.ts'
 import type { ResourceChoice, ResourceVersion, ResourceVisibility } from './tondoResources.ts'
 
 export type BrandToken = { name: string; value: string; type?: TokenType }
-export type BrandAsset = { name: string; assetId: string }
-export type BrandComponent = { name: string; html: string }
-export type BrandVariant = { name: string; colors: BrandToken[] }
+type BrandAsset = { name: string; assetId: string }
+type BrandComponent = { name: string; html: string }
+type BrandVariant = { name: string; colors: BrandToken[] }
 export type BrandContent = {
   logos: BrandAsset[]
   assets: BrandAsset[]

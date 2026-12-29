@@ -53,7 +53,7 @@ import { useT, type PlainMessageKey } from '../lib/i18n'
  * streams in. The draft count asks for that many takes on the same brief.
  */
 
-export interface HeroActions {
+interface HeroActions {
   onPrompt: (text: string, drafts: DraftCount) => Promise<boolean>
   onImport: () => void
   onConnectAgents: () => void

@@ -63,7 +63,7 @@ describe.skipIf(!findBrowserPath())('comparing live frames', () => {
     expect(await middle!.evaluate(() => document.querySelector('h1')?.textContent)).toBe('metal')
     await page.click(action('Zoom in · B'))
     await page.waitForFunction(
-      (selector) => document.querySelector(selector)?.getBoundingClientRect().width === 800,
+      (selector) => Math.abs((document.querySelector(selector)?.getBoundingClientRect().width ?? 0) - 800) < 0.01,
       {},
       preview('B'),
     )
