@@ -3,7 +3,7 @@ import { eq, inArray } from 'drizzle-orm'
 import { store } from '../store.ts'
 import { mentionablePeople } from '../canvasPeople.ts'
 import { avatarUrl } from '../../shared/avatar.ts'
-import { canManageCanvas } from '../access.ts'
+import { canManageCanvas, canvasSharing } from '../access.ts'
 import { isCanvasRole } from '../../shared/canvasRole.ts'
 import { db } from '../db/index.ts'
 import * as authSchema from '../db/auth-schema.ts'
@@ -19,7 +19,13 @@ export function mountCanvasMemberRoutes(app: express.Express): void {
   app.get('/api/canvases/:id/members', loadCanvasContent, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'view')
     if (!c) return
-    const ids = [...(c.ownerId ? [c.ownerId] : []), ...(c.memberIds ?? [])]
+    // Keep every grant in Share on the same access read. Other callers keep the plain list.
+    const withAccess = req.query.access === '1'
+    const sharing = withAccess ? await canvasSharing(req.user!.id, c.id) : undefined
+    if (withAccess && !sharing) return res.status(403).json({ error: 'access changed' })
+    const ownerId = sharing ? sharing.ownerId : c.ownerId
+    const invited = sharing ? sharing.invites.keys() : (c.memberIds ?? [])
+    const ids = [...(ownerId ? [ownerId] : []), ...invited]
     const rows = ids.length
       ? await db
           .select({
@@ -32,16 +38,22 @@ export function mountCanvasMemberRoutes(app: express.Express): void {
           .where(inArray(authSchema.user.id, ids))
       : []
     const byId = new Map(rows.map((r) => [r.id, r]))
-    res.json(
-      ids.map((id) => ({
-        userId: id,
-        name: byId.get(id)?.name ?? 'Unknown',
-        email: byId.get(id)?.email ?? '',
-        image: avatarUrl(byId.get(id)?.image),
-        owner: id === c.ownerId,
-        ...(id === c.ownerId ? {} : { role: c.memberRoles?.[id] ?? 'edit' }),
-      })),
-    )
+    const members = ids.map((id) => ({
+      userId: id,
+      name: byId.get(id)?.name ?? 'Unknown',
+      email: byId.get(id)?.email ?? '',
+      image: avatarUrl(byId.get(id)?.image),
+      owner: id === ownerId,
+      ...(id === ownerId
+        ? {}
+        : {
+            role: sharing ? sharing.invites.get(id) : (c.memberRoles?.[id] ?? 'edit'),
+            inherited: sharing?.inherited.get(id),
+          }),
+    }))
+    res
+      .set('Cache-Control', 'private, no-store')
+      .json(sharing ? { members, canManage: sharing.canManage, linkAccess: sharing.linkAccess } : members)
   })
 
   /* the people a comment may @mention (owner, members, workspace members),

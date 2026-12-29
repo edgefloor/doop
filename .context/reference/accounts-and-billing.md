@@ -35,11 +35,17 @@ offboarding, ownership confirmation and seat retention. The workspace defaults b
 - Share from Home or the canvas (`ShareModal.tsx`) shows what the link grants above the people list.
   Copying keeps permissions unchanged. If the clipboard is unavailable, the dialog selects the canvas URL
   for manual copying. Only the owner sets link access and lists the design in Community. These controls
-  wait for workspace policy. Owners and workspace admins manage invitations in each person's role menu,
-  where an invitee can also leave. When a link grants more than the invitation, a note appears
-  beside the invite form and each affected person. The invitation email names the invited role.
-  Workspace and folder grants apply separately. Failed reads have their
-  own retry controls and edits appear after a successful save. Tests in `shareModal.browser.test.ts`.
+  wait for workspace policy. On self-hosted canvases the dialog resets when the account changes.
+  `members?access=1` returns the effective link level even if workspace settings fail to load, and
+  whether the caller can manage the canvas. Only managers get each invitee's workspace or folder role. Share
+  shows the strongest of that role, the direct grant and the link for signed-in users. The editor
+  previews what remains after a direct change or removal, keeps failed edits for retry and can reload
+  the list when access changes. If a member write times out or loses its response, Share checks
+  the current grant before showing success or offering another write. If the check also fails,
+  the owner can reload the list. An invitee can also leave.
+  The invite form warns when the link is stronger, and the invitation email names the direct role.
+  Failed reads have independent retries and edits appear after a successful save. Tests in
+  `shareModal.browser.test.ts` and `canvasMemberAccess.server.test.ts`.
 - Where access is read: every decision reads Postgres (`server/accessReads.ts`), so a change made in
   the database applies without a restart. The person's side is their workspaces and roles, those
   workspaces' folders, and the folder grants that reach them or their groups; the canvas's side is its

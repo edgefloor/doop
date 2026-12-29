@@ -1544,10 +1544,14 @@ function SelectedFrame({ children }: { children: (frame: Frame) => ReactNode }) 
 /* The share modal, which reads the whole canvas only while it is open. */
 function CanvasShare({ canvasId, onClose, onCopied }: { canvasId: string; onClose: () => void; onCopied: () => void }) {
   const canvas = useStore((s) => s.canvas)
+  const visit = editorSession()
+  const pending = useDraftStore(visit.listingPending)
   if (!canvas) return null
   return (
     <ShareModal
       key={canvas.id}
+      isCurrentVisit={() => !visit.disposed && visit.canvasId === canvasId}
+      listingSave={{ pending, setPending: visit.listingPending.setState }}
       canvas={canvas}
       onChange={(patch) => {
         const current = useStore.getState().canvas

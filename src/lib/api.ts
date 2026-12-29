@@ -68,7 +68,7 @@ import type {
 } from '../../shared/types'
 import type { Automation, AutomationRun, AutomationTrigger, Schedule, Step } from '../../shared/automations'
 import type { BillingInterval, Plan } from '../../shared/billing'
-import type { CanvasRole, LinkAccess } from '../../shared/canvasRole'
+import { isLinkAccess, type CanvasRole, type LinkAccess } from '../../shared/canvasRole'
 import type { CommentAnchorInput } from '../../shared/comments'
 import type { ComponentCode, ComponentProp, ComponentSnapshot, WireComponentDef } from '../../shared/components'
 
@@ -205,6 +205,12 @@ export interface CanvasPerson {
   image?: string
 }
 
+export interface CanvasSharing {
+  members: CanvasMember[]
+  canManage: boolean
+  linkAccess: LinkAccess
+}
+
 export interface CanvasMember {
   userId: string
   name: string
@@ -214,6 +220,8 @@ export interface CanvasMember {
   owner: boolean
   /** what an invited member may do; unset for the owner */
   role?: CanvasRole
+  /** Workspace or folder access apart from the invitation and link. Null for none, omitted when undisclosed. */
+  inherited?: { source: 'workspace' | 'folder'; role: CanvasRole } | null
 }
 
 /** A write-only design-sync key: apps embed its secret in the tondo-sync
@@ -624,6 +632,9 @@ const sendUnderRequestId = <T>(send: () => Promise<T>) => sendAgain(send, RETRY.
 const sendWhileBusy = <T>(send: () => Promise<T>, stands?: () => boolean) =>
   sendAgain(send, RETRY.whileBusy, ({ retryAfterS }) => retryAfterS !== undefined, stands)
 
+// Give the member write and any follow-up check their own bounded request.
+const MEMBER_REQUEST_MS = 10_000
+
 export const api = {
   listWebhooks: () => req<WebhookInfo[]>('/api/webhooks'),
   createWebhook: (input: { url: string; events: WebhookEventType[] }) =>
@@ -781,13 +792,29 @@ export const api = {
   copyCommunityCanvas: (id: string) =>
     req<Pick<ClientCanvas, 'id' | 'name'>>(`/api/community/${id}/copy`, { method: 'POST' }),
   /* collaborators: the owner plus invited members */
-  listMembers: (canvasId: string) => req<CanvasMember[]>(`/api/canvases/${canvasId}/members`),
+  canvasSharing: async (canvasId: string) => {
+    const data = await req<CanvasSharing>(`/api/canvases/${canvasId}/members?access=1`, {
+      signal: AbortSignal.timeout(MEMBER_REQUEST_MS),
+      cache: 'no-store',
+    })
+    // An older server may return a plain member list. It cannot confirm that a link is restricted.
+    if (!Array.isArray(data.members) || !isLinkAccess(data.linkAccess) || typeof data.canManage !== 'boolean')
+      throw new Error('Missing canvas access details')
+    return data
+  },
   inviteMember: (canvasId: string, email: string, role: CanvasRole = 'edit') =>
     req<CanvasMember>(`/api/canvases/${canvasId}/members`, { method: 'POST', body: JSON.stringify({ email, role }) }),
   setMemberRole: (canvasId: string, userId: string, role: CanvasRole) =>
-    req(`/api/canvases/${canvasId}/members/${userId}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+    req(`/api/canvases/${canvasId}/members/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+      signal: AbortSignal.timeout(MEMBER_REQUEST_MS),
+    }),
   removeMember: (canvasId: string, userId: string) =>
-    req(`/api/canvases/${canvasId}/members/${userId}`, { method: 'DELETE' }),
+    req(`/api/canvases/${canvasId}/members/${userId}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(MEMBER_REQUEST_MS),
+    }),
   /* design-sync keys for the embeddable snippet */
   listSyncKeys: (canvasId: string) => req<SyncKeyInfo[]>(`/api/canvases/${canvasId}/sync-keys`),
   createSyncKey: (canvasId: string, name: string) =>
