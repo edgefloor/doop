@@ -202,6 +202,45 @@ async function applyRecoveredHtml(e: Command<'update'>, direction: Direction) {
   const frame = state.canvas?.frames.find((f) => f.id === e.frameId)
   const source = direction === 'redo' ? e.before : e.after
   const target = direction === 'redo' ? e.after : e.before
+  // The write may have landed despite a lost reply. Seeing its target
+  // doesn't tell us who saved it. Offer the removed text for review without
+  // granting a Redo that would replace someone else's edit.
+  function changed() {
+    const live = useStore.getState()
+    const current = live.canvas?.frames.find((f) => f.id === e.frameId)
+    if (
+      e.recoveredHtml === 'unconfirmed' &&
+      direction === 'undo' &&
+      current &&
+      current.html === target.html &&
+      typeof source.html === 'string'
+    ) {
+      // Retain the step until a trustworthy comparison can be shown.
+      if (
+        session.htmlDrafts.getState()[e.frameId]?.state === 'dirty' ||
+        live.streams[e.frameId] ||
+        !frameHtmlReady(live, e.frameId) ||
+        !actorHtmlCurrent(current) ||
+        hasLocalEdit(e.frameId)
+      )
+        throw new Error('Cannot compare recovered HTML yet')
+      const remote = { html: current.html, updatedAt: current.updatedAt }
+      live.pushNotice(t('inspector.htmlConflict'))
+      session.htmlDrafts.setState({
+        [e.frameId]: {
+          state: 'dirty',
+          name: current.name,
+          html: source.html,
+          base: remote,
+          remote,
+          failure: 'conflict',
+          notice: useStore.getState().notice,
+        },
+      })
+    } else changedNotice(direction)
+    return null
+  }
+
   if (
     !frame ||
     frame.html !== source.html ||
@@ -209,10 +248,8 @@ async function applyRecoveredHtml(e: Command<'update'>, direction: Direction) {
     state.streams[e.frameId] ||
     !frameHtmlReady(state, e.frameId) ||
     !actorHtmlCurrent(frame)
-  ) {
-    changedNotice(direction)
-    return null
-  }
+  )
+    return changed()
 
   function receive(reply: Frame) {
     const live = useStore.getState()
@@ -237,20 +274,22 @@ async function applyRecoveredHtml(e: Command<'update'>, direction: Direction) {
     if (session.disposed) return null
     receive(saved)
     target.html = saved.html
+    e.recoveredHtml = 'confirmed'
     e.version = saved.updatedAt
     return e
   } catch (error) {
     if (session.disposed) return null
     if (!isConflict(error)) {
-      if (!(error instanceof ApiError) || error.status >= 500 || error.status === 429 || error.status === 408)
+      if (!(error instanceof ApiError) || error.status >= 500 || error.status === 429 || error.status === 408) {
+        e.recoveredHtml = 'unconfirmed'
         throw error
+      }
       useStore.getState().pushNotice(t('inspector.saveFailed'))
       return null
     }
     const remote = conflictFrame(error)
     if (remote) receive(remote)
-    changedNotice(direction)
-    return null
+    return changed()
   }
 }
 

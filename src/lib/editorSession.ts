@@ -24,6 +24,8 @@ export interface HtmlChange {
   state: 'dirty'
   name?: string
   base?: HtmlSource
+  /** Keep replay conditional through further typing while a review save is unresolved. */
+  recovered?: true
   failure?: 'conflict' | 'retry'
   /** The version returned by the refused save, pinned while comparing. */
   remote?: HtmlSource

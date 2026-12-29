@@ -118,6 +118,26 @@ describe.skipIf(!findBrowserPath())('interrupted HTML edit', () => {
     await page.waitForSelector('button::-p-text(Discard draft)')
   }
 
+  async function loseNextReply(page: Page, id: string) {
+    const answers: number[] = []
+    page.on('response', (response) => {
+      if (response.request().method() === 'PATCH' && response.url().endsWith('/api/frames/' + id))
+        answers.push(response.status())
+    })
+    await page.evaluate(() => {
+      const send = window.fetch
+      window.fetch = async (input, init) => {
+        const answer = await send(input, init)
+        if (init?.method === 'PATCH' && String(input).startsWith('/api/frames/')) {
+          window.fetch = send
+          throw new TypeError('Lost response')
+        }
+        return answer
+      }
+    })
+    return answers
+  }
+
   it('keeps the draft through a disconnect and guards a reviewed edit against another change', async () => {
     const { page, peer, id, canvasId } = await openEditor()
     await interrupt(page)
@@ -191,22 +211,7 @@ describe.skipIf(!findBrowserPath())('interrupted HTML edit', () => {
 
     /* The server commits, but the client never receives the reply. A retry
        should meet the version check and recognize the exact saved source. */
-    const answers: number[] = []
-    page.on('response', (response) => {
-      if (response.request().method() === 'PATCH' && response.url().endsWith('/api/frames/' + id))
-        answers.push(response.status())
-    })
-    await page.evaluate(() => {
-      const send = window.fetch
-      window.fetch = async (input, init) => {
-        const answer = await send(input, init)
-        if (init?.method === 'PATCH' && String(input).startsWith('/api/frames/')) {
-          window.fetch = send
-          throw new TypeError('Lost response')
-        }
-        return answer
-      }
-    })
+    const answers = await loseNextReply(page, id)
     const last = final.replace('Autumn', 'Winter')
     await edit(page, field, last)
     await page.waitForSelector(review)
@@ -371,29 +376,95 @@ describe.skipIf(!findBrowserPath())('interrupted HTML edit', () => {
     expect(await page.$(review)).toBeNull()
   }, 40_000)
 
+  async function retryReview() {
+    const editor = await openEditor()
+    const { page } = editor
+    await interrupt(page)
+    await page.setOfflineMode(false)
+    await page.waitForFunction(() => !document.body.textContent?.includes('Reconnecting…'))
+    await page.locator(review).click()
+    return editor
+  }
+
+  async function shortcut(page: Page, key: 'z' | 'y') {
+    await page.keyboard.down('Control')
+    await page.keyboard.press(key)
+    await page.keyboard.up('Control')
+  }
+
+  it('keeps the only copy when a peer deletes the frame before the retry reply', async () => {
+    const { page, id, peer } = await retryReview()
+    await page.evaluate(() => {
+      const send = window.fetch
+      window.fetch = async (input, init) => {
+        const answer = await send(input, init)
+        if (init?.method === 'PATCH' && String(input).startsWith('/api/frames/') && answer.ok) {
+          window.fetch = send
+          document.body.dataset.held = 'true'
+          await new Promise((resolve) => window.addEventListener('release-save', resolve, { once: true }))
+        }
+        return answer
+      }
+    })
+    await page.locator(modal + ' button::-p-text(Try again)').click()
+    await page.waitForSelector('body[data-held] iframe[title="Storefront"]')
+    expect(await peer.evaluate(async (id) => (await fetch('/api/frames/' + id, { method: 'DELETE' })).ok, id)).toBe(
+      true,
+    )
+    await page.waitForSelector('iframe[title="Storefront"]', { hidden: true })
+    await page.evaluate(() => window.dispatchEvent(new Event('release-save')))
+    await page.waitForSelector(review)
+    await settled(page, modal)
+    expect(
+      await page.$eval(draft, (el) => [(el as HTMLTextAreaElement).value, (el as HTMLTextAreaElement).readOnly]),
+    ).toEqual([local, true])
+    expect(await page.$(modal + ' button::-p-text(Try again)')).toBeNull()
+    await page.screenshot({ path: screenshotPath('removed-frame.png') })
+    await page.keyboard.press('Escape')
+    await page.locator('button[aria-label="Main menu"]').click()
+    await page.locator('[role="menuitem"]::-p-text(Go to files)').click()
+    await page.locator(cancel).click()
+    await page.locator(review).click()
+    expect(await page.$eval(draft, (el) => (el as HTMLTextAreaElement).value)).toBe(local)
+  }, 30_000)
+
+  it('offers the recovered text for review after a lost Undo reply and a room echo', async () => {
+    const { page, id } = await retryReview()
+    await page.locator(modal + ' button::-p-text(Try again)').click()
+    await page.waitForSelector(modal, { hidden: true })
+    const answers = await loseNextReply(page, id)
+    await shortcut(page, 'z')
+    await page.waitForSelector('::-p-text(Please try again)')
+    const inverse = remote.replace('Friday', 'Saturday')
+    await page.waitForFunction(
+      (selector, html) => document.querySelector<HTMLTextAreaElement>(selector)?.value === html,
+      {},
+      field,
+      inverse,
+    )
+    await shortcut(page, 'z')
+    await page.locator(review).click()
+    await settled(page, modal)
+    expect(await page.$eval(draft, (el) => (el as HTMLTextAreaElement).value)).toBe(local)
+    expect(await page.$eval(modal + ' label textarea', (el) => (el as HTMLTextAreaElement).value)).toBe(inverse)
+    expect(answers).toEqual([200])
+    await page.screenshot({ path: screenshotPath('lost-undo.png') })
+  }, 30_000)
+
   it.each(['undo', 'redo'])(
     'preserves a peer edit racing a recovered draft’s %s',
     async (direction) => {
-      const { page, id, peer } = await openEditor()
-      await interrupt(page)
-      await page.setOfflineMode(false)
-      await page.waitForFunction(() => !document.body.textContent?.includes('Reconnecting…'))
-      await page.locator(review).click()
+      const { page, id, peer } = await retryReview()
       await page.locator(modal + ' button::-p-text(Try again)').click()
       await page.waitForSelector(modal, { hidden: true })
       await page.waitForSelector(review, { hidden: true })
-      const shortcut = async (key: 'z' | 'y') => {
-        await page.keyboard.down('Control')
-        await page.keyboard.press(key)
-        await page.keyboard.up('Control')
-      }
       const result = () =>
         page.waitForResponse(
           (response) => response.request().method() === 'PATCH' && response.url().endsWith('/api/frames/' + id),
         )
       if (direction === 'redo') {
         const undo = result()
-        await shortcut('z')
+        await shortcut(page, 'z')
         expect((await (await undo).json()).html).toBe(remote.replace('Friday', 'Saturday'))
         await page.evaluate(() => new Promise(requestAnimationFrame))
       }
@@ -405,7 +476,7 @@ describe.skipIf(!findBrowserPath())('interrupted HTML edit', () => {
         } else void request.continue()
       })
       const replay = result()
-      await shortcut(direction === 'undo' ? 'z' : 'y')
+      await shortcut(page, direction === 'undo' ? 'z' : 'y')
       expect((await replay).status()).toBe(409)
       await page.waitForSelector(`::-p-text(Can’t ${direction} this step)`)
       await settled(page, '[data-slot="toast"]')

@@ -303,7 +303,10 @@ page: [INDEX.md](INDEX.md).
   claiming an undo step. On conflict, editing stays local. Review shows the server's reply beside
   the draft. Applying replaces only that reviewed revision after confirmation, as one undo step.
   A newer edit requires another review. Undo and redo of a recovered draft check the current
-  source against the step and send that frame revision with the write. A peer change stops the step.
+  source against the step and send that frame revision with the write. This protection follows
+  a failed Apply through further typing. A peer change stops the step. If an Undo reply is lost
+  and the inverse is already present on retry, review keeps a copy without claiming Redo.
+  A late save cannot clear the draft of a frame that has disappeared.
   Closing a review leaves a pending retry running without dismissing another review. If the
   canvas disappears, the not-found screen offers a read-only copy of each remaining draft.
   Links, Back and Forward ask before leaving with dirty HTML. The browser warns on unload.

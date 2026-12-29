@@ -47,7 +47,7 @@ export type Entry =
       discrete?: boolean
       version?: number
       /** A recovered draft may only replace the source on the other side of this step. */
-      recoveredHtml?: true
+      recoveredHtml?: 'confirmed' | 'unconfirmed'
     }
   /* a layer's caption: `elementId` is the `data-tondo-id` the rename stamped,
      what undo and redo find the element by once a sibling moves it */

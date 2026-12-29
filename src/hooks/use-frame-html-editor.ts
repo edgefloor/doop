@@ -18,15 +18,9 @@ const HTML_PULL_MS = 250
    even if the Inspector closed and reopened while the first was in flight. */
 const writes = new Map<string, Promise<void>>()
 
-function submit(
-  session: EditorSession,
-  id: string,
-  change: HtmlChange & { base: HtmlSource },
-  finish: () => void,
-  reviewing = false,
-) {
+function submit(session: EditorSession, id: string, change: HtmlChange & { base: HtmlSource }, finish: () => void) {
   const { htmlDrafts } = session
-  const { html: value, base } = change
+  const { html: value, base, recovered } = change
   function markSaved() {
     if (htmlDrafts.getState()[id] !== change) return
     const saved = { state: 'saved' as const }
@@ -43,10 +37,16 @@ function submit(
   function receive(frame: Frame) {
     const state = useStore.getState()
     const current = state.canvas?.frames.find((f) => f.id === id)
-    if (!current || current.canvasId !== frame.canvasId || frame.id !== id || current.updatedAt > frame.updatedAt)
-      return false
-    if (current.updatedAt < frame.updatedAt && !hasLocalEdit(id) && !state.streams[id]) state.upsertFrame(frame)
-    return true
+    if (!current || current.canvasId !== frame.canvasId || frame.id !== id) return 'missing'
+    if (current.updatedAt > frame.updatedAt) return 'stale'
+    if (!hasLocalEdit(id) && !state.streams[id]) {
+      if (current.updatedAt < frame.updatedAt) state.upsertFrame(frame)
+      // Actor metadata can arrive first, carrying the revision but no HTML.
+      // Keep the room's fields and let the store prefer a newer rendering.
+      else if (state.canvas?.frameStore === 'actor' && current.html !== frame.html)
+        state.upsertFrame({ ...current, html: frame.html, rendered: frame.rendered })
+    }
+    return 'current'
   }
 
   async function save() {
@@ -74,11 +74,14 @@ function submit(
       // their undo steps and notices must never enter a new visit.
       // A late reply from before deletion no longer proves the draft is accessible.
       if (session.disposed || useStore.getState().canvasNotFound) return
-      receive(savedFrame)
-      const entry = recordUpdate(id, { html: before }, { html: savedFrame.html }, reviewing)
+      if (receive(savedFrame) === 'missing') {
+        if (htmlDrafts.getState()[id] === change) htmlDrafts.setState({ [id]: { ...change, failure: 'retry' } })
+        return
+      }
+      const entry = recordUpdate(id, { html: before }, { html: savedFrame.html }, recovered)
       if (entry) {
         entry.version = savedFrame.updatedAt
-        if (reviewing) entry.recoveredHtml = true
+        if (recovered) entry.recoveredHtml = 'confirmed'
       }
       markSaved()
     } catch (err) {
@@ -90,7 +93,7 @@ function submit(
         typeof frame.html === 'string' &&
         Number.isSafeInteger(frame.updatedAt) &&
         frame.updatedAt > base.updatedAt &&
-        receive(frame)
+        receive(frame) === 'current'
           ? { html: frame.html, updatedAt: frame.updatedAt }
           : undefined
       /* The first request may have landed without a reply. Equality proves
@@ -136,9 +139,9 @@ export function saveHtmlDraft(id: string, draft: HtmlChange) {
     state.streams[id]
   )
     return
-  const change = { state: 'dirty' as const, html: draft.html, name: draft.name, base }
+  const change = { state: 'dirty' as const, html: draft.html, name: draft.name, base, recovered: true as const }
   session.htmlDrafts.setState({ [id]: change })
-  return submit(session, id, change, beginFrameSave(id), true)
+  return submit(session, id, change, beginFrameSave(id))
 }
 
 export function discardHtmlDraft(id: string, draft: HtmlChange) {
@@ -197,7 +200,13 @@ export function useFrameHtmlEditor({ id, name, html, updatedAt }: Frame) {
     }
     queued.current?.cancel()
     const finish = beginFrameSave(id)
-    const change = { html: value, name, state: 'dirty' as const, base: dirty?.base ?? field.base }
+    const change = {
+      html: value,
+      name,
+      state: 'dirty' as const,
+      base: dirty?.base ?? field.base,
+      recovered: dirty?.recovered,
+    }
     htmlDrafts.setState({ [id]: change })
     setField({ text: value, base: change.base })
 

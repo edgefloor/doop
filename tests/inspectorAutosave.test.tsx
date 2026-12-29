@@ -11,6 +11,7 @@ import { api, ApiError } from '../src/lib/api'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
 import { useFrameSaves } from '../src/lib/frameSaves'
 import { recordUpdate, redo, undo } from '../src/lib/history'
+import { resetLocalEdits } from '../src/lib/localEdits'
 import { useStore } from '../src/lib/store'
 
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
@@ -86,6 +87,7 @@ afterEach(() => {
   container.remove()
   editorSession().dispose()
   useFrameSaves.setState({ pending: {} })
+  resetLocalEdits()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -278,6 +280,70 @@ it('recognizes a retry whose reply was lost without claiming a second write or u
   expect(useFrameSaves.getState().pending).toEqual({})
 })
 
+async function failedDraft() {
+  vi.mocked(api.updateFrame).mockRejectedValueOnce(new TypeError('offline'))
+  type('Autumn Friday')
+  await tick()
+  show(null)
+  const draft = editorSession().htmlDrafts.getState().a
+  if (draft?.state !== 'dirty') throw new Error('missing draft')
+  return draft
+}
+
+it('guards the autosave after editing a draft whose confirmed Apply was interrupted', async () => {
+  const remote = { ...a, html: 'Friday', updatedAt: 2 }
+  vi.mocked(api.updateFrame)
+    .mockRejectedValueOnce(new ApiError(409, JSON.stringify({ frame: remote })))
+    .mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValueOnce({ ...a, html: 'Autumn Friday', updatedAt: 3 })
+  type('Autumn Saturday')
+  await tick()
+  show(null)
+  const draft = editorSession().htmlDrafts.getState().a
+  if (draft?.state !== 'dirty') throw new Error('missing draft')
+  await saveHtmlDraft('a', draft)
+  expect(editorSession().htmlDrafts.getState().a).toMatchObject({ failure: 'retry' })
+  show(remote)
+  type('Autumn Friday')
+  await tick()
+  show(null)
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Autumn Friday' }, 2)
+  const peer = { ...a, html: 'Thursday', updatedAt: 4 }
+  useStore.getState().upsertFrame(peer)
+  await undo()
+  expect(api.updateFrame).toHaveBeenCalledTimes(3)
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject(peer)
+  expect(useStore.getState().notice?.text).toContain('Can’t undo')
+})
+
+it('keeps a copy when the frame disappears before a successful retry returns', async () => {
+  const draft = await failedDraft()
+  const slow = holdSave()
+  const retry = saveHtmlDraft('a', draft)
+  useStore.getState().removeFrame('a')
+  slow.resolve({ ...a, html: draft.html, updatedAt: 2 })
+  await retry
+  await tick(2000)
+  expect(editorSession().htmlDrafts.getState().a).toMatchObject({ html: draft.html, failure: 'retry' })
+  expect(editorSession().history.undo).toEqual([])
+  expect(useStore.getState().canvas?.frames).toEqual([b])
+})
+
+it('accepts the saved HTML after actor metadata arrives at the same revision', async () => {
+  const draft = await failedDraft()
+  useStore.getState().setCanvas({ ...useStore.getState().canvas!, frameStore: 'actor' })
+  const slow = holdSave()
+  const retry = saveHtmlDraft('a', draft)
+  const saved = { ...a, html: draft.html, updatedAt: 2 }
+  useStore.getState().upsertFrameMeta({ ...saved, x: 90 })
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: 'first', updatedAt: 2 })
+  slow.resolve(saved)
+  await retry
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: draft.html, updatedAt: 2, x: 90 })
+  await undo()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'first' }, 2)
+})
+
 async function applyReviewedDraft() {
   const remote = { ...a, html: 'Friday', updatedAt: 2 }
   vi.mocked(api.updateFrame).mockRejectedValueOnce(new ApiError(409, JSON.stringify({ frame: remote })))
@@ -375,6 +441,53 @@ for (const direction of ['undo', 'redo'] as const) {
     expect(editorSession().history).toMatchObject({ undo: [], redo: [] })
   })
 }
+
+it.each(['room', 'conflict'])('keeps a copy when the %s confirms the target of an interrupted Undo', async (via) => {
+  await applyReviewedDraft()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.mocked(api.updateFrame).mockClear().mockRejectedValueOnce(new TypeError('lost reply'))
+  await undo()
+  const inverse = { ...a, html: 'Friday', updatedAt: 4 }
+  if (via === 'room') useStore.getState().upsertFrame(inverse)
+  else vi.mocked(api.updateFrame).mockRejectedValueOnce(new ApiError(409, JSON.stringify({ frame: inverse })))
+  await undo()
+  expect(api.updateFrame).toHaveBeenCalledTimes(via === 'room' ? 1 : 2)
+  expect(editorSession().history).toMatchObject({ undo: [], redo: [] })
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject(inverse)
+  expect(editorSession().htmlDrafts.getState().a).toMatchObject({
+    state: 'dirty',
+    html: 'Autumn Friday',
+    remote: { html: 'Friday', updatedAt: 4 },
+    failure: 'conflict',
+  })
+})
+
+it('never replaces a newer draft when retrying an interrupted Undo', async () => {
+  await applyReviewedDraft()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.mocked(api.updateFrame).mockRejectedValueOnce(new TypeError('lost reply'))
+  await undo()
+  useStore.getState().upsertFrame({ ...a, html: 'Friday', updatedAt: 4 })
+  const newer = { state: 'dirty', html: 'Spring Friday', failure: 'retry' } as const
+  const { htmlDrafts, history } = editorSession()
+  htmlDrafts.setState({ a: newer })
+  await undo()
+  expect(htmlDrafts.getState().a).toBe(newer)
+  expect(history.undo).toHaveLength(1)
+  htmlDrafts.setState({}, true)
+  await undo()
+  expect(htmlDrafts.getState().a).toMatchObject({ html: 'Autumn Friday', failure: 'conflict' })
+  expect(history.undo).toHaveLength(0)
+})
+
+it('does not claim a draft or Redo when a peer independently restores the prior source', async () => {
+  await applyReviewedDraft()
+  useStore.getState().upsertFrame({ ...a, html: 'Friday', updatedAt: 4 })
+  await undo()
+  expect(api.updateFrame).toHaveBeenCalledTimes(2)
+  expect(editorSession().htmlDrafts.getState().a?.state).not.toBe('dirty')
+  expect(editorSession().history).toMatchObject({ undo: [], redo: [] })
+})
 
 it('can undo a recovered draft after a move leaves its HTML intact', async () => {
   await applyReviewedDraft()
