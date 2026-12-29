@@ -4,7 +4,7 @@ import { Command as CommandPrimitive } from 'cmdk'
 import { cn } from '@/lib/utils'
 import { SearchIcon } from './icons'
 
-/* The command list behind the ⌘K palette: cmdk does the fuzzy filtering,
+/* Searchable menus such as the prototype destination picker: cmdk does the fuzzy filtering,
    the highlight that follows the arrow keys and Enter; these parts dress it
    in the palette's look (the search modal's 48px bar, rows the menus' size,
    captions over groups). */

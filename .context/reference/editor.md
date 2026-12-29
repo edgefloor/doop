@@ -416,9 +416,14 @@ page: [INDEX.md](INDEX.md).
 - Canvas commands (`src/lib/actions/`): every editor command is one entry in `registry.ts` (id,
   label key in the `actions` catalog, menu and section, chords, `edit`, `enabled`, `checked`,
   `run`), and the keyboard (`dispatchActionKey`, called first by `CanvasPage`'s keydown), the ⌘K
-  palette (`CommandPalette.tsx`, cmdk through `ui/command.tsx`; text that names no command goes to
-  the agent's composer as a prompt), the main menu off the bar's Tondo mark (`MainMenu.tsx`: Go to files, then File,
+  palette (`CommandPalette.tsx`), the main menu off the bar's Tondo mark (`MainMenu.tsx`: Go to files, then File,
   Edit, View, Object, Text, Arrange, Help) and the ⌃⇧? sheet (`ShortcutsSheet.tsx`) all read it.
+  The palette leads with commands for the current page or selection. Both searches match localized
+  and English labels, menu names and platform shortcuts (`actions/search.ts`). An unavailable match
+  explains its requirement and retains its place on Enter. Arrows walk the options, Alt with an arrow
+  skips to another group. Only an explicit choice adds unmatched text to the agent's existing draft.
+  Escape returns focus to the opener. The shortcut sheet includes tools and General commands and can
+  look up a pressed chord without running it. Tests: `commandPalette.browser.test.ts`, `actionSearch.test.ts`.
   The layer right-click menu (`ElementContextMenu.tsx`) is mostly registry rows (`ActionMenuItem.tsx`),
   ordered as Figma's and Paper's (select, clipboard with a Copy/Paste as submenu, structure, stacking,
   flip, visibility); a right-click inside a multi-pick keeps it. A Layers row opens the same menu the canvas
@@ -432,7 +437,8 @@ page: [INDEX.md](INDEX.md).
   `CanvasPage` lends the registry its modals and panels as the `ActionHost`. Chords (`chords.ts`)
   are `mod` (⌘ on a Mac, Ctrl elsewhere), ⌥ chords by `code`, `macOnly` / `notMac` per platform (⌘Y
   is outlines on a Mac, redo elsewhere), `global` for the two that act from fields (⌘K palette, ⌘/
-  agent; a bare `/` opens the agent outside fields). A chord whose command is disabled or finds
+  agent; a bare `/` opens the agent outside fields). Menus, modals, composition and already handled keys
+  take precedence (`canvasKeyOwnership.test.tsx`). A chord whose command is disabled or finds
   nothing falls through to the browser. ⌫, Esc, ↩/Tab and the arrows stay in `CanvasPage`'s own
   handler (their rules are shown, `hintOnly`), and so does ⌘N, New canvas, which the desktop app
   answers on every page and a browser never hands the page ([RELEASE.md](../RELEASE.md)). What the commands do lives in `edits.ts`: align /

@@ -199,8 +199,8 @@ export const pack = (axis: Axis) => arrange((boxes) => packBoxes(boxes, axis), 2
 /** Arrange commands need two (align, pack, tidy) or three (distribute) things selected. */
 export function arrangeCount(): number {
   const p = pickedLayers()
-  if (p && !p.standalone) return p.selectors.length
-  return selectedFrames().length
+  if (p && !p.standalone) return p.frame.locked ? 0 : p.selectors.length
+  return selectedFrames().filter((frame) => !frame.locked).length
 }
 
 /** Round to pixel: the selected frames' position and size to whole pixels. */
