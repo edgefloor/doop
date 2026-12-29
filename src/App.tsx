@@ -10,7 +10,7 @@ import { useTondo } from './lib/tondo'
 import { Community } from './pages/Community'
 import { Connections } from './pages/Connections'
 import { legacyConnectionsPath } from './lib/connectionPaths'
-import { navigate } from './lib/navigate'
+import { listenForNavigation, navigate } from './lib/navigate'
 import { Settings } from './pages/Settings'
 import { CanvasPage } from './pages/CanvasPage'
 import { PrototypePage } from './pages/PrototypePage'
@@ -84,11 +84,7 @@ export function App() {
   const me = useMe(session?.user.id)
   const identifiedUserId = useRef<string | null>(null)
 
-  useEffect(() => {
-    const onPop = () => setRoute(location.pathname + location.search)
-    window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
-  }, [])
+  useEffect(() => listenForNavigation(() => setRoute(location.pathname + location.search)), [])
 
   const moved = legacyConnectionsPath(path, location.search)
   useEffect(() => {

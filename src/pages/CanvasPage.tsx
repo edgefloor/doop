@@ -15,7 +15,8 @@ import { presentStartFrame } from '../lib/present'
 import { canHideUi, hideUiHinted } from '../lib/hideUi'
 import { connect, disconnect, sendWs } from '../lib/ws'
 import { api, createCanvasBeside, errorMessage } from '../lib/api'
-import { navigate } from '../lib/navigate'
+import { guardNavigation, navigate } from '../lib/navigate'
+import { ConfirmDialog } from '../components/ui/alert-dialog'
 import { OrbitMark } from '../components/OrbitMark'
 import { AppIcon } from '../components/ui/brand-mark'
 import { TondoMark } from '../components/Logo'
@@ -73,8 +74,8 @@ import { FrameHistoryModal } from '../components/FrameHistoryModal'
 import { getIdentity, setName } from '../lib/identity'
 import { hasIncoming, pasteFilesCentered, singlePdf, splitIncoming, type PdfSource } from '../lib/frameClipboard'
 import { editorSession, openEditorSession } from '../lib/editorSession'
-import { useStore as useDraftStore } from 'zustand'
-import { useFrameSaves } from '../lib/frameSaves'
+import { useStore as useListingStore } from 'zustand'
+import { CanvasSaveStatus, MissingCanvas } from '../components/HtmlDraftRecovery'
 import { libraryResumeWaits } from '../lib/libraryResume'
 import { authClient } from '../lib/auth'
 import { avatarUrl } from '../../shared/avatar'
@@ -89,7 +90,6 @@ import {
 import { cn } from '@/lib/utils'
 import { Button } from '../components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet'
-import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import {
   BrainIcon,
   CopyIcon,
@@ -99,7 +99,6 @@ import {
   LinkIcon,
   PlayIcon,
   ShareUpIcon,
-  SyncIcon,
   XIcon,
 } from '../components/ui/icons'
 import { Badge, badgeVariants } from '../components/ui/badge'
@@ -412,6 +411,7 @@ export function CanvasPage({
      dialog and a frame's version history */
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [leave, setLeave] = useState<() => void>()
   const [linkOpen, setLinkOpen] = useState(false)
   const [comparison, setComparison] = useState<string[] | null>(null)
   const [historyFrame, setHistoryFrame] = useState<Frame | null>(null)
@@ -446,12 +446,19 @@ export function CanvasPage({
     const session = openEditorSession(canvasId, userId)
     connect(canvasId, guest)
     const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    const stop = session.htmlDrafts.subscribe((drafts) => {
-      if (Object.values(drafts).some((draft) => draft.state === 'dirty')) window.addEventListener('beforeunload', warn)
+    const hasDraft = () => Object.values(session.htmlDrafts.getState()).some((draft) => draft.state === 'dirty')
+    const canvasPath = location.pathname
+    const unguard = guardNavigation((destination, proceed) => {
+      if (destination.pathname === canvasPath || !hasDraft()) return proceed()
+      setLeave(() => proceed)
+    })
+    const stop = session.htmlDrafts.subscribe(() => {
+      if (hasDraft()) window.addEventListener('beforeunload', warn)
       else window.removeEventListener('beforeunload', warn)
     })
     return () => {
       stop()
+      unguard()
       window.removeEventListener('beforeunload', warn)
       disconnect()
       clearCaptureStyles()
@@ -817,21 +824,30 @@ export function CanvasPage({
     setShowConnect(true)
   }
 
-  /* the id in the URL isn't a canvas — a typo, a stale link, or one someone
-     just deleted. Say so plainly rather than opening a canvas shell that
-     can't load anything and never will. */
-  if (canvasNotFound) {
+  const leaveDialog = leave && (
+    <ConfirmDialog
+      open
+      title={t('inspector.leaveCanvas')}
+      description={t('inspector.leaveDrafts')}
+      confirmLabel={t('inspector.leave')}
+      destructive
+      onOpenChange={(open) => {
+        if (open) return
+        setLeave(undefined)
+        // Closing a desktop tab removes it before asking to navigate.
+        if (location.pathname === `/c/${canvasId}`) ensureTab(canvasId, canvasName)
+      }}
+      onConfirm={leave}
+    />
+  )
+
+  if (canvasNotFound)
     return (
-      <AuthScreen>
-        <AuthCard title={t('canvas.notFoundTitle')} align="center">
-          <AuthCardText>{t('canvas.notFoundBody', { id: canvasId })}</AuthCardText>
-          <Button className="self-center" onClick={() => navigate('/')}>
-            {t('canvas.backToCanvases')}
-          </Button>
-        </AuthCard>
-      </AuthScreen>
+      <>
+        <MissingCanvas canvasId={canvasId} />
+        {leaveDialog}
+      </>
     )
-  }
 
   return (
     /* --app-inset is 0 normally; the impersonation shell raises it so this
@@ -881,15 +897,7 @@ export function CanvasPage({
               </Badge>
             )}
             {!guest && <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />}
-            {connected ? (
-              /* nothing to save for someone who can only look */
-              !readOnly && <CanvasSaveStatus />
-            ) : (
-              <span role="status" title={t('canvas.reconnecting')} className="ml-1 whitespace-nowrap text-accent-ink">
-                <SyncIcon className="size-3.5 motion-safe:animate-spin sm:hidden" aria-hidden />
-                <span className="max-sm:sr-only">{t('canvas.reconnecting')}</span>
-              </span>
-            )}
+            <CanvasSaveStatus connected={connected} readOnly={readOnly} />
             {isWide && <CanvasActionGroup actions={actions} group="files" />}
           </BarPill>
           {editorReady && <LessonPanel canvasId={canvasId} hidden={uiHidden} onConnect={openConnect} />}
@@ -1432,6 +1440,7 @@ export function CanvasPage({
         <Toast>{toast}</Toast>
       ) : null}
       <NoticeToast notice={!updateReady && !toast ? storeNotice : null} />
+      {leaveDialog}
       <CardFailureNotices />
     </div>
   )
@@ -1539,19 +1548,6 @@ function CanvasIdMenu({ canvasId, onCopied }: { canvasId: string; onCopied: (msg
   )
 }
 
-function CanvasSaveStatus() {
-  const t = useT()
-  const pending = useFrameSaves((state) => Object.keys(state.pending).length > 0)
-  const unsaved = useDraftStore(editorSession().htmlDrafts, (drafts) =>
-    Object.values(drafts).some((draft) => draft.state === 'dirty' && draft.failure),
-  )
-  return (
-    <span className={cn('ml-1 whitespace-nowrap max-xl:hidden', unsaved ? 'text-warning-ink' : 'text-ink-faint')}>
-      {unsaved ? t('inspector.unsaved') : pending ? t('inspector.saving') : t('canvas.autoSaved')}
-    </span>
-  )
-}
-
 /* The canvas title doubles as its rename field. */
 function CanvasName({ readOnly }: { readOnly: boolean }) {
   const name = useStore((s) => s.canvas?.name)
@@ -1602,7 +1598,7 @@ function SelectedFrame({ children }: { children: (frame: Frame) => ReactNode }) 
 function CanvasShare({ canvasId, onClose, onCopied }: { canvasId: string; onClose: () => void; onCopied: () => void }) {
   const canvas = useStore((s) => s.canvas)
   const visit = editorSession()
-  const pending = useDraftStore(visit.listingPending)
+  const pending = useListingStore(visit.listingPending)
   if (!canvas) return null
   return (
     <ShareModal

@@ -8,7 +8,7 @@ import { SEND_WHOLE, compactSave, editedHtml, type HtmlEdit } from '../../shared
 export type { InstanceChangeInput }
 import { useStore } from './store'
 import { frameHtmlReady } from './pages'
-import { noteOwnEdit } from './actorReads'
+import { noteOwnEdit, rereadFrames } from './actorReads'
 import { reportFailedResponse, reportNetworkFailure } from './apiFailures'
 import { beginLocalEdit } from './localEdits'
 import type { InstanceSettings, InstanceSettingsPatch } from '../../shared/instanceSettings'
@@ -977,7 +977,12 @@ export const api = {
     })
     return sendWhileBusy(() => req<Frame>(`/api/canvases/${canvasId}/frames`, { method: 'POST', body }))
   },
-  updateFrame: async (frameId: string, patch: Partial<Frame>, version?: number, after?: Promise<number>) => {
+  updateFrame: async (
+    frameId: string,
+    patch: Partial<Frame>,
+    version?: number,
+    options?: { after?: Promise<number>; requireCommit: true },
+  ) => {
     /* HTML made from a frame whose page this browser has not read (or holds
        stale) would save a blank or old design over the real one */
     if (patch.html !== undefined && !frameHtmlReady(useStore.getState(), frameId))
@@ -998,7 +1003,7 @@ export const api = {
       // A queued Inspector edit keeps the destination where it was typed. Only
       // its own preceding save can advance the revision it was based on.
       const canvas = useStore.getState().canvas
-      const expectedUpdatedAt = after ? await after : version
+      const expectedUpdatedAt = options?.after ? await options.after : version
       const save = (fields: Partial<Frame>, against = expectedUpdatedAt, requestId?: string) =>
         patchFrame(frameId, {
           ...fields,
@@ -1007,7 +1012,7 @@ export const api = {
           ...(requestId ? { requestId } : {}),
         })
       if (canvas?.frameStore === 'actor' && actorTakes(sent)) {
-        const edited = await editOnActor(
+        const { frame: edited, currentOnly } = await editOnActor(
           canvas.id,
           frameId,
           sent,
@@ -1026,8 +1031,17 @@ export const api = {
           }
           throw error
         })
+        // The Inspector needs the exact commit for its next save and for history.
+        // A repeated answer or HTTP fallback can only support a comparison.
+        if (options?.requireCommit && currentOnly) {
+          if (edited.html === undefined) {
+            rereadFrames([frameId])
+            throw new Error('The actor could not confirm the saved HTML')
+          }
+          throw new ApiError(409, JSON.stringify({ frame: edited, currentOnly: true }))
+        }
         /* on a canvas whose frames this browser reads from the actor, the HTML it holds is this */
-        read?.confirm(edited)
+        if (!currentOnly) read?.confirm(edited)
         noteOwnEdit(edited)
         if (edited.html !== undefined) return edited as Frame
         /* the actor could not read the frame back: the HTML this browser sent, else the copy

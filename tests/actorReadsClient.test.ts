@@ -9,7 +9,8 @@ import { resetActorReads, setActorReadDeadline } from '../src/lib/actorReads'
 import { resetActorConnection } from '../src/lib/actorFrames'
 import { changeInstance } from '../src/lib/components'
 import { openEditorSession } from '../src/lib/editorSession'
-import { recordFrameAround, undo } from '../src/lib/history'
+import { recordCreate, recordFrameAround, recordLayersTransfer, recordUpdate, undo } from '../src/lib/history'
+import { saveHtmlDraft } from '../src/hooks/use-frame-html-editor'
 import { api } from '../src/lib/api'
 import { frameHtmlReady } from '../src/lib/pages'
 import { hasUnconfirmedDesign, useStore } from '../src/lib/store'
@@ -309,6 +310,369 @@ it('reads an edit another tab of this browser made: same clientId, another reque
   held.set('b', frame('b', 'p1', '<p>other tab</p>', 5))
   actor!.deliver(event([{ id: 'b', change: 'updated', updatedAt: 5, htmlChanged: true }], me, 'another-tabs-request'))
   await until(() => htmlOf('b') === '<p>other tab</p>')
+})
+
+async function openDraft() {
+  const session = openEditorSession('c1')
+  await open()
+  await until(() => htmlOf('a') === '<p>a</p>')
+  const remote = { html: '<p>a</p>', updatedAt: 1 }
+  const draft = { state: 'dirty', html: '<p>mine</p>', base: remote, remote, failure: 'conflict' } as const
+  session.htmlDrafts.setState({ a: draft })
+  return { session, draft }
+}
+
+it.each([true, false])(
+  'advances a waiting page guard only on a fresh actor commit (repeated: %s)',
+  async (repeated) => {
+    const session = openEditorSession('c1')
+    try {
+      await open()
+      await until(() => htmlOf('a') === '<p>a</p>')
+      const confirm = vi.fn()
+      session.guardedPageReads.set('a', { expected: 1, confirm })
+      const saved = frame('a', 'p1', '<p>saved</p>', 2)
+      editAnswer = ({ requestId }) => ({ type: 'edited', requestId, revision: 2, repeated, frame: saved })
+      await api.updateFrame('a', { html: saved.html })
+      expect(confirm).toHaveBeenCalledTimes(repeated ? 0 : 1)
+      if (!repeated) expect(confirm).toHaveBeenCalledWith(saved)
+    } finally {
+      session.dispose()
+    }
+  },
+)
+
+it.each(['socket', 'fallback'])('never adopts a peer’s revision as the draft commit on a %s retry', async (path) => {
+  const { session, draft } = await openDraft()
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const peer = frame('a', 'p1', '<p>peer</p>', 3)
+    const fetchTicket = fetch
+    let fallback: Sent | undefined
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'PATCH') return fetchTicket(url, init)
+      fallback = JSON.parse(String(init.body)) as Sent
+      return Response.json(peer)
+    })
+    const requests: Sent[] = []
+    editAnswer = (command) => {
+      requests.push(command)
+      if (requests.length === 1) {
+        held.set('a', frame('a', 'p1', draft.html, 2))
+        editSockets.at(-1)!.close()
+        held.set('a', peer)
+        return
+      }
+      if (path === 'fallback') return editSockets.at(-1)!.close()
+      return { type: 'edited', requestId: command.requestId, revision: 2, repeated: true, frame: peer }
+    }
+    await saveHtmlDraft('a', draft)
+    expect(requests).toHaveLength(2)
+    expect(requests[0]).toMatchObject({ ifUpdatedAt: 1, patch: { html: draft.html } })
+    expect(requests[1]!.requestId).toBe(requests[0]!.requestId)
+    if (path === 'fallback') expect(fallback).toMatchObject({ requestId: requests[0]!.requestId, expectedUpdatedAt: 1 })
+    else expect(fallback).toBeUndefined()
+    expect(draft.base).toEqual({ html: '<p>a</p>', updatedAt: 1 })
+    expect(session.htmlDrafts.getState().a).toMatchObject({
+      state: 'dirty',
+      html: draft.html,
+      failure: 'conflict',
+      remote: { html: peer.html, updatedAt: 3 },
+    })
+    expect(session.history.undo).toEqual([])
+    await undo()
+    expect(requests).toHaveLength(2)
+    expect(htmlOf('a')).toBe(peer.html)
+  } finally {
+    warn.mockRestore()
+    session.dispose()
+  }
+})
+
+it.each(['matching', 'metadata'])('treats a %s repeat as a snapshot without claiming history', async (reply) => {
+  const { session, draft } = await openDraft()
+  try {
+    const current = frame('a', 'p1', reply === 'matching' ? draft.html : '<p>newer</p>', 2)
+    held.set('a', current)
+    editAnswer = ({ requestId }) => ({
+      type: 'edited',
+      requestId,
+      revision: 2,
+      repeated: true,
+      frame: reply === 'matching' ? current : meta(current),
+    })
+    await saveHtmlDraft('a', draft)
+    expect(draft.base.updatedAt).toBe(1)
+    expect(session.history.undo).toEqual([])
+    if (reply === 'matching') expect(session.htmlDrafts.getState().a).toEqual({ state: 'saved' })
+    else expect(session.htmlDrafts.getState().a).toMatchObject({ state: 'dirty', html: draft.html, failure: 'retry' })
+    await until(() => htmlOf('a') === current.html)
+  } finally {
+    session.dispose()
+  }
+})
+
+it.each(['socket', 'fallback'])(
+  'guards older HTML after a matching %s retry without losing unrelated Undo',
+  async (path) => {
+    const { session, draft } = await openDraft()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      recordUpdate('b', { x: 10 }, { x: 0 })
+      recordUpdate('a', { html: '<p>earlier</p>' }, { html: draft.base.html })
+      const saved = frame('a', 'p1', draft.html, 2)
+      const fetchTicket = fetch
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) =>
+        init?.method === 'PATCH' ? Response.json(saved) : fetchTicket(url, init),
+      )
+      const requests: Sent[] = []
+      editAnswer = (command) => {
+        requests.push(command)
+        held.set('a', saved)
+        if (requests.length === 1 || path === 'fallback') return editSockets.at(-1)!.close()
+        return { type: 'edited', requestId: command.requestId, revision: 2, repeated: true, frame: saved }
+      }
+      await saveHtmlDraft('a', draft)
+      expect(requests).toHaveLength(2)
+      expect(requests[1]!.requestId).toBe(requests[0]!.requestId)
+      expect(session.htmlDrafts.getState().a).toEqual({ state: 'saved' })
+      expect(htmlOf('a')).toBe(draft.html)
+      const peer = frame('a', 'p1', '<p>peer</p>', 3)
+      held.set('a', peer)
+      actor!.deliver(event([{ id: 'a', change: 'updated', updatedAt: 3, htmlChanged: true }], 'peer'))
+      await until(() => htmlOf('a') === peer.html)
+      editAnswer = (command) => {
+        requests.push(command)
+        return { type: 'edited', requestId: command.requestId, revision: 4, frame: held.get(String(command.frameId)) }
+      }
+      await undo()
+      expect(requests).toHaveLength(2)
+      expect(htmlOf('a')).toBe(peer.html)
+      expect(session.history.redo).toHaveLength(0)
+      await undo()
+      expect(requests[2]).toMatchObject({ frameId: 'b', patch: { x: 10 } })
+    } finally {
+      warn.mockRestore()
+      session.dispose()
+    }
+  },
+)
+
+it.each(['creation', 'layer transfer', 'transfer from recovered source'])(
+  'retires an older %s after a matching actor retry',
+  async (kind) => {
+    const { session, draft } = await openDraft()
+    const remove = vi.spyOn(api, 'deleteFrame')
+    try {
+      const frames = useStore.getState().canvas!.frames
+      const a = frames.find((f) => f.id === 'a')!
+      const b = frames.find((f) => f.id === 'b')!
+      const unrelated = recordUpdate('b', { x: 10 }, { x: 0 })!
+      const fromSource = kind === 'transfer from recovered source'
+      const destination = fromSource ? b : a
+      const source = fromSource ? a : b
+      if (fromSource) recordCreate(destination)
+      const older =
+        kind === 'creation'
+          ? recordCreate(a)
+          : recordLayersTransfer({ before: { ...destination, html: '<p>before move</p>' }, after: destination }, [
+              { before: { ...source, html: '<p>b</p><p>moved</p>' }, after: source },
+            ])
+      // Model an undone delete or transfer inside a group on the opposite stack.
+      const opposite = older.type === 'create' ? { ...older, type: 'delete' as const } : structuredClone(older)
+      const rename = { type: 'update' as const, frameId: 'a', before: { name: 'a' }, after: { name: 'renamed' }, at: 1 }
+      session.history.redo.push(rename, { type: 'group', entries: [opposite] })
+      const saved = frame('a', 'p1', draft.html, 2)
+      held.set('a', saved)
+      let attempts = 0
+      editAnswer = ({ requestId }) => {
+        if (++attempts === 1) return editSockets.at(-1)!.close()
+        return { type: 'edited', requestId, revision: 2, repeated: true, frame: saved }
+      }
+      await saveHtmlDraft('a', draft)
+      expect(attempts).toBe(2)
+      expect(session.htmlDrafts.getState().a).toEqual({ state: 'saved' })
+      const peer = frame(destination.id, 'p1', '<p>peer</p>', 3)
+      held.set(peer.id, peer)
+      actor!.deliver(event([{ id: peer.id, change: 'updated', updatedAt: 3, htmlChanged: true }], 'peer'))
+      await until(() => htmlOf(peer.id) === peer.html)
+      const writes: Sent[] = []
+      editAnswer = (command) => {
+        writes.push(command)
+        return { type: 'edited', requestId: command.requestId, revision: 4, frame: held.get(String(command.frameId)) }
+      }
+      await undo()
+      expect(remove).not.toHaveBeenCalled()
+      expect(writes.map(({ frameId, patch }) => ({ frameId, patch }))).toEqual([{ frameId: 'b', patch: { x: 10 } }])
+      expect(htmlOf(peer.id)).toBe(peer.html)
+      if (!fromSource) expect(htmlOf('b')).toBe(b.html)
+      expect(session.history.redo).toEqual([rename, unrelated])
+      expect(session.history.undo).toEqual([])
+    } finally {
+      remove.mockRestore()
+      session.dispose()
+    }
+  },
+)
+
+it.each(['group', 'replace'])(
+  'retains %s deletion snapshots after retiring a transfer and guards their replay',
+  async (kind) => {
+    const { guardEarlierHtml } = await import('../src/lib/history/frameCommands')
+    const { redo } = await import('../src/lib/history')
+    const { session } = await openDraft()
+    const restored = frame('restored', 'p1', '<p>newer destination</p>', 9)
+    const other = frame('other', 'p1', '<p>unrelated</p>', 8)
+    const create = vi.spyOn(api, 'createFrame').mockResolvedValueOnce(restored).mockResolvedValueOnce(other)
+    const remove = vi.spyOn(api, 'deleteFrame').mockResolvedValue({})
+    try {
+      const source = frame('a', 'p1', '<p>source</p>')
+      const dest = frame('b', 'p1', '<p>destination</p>')
+      recordCreate(dest)
+      recordLayersTransfer({ before: dest, after: { ...dest, html: '<p>moved</p>' } }, [
+        { before: source, after: { ...source, html: '<p>left</p>' } },
+      ])
+      useStore.getState().removeFrame('b')
+      const entries = [
+        { type: 'delete' as const, frameId: 'b', snapshot: restored },
+        { type: 'delete' as const, frameId: 'u', snapshot: other },
+      ]
+      if (kind === 'replace') {
+        const copy = frame('copy', 'p1', '<p>pasted</p>', 6)
+        useStore.getState().upsertFrame(copy)
+        const sibling = frame('sibling', 'p1', '<p>second</p>', 6)
+        useStore.getState().upsertFrame(sibling)
+        session.history.undo.push({
+          type: 'transfer',
+          canvasId: 'c1',
+          replacement: { cleanup: [] },
+          entries: [
+            { type: 'create', frameId: copy.id, snapshot: copy },
+            { type: 'create', frameId: sibling.id, snapshot: sibling },
+            ...entries,
+          ],
+        })
+      } else session.history.undo.push({ type: 'group', entries })
+      guardEarlierHtml('a')
+      if (kind === 'replace') useStore.getState().upsertFrame(frame('sibling', 'p1', '<p>peer edit</p>', 8))
+      await undo()
+      expect(create).toHaveBeenCalledTimes(2)
+      expect(htmlOf('restored')).toBe(restored.html)
+      expect(htmlOf('other')).toBe(other.html)
+      if (kind === 'replace') {
+        expect(remove).not.toHaveBeenCalled()
+        expect(htmlOf('sibling')).toBe('<p>peer edit</p>')
+        await redo()
+        expect(remove.mock.calls).toEqual([
+          ['restored', 9],
+          ['other', 8],
+        ])
+        useStore.getState().removeFrame('copy')
+        create.mockResolvedValueOnce(restored).mockResolvedValueOnce(other)
+        await undo()
+        expect(htmlOf('restored')).toBe(restored.html)
+        expect(htmlOf('other')).toBe(other.html)
+        expect(htmlOf('sibling')).toBe('<p>peer edit</p>')
+        return
+      }
+      useStore.getState().upsertFrame({ ...restored, updatedAt: 10, html: '<p>peer</p>' })
+      await redo()
+      expect(remove.mock.calls).toEqual([['other']])
+      expect(htmlOf('restored')).toBe('<p>peer</p>')
+    } finally {
+      create.mockRestore()
+      remove.mockRestore()
+      session.dispose()
+    }
+  },
+)
+
+it('never makes a Redo from the peer frame in a repeated Undo answer', async () => {
+  const { session, draft } = await openDraft()
+  try {
+    const saved = frame('a', 'p1', draft.html, 2)
+    held.set('a', saved)
+    editAnswer = ({ requestId }) => ({ type: 'edited', requestId, revision: 2, frame: saved })
+    await saveHtmlDraft('a', draft)
+    const peer = frame('a', 'p1', '<p>newer</p>', 4)
+    let attempts = 0
+    editAnswer = ({ requestId }) => {
+      if (++attempts === 1) return editSockets.at(-1)!.close()
+      held.set('a', peer)
+      return { type: 'edited', requestId, revision: 3, repeated: true, frame: peer }
+    }
+    await undo()
+    expect(attempts).toBe(2)
+    expect(htmlOf('a')).toBe(peer.html)
+    expect(session.history).toMatchObject({ undo: [], redo: [] })
+    expect(session.htmlDrafts.getState().a).toMatchObject({
+      state: 'dirty',
+      html: draft.html,
+      failure: 'conflict',
+      remote: { html: peer.html, updatedAt: 4 },
+    })
+  } finally {
+    session.dispose()
+  }
+})
+
+it('retains the ambiguous Undo until the actor supplies HTML for the room revision', async () => {
+  const { session, draft } = await openDraft()
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const saved = frame('a', 'p1', draft.html, 2)
+    held.set('a', saved)
+    editAnswer = ({ requestId }) => ({ type: 'edited', requestId, revision: 2, frame: saved })
+    await saveHtmlDraft('a', draft)
+    expect(htmlOf('a')).toBe(draft.html)
+    const inverse = frame('a', 'p1', '<p>a</p>', 3)
+    holdReads = true
+    const fetchTicket = fetch
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') throw new TypeError('reply lost')
+      return fetchTicket(url, init)
+    })
+    let attempts = 0
+    editAnswer = () => {
+      attempts++
+      held.set('a', inverse)
+      editSockets.at(-1)!.close()
+    }
+    await undo()
+    expect(attempts).toBe(2)
+    expect(session.history.undo).toHaveLength(1)
+    roomSays({
+      type: 'frame:updated',
+      frame: meta(inverse),
+      actor: { name: 'Me', kind: 'user', color: '#000' },
+    })
+    expect(useStore.getState().canvas?.frames.find((f) => f.id === 'a')).toMatchObject({
+      updatedAt: 3,
+      html: draft.html,
+    })
+    await undo()
+    expect(session.history.undo).toHaveLength(1)
+    expect(attempts).toBe(2)
+    await until(() => heldReads.length === 1)
+    holdReads = false
+    actor!.deliver(answer(heldReads.shift()!))
+    await tick()
+    expect(htmlOf('a')).toBe(inverse.html)
+    await undo()
+    expect(session.htmlDrafts.getState().a).toMatchObject({
+      state: 'dirty',
+      html: draft.html,
+      failure: 'conflict',
+      remote: { html: inverse.html, updatedAt: 3 },
+    })
+    expect(session.history).toMatchObject({ undo: [], redo: [] })
+    expect(attempts).toBe(2)
+  } finally {
+    warn.mockRestore()
+    log.mockRestore()
+    session.dispose()
+  }
 })
 
 it('never lays a read over this tab’s own edit on its way, and does not read the edit back', async () => {

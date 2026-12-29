@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
+import { resetLocalEdits } from '../src/lib/localEdits'
 
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 vi.mock('../src/lib/api', async (importOriginal) => ({
@@ -34,6 +35,7 @@ let failCreates = 0
 beforeEach(() => {
   vi.resetAllMocks()
   clearHistory()
+  resetLocalEdits()
   localStorage.clear()
   failCreates = 0
   db = new Map(['copied', 'a', 'b'].map((id, i) => [id, frame(id, i * 200)]))
@@ -149,6 +151,33 @@ describe('prototype links between frame copies', () => {
     await redo()
     expectFlow('new-7', 'new-8')
     expectFlow('new-9', 'new-10')
+  })
+
+  it('relinks restored originals after draft recovery retires a connected replacement', async () => {
+    const { recordLayersTransfer } = await import('../src/lib/history')
+    const { guardEarlierHtml } = await import('../src/lib/history/frameCommands')
+    const source = db.get('copied')!
+    const originals = flow()
+    for (const original of originals) {
+      db.set(original.id, original)
+      useStore.getState().upsertFrame(original)
+    }
+    recordLayersTransfer({ before: frame('start', 0), after: originals[0]! }, [
+      { before: source, after: { ...source, html: '<p>remaining</p>' } },
+    ])
+    copyFrames([source])
+    replaceFramesWithClip('c', originals)
+    await settleSaves(editorSession())
+    guardEarlierHtml(source.id)
+    await undo()
+    expectFlow('new-3', 'new-4')
+    await redo()
+    expect(db.has('new-3')).toBe(false)
+    expect(db.has('new-4')).toBe(false)
+    await undo()
+    expectFlow('new-5', 'new-6')
+    expect(db.has('new-1')).toBe(true)
+    expect(db.has('new-2')).toBe(true)
   })
 
   it('keeps the target if saving a replacement link fails', async () => {

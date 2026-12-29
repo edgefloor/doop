@@ -38,7 +38,17 @@ export type Entry =
     }
   /* `version`: the frame's `updatedAt` as this history last saved it, what a
      guarded transfer checks before writing over the frame again */
-  | { type: 'update'; frameId: string; before: Patch; after: Patch; at: number; discrete?: boolean; version?: number }
+  | {
+      type: 'update'
+      frameId: string
+      before: Patch
+      after: Patch
+      at: number
+      discrete?: boolean
+      version?: number
+      /** A recovered draft may only replace the source on the other side of this step. */
+      recoveredHtml?: 'confirmed' | 'unconfirmed'
+    }
   /* a layer's caption: `elementId` is the `data-tondo-id` the rename stamped,
      what undo and redo find the element by once a sibling moves it */
   | {

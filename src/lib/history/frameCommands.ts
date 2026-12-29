@@ -2,7 +2,10 @@ import { elementIdSelector } from '../../../shared/elementId'
 import type { StackWrite } from '../../../shared/frameStack'
 import { canvasPages } from '../../../shared/pages'
 import type { Frame, WireFrame } from '../../../shared/types'
-import { api } from '../api'
+import { api, ApiError } from '../api'
+import { actorHtmlCurrent, noteRoomHtml, rereadFrames } from '../actorReads'
+import { frameHtmlReady } from '../pages'
+import { hasLocalEdit } from '../localEdits'
 import { remapFrameTargets } from '../../../shared/prototype'
 import { discardCopies, relinkCopies } from '../copiedFrames'
 import { t } from '../i18n'
@@ -12,6 +15,7 @@ import { clearElementId, elementIdAt, elementName, setElementName } from '../lay
 import { useStore } from '../store'
 import { noteTheirSave, savedByOthersSince } from '../theirSaves'
 import { loadFramePages } from '../ws'
+import { historyChanged } from './push'
 import {
   isConflict,
   type Command,
@@ -199,6 +203,190 @@ function guardPageRead(frameId: string, expected: number, source: Patch) {
   }
 }
 
+function conflictFrame(error: unknown) {
+  return (error as { body?: { frame?: Frame } }).body?.frame
+}
+
+export const changedNotice = (direction: Direction) =>
+  useStore.getState().pushNotice(t(direction === 'undo' ? 'actions.undoChanged' : 'actions.redoChanged'))
+
+// A restored document can only be deleted again at its recreated revision.
+const protectedRestores = new WeakSet<Entry>()
+
+function protectedRestoreChanged(entry: Command<'create' | 'delete'>) {
+  if (!protectedRestores.has(entry)) return false
+  const current = useStore.getState().canvas?.frames.find((f) => f.id === entry.frameId)
+  return !current || entry.version === undefined || current.updatedAt !== entry.version || hasLocalEdit(entry.frameId)
+}
+
+/* A snapshot doesn't earn a new history entry. Older HTML edits can now
+   be reached across that gap, so check their source before replay and
+   don't merge the next typing burst into one of them. */
+export function guardEarlierHtml(frameId: string) {
+  // Existence steps can delete the whole document. A transfer depends on
+  // every child landing, so never allow it to run only its other half.
+  const affected = new Set([frameId])
+  function includeDocuments(entry: Entry) {
+    if (entry.type === 'group' || entry.type === 'transfer') entry.entries.forEach(includeDocuments)
+    else if (
+      entry.type === 'create' ||
+      entry.type === 'delete' ||
+      (entry.type === 'update' && entry.after.html !== undefined)
+    )
+      affected.add(entry.frameId)
+  }
+
+  function keep(entry: Entry, direction: Direction, inTransfer = false): boolean {
+    if (entry.type === 'group' || entry.type === 'transfer')
+      return entry.entries.every((child) => keep(child, direction, inTransfer || entry.type === 'transfer'))
+    if (entry.type === 'create' || entry.type === 'delete') {
+      if (!affected.has(entry.frameId)) return true
+      // An independent restoration holds the only copy of a deleted frame.
+      if (inTransfer || entry.type !== (direction === 'undo' ? 'delete' : 'create')) return false
+      protectedRestores.add(entry)
+      return true
+    }
+    if (entry.type !== 'update' || !affected.has(entry.frameId) || entry.after.html === undefined) return true
+    if (inTransfer) return false
+    entry.recoveredHtml ??= 'confirmed'
+    entry.discrete = true
+    return true
+  }
+  const { history } = editorSession()
+  const { undo, redo } = history
+  // Dropping a transfer also exposes the destination's earlier history.
+  // Follow connected documents on both stacks until no new ones appear.
+  function retain(entry: Entry, direction: Direction): Entry[] {
+    if (keep(entry, direction)) return [entry]
+    includeDocuments(entry)
+    // The creation side of an invalidated transfer is no longer safe to
+    // delete. Keep its missing originals as an independent restoration.
+    if (entry.type !== 'transfer' && entry.type !== 'group') return []
+    const snapshots: Entry[] = []
+    const cleanup: Entry[] = []
+    function collect(child: Entry) {
+      if (child.type === 'transfer' || child.type === 'group') {
+        if (child.type === 'transfer' && child.replacement?.cleanup.length) cleanup.push({ ...child, entries: [] })
+        child.entries.forEach(collect)
+      } else if (child.type === (direction === 'undo' ? 'delete' : 'create')) {
+        protectedRestores.add(child)
+        snapshots.push(child)
+      }
+    }
+    collect(entry)
+    return snapshots.length ? [{ type: 'group', entries: snapshots }, ...cleanup] : cleanup
+  }
+  let count: number
+  do {
+    count = affected.size
+    history.undo = history.undo.flatMap((entry) => retain(entry, 'undo'))
+    history.redo = history.redo.flatMap((entry) => retain(entry, 'redo'))
+  } while (affected.size > count)
+  if (undo.length !== history.undo.length || redo.length !== history.redo.length) historyChanged()
+}
+
+/* Replaying a recovered draft replaces the entire document. Wait for the
+   conditional write before showing it, just as when applying the draft. */
+async function applyRecoveredHtml(e: Command<'update'>, direction: Direction) {
+  const session = editorSession()
+  const state = useStore.getState()
+  const frame = state.canvas?.frames.find((f) => f.id === e.frameId)
+  const source = direction === 'redo' ? e.before : e.after
+  const target = direction === 'redo' ? e.after : e.before
+  // The write may have landed despite a lost reply. Seeing its target
+  // doesn't tell us who saved it. Offer the removed text for review without
+  // granting a Redo that would replace someone else's edit.
+  function changed() {
+    const live = useStore.getState()
+    const current = live.canvas?.frames.find((f) => f.id === e.frameId)
+    if (e.recoveredHtml !== 'unconfirmed' || !current || typeof e.after.html !== 'string') {
+      changedNotice(direction)
+      return null
+    }
+    // Room metadata may advance ahead of the actual HTML. The old source
+    // can't tell us whether the interrupted write landed.
+    if (
+      live.streams[e.frameId] ||
+      !frameHtmlReady(live, e.frameId) ||
+      !actorHtmlCurrent(current) ||
+      hasLocalEdit(e.frameId)
+    )
+      throw new Error('Cannot compare recovered HTML yet')
+    guardEarlierHtml(e.frameId)
+    if (current.html !== e.after.html) {
+      if (session.htmlDrafts.getState()[e.frameId]?.state === 'dirty') throw new Error('Draft already in review')
+      const remote = { html: current.html, updatedAt: current.updatedAt }
+      live.pushNotice(t('inspector.htmlConflict'))
+      session.htmlDrafts.setState({
+        [e.frameId]: {
+          state: 'dirty',
+          name: current.name,
+          html: e.after.html,
+          base: remote,
+          remote,
+          failure: 'conflict',
+          notice: useStore.getState().notice,
+        },
+      })
+    } else changedNotice(direction)
+    return null
+  }
+
+  if (
+    !frame ||
+    frame.html !== source.html ||
+    !Number.isSafeInteger(frame.updatedAt) ||
+    state.streams[e.frameId] ||
+    !frameHtmlReady(state, e.frameId) ||
+    !actorHtmlCurrent(frame)
+  )
+    return changed()
+
+  function receive(reply: Frame) {
+    const live = useStore.getState()
+    const current = live.canvas?.frames.find((f) => f.id === e.frameId)
+    if (
+      current &&
+      typeof reply.html === 'string' &&
+      reply.id === current.id &&
+      reply.canvasId === current.canvasId &&
+      current.updatedAt <= reply.updatedAt &&
+      current.html === source.html &&
+      !live.streams[e.frameId] &&
+      !hasLocalEdit(e.frameId)
+    ) {
+      noteRoomHtml(reply)
+      live.upsertFrame(reply)
+    }
+  }
+
+  try {
+    const saved = await api.updateFrame(e.frameId, target, frame.updatedAt, { requireCommit: true })
+    if (session.disposed) return null
+    receive(saved)
+    target.html = saved.html
+    e.recoveredHtml = 'confirmed'
+    e.version = saved.updatedAt
+    return e
+  } catch (error) {
+    if (session.disposed) return null
+    if (!isConflict(error)) {
+      if (!(error instanceof ApiError) || error.status >= 500 || error.status === 429 || error.status === 408) {
+        e.recoveredHtml = 'unconfirmed'
+        // Our own committed event won't trigger a read if its answer was lost.
+        rereadFrames([e.frameId])
+        throw error
+      }
+      useStore.getState().pushNotice(t('inspector.saveFailed'))
+      return null
+    }
+    if (error instanceof ApiError && error.body.currentOnly) e.recoveredHtml = 'unconfirmed'
+    const remote = conflictFrame(error)
+    if (remote) receive(remote)
+    return changed()
+  }
+}
+
 export async function applyUpdate(e: Command<'update'>, direction: Direction, guarded: boolean) {
   const session = editorSession()
   const forward = direction === 'redo'
@@ -221,6 +409,7 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
     }
   }
   if (session.disposed) return null
+  if (e.recoveredHtml) return applyRecoveredHtml(e, direction)
   /* a frame that was straight has no rotation to go back to: JSON drops
        an undefined field, so the server is told 0 to clear the turn */
   if ('rotation' in patch && patch.rotation === undefined) patch.rotation = 0
@@ -262,7 +451,7 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
          conflict brings the server's frame; a newer one already here (the
          save that caused it) stays as it is. */
     const s = useStore.getState()
-    const remote = isConflict(err) ? ((err as { body?: { frame?: Frame } }).body?.frame ?? null) : null
+    const remote = isConflict(err) ? conflictFrame(err) : null
     const current = s.canvas?.frames.find((f) => f.id === e.frameId)
     if (!current) throw err // A deletion beats a late conflict response.
     if (remote?.id === e.frameId) {
@@ -293,7 +482,12 @@ export async function applyExistence(e: Command<'create' | 'delete'>, direction:
         e.unread = false
       }
     }
-    const expected = expectedVersion(e, guarded)
+    if (protectedRestoreChanged(e)) {
+      if (guarded) throw new Error('Changed since')
+      changedNotice(direction)
+      return null
+    }
+    const expected = protectedRestores.has(e) ? e.version : expectedVersion(e, guarded)
     await (expected === undefined ? api.deleteFrame(e.frameId) : api.deleteFrame(e.frameId, expected))
     if (!session.disposed) useStore.getState().removeFrame(e.frameId)
   }
