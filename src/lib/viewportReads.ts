@@ -23,13 +23,17 @@ function protectedIds() {
 type Request = { ids: string[]; controller: AbortController }
 
 const BATCH_SIZE = 12
+// Chrome starts the iframes in one React commit before it can show any
+// of their designs. Give the centre of a large empty page a head start.
+const FIRST_BATCH_SIZE = BATCH_SIZE / 2
+
 // Hundreds of unfinished iframe loads can block even the next page's documents.
 // Allow two batches to start together. A missing acknowledgement must never
 // hold up the rest of the page indefinitely.
-function busyStartingFrames(starts: ReadonlyMap<string, number>) {
+function busyStartingFrames(starts: ReadonlyMap<string, number>, limit: number) {
   const cutoff = performance.now() - 3000
   let count = 0
-  for (const time of starts.values()) if (time > cutoff && ++count >= 2 * BATCH_SIZE) return true
+  for (const time of starts.values()) if (time > cutoff && ++count >= limit) return true
   return false
 }
 
@@ -79,17 +83,24 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
     // Keep every document on the active page. Sample the camera between
     // batches to prioritize new reads without evicting or cancelling on pan.
     const waiting = []
+    let loaded = 0
     for (const f of canvas.frames) {
       const page = framePageId(canvas, f)
       if (demand.pages.has(page) || hasLocalEdit(f.id) || protectedFrames.has(f.id)) keep.add(f.id)
       else if (page === state.activePageId) {
         if (state.pendingFrames[f.id]) waiting.push(f)
-        else keep.add(f.id)
+        else {
+          loaded++
+          keep.add(f.id)
+        }
       }
     }
+    // Let the first design appear before mounting another batch on a large page.
+    const large = loaded + waiting.length > BATCH_SIZE
+    const limit = large && loaded === FIRST_BATCH_SIZE ? FIRST_BATCH_SIZE : 2 * BATCH_SIZE
     // Only defer automatic reads. Selections and explicit requests still get
     // their documents, and a pending stream keeps its current snapshot.
-    const paused = waiting.length > 0 && busyStartingFrames(session.startingFrames)
+    const paused = waiting.length > 0 && busyStartingFrames(session.startingFrames, limit)
     const priority = paused ? [...keep] : undefined
     if (paused) {
       for (const f of waiting) if (!f.hidden) keep.add(f.id)
@@ -115,7 +126,7 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
     }
     const ids = (priority ?? [...keep])
       .filter((id) => state.pendingFrames[id] && !snapshots.has(id) && !hasLocalEdit(id) && !protectedFrames.has(id))
-      .slice(0, BATCH_SIZE)
+      .slice(0, large && loaded === 0 ? FIRST_BATCH_SIZE : BATCH_SIZE)
     if (!ids.length) return
     const request = { ids, controller: new AbortController() }
     flight = request

@@ -761,10 +761,15 @@ it('finishes a large page once, prioritizing the new view between batches after 
     held.set(id, { ...frame(id, 'p1', '<p>Frame ' + id + '</p>'), x: i * 2000 })
   }
   const batches: string[][] = []
+  const starts = vi.spyOn(session.startingFrames, 'values')
   vi.stubGlobal('fetch', async (url: string) => {
     const ids = new URL(url, 'https://example.org').searchParams.getAll('frameId')
     batches.push(ids)
-    if (batches.length === 1) useCamera.setState({ viewport: { x: -79 * 2000, y: 0, zoom: 1 } })
+    if (batches.length === 1) {
+      for (const id of ids) session.startingFrames.set(id, performance.now())
+      starts.mockClear()
+      useCamera.setState({ viewport: { x: -79 * 2000, y: 0, zoom: 1 } })
+    }
     return Response.json({
       version: 1,
       views: ids.map((frameId) => ({
@@ -778,12 +783,17 @@ it('finishes a large page once, prioritizing the new view between batches after 
   })
   try {
     await paged()
+    // The next automatic read waits for one of the first designs to appear.
+    await until(() => batches.length && starts.mock.calls.length)
+    expect(batches).toEqual([['0', '1', '2', '3', '4', '5']])
+    session.startingFrames.delete('0')
     await until(() => [...held.keys()].every((id) => frameHtmlReady(useStore.getState(), id)))
-    expect(batches[0]?.[0]).toBe('0')
+    expect(batches[1]).toHaveLength(12)
     expect(batches[1]?.[0]).toBe('79')
     expect(batches.flat().sort()).toEqual([...held.keys()].sort())
     expect(htmlOf('0')).toBe('<p>Frame 0</p>')
   } finally {
+    starts.mockRestore()
     session.dispose()
     useCamera.setState({ viewport: { x: 0, y: 0, zoom: 1 } })
   }

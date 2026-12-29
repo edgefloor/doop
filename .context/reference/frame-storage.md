@@ -250,10 +250,12 @@ page: [INDEX.md](INDEX.md).
   frames keep the compatible view. A supported signed-in client can negotiate metadata
   in the room and page documents from `GET /api/canvases/:id/frame-views`. The editor
   loads the active page in batches of up to 12 frames, prioritizing explicit reads and
-  frames near the current view. When at least 24 mounted iframes are waiting for their first
-  document acknowledgement, automatic reads pause so browser startup work does not pile up
-  across page switches. Explicit reads and selections can still proceed. An iframe stops
-  counting on acknowledgement, unmount or after three seconds. The editor keeps loaded
+  frames near the current view. On a fresh page with more than 12 frames waiting,
+  the editor starts with six and pauses automatic reads while all six start up.
+  After that, automatic reads pause when at least 24 mounted iframes are waiting for
+  their first document acknowledgement, so startup work does not pile up across page
+  switches. Explicit reads and selections can still proceed. In both cases an iframe
+  stops counting on acknowledgement, unmount or after three seconds. The editor keeps loaded
   documents through pans and zooms. Once the
   page changes, only explicit reads, selections and edits keep its documents loaded.
   The browser verifies worker output against the server digest and can request the server expansion.
