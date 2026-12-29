@@ -23,8 +23,11 @@ an empty selection. A gallery match inside a large template carries the matching
 preview. Search filters the list without changing the selection. **Only matches** starts a subset
 from a full selection. **Select shown** and **Clear shown** apply just to results. The counts
 include selections outside the search. Removing a frame used to generate a new cover also clears that cover.
-A partial copy keeps tokens, guidelines, relevant components and assets, and drops prototype links
-to omitted frames.
+A partial publication or copy keeps all tokens and guidelines. It includes selected component mains,
+components used by the selection (including hidden swaps), their nested dependencies and referenced
+assets. Ordinary HTML attributes such as `component` on a `div` do not pull in a definition. Prototype
+links to omitted frames are removed. If a copy response is lost, retry in the same dialog with the
+same settings. Selecting the same pages and frames in a different order recovers the original copy.
 
 ## Access and storage
 

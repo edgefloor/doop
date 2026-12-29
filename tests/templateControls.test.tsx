@@ -2,7 +2,7 @@
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { TemplatePublish } from '../shared/tondoTemplates'
+import type { TemplateInstance, TemplatePublish } from '../shared/tondoTemplates'
 import { resourceChoices, type BrandApplication } from '../shared/tondoResources'
 import { BrandPicker } from '../src/components/templates/BrandPicker'
 import { TemplatePublisher } from '../src/components/templates/TemplatePublisher'
@@ -65,6 +65,7 @@ it('preserves the workspace when browsing and selecting a subset of a source can
   const boxes = container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
   expect(boxes).toHaveLength(5)
   await act(async () => boxes[0]!.click())
+  expect(container.textContent).toContain('Includes required components')
   expect(changed).toHaveBeenLastCalledWith({ pageIds: ['b'], frameIds: ['z'] })
   expect(container.querySelector<HTMLButtonElement>('[aria-label="Use Scratch as cover"]')?.disabled).toBe(true)
   await act(async () => boxes[2]!.click())
@@ -184,6 +185,68 @@ it('retries an interrupted launch with the same request ID and chosen historical
     name: 'First',
     requestId: expect.any(String),
   })
+})
+
+it('reuses a lost copy request only for the same selection and version, regardless of toggle order', async () => {
+  const posted: TemplateInstance[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === resourceChoices.brands) return Response.json({ items: [] })
+    if (url.endsWith('/preview'))
+      return Response.json({
+        canCopy: true,
+        pages: [
+          { id: 'p2', name: 'Intro' },
+          { id: 'p1', name: 'Exercises' },
+        ],
+        frames: [
+          { id: 'z', pageId: 'p2', name: 'A', width: 320, height: 480 },
+          { id: 'x', pageId: 'p1', name: 'B', width: 320, height: 480 },
+          { id: 'y', pageId: 'p1', name: 'C', width: 320, height: 480 },
+        ],
+      })
+    posted.push(JSON.parse(String(init.body)))
+    throw new TypeError('Response lost')
+  })
+  const versions = [{ ...item, version: 2 }, item]
+  await act(async () =>
+    root.render(<TemplateDetail workspaceId={null} versions={versions} selected={item} onClose={vi.fn()} />),
+  )
+  const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+  const toggle = (name: string) =>
+    act(async () => dialog.querySelector(`[title="${name}"]`)!.closest('label')!.querySelector('input')!.click())
+  async function submit() {
+    const index = posted.length
+    await act(async () => dialog.querySelector<HTMLButtonElement>('button[type=submit]')!.click())
+    expect(posted).toHaveLength(index + 1)
+    return posted[index]!
+  }
+
+  await toggle('C')
+  const first = await submit()
+  expect(dialog.textContent).toContain('Includes required components')
+  expect(dialog.querySelector('[role=alert]')?.textContent).toContain('Couldn’t confirm the copy')
+  expect(first.selection).toEqual({ pageIds: ['p2', 'p1'], frameIds: ['z', 'x'] })
+  expect(first.requestId).toEqual(expect.any(String))
+  await toggle('A')
+  await toggle('A')
+  expect(await submit()).toEqual(first)
+
+  await toggle('B')
+  await toggle('C')
+  const changed = await submit()
+  expect(changed.selection).toEqual({ pageIds: ['p2', 'p1'], frameIds: ['z', 'y'] })
+  expect(changed.requestId).not.toBe(first.requestId)
+
+  // Keep the name and inventory identical to isolate the version in the retry key.
+  const trigger = dialog.querySelector<HTMLButtonElement>('[aria-label="Version"]')!
+  await act(async () => trigger.click())
+  const latest = document.querySelector<HTMLElement>('[role=option]')!
+  await act(async () => latest.click())
+  await toggle('C')
+  const next = await submit()
+  expect(next.template.version).toBe(2)
+  expect(next.selection).toEqual(first.selection)
+  expect(next.requestId).not.toBe(first.requestId)
 })
 
 it('checks the workspace on retry and keeps a restricted preview searchable without creating', async () => {

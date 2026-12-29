@@ -60,6 +60,11 @@ export function TemplateContents({ canvasId, workspaceId, busy, onBusy, selectio
       </div>
     )
 
+  const partial =
+    selection &&
+    selection.frameIds.length > 0 &&
+    (selection.frameIds.length < source.frames.length || selection.pageIds.length < source.pages.length)
+
   async function renderCover(frameId: string) {
     setFailed(false)
     onBusy(true)
@@ -89,7 +94,9 @@ export function TemplateContents({ canvasId, workspaceId, busy, onBusy, selectio
           onRenderCover={(frameId) => void renderCover(frameId)}
         />
       )}
-      <p className="mt-1.5 text-label text-ink-soft">{t('templates.contentsHint')}</p>
+      <p className="mt-1.5 text-label text-ink-soft">
+        {t(partial ? 'templates.partialHint' : 'templates.contentsHint')}
+      </p>
       {failed && (
         <p role="alert" className="text-body text-accent-ink">
           {t('templates.coverFailed')}

@@ -1,16 +1,14 @@
 import { nanoid } from 'nanoid'
 import { isCanvasElementHtml, previewFrameOf } from '../../../shared/canvasPreview.ts'
-import { referenceNames } from '../../../shared/componentCommands.ts'
-import type { ComponentDef } from '../../../shared/components.ts'
 import { stackOf } from '../../../shared/frameStack.ts'
 import { canvasPages, framePageId } from '../../../shared/pages.ts'
-import { TONDO_ATTR } from '../../../shared/tondoAttrs.ts'
 import type { TemplatePublish, TemplateSource } from '../../../shared/tondoTemplates.ts'
-import type { Canvas, Frame } from '../../../shared/types.ts'
+import type { Canvas } from '../../../shared/types.ts'
 import { withoutImportIdentity } from '../../communityOrigins.ts'
 import { parsePublicHttpUrl } from '../../publicUrl.ts'
 import { writtenFrames } from '../../writeOut.ts'
 import { TemplateError } from './access.ts'
+import { requiredComponents } from './components.ts'
 
 export function sourceChoices(source: Canvas): TemplateSource {
   return {
@@ -65,30 +63,6 @@ export function catalogText(text: string) {
   return checkContent(text)
 }
 
-const componentMarker = new RegExp(
-  String.raw`\s(?:${TONDO_ATTR.instance}|${TONDO_ATTR.component}|component)\s*=\s*["']([^"']+)["']`,
-  'gi',
-)
-
-/** Follow selected mains and nested instances, including swaps in component overrides. */
-function requiredComponents(components: ComponentDef[], frames: Frame[], frameIds: ReadonlySet<string>) {
-  const byId = new Map(components.map((def) => [def.id, def]))
-  const byName = new Map(components.map((def) => [def.name.toLowerCase(), def]))
-  const keep = new Set(components.filter((def) => def.mainFrameId && frameIds.has(def.mainFrameId)))
-  function include(ref: string) {
-    const def = byId.get(ref) ?? byName.get(ref.trim().toLowerCase())
-    if (def) keep.add(def)
-  }
-  function follow(html: string) {
-    for (const match of html.matchAll(componentMarker)) include(match[1]!)
-    for (const ref of referenceNames(html).keys()) include(ref)
-  }
-  for (const frame of frames) follow(frame.html)
-  // Set iteration visits newly added dependencies once, even for cycles.
-  for (const def of keep) follow(def.template)
-  return components.filter((def) => keep.has(def))
-}
-
 export async function selectDesign(source: Canvas, selection?: TemplatePublish['selection']) {
   const pageIds = selection && new Set(selection.pageIds)
   const frameIds = selection && new Set(selection.frameIds)
@@ -105,7 +79,11 @@ export async function selectDesign(source: Canvas, selection?: TemplatePublish['
 
   const guides = source.guides?.filter((guide) => !pageIds || pageIds.has(guide.pageId))
   let components = source.components?.filter((def) => def.status !== 'deleted')
-  if (frameIds && components && (frames.length !== source.frames.length || pages.length !== canvasPages(source).length))
+  if (
+    frameIds &&
+    components?.length &&
+    (frames.length !== source.frames.length || pages.length !== canvasPages(source).length)
+  )
     components = requiredComponents(components, frames, frameIds)
   return { pages, frames, guides, components }
 }

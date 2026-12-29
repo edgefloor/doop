@@ -88,7 +88,7 @@ describe.skipIf(!findBrowserPath())('Template library', () => {
     await page.locator(clear).click()
     expect(await page.$eval(submit, (el) => (el as HTMLButtonElement).disabled)).toBe(true)
     await page.locator(contents).fill('Offline')
-    await page.locator('[title="Booking · Offline"]').click()
+    await page.locator('::-p-aria(Select shown[role="button"])').click()
     await page.locator('[role=dialog] input[required]').fill('My trip')
     const version = '[aria-label="Version"]'
     await page.locator(version).click()
@@ -96,22 +96,48 @@ describe.skipIf(!findBrowserPath())('Template library', () => {
     await page.waitForSelector('::-p-text(Frames 6/6)')
     await page.locator(version).click()
     await page.locator('[role=option] ::-p-text(v1)').click()
-    await page.waitForSelector('::-p-text(Frames 1/6)')
+    await page.waitForSelector('::-p-text(Frames 2/6)')
     await page.setViewport({ width: 375, height: 720 })
     await page.locator(contents).fill('Offline')
     expect(await page.$eval('[role=dialog]', (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    // Lose just the response, after the server has committed the copy.
+    await page.evaluate(() => {
+      const request = window.fetch
+      window.fetch = async (...args) => {
+        const response = await request(...args)
+        if (response.ok && new URL(response.url).pathname.endsWith('/templates/instantiate')) {
+          window.fetch = request
+          throw new TypeError('Connection lost')
+        }
+        return response
+      }
+    })
+    await page.locator(submit).click()
+    await page.waitForSelector('::-p-text(Couldn’t confirm the copy)')
+    expect(await page.$eval(submit, (button) => button.textContent)).toBe('Try again')
+    expect(await page.$eval('[role=dialog]', (el) => el.scrollHeight <= el.clientHeight)).toBe(true)
+    const copies = () => server.sql('SELECT canvas_id FROM tondo_template_copies WHERE ready')
+    const committed = await copies()
+    expect(committed).toHaveLength(1)
+    // Toggling the first page changes both page and frame insertion order.
+    await page.locator('[title="Trip planner · Offline"]').click()
+    await page.waitForSelector('::-p-text(Frames 1/6)')
+    await page.locator('[title="Trip planner · Offline"]').click()
+    await page.waitForSelector('::-p-text(Frames 2/6)')
     await page.locator(submit).click()
     await page.waitForFunction(() => location.pathname.startsWith('/c/'))
+    expect(await copies()).toEqual(committed)
+    expect(new URL(page.url()).pathname).toBe('/c/' + committed[0]!.canvas_id)
     const path = '/api/canvases/' + new URL(page.url()).pathname.split('/').pop()
     const copy = await (await member.get(path)).json()
     expect(copy).toMatchObject({
       name: 'My trip',
-      pages: [{ name: 'Booking' }],
-      frames: [{ name: 'Booking · Offline' }],
+      pages: [{ name: 'Trip planner' }, { name: 'Booking' }],
+      frames: [{ name: 'Trip planner · Offline' }, { name: 'Booking · Offline' }],
     })
     expect((await owner.get(path)).status).toBe(403)
-    expect(copy.frames[0].html).toContain('Lisbon to Porto')
-    await page.waitForSelector('iframe[title="Booking · Offline"]')
+    expect(copy.frames[1].html).toContain('Lisbon to Porto')
+    await page.waitForSelector('iframe[title="Trip planner · Offline"]')
     await page.goBack()
     await page.waitForSelector('[aria-label="Atlas travel planner"]')
     expect(await page.$eval('input[type=search]', (el) => el.value)).toBe('Atlas invite')

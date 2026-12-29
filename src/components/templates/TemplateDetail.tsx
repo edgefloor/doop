@@ -30,6 +30,12 @@ type Props = {
   onClose: () => void
 }
 
+// Checkbox toggles can change insertion order without changing the copy.
+function selectedIdsInOrder(inventory: { id: string }[], selected: string[]) {
+  const ids = new Set(selected)
+  return inventory.filter(({ id }) => ids.has(id)).map(({ id }) => id)
+}
+
 export function TemplateDetail({ versions, selected, initialSearch, workspaceId, onClose }: Props) {
   const t = useT()
   const nameId = useId()
@@ -88,7 +94,12 @@ export function TemplateDetail({ versions, selected, initialSearch, workspaceId,
         template: { id: item.id, version: item.version },
         name: canvasName,
         brand: draft?.brand,
-        selection: partial ? selection : undefined,
+        selection: partial
+          ? {
+              pageIds: selectedIdsInOrder(preview.pages, selection.pageIds),
+              frameIds: selectedIdsInOrder(preview.frames, selection.frameIds),
+            }
+          : undefined,
       }
       // A lost response can mean the canvas already exists. Keep retry IDs
       // while comparing versions, but never reuse one for different contents.
@@ -99,7 +110,7 @@ export function TemplateDetail({ versions, selected, initialSearch, workspaceId,
       onClose()
       if (!openCanvasTab(canvasId, canvasName)) navigate('/c/' + canvasId)
     } catch (cause) {
-      setError(errorMessage(cause, t('home.createCanvasFailed')))
+      setError(errorMessage(cause, t('templates.copyUnconfirmed')))
       setBusy(false)
     }
   }
@@ -231,17 +242,18 @@ export function TemplateDetail({ versions, selected, initialSearch, workspaceId,
                 />
               </Field>
               <Button type="submit" variant="primary" size="lg" className="whitespace-normal" disabled={!canCreate}>
-                {busy ? t('templates.creating') : t('templates.use')}
+                {busy ? t('templates.creating') : error ? t('common.retry') : t('templates.use')}
                 <ArrowRightIcon />
               </Button>
             </fieldset>
-            <p role="status" className="mt-2 flex items-start gap-1.5 text-label text-ink-soft">
-              <LockIcon aria-hidden size={14} className="mt-px shrink-0" />
-              {selection?.frameIds.length === 0 ? t('templates.selectFrame') : t('templates.privateHint')}
-            </p>
-            {error && (
+            {error ? (
               <p role="alert" className="mt-2 text-body text-accent-ink [overflow-wrap:anywhere]">
                 {error}
+              </p>
+            ) : (
+              <p role="status" className="mt-2 flex items-start gap-1.5 text-label text-ink-soft">
+                <LockIcon aria-hidden size={14} className="mt-px shrink-0" />
+                {selection?.frameIds.length === 0 ? t('templates.selectFrame') : t('templates.privateHint')}
               </p>
             )}
           </>

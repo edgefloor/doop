@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { compactDocument, contextOfDefs } from '../shared/componentEngine.ts'
+import type { Canvas } from '../shared/types.ts'
 import { Client, startServer, type Server } from './harness.ts'
 
 let server: Server
@@ -160,6 +162,127 @@ it('restores a pinned selection after edits and deletion, with independent files
   expect((await owner.post(launch, { ...input, template: { id: v1.id, version: 3 } })).status).toBe(404)
 })
 
+async function component(url: string, name: string, html: string) {
+  const result = await ok(owner.post(url + '/components', { name, html, autoProps: false }))
+  return result.component.id as string
+}
+
+async function publishAndCopyFrame(canvasId: string, frame: { id: string; pageId: string; name: string }) {
+  const body = { ...publish, canvasId }
+  const { id } = await ok(owner.post(root, body))
+  const selection = { pageIds: [frame.pageId], frameIds: [frame.id] }
+  await ok(owner.post(root, { ...body, id, selection }))
+  await server.settleWrites()
+  const [full, selected] = await server.sql(
+    `SELECT design, files FROM tondo_template_versions WHERE id = '${id}' ORDER BY version`,
+  )
+  const design = full!.design as Canvas
+  const published = design.frames.find((item) => item.name === frame.name)!
+  const result = await ok(
+    owner.post(root + '/instantiate', {
+      template: { id, version: 1 },
+      requestId: id,
+      name: 'Selected frame',
+      selection: { pageIds: [published.pageId], frameIds: [published.id] },
+    }),
+  )
+  const copy: Canvas = await ok(owner.get('/api/canvases/' + result.canvasId))
+  expect(copy.frames).toMatchObject([{ name: frame.name }])
+  return {
+    design,
+    published,
+    files: full!.files,
+    selected: selected!.design as Canvas,
+    selectedFiles: selected!.files,
+    copy,
+  }
+}
+
+it('keeps private definitions and assets out of selections with unrelated HTML attributes', async () => {
+  const source = await ok(owner.post('/api/canvases', { name: 'Plans' }))
+  const url = '/api/canvases/' + source.id
+  const image = await ok(
+    owner.req(url + '/assets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: Buffer.from(png, 'base64'),
+    }),
+  )
+  await component(url, 'Rate', `<span>Internal rate<img src="${image.url}"></span>`)
+  await component(url, 'Pricing', '<section><tondo-use component="Rate"></tondo-use></section>')
+  await ok(owner.post(url + '/frames', { name: 'Draft', html: '<tondo-use component="Pricing"></tondo-use>' }))
+  const frame = await ok(
+    owner.post(url + '/frames', {
+      name: 'Public',
+      html: `<div component="pricing" overrides='{"label":{"swap":"Rate"}}'>Coming soon</div>
+        <!-- <tondo-use component="Pricing"></tondo-use> -->
+        <code title='Example: <tondo-use component="Rate"></tondo-use>'>Usage</code>`,
+    }),
+  )
+  const { design, files, selected, selectedFiles, copy } = await publishAndCopyFrame(source.id, frame)
+  expect(design.components).toHaveLength(2)
+  expect(files).toMatchObject([{ ext: 'png' }])
+  for (const canvas of [selected, copy]) {
+    expect(canvas.frames[0]!.html).toContain('component="pricing"')
+    expect.soft(canvas.components ?? []).toEqual([])
+    expect.soft(JSON.stringify(canvas)).not.toContain('Internal rate')
+  }
+  expect.soft(selectedFiles).toEqual([])
+  expect(await server.sql(`SELECT ext FROM assets WHERE canvas_id = '${copy.id}'`)).toEqual([])
+})
+
+it('preserves a hidden nested swap and its dependencies when publishing or copying one frame', async () => {
+  const source = await ok(owner.post('/api/canvases', { name: 'Cards' }))
+  const url = '/api/canvases/' + source.id
+  await component(url, 'Icon', '<i>Default</i>')
+  await component(url, 'Star', '<b>Gold star</b>')
+  const award = await component(url, 'Award', '<strong><tondo-use component="Star"></tondo-use></strong>')
+  const seal = await component(
+    url,
+    'Seal',
+    '<span><tondo-use data-tondo-part="glyph" component="Icon"></tondo-use></span>',
+  )
+  await component(url, 'Card', '<article><tondo-use data-tondo-part="mark" component="Icon"></tondo-use></article>')
+  const overrides = { mark: { hidden: true, swap: seal, use: { parts: { glyph: { swap: award } } } } }
+  const frame = await ok(
+    owner.post(url + '/frames', {
+      name: 'Profile',
+      html: `<tondo-use component="Card" overrides='${JSON.stringify(overrides)}'></tondo-use>`,
+    }),
+  )
+  await ok(owner.post(url + '/frames', { name: 'Other' }))
+  const { design, published, selected, copy } = await publishAndCopyFrame(source.id, frame)
+  for (const canvas of [design, copy, selected]) {
+    const html = canvas.frames.find((item) => item.name === published.name)!.html
+    const definitions = new Map(canvas.components?.map((def) => [def.name, def.id]))
+    expect([...definitions.keys()].sort()).toEqual(['Award', 'Card', 'Icon', 'Seal', 'Star'])
+    expect(html).toContain('data-tondo-overrides=')
+    for (const [name, original] of [
+      ['Seal', seal],
+      ['Award', award],
+    ] as const) {
+      const swapped = definitions.get(name)!
+      expect(swapped).not.toBe(original)
+      expect(html).toContain(`&quot;swap&quot;:&quot;${swapped}&quot;`)
+      expect(html).not.toContain(`data-tondo-instance="${swapped}"`)
+    }
+    expect(html).not.toContain('<tondo-use')
+  }
+  // Edit just the hidden flag in the copy’s own compact reference. Neither
+  // replacement ID nor any of their markup is supplied by the source again.
+  const profile = copy.frames[0]!
+  const reference = compactDocument(
+    profile.html,
+    contextOfDefs(() => copy.components!),
+  )
+  expect(reference).toContain('<tondo-use')
+  const html = reference.replace('&quot;hidden&quot;:true', '&quot;hidden&quot;:false')
+  await ok(owner.patch('/api/frames/' + profile.id, { html }))
+  const edited = await ok(owner.get('/api/canvases/' + copy.id))
+  expect(edited.frames[0].html).toContain('Gold star')
+  expect(edited.frames[0].html).not.toContain('Default')
+})
+
 it('previews only published metadata and copies reviewed pages and frames from that exact version', async () => {
   const source = await ok(owner.post('/api/canvases', { name: 'Review' }))
   const url = '/api/canvases/' + source.id
@@ -235,6 +358,10 @@ it('previews only published metadata and copies reviewed pages and frames from t
   const request = { ...input, selection }
   const result = await ok(owner.post(launch, request))
   expect(await ok(owner.post(launch, request))).toEqual(result)
+  const reordered = { ...selection, frameIds: [last.id, first.id] }
+  expect(await ok(owner.post(launch, { ...request, selection: reordered }))).toEqual(result)
+  const changed = { ...selection, frameIds: [last.id] }
+  expect((await owner.post(launch, { ...request, selection: changed })).status).toBe(409)
   expect((await owner.post(launch, input)).status).toBe(409)
   const copy = await ok(owner.get('/api/canvases/' + result.canvasId))
   expect(copy.pages).toMatchObject([{ name: page.name }])

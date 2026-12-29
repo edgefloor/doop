@@ -48,7 +48,9 @@ export const templates = {
   privateHint: 'Only you can open this canvas. Template updates won’t change it.',
   unavailable: 'This version is unavailable. Check your workspace access or choose another version.',
   privateUnavailable: 'Your workspace doesn’t allow private copies.',
-  partialHint: 'Links to excluded frames will be removed. Tokens and guidelines stay with the copy.',
+  partialHint:
+    'Includes required components, even hidden ones, and all tokens and guidelines. Links to excluded frames are removed.',
+  copyUnconfirmed: 'Couldn’t confirm the copy. Try again here with the same settings to avoid a duplicate.',
   enlarge: 'Enlarge cover',
   title: 'Title',
   description: 'Description',

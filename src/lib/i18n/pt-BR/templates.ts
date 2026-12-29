@@ -51,7 +51,10 @@ export const templates: Catalog['templates'] = {
   privateHint: 'Só você pode abrir este canvas. Atualizações do modelo não afetam a cópia.',
   unavailable: 'Esta versão não está disponível. Confira seu acesso ao espaço de trabalho ou escolha outra versão.',
   privateUnavailable: 'Seu espaço de trabalho não permite cópias privadas.',
-  partialHint: 'Os links para frames excluídos serão removidos. Tokens e diretrizes permanecem na cópia.',
+  partialHint:
+    'Inclui os componentes necessários, mesmo os ocultos, e todos os tokens e diretrizes. Os links para frames excluídos são removidos.',
+  copyUnconfirmed:
+    'Não foi possível confirmar a cópia. Tente novamente aqui com as mesmas configurações para evitar uma duplicata.',
   enlarge: 'Ampliar capa',
   title: 'Título',
   description: 'Descrição',

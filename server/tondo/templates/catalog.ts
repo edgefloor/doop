@@ -157,7 +157,15 @@ async function restore(catalog: ResourceCatalog, member: CatalogMember, input: T
   const workspace = workspaceId ?? ''
   const request = and(eq(copies.userId, userId), eq(copies.workspace, workspace), eq(copies.requestId, requestId))
   const canvasId = nanoid(10)
-  const payload = JSON.stringify(input)
+  // The validated subset is already in publication order. A caller retrying
+  // the same request ID may have enumerated its pages or frames differently.
+  const payload = JSON.stringify({
+    ...input,
+    selection: input.selection && {
+      pageIds: design.pages!.map((page) => page.id),
+      frameIds: design.frames.map((frame) => frame.id),
+    },
+  })
   const [claimed] = await db
     .insert(copies)
     .values({ userId, workspace, requestId, canvasId, input: payload })
