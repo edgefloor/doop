@@ -84,6 +84,97 @@ describe.skipIf(!findBrowserPath())('crop controls on the canvas', () => {
   const save = '[data-crop-editor] button:last-child'
   const bar = '[data-crop-editor][role="group"]'
 
+  it('cycles Tab through crop controls and protects the canvas if another button gains focus', async () => {
+    const { page, crop, writes } = await open(1440)
+    await crop()
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-crop-box]', { hidden: true })
+    await expect.poll(() => writes.length).toBe(1)
+    await crop()
+    const offset = () => page.$eval('[data-crop-faded]', (el) => el.getBoundingClientRect().x)
+    const start = await offset()
+    await page.keyboard.press('ArrowRight')
+    await page.focus(save)
+    await page.keyboard.press('Tab')
+    expect(await page.$eval(slider, (el) => el === document.activeElement)).toBe(true)
+    await page.keyboard.down('Shift')
+    await page.keyboard.press('Tab')
+    await page.keyboard.up('Shift')
+    expect(await page.$eval(save, (el) => el === document.activeElement)).toBe(true)
+
+    // A programmatic focus change can bypass Tab without an outside pointerdown.
+    const outside = await page.evaluate(() => {
+      const button = [...document.querySelectorAll<HTMLButtonElement>('button:enabled')].find(
+        (el) => !el.closest('[data-crop-editor]') && el.getClientRects().length > 0,
+      )
+      button?.focus()
+      return document.activeElement === button
+    })
+    expect(outside).toBe(true)
+    await page.keyboard.down('Control')
+    await page.keyboard.press('z')
+    await page.keyboard.up('Control')
+    expect(await offset()).toBe(start)
+    await page.keyboard.press('Delete')
+    await nextFrames(page)
+    expect(await page.$('[data-crop-box]')).toBeTruthy()
+    expect(writes).toHaveLength(1)
+  })
+
+  it('keeps redo after a new pan is interrupted by a second finger', async () => {
+    const { page, crop, writes } = await open(320)
+    const { x, y } = await crop()
+    const offset = () => page.$eval('[data-crop-faded]', (el) => el.getBoundingClientRect().x)
+    const start = await offset()
+    const pan = await page.touchscreen.touchStart(x, y)
+    await pan.move(x + 18, y)
+    await pan.end()
+    await nextFrames(page)
+    const draft = await offset()
+    expect(draft).toBeCloseTo(start + 18, 0)
+    await page.keyboard.down('Control')
+    await page.keyboard.press('z')
+    await page.keyboard.up('Control')
+    expect(await offset()).toBe(start)
+    const interruptPan = async () => {
+      const before = await offset()
+      const first = await page.touchscreen.touchStart(x, y)
+      await first.move(x - 32, y)
+      await nextFrames(page)
+      expect(await offset()).toBeCloseTo(before - 32, 0)
+      const second = await page.touchscreen.touchStart(x + 80, y - 150)
+      await first.end()
+      await second.end()
+      await nextFrames(page)
+    }
+    await interruptPan()
+    expect(await offset()).toBe(start)
+    await page.keyboard.down('Control')
+    await page.keyboard.press('y')
+    await page.keyboard.up('Control')
+    expect(await offset()).toBe(draft)
+
+    // At minimum zoom the image cannot pan vertically. A cancelled pan there
+    // must keep the vertical focal point for the next zoom in.
+    const top = () => page.$eval('[data-crop-faded]', (el) => el.getBoundingClientRect().y)
+    await page.focus(slider)
+    await page.keyboard.press('PageUp')
+    const vertical = await page.touchscreen.touchStart(x, y)
+    await vertical.move(x, y + 15)
+    await vertical.end()
+    await nextFrames(page)
+    const panned = await top()
+    await page.focus(slider)
+    await page.keyboard.press('Home')
+    await interruptPan()
+    await page.focus(slider)
+    await page.keyboard.press('PageUp')
+    await nextFrames(page)
+    expect(await top()).toBeCloseTo(panned, 0)
+    expect(writes).toEqual([])
+  })
+
   it.each([1440, 320])(
     'keeps adjustments in the crop until saved at %i px',
     async (width) => {

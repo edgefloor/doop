@@ -27,7 +27,7 @@ import {
   type Rect,
   type Size,
 } from '../lib/imageCrop'
-import { isControlTarget, isModalTarget, isTypingTarget, pressedKey } from '../lib/keys'
+import { isControlTarget, isMenuTarget, isModalTarget, isTypingTarget, pressedKey } from '../lib/keys'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { Button } from './ui/button'
@@ -40,8 +40,8 @@ export interface ImageCropSource {
   runtimeKind: 'img' | 'background'
   /** Preserves `object-fit: fill` for squished standalone image shells. */
   shellFit: 'cover' | 'fill'
-  /** Snapshot of `frame.html` when crop mode opened; a remote/concurrent change aborts saving. */
-  initialHtml: string
+  /** The immutable frame at opening. A shell crop also depends on its canvas geometry. */
+  openingFrame: Frame
   src: string
   rect: Rect
   box: Size
@@ -131,7 +131,7 @@ export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promis
     kind,
     runtimeKind: hit.kind,
     shellFit,
-    initialHtml: frame.html,
+    openingFrame: frame,
     src: hit.src,
     rect,
     box,
@@ -145,15 +145,28 @@ export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promis
   }
 }
 
+function matchesCropSource(initial: ImageCropSource, current: Frame) {
+  const opening = initial.openingFrame
+  if (current.html !== opening.html) return false
+  if (initial.kind !== 'shell') return true
+  // A proportional resize changes the shell without changing a single percentage in its HTML.
+  return (
+    current.width === opening.width &&
+    current.height === opening.height &&
+    current.x === opening.x &&
+    current.y === opening.y &&
+    (current.rotation ?? 0) === (opening.rotation ?? 0)
+  )
+}
+
 async function saveShellCrop(
-  frame: Frame,
-  initialHtml: string,
+  initial: ImageCropSource,
   box: Rect,
   image: Rect,
-  fit: 'cover' | 'fill',
   errorText: string,
   changedText: string,
 ): Promise<void> {
+  const frame = initial.openingFrame
   await queueDrawingSave(
     frame.canvasId,
     async (session) => {
@@ -162,10 +175,10 @@ async function saveShellCrop(
         !session.disposed && state.canvas?.id === frame.canvasId ? state.canvas : await api.getCanvas(frame.canvasId)
       const latest = canvas.frames.find((f) => f.id === frame.id)
       if (!latest || latest.locked || latest.hidden) return
-      if (latest.html !== initialHtml) {
+      if (!matchesCropSource(initial, latest)) {
         throw new Error(changedText)
       }
-      const patch = cropToShellPatch(latest, box, image, fit)
+      const patch = cropToShellPatch(latest, box, image, initial.shellFit)
       await commitVersionedFrame(latest, patch, session)
     },
     errorText,
@@ -263,18 +276,16 @@ export function ImageCropEditor({
         !latest ||
         latest.locked ||
         latest.hidden ||
-        latest.html !== initial.initialHtml
+        !matchesCropSource(initial, latest)
       ) {
         useStore.getState().pushNotice(t('inspector.imageDesignChanged'))
         return
       }
       if (initial.kind === 'shell') {
         await saveShellCrop(
-          frame,
-          initial.initialHtml,
+          initial,
           boxRef.current,
           imageRef.current,
-          initial.shellFit,
           t('stage.cropSaveFailed'),
           t('inspector.imageDesignChanged'),
         )
@@ -318,7 +329,8 @@ export function ImageCropEditor({
 
   useEffect(() => {
     const page = useStore.getState().activePageId
-    const unsubscribe = useStore.subscribe((state) => {
+    const checkSource = () => {
+      const state = useStore.getState()
       const current = state.canvas?.frames.find((f) => f.id === frame.id)
       if (
         state.canvas?.id !== frame.canvasId ||
@@ -328,11 +340,13 @@ export function ImageCropEditor({
         !current ||
         current.locked ||
         current.hidden ||
-        current.html !== initial.initialHtml
+        !matchesCropSource(initial, current)
       ) {
         cancelAndClose()
       }
-    })
+    }
+    checkSource()
+    const unsubscribe = useStore.subscribe(checkSource)
     const onOutsidePointerDown = (event: PointerEvent) => {
       if (
         event.button !== 0 ||
@@ -350,16 +364,21 @@ export function ImageCropEditor({
     }
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target
-      if (event.isComposing || isModalTarget(target) || closedRef.current) return
-      const inBar = target instanceof Element && controls.current?.contains(target)
-      if (!inBar && isControlTarget(target)) return
-      if (event.key === 'Tab' && inBar) {
-        event.stopImmediatePropagation()
-        return
-      }
+      if (event.isComposing || isModalTarget(target) || isMenuTarget(target) || closedRef.current) return
+      const bar = controls.current
+      const inBar = target instanceof Element && bar?.contains(target)
+      if (!inBar && isTypingTarget(target)) return
       const claim = () => {
         event.preventDefault()
         event.stopImmediatePropagation()
+      }
+      if (event.key === 'Tab' && bar && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        claim()
+        const fields = [...bar.querySelectorAll<HTMLElement>('input:enabled, button:enabled')]
+        const index = fields.findIndex((field) => field === target)
+        const next = event.shiftKey ? (fields[index - 1] ?? fields.at(-1)) : (fields[index + 1] ?? fields[0])
+        next?.focus({ preventScroll: true })
+        return
       }
       if (event.key === 'Escape') {
         claim()
@@ -369,18 +388,16 @@ export function ImageCropEditor({
       // A typed percentage commits on Enter. Buttons keep native activation.
       const range = target instanceof HTMLInputElement && target.type === 'range'
       if (isTypingTarget(target) && !range) return
-      if (event.key === 'Enter' && !(target instanceof HTMLButtonElement)) {
-        claim()
-        void applyAndClose()
-        return
-      }
-      if (event.key === 'Delete' || event.key === 'Backspace') {
+      // A toolbar can take focus without a pointer press. Keep destructive keys and
+      // history away from the underlying selection until the crop closes.
+      const key = pressedKey(event)
+      const mod = (event.ctrlKey || event.metaKey) && !event.altKey
+      if (event.key === 'Delete' || event.key === 'Backspace' || (mod && key === 'x')) {
         claim()
         return
       }
       // The pending crop is one edit. Undo and redo stay inside it until Save.
-      const key = pressedKey(event)
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')) {
+      if (mod && (key === 'z' || key === 'y')) {
         claim()
         cleanupDragRef.current?.()
         if (key === 'y' || event.shiftKey) {
@@ -390,6 +407,12 @@ export function ImageCropEditor({
           updateCrop(initial.initialBox, initial.initialImage)
           redo.current = draft
         }
+        return
+      }
+      if (!inBar && isControlTarget(target)) return
+      if (event.key === 'Enter' && !(target instanceof HTMLButtonElement)) {
+        claim()
+        void applyAndClose()
         return
       }
       const arrow = Object.hasOwn(NUDGE, event.key) ? NUDGE[event.key] : undefined
@@ -433,6 +456,13 @@ export function ImageCropEditor({
     const startY = event.clientY
     const startBox = boxRef.current
     const startImage = imageRef.current
+    const startRedo = redo.current
+    const startZoomOrigin = zoomOrigin.current
+    const restoreStart = () => {
+      updateCrop(startBox, startImage)
+      redo.current = startRedo
+      zoomOrigin.current = startZoomOrigin
+    }
     setActiveDrag(mode)
 
     const stop = () => {
@@ -449,7 +479,7 @@ export function ImageCropEditor({
     const applyMove = (ev: PointerEvent) => {
       // A tap must not snap a carefully nudged picture back to centre.
       if (ev.clientX === startX && ev.clientY === startY) {
-        updateCrop(startBox, startImage)
+        restoreStart()
         setSnapped({ x: false, y: false })
         return
       }
@@ -485,7 +515,7 @@ export function ImageCropEditor({
     }
     const onCancel = (ev: Event) => {
       if (ev instanceof PointerEvent && ev.pointerId !== pointerId) return
-      updateCrop(startBox, startImage)
+      restoreStart()
       stop()
     }
 
