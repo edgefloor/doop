@@ -43,11 +43,11 @@ let root: Root
    selected frames when a keydown reaches it */
 const reachedWindow = vi.fn()
 
-function pressDelete() {
+function pressDelete(init: KeyboardEventInit = {}) {
   const tree = container.querySelector<HTMLElement>('[role="tree"]')
   if (!tree) throw new Error('layers tree not rendered')
   act(() => {
-    tree.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))
+    tree.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true, ...init }))
   })
 }
 
@@ -77,6 +77,19 @@ describe('LayersPanel ⌫', () => {
     window.removeEventListener('keydown', reachedWindow)
     act(() => root.unmount())
     container.remove()
+  })
+
+  it('leaves a deletion claimed by the path editor, IME input and modified commands alone', () => {
+    window.addEventListener('keydown', (event) => event.preventDefault(), { once: true, capture: true })
+    pressDelete({ key: 'Backspace', shiftKey: true })
+    pressDelete({ isComposing: true })
+    pressDelete({ key: 'Backspace', ctrlKey: true })
+    pressDelete({ key: 'Backspace', metaKey: true })
+    pressDelete({ altKey: true })
+    expect(deleteFrame).not.toHaveBeenCalled()
+    expect(updateFrame).not.toHaveBeenCalled()
+    pressDelete({ shiftKey: true })
+    expect(deleteFrame).toHaveBeenCalledOnce()
   })
 
   it('deletes only the selected element, never the frame it lives in', () => {

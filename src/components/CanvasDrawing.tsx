@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -8,7 +9,10 @@ import {
   type RefObject,
 } from 'react'
 import type { Frame } from '../../shared/types'
-import { useStore } from '../lib/store'
+import { canEditOpenCanvas, useStore } from '../lib/store'
+import { editorSession } from '../lib/editorSession'
+import type { Direction } from '../lib/history/entries'
+import { historyChanged } from '../lib/history/push'
 import { useCamera } from '../lib/camera'
 import { currentPageCanvas } from '../lib/pages'
 import { commentsVerdict, htmlVerdict, shapesInside } from '../lib/canvasGroups'
@@ -20,7 +24,7 @@ import { printSnapGuides } from '../lib/printGuides'
 import { snapPointToGuides } from '../lib/snap'
 import { constrainedVector } from '../lib/pathControls'
 import { matchesChord } from '../lib/actions/chords'
-import { isMenuTarget, isModalTarget, isTypingTarget } from '../lib/keys'
+import { isHandledKey, isMenuTarget, isModalTarget, isPointDelete, isTypingTarget } from '../lib/keys'
 import { useT } from '../lib/i18n'
 import { usePaper } from '../lib/paper'
 import { Textarea } from './ui/textarea'
@@ -120,9 +124,61 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     [cancel],
   )
 
+  const stepDraft = useCallback(
+    (direction: Direction) => {
+      const current = draftRef.current
+      if (current?.drawing.tool !== 'path' || cleanup.current) return
+      const redo = direction === 'redo'
+      const points = current.drawing.points ?? []
+      const undone = current.redo ?? []
+      const point = (redo ? undone : points).at(-1)
+      if (!point) return
+      lastPathPress.current = null
+      setHover(null)
+      setDraft({
+        target: current.target,
+        drawing: pathDrawing(redo ? [...points, point] : points.slice(0, -1)),
+        redo: redo ? undone.slice(0, -1) : [...undone, point],
+      })
+    },
+    [setDraft],
+  )
+
+  // Menus, the palette and touch controls share the keyboard's point history.
+  // Publish only availability changes, never pointer movement.
+  const pathActive = draft?.drawing.tool === 'path'
+  const canUndo = !!draft?.drawing.points?.length
+  const canRedo = !!draft?.redo?.length
+  useLayoutEffect(() => {
+    if (!pathActive) return
+    const { history } = editorSession()
+    const owner = { undo: canUndo, redo: canRedo, step: stepDraft }
+    history.draft = owner
+    historyChanged()
+    return () => {
+      if (history.draft === owner) {
+        history.draft = null
+        historyChanged()
+      }
+    }
+  }, [pathActive, canUndo, canRedo, stepDraft])
+
   useEffect(() => {
     const unsub = useStore.subscribe((s, prev) => {
-      if (s.tool !== prev.tool || s.activePageId !== prev.activePageId || s.canvas?.id !== prev.canvas?.id) cancel()
+      if (
+        s.activePageId !== prev.activePageId ||
+        s.canvas?.id !== prev.canvas?.id ||
+        (canEditOpenCanvas(prev) && !canEditOpenCanvas(s))
+      )
+        return cancel()
+      if (s.tool === prev.tool) return
+      // Holding Z borrows the tool until keyup, without ending a pen draft.
+      if (draftRef.current?.drawing.tool === 'path' && (s.tool === 'zoom' || s.tool === 'path')) {
+        lastPathPress.current = null
+        setHover(null)
+        return
+      }
+      cancel()
     })
     function updateModifiers(e: KeyboardEvent) {
       if (e.key === 'Alt' || e.key === 'Shift')
@@ -132,8 +188,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       const current = draftRef.current
       if (!current) return
       if (
-        e.defaultPrevented ||
-        e.isComposing ||
+        isHandledKey(e) ||
         isMenuTarget(e.target) ||
         isModalTarget(e.target) ||
         (isTypingTarget(e.target) && !(current.typing && e.target.matches('textarea[data-drawing-input]')))
@@ -145,24 +200,13 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
         const redo =
           matchesChord(e, { mod: true, key: 'z', shift: true }) ||
           matchesChord(e, { mod: true, key: 'y', notMac: true })
-        const remove = matchesChord(e, { key: 'Backspace' }) || matchesChord(e, { key: 'Delete' })
+        const remove = isPointDelete(e)
         if (undo || redo || remove) {
           // The draft owns these keys even at either end of its history.
           // A live drag still has its own copy of the points until release.
           e.preventDefault()
           e.stopImmediatePropagation()
-          if (cleanup.current || e.repeat) return
-          const points = current.drawing.points ?? []
-          const undone = current.redo ?? []
-          const point = (redo ? undone : points).at(-1)
-          if (!point) return
-          lastPathPress.current = null
-          setHover(null)
-          setDraft({
-            target: current.target,
-            drawing: pathDrawing(redo ? [...points, point] : points.slice(0, -1)),
-            redo: redo ? undone.slice(0, -1) : [...undone, point],
-          })
+          if (!e.repeat) stepDraft(redo ? 'redo' : 'undo')
           return
         }
       }
@@ -190,8 +234,13 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       }
     }
     function onBlur() {
-      // Keep a text draft if focus moved to another application.
-      if (!draftRef.current?.typing) cancel()
+      // Leaving the window stops a live gesture. Settled points, like typed
+      // text, stay available when focus returns.
+      const current = draftRef.current
+      if (current?.drawing.tool === 'path' && !cleanup.current) {
+        setHover(null)
+        lastPathPress.current = null
+      } else if (!current?.typing) cancel()
     }
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('keyup', updateModifiers, true)
@@ -203,7 +252,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       window.removeEventListener('blur', onBlur)
       cleanup.current?.()
     }
-  }, [cancel, finish, setDraft])
+  }, [cancel, finish, stepDraft])
 
   function toWorld(clientX: number, clientY: number): Point {
     const rect = stage.current!.getBoundingClientRect()
@@ -431,18 +480,19 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   return {
     preview,
     penCursor,
-    pathActive: draft?.drawing.tool === 'path',
+    pathActive,
     canFinishPath: (draft?.drawing.points?.length ?? 0) >= 2,
     finish: () => finish(),
     cancel,
     onPointerDown,
     onPointerMove: (e: ReactPointerEvent) => {
-      if (draftRef.current?.drawing.points?.length && !cleanup.current && !useStore.getState().panMode)
+      const { tool, panMode } = useStore.getState()
+      if (draftRef.current?.drawing.points?.length && !cleanup.current && !panMode && tool === 'path')
         setHover({ ...toWorld(e.clientX, e.clientY), altKey: e.altKey, shiftKey: e.shiftKey })
     },
     onDoubleClick: (e: React.MouseEvent) => {
-      if (draftRef.current?.drawing.tool !== 'path' || lastPathPress.current === null || useStore.getState().panMode)
-        return
+      const { tool, panMode } = useStore.getState()
+      if (tool !== 'path' || lastPathPress.current === null || panMode) return
       e.preventDefault()
       e.stopPropagation()
       finish()

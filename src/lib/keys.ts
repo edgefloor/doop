@@ -42,6 +42,12 @@ export function isHandledKey(e: KeyboardEvent): boolean {
   return e.defaultPrevented || e.isComposing || e.keyCode === 229
 }
 
+/** Delete and Shift+Delete remove a point. Leave modified shortcuts
+ *  such as ⌘⌫ (Ungroup) to the action registry. */
+export function isPointDelete(e: KeyboardEvent): boolean {
+  return !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'Backspace' || e.key === 'Delete')
+}
+
 /** A closed Radix select takes typeahead on its combobox trigger, just
  *  like a native select. Only global shortcuts act in these fields. */
 export function isTypingTarget(target: EventTarget | null): target is HTMLElement {

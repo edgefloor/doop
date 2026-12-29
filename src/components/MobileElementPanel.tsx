@@ -26,7 +26,7 @@ import { Segmented, SegmentedItem } from './ui/segmented'
 function useHistoryAvailable(direction: 'undo' | 'redo') {
   return useSyncExternalStore(subscribeHistory, () => {
     const history = editorSession().history
-    return !history.busy && history[direction].length > 0
+    return history.draft?.[direction] ?? (!history.busy && history[direction].length > 0)
   })
 }
 

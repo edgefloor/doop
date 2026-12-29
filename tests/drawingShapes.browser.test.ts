@@ -510,6 +510,34 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(saved[0]!.html).toBe(changed)
   })
 
+  it.each([1, 10])('persists a tenth-pixel nudge on a 50× SVG at another zoom (%i steps)', async (steps) => {
+    const frame = layerFrame(`<svg id="pen" data-tondo-drawing="path" width="300" height="250" viewBox="0 0 6 5">
+      <path d="M 1 1 L 5 1 L 3 4 Z" fill="black" stroke="black" stroke-width="0.1"/></svg>`)
+    await seedFrames([frame])
+    await openPath('Layers')
+    const anchorX = (index: number) =>
+      page.$eval(`[data-path-edit-anchor="${index}"]`, (el) => Number(el.getAttribute('cx')))
+    const before = await anchorX(0)
+    const fixed = await anchorX(1)
+    expect(fixed - before).toBeCloseTo(200)
+    await page.mouse.click(...(await editorPoint(0)))
+    await page.keyboard.down('Alt')
+    for (let i = 0; i < steps; i++) await page.keyboard.press('ArrowRight')
+    await page.keyboard.up('Alt')
+    expect(await anchorX(0)).toBeCloseTo(before + steps / 10)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-path-editor]', { hidden: true })
+    await expect.poll(() => patchRequests).toBe(1)
+    expect(saved[0]!.html).toContain(`M ${1 + steps / 500} 1 L 5 1 L 3 4 Z`)
+    await page.reload()
+    await page.waitForFunction(() => !!window.drawingHarness)
+    await seedFrames(saved)
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    await openPath('Layers')
+    expect(await anchorX(0)).toBeCloseTo(before + steps / 10)
+    expect(await anchorX(1)).toBeCloseTo(fixed)
+  })
+
   it('keeps the closing edge intact on Escape and splits it only on a click', async () => {
     await page.click('[aria-label="Vector path"]')
     await page.mouse.click(220, 300)

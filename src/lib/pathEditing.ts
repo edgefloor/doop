@@ -5,8 +5,10 @@ import { api } from './api'
 import { isCanvasElement, queueDrawingSave, type Point } from './drawing'
 import {
   apply,
+  multiply,
   paddedBounds,
   parsePathData,
+  scaling,
   strokePad,
   subpathsData,
   type Box,
@@ -65,7 +67,9 @@ export function parseEditablePath(data: string): EditablePath | null {
 }
 
 export function editablePathData(path: EditablePath): string {
-  return subpathsData(path.subpaths)
+  // In a scaled SVG a tenth of a canvas pixel can be far smaller than
+  // a hundredth of a local unit. Preview, change detection and save agree.
+  return subpathsData(path.subpaths, undefined, 6)
 }
 
 export function mapPathPoint(point: Point, matrix: PathMatrix): Point {
@@ -215,6 +219,11 @@ export function updatePathFrame(frame: Frame, source: PathEditSource, path: Edit
        ones a standalone's root wears) keep resizing the path. A rotated or
        skewed one needs its own box and transform. */
     const fillsShell = standalone && !nested && isAxisAligned(matrix)
+    // Layout rounds fractional CSS sizes before the transform magnifies
+    // them. Use whole pixels and carry the exact ratio in the matrix.
+    const width = Math.ceil(bounds.width)
+    const height = Math.ceil(bounds.height)
+    const transform = multiply(matrix, scaling(bounds.width / width, bounds.height / height))
     svg.setAttribute('viewBox', `${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`)
     svg.setAttribute('preserveAspectRatio', 'none')
     Object.assign(svg.style, {
@@ -222,13 +231,13 @@ export function updatePathFrame(frame: Frame, source: PathEditSource, path: Edit
       left: '0px',
       top: '0px',
       margin: '0',
-      width: fillsShell ? '100%' : `${bounds.width}px`,
-      height: fillsShell ? '100%' : `${bounds.height}px`,
+      width: fillsShell ? '100%' : `${width}px`,
+      height: fillsShell ? '100%' : `${height}px`,
       boxSizing: 'border-box',
       padding: '0',
       border: '0',
       transformOrigin: '0 0',
-      transform: fillsShell ? 'none' : `matrix(${matrix.join(',')})`,
+      transform: fillsShell ? 'none' : `matrix(${transform.join(',')})`,
       translate: 'none',
       rotate: 'none',
       scale: 'none',

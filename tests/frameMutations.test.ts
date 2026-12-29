@@ -12,6 +12,7 @@ import {
   undo,
 } from '../src/lib/history'
 import { rotateBy, saveFramesHtml } from '../src/lib/actions/edits'
+import { actionById } from '../src/lib/actions/registry'
 import { commitFrameEdit, commitVersionedFrame } from '../src/lib/frameMutations'
 import { saveFrameHtml, setFramesHidden, setFramesLocked } from '../src/lib/layerEdits'
 import { useStore } from '../src/lib/store'
@@ -495,4 +496,67 @@ describe('a frame the server could not make again', () => {
     await undo()
     expect(removal).toHaveBeenCalledTimes(1)
   })
+})
+
+it('recounts unlocked layers and never realigns the last movable member of a multi-pick in its parent', () => {
+  const html = '<div id="a"></div><div id="b"></div><section><div id="c"></div></section>'
+  const state = useStore.getState()
+  state.patchFrameLocal('a', { html })
+  state.pickElements('a', ['#a', '#b', '#c'])
+  const distribute = actionById('distribute-horizontal-spacing')
+  const align = actionById('align-top')
+  expect(distribute.enabled?.()).toBe(true)
+  state.patchFrameLocal('a', { html: html.replace('<section>', '<section data-tondo-locked>') })
+  expect(distribute.enabled?.()).toBe(false)
+  expect(distribute.run()).toBe(false)
+  expect(align.enabled?.()).toBe(true)
+  state.patchFrameLocal('a', {
+    html: html.replace('id="b"', 'id="b" data-tondo-locked').replace('<section>', '<section data-tondo-locked>'),
+  })
+  expect(align.enabled?.()).toBe(false)
+  expect(align.run()).toBe(false)
+  state.pickElements('a', ['#a'])
+  expect(align.enabled?.()).toBe(true)
+  state.patchFrameLocal('a', { locked: true })
+  expect(align.enabled?.()).toBe(false)
+  expect(align.run()).toBe(false)
+})
+
+it('keeps a locked standalone shape out of both the count and the writes', async () => {
+  const state = useStore.getState()
+  state.patchFrameLocal('b', {
+    x: 25.5,
+    html: '<body data-tondo-canvas-element="1"><div data-tondo-locked>Mark</div></body>',
+  })
+  expect(actionById('align-left').enabled?.()).toBe(false)
+  expect(actionById('align-left').run()).toBe(false)
+  state.select('b')
+  for (const id of ['round-to-pixel', 'rotate-right']) {
+    expect(actionById(id).enabled?.()).toBe(false)
+    expect(actionById(id).run()).toBe(false)
+  }
+  expect(api.updateFrame).not.toHaveBeenCalled()
+  state.selectMany(['a', 'b'])
+  expect(rotateBy(90)).toBe(true)
+  await tick()
+  expect(vi.mocked(api.updateFrame).mock.calls.map(([id]) => id)).toEqual(['a'])
+  expect(current('b')?.x).toBe(25.5)
+})
+
+it('does not distribute two movable frames when a locked standalone was selected too', () => {
+  const shape = {
+    ...a,
+    id: 'mark',
+    x: 50,
+    html: '<body data-tondo-canvas-element="1"><div data-tondo-locked>Mark</div></body>',
+  }
+  const state = useStore.getState()
+  state.upsertFrame(shape)
+  state.patchFrameLocal('b', { x: 300 })
+  state.selectMany(['a', 'b', 'mark'])
+  expect(actionById('distribute-horizontal-spacing').run()).toBe(false)
+  expect(actionById('align-right').run()).toBe(true)
+  expect(current('a')?.x).toBe(300)
+  expect(current('mark')?.x).toBe(50)
+  expect(vi.mocked(api.updateFrame).mock.calls.map(([id]) => id)).toEqual(['a'])
 })

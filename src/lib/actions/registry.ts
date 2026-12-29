@@ -12,6 +12,7 @@ import { currentPageCanvas } from '../pages'
 import { comparisonIds } from '../frameComparison'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
+import { editorSession } from '../editorSession'
 import { runViewCommand } from '../viewMenu'
 import { downloadFramesPdf } from '../frameExport'
 import { duplicateFrames, hasFrameClip, pasteFramesOver, replaceFramesWithClip } from '../frameClipboard'
@@ -36,6 +37,7 @@ import {
   addAutoLayout,
   align,
   arrangeCount,
+  canAlign,
   canEdit,
   canGroup,
   canPickColor,
@@ -52,6 +54,7 @@ import {
   pack,
   pasteProperties,
   pickColor,
+  movableFrames,
   pickedLayers,
   removeAutoLayout,
   removeFill,
@@ -161,6 +164,7 @@ const pasteable = () => hasFrameClip() || hasElementClip()
 const selectionRequired = { enabled: hasSelection, disabledHint: 'actions.needsSelection' } as const
 const layerRequired = { enabled: picked, disabledHint: 'actions.needsLayer' } as const
 const innerLayerRequired = { enabled: hasInnerPick, disabledHint: 'actions.needsLayer' } as const
+const movableRequired = { enabled: () => arrangeCount() > 0, disabledHint: 'actions.needsMovable' } as const
 const pairRequired = { enabled: () => arrangeCount() >= 2, disabledHint: 'actions.needsTwo' } as const
 const threeRequired = { enabled: () => arrangeCount() >= 3, disabledHint: 'actions.needsThree' } as const
 
@@ -831,7 +835,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 3,
     keys: [{ key: 'h', shift: true }],
     edit: true,
-    ...layerRequired,
+    enabled: () => picked() && arrangeCount() > 0,
+    disabledHint: 'actions.needsUnlockedLayer',
     run: () => flip('x'),
   },
   {
@@ -841,7 +846,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 3,
     keys: [{ key: 'v', shift: true }],
     edit: true,
-    ...layerRequired,
+    enabled: () => picked() && arrangeCount() > 0,
+    disabledHint: 'actions.needsUnlockedLayer',
     run: () => flip('y'),
   },
   {
@@ -850,7 +856,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'object',
     section: 3,
     edit: true,
-    ...selectionRequired,
+    ...movableRequired,
     run: () => rotateBy(180),
   },
   {
@@ -859,7 +865,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'object',
     section: 3,
     edit: true,
-    ...selectionRequired,
+    ...movableRequired,
     run: () => rotateBy(-90),
   },
   {
@@ -868,7 +874,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'object',
     section: 3,
     edit: true,
-    ...selectionRequired,
+    ...movableRequired,
     run: () => rotateBy(90),
   },
   {
@@ -1094,7 +1100,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'arrange',
     section: 0,
     edit: true,
-    enabled: () => selectedFrames().some((frame) => !frame.locked),
+    enabled: () => movableFrames().length > 0,
     disabledHint: 'actions.needsFrame',
     run: roundFramesToPixel,
   },
@@ -1115,7 +1121,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [{ code: key, alt: true }],
     edit: true,
     /* one layer aligns in its parent; frames need a second to align to */
-    enabled: () => arrangeCount() >= (hasInnerPick() ? 1 : 2),
+    enabled: canAlign,
     disabledHint: 'actions.needsAlignment',
     run: () => align(edge),
   })),
@@ -1284,6 +1290,12 @@ export function disabledReason(action: CanvasAction): PlainMessageKey | null {
   if (!host) return 'actions.unavailable'
   if (action.edit && !canEdit()) return 'actions.needsEdit'
   if (blockedLayerEdit(action)) return 'actions.componentRestricted'
+  const draft = editorSession().history.draft
+  if (draft) {
+    if (action.id === 'delete') return 'actions.finishPathFirst'
+    if (action.id === 'undo' && !draft.undo) return 'actions.noPointToUndo'
+    if (action.id === 'redo' && !draft.redo) return 'actions.noPointToRedo'
+  }
   if (action.enabled && !action.enabled()) return action.disabledHint ?? 'actions.unavailable'
   return null
 }

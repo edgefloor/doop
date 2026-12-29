@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent } from 'react'
 import { useDiscoveryFocus } from '../hooks/use-discovery-focus'
 import { translateIn, useT } from '../lib/i18n'
 import { isHandledKey, pressedKey } from '../lib/keys'
+import { roleOf, toolAllowed } from '../lib/store'
 import { TOOLS } from '../lib/tools'
 import { chordHint, IS_MAC, matchesChord, type Chord } from '../lib/actions/chords'
 import { useActionCatalog } from '../lib/actions/discovery'
@@ -25,7 +26,8 @@ interface Shortcut {
  *  names and any binding on this platform. Neither path dispatches a command. */
 export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
   const t = useT()
-  const { rows } = useActionCatalog()
+  const { rows, scope } = useActionCatalog()
+  const role = roleOf(scope)
   const { input, focusProps } = useDiscoveryFocus()
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
@@ -38,7 +40,7 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
     hints: [tool.id === 'zoom' ? t('actions.holdKey', { key: tool.key }) : tool.key],
     toolKey: tool.key,
     keys: [{ key: tool.key }],
-    reason: null,
+    reason: toolAllowed(tool.id, role) ? null : t(tool.id === 'comment' ? 'actions.needsComment' : 'actions.needsEdit'),
   }))
   const bound = rows.filter((row) => row.keys.length)
   const all: Shortcut[] = [
@@ -97,6 +99,7 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
   return (
     <Modal
       size="lg"
+      data-shortcut-capture={listening ? 'waiting' : captured ? 'result' : undefined}
       onClose={onClose}
       aria-describedby={undefined}
       className="flex flex-col overflow-hidden sm:max-w-[min(740px,calc(100vw-24px))] [--sheet-height:min(640px,var(--app-height)*0.84)] top-[calc(var(--viewport-top,0px)+(var(--app-height)-var(--sheet-height))/2)] translate-y-0 max-h-[var(--sheet-height)] sm:max-h-[var(--sheet-height)]"
@@ -159,7 +162,9 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
                   >
                     <span className="min-w-0 wrap-anywhere">
                       {row.label}
-                      {filter && row.reason && <span className="block text-caption text-ink-soft">{row.reason}</span>}
+                      {(filter || row.toolKey) && row.reason && (
+                        <span className="block text-caption text-ink-soft">{row.reason}</span>
+                      )}
                     </span>
                     <span className="flex max-w-[60%] flex-wrap justify-end gap-1">
                       {row.hints.map((hint) => (

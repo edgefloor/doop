@@ -10,7 +10,7 @@ import { NUDGE_PAUSE_MS } from '../lib/nudgeTiming'
 import { bendSegment, segmentTarget } from '../lib/pathBend'
 import { axisLock, controlPosition, localDelta, moveControl, type Handle } from '../lib/pathControls'
 import { matchesChord } from '../lib/actions/chords'
-import { isControlTarget, isMenuTarget, isModalTarget, isTypingTarget } from '../lib/keys'
+import { isControlTarget, isHandledKey, isMenuTarget, isModalTarget, isPointDelete, isTypingTarget } from '../lib/keys'
 import {
   editablePathData,
   loadPathEdit,
@@ -20,7 +20,7 @@ import {
   type PathEditSource,
   type PathMatrix,
 } from '../lib/pathEditing'
-import { multiply, pointOnSegment, segments, splitSegment, subpathsData } from '../lib/svgPath'
+import { multiply, pointOnSegment, segments, splitSegment } from '../lib/svgPath'
 import { frameTurnMatrix } from '../../shared/frameRotation'
 import { screenPx } from '../lib/layoutZoom'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -327,8 +327,7 @@ export function PathEditor({
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (
-        event.defaultPrevented ||
-        event.isComposing ||
+        isHandledKey(event) ||
         isMenuTarget(event.target) ||
         isModalTarget(event.target) ||
         isTypingTarget(event.target)
@@ -353,7 +352,12 @@ export function PathEditor({
         else stage?.querySelector<HTMLButtonElement>('[data-path-editor] button:enabled')?.focus()
         return
       }
-      if (isControlTarget(event.target) && !(event.target as Element).closest('[data-path-editor]')) return
+      if (isControlTarget(event.target) && !(event.target as Element).closest('[data-path-editor]')) {
+        // Tab can leave the toolbar without ending the edit. Keep the canvas
+        // from deleting the whole selection while the control has focus.
+        if (isPointDelete(event)) event.preventDefault()
+        return
+      }
       const step = event.altKey ? 0.1 : event.shiftKey ? 10 : 1
       const direction = DIRECTIONS[event.key]
       if (direction && !event.metaKey && !event.ctrlKey) {
@@ -386,7 +390,7 @@ export function PathEditor({
           nudges.current?.end()
           onClose()
         }
-      } else if (event.key === 'Backspace' || event.key === 'Delete') {
+      } else if (isPointDelete(event)) {
         event.preventDefault()
         event.stopImmediatePropagation()
         if (!event.repeat && !cleanup.current) removePoint()
@@ -491,7 +495,8 @@ export function PathEditor({
   }
 
   if (!stage || !world) return null
-  const segmentData = ([from, to]: [PathPoint, PathPoint]) => subpathsData([{ points: [from, to], closed: false }])
+  const segmentData = ([from, to]: [PathPoint, PathPoint]) =>
+    editablePathData({ subpaths: [{ points: [from, to], closed: false }] })
   const coordinates = bend?.delta ?? (current && controlPosition(current.point, matrix, handle))
   const label =
     handle === 'handleIn'

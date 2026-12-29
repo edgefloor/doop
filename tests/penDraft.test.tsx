@@ -3,6 +3,7 @@ import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useCanvasDrawing } from '../src/components/CanvasDrawing'
+import { actionById } from '../src/lib/actions/registry'
 import * as drawing from '../src/lib/drawing'
 import { useStore } from '../src/lib/store'
 
@@ -182,4 +183,68 @@ it('keeps keys from racing a closing drag and drops its listeners on cancellatio
   expect(path()).toBeUndefined()
   expect(key('Z', { metaKey: true, shiftKey: true })).toBe(false)
   expect(drawing.saveDrawing).not.toHaveBeenCalled()
+})
+
+it.each(['Delete', 'Backspace'])('owns Shift+%s after a constrained point and at the start of history', (remove) => {
+  place(10, 10)
+  place(100, 30, { shiftKey: true })
+  expect(key(remove, { shiftKey: true })).toBe(true)
+  expect(count()).toBe(1)
+  expect(key(remove, { shiftKey: true, repeat: true })).toBe(true)
+  expect(count()).toBe(1)
+  expect(key(remove, { shiftKey: true })).toBe(true)
+  expect(key(remove, { shiftKey: true })).toBe(true)
+  expect(count()).toBe(0)
+  expect(key('z', { ctrlKey: true, shiftKey: true })).toBe(true)
+  expect(count()).toBe(1)
+})
+
+it('shares unfinished history with commands, including during drags and at either end', () => {
+  const command = (id: string) =>
+    act(() => {
+      actionById(id).run()
+    })
+  place(10, 10)
+  pointer('pointerdown', 80, 90)
+  command('undo')
+  expect(count()).toBe(2)
+  pointer('pointermove', 106, 93)
+  pointer('pointerup', 106, 93)
+  const curve = path()
+  command('undo')
+  expect(count()).toBe(1)
+  key('z', { ctrlKey: true })
+  expect(count()).toBe(0)
+  command('undo')
+  expect(count()).toBe(0)
+  command('redo')
+  command('redo')
+  expect(path()).toBe(curve)
+  command('redo')
+  expect(path()).toBe(curve)
+  expect(drawing.saveDrawing).not.toHaveBeenCalled()
+})
+
+it('keeps the unfinished path while temporarily zooming, but releases it on a real tool change', () => {
+  place(10, 10)
+  place(100, 30)
+  const original = path()
+  act(() => useStore.getState().setTool('zoom'))
+  act(() => useStore.getState().setTool('path'))
+  expect(path()).toBe(original)
+  act(() => useStore.getState().setTool('select'))
+  expect(path()).toBeUndefined()
+})
+
+it('retains settled anchors on blur but releases history if edit access is lost while Z is held', () => {
+  place(10, 10)
+  place(100, 30)
+  act(() => {
+    window.dispatchEvent(new Event('blur'))
+  })
+  expect(count()).toBe(2)
+  act(() => useStore.getState().setTool('zoom'))
+  act(() => useStore.getState().setRole('view', false))
+  expect(count()).toBe(0)
+  expect(key('z', { ctrlKey: true })).toBe(false)
 })

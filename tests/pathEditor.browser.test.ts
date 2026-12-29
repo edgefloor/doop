@@ -7,6 +7,62 @@ import { canvasFrame, openCanvasPage } from './canvasPageFixture'
    selected control should move, even when edit access goes away mid-step. */
 describe.skipIf(!findBrowserPath())('path controls on the canvas page', { timeout: 30_000 }, () => {
   const pages = pagePerTest()
+  it('protects the selection after tabbing past the path toolbar and leaves text editing native', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1440, height: 860 })
+    const frame = canvasFrame({ id: 'mark', name: 'Triangle', x: 0, y: 0, width: 400, height: 300 })
+    frame.html = `<body style="margin:0">
+      <svg data-tondo-drawing="path" width="400" height="300"><path d="M 200 20 L 380 280 L 20 280 Z"/></svg>
+    </body>`
+    const writes: string[] = []
+    page.on('request', (req) => {
+      if (new URL(req.url()).pathname === '/api/frames/mark' && ['DELETE', 'PATCH'].includes(req.method()))
+        writes.push(req.method())
+    })
+    await openCanvasPage(page, [frame])
+    await waitForFrameZoom(page, 1)
+    await frameBarrier(page)
+    const center = await page.$eval('[data-frame-surface]', (el) => {
+      const box = el.getBoundingClientRect()
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    })
+    await page.mouse.click(center.x, center.y, { count: 2, delay: 60 })
+    const last = '[data-path-edit-anchor="2"]'
+    await page.waitForSelector(last, { timeout: 5000 })
+    await frameBarrier(page)
+    await page.click(last)
+    const keys = page.keyboard
+    await keys.press('Tab')
+    expect(await page.$('[data-path-editor] button:focus')).toBeTruthy()
+    const outsideButton = 'button:focus:not([data-path-editor] button)'
+    for (let i = 0; i < 6 && !(await page.$(outsideButton)); i++) await keys.press('Tab')
+    expect(await page.$(outsideButton)).toBeTruthy()
+    const selection = () => page.evaluate(() => window.canvasPageHarness.selectedIds())
+    expect(await selection()).toEqual(['mark'])
+    await keys.press('Delete')
+    await keys.down('Shift')
+    await keys.press('Backspace')
+    await keys.up('Shift')
+    await page.focus('[role="tree"]')
+    expect(await page.$('[role="tree"]:focus')).toBeTruthy()
+    await keys.press('Delete')
+    await nextFrames(page)
+    expect(await selection()).toEqual(['mark'])
+    expect(writes).toEqual([])
+    expect(await page.$$('[data-path-edit-anchor]')).toHaveLength(3)
+    await keys.down('Control')
+    await keys.press('k')
+    await keys.up('Control')
+    const field = '[data-slot="modal"] input[role="combobox"]:focus'
+    await page.waitForSelector(field, { timeout: 5000 })
+    await keys.type('abc')
+    await keys.press('Backspace')
+    await keys.press('ArrowLeft')
+    await keys.press('Delete')
+    expect(await page.$eval(field, (el) => (el as HTMLInputElement).value)).toBe('a')
+    expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('mark'))).toBe(frame.html)
+  })
+
   it.each([1440, 390])('keeps an arrow adjustment inside the path at width %i', async (width) => {
     const page = await pages.open()
     const frame = {

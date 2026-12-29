@@ -4,6 +4,7 @@ import { paletteGroups, useActionCatalog, type ActionRow } from '../lib/actions/
 import { actionById, isEnabled, runAction, type CanvasAction } from '../lib/actions/registry'
 import { chordHint, firstChord, matchesChord } from '../lib/actions/chords'
 import { useT } from '../lib/i18n'
+import { editorSession } from '../lib/editorSession'
 import { isHandledKey } from '../lib/keys'
 import { useStore } from '../lib/store'
 import { cn } from '../lib/utils'
@@ -41,10 +42,14 @@ export function CommandPalette({ onClose, onAsk }: { onClose: () => void; onAsk:
   function choose(action: CanvasAction, prompt?: string) {
     if (!isEnabled(action)) return
     const { scope } = catalog
+    const draft = editorSession().history.draft
     afterCloseRef.current = () => {
       const now = useStore.getState()
       if (now.canvas?.id !== scope.canvas?.id || now.activePageId !== scope.page) return
       if (action.edit && (now.selectedIds !== scope.selected || now.selectedElements !== scope.layers)) return
+      // A blur or tool change while the dialog closes must never redirect
+      // an unfinished point's Undo to the document underneath it.
+      if ((action.id === 'undo' || action.id === 'redo') && editorSession().history.draft !== draft) return
       if (prompt && onAsk) {
         if (isEnabled(action)) onAsk(prompt)
       } else runAction(action)

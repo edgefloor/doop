@@ -5,6 +5,7 @@ import type { PropertyCommand } from '../../shared/componentPropertyCommand'
 import { nanoid } from 'nanoid'
 import { createStore } from 'zustand/vanilla'
 import type { HistoryEntry } from './history'
+import type { Direction } from './history/entries'
 import type { FlagQueue } from './frameMutations'
 import type { Flags } from './theirSaves'
 
@@ -16,6 +17,12 @@ export interface StylePriority {
 export interface HtmlSource {
   html: string
   updatedAt: number
+}
+
+interface DraftHistory {
+  undo: boolean
+  redo: boolean
+  step(direction: Direction): void
 }
 
 type HtmlDraft =
@@ -33,7 +40,12 @@ function createSession(canvasId?: string, userId?: string) {
     /** Frames as the server sent them, to save them without the instances an edit left alone. */
     references: new Map<string, MappedText>(),
     disposed: false,
-    history: { undo: [] as HistoryEntry[], redo: [] as HistoryEntry[], busy: false },
+    history: {
+      undo: [] as HistoryEntry[],
+      redo: [] as HistoryEntry[],
+      busy: false,
+      draft: null as DraftHistory | null,
+    },
     saves: new Set<Promise<unknown>>(),
     htmlDrafts: createStore<Record<string, HtmlDraft>>(() => ({})),
     flags: new Map<string, FlagQueue>(),
@@ -68,6 +80,7 @@ function createSession(canvasId?: string, userId?: string) {
       if (this.disposed) return
       this.disposed = true
       this.history.undo.length = this.history.redo.length = 0
+      this.history.draft = null
       this.saves.clear()
       this.startingFrames.clear()
       this.references.clear()

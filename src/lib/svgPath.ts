@@ -702,13 +702,11 @@ export function strokePad(strokeWidth: string | number): number {
   return Math.max(2, width / 2)
 }
 
-function roundCoordinate(value: number): number {
-  return Math.round(value * 100) / 100
-}
-
 /** Absolute `M/L/C/Z` data, the form the pen writes, shifted by `origin`. */
-export function subpathsData(subpaths: Subpath[], origin: Point = { x: 0, y: 0 }): string {
-  const at = (p: Point) => `${roundCoordinate(p.x - origin.x)} ${roundCoordinate(p.y - origin.y)}`
+export function subpathsData(subpaths: Subpath[], origin: Point = { x: 0, y: 0 }, decimals = 2): string {
+  const factor = 10 ** decimals
+  const round = (value: number) => Math.round(value * factor) / factor
+  const at = (p: Point) => `${round(p.x - origin.x)} ${round(p.y - origin.y)}`
   const commands: string[] = []
   for (const subpath of subpaths) {
     const first = subpath.points[0]

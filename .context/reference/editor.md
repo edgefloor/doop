@@ -423,7 +423,10 @@ page: [INDEX.md](INDEX.md).
   explains its requirement and retains its place on Enter. Arrows walk the options, Alt with an arrow
   skips to another group. Only an explicit choice adds unmatched text to the agent's existing draft.
   Escape returns focus to the opener. The shortcut sheet includes tools and General commands and can
-  look up a pressed chord without running it. Tests: `commandPalette.browser.test.ts`, `actionSearch.test.ts`.
+  look up a pressed chord without running canvas or desktop commands. It explains which tools
+  require more access. Arrange checks unlocked layers, including ancestor locks, and standalone
+  shapes' own locks when showing and running an action. A multi-selection with only one movable
+  layer cannot align it in its parent. Tests: `commandPalette.browser.test.ts`, `actionSearch.test.ts`.
   The layer right-click menu (`ElementContextMenu.tsx`) is mostly registry rows (`ActionMenuItem.tsx`),
   ordered as Figma's and Paper's (select, clipboard with a Copy/Paste as submenu, structure, stacking,
   flip, visibility); a right-click inside a multi-pick keeps it. A Layers row opens the same menu the canvas

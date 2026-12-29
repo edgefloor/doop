@@ -9,7 +9,7 @@ import { canvasPages } from '../../../shared/pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { normalizeRotation } from '../../../shared/frameRotation'
 import { t } from '../i18n'
-import { canEditOpenCanvas, pickedSelectors, useStore } from '../store'
+import { canEditOpenCanvas, pickedSelectors, useStore, type State } from '../store'
 import { currentPageCanvas } from '../pages'
 import { LAYER_TEXT_PROPERTIES } from '../richText'
 import { commitFrameBatch } from '../frameMutations'
@@ -36,7 +36,14 @@ import {
   type LayerNode,
 } from '../layers'
 import { FLEX_ITEM_STYLE, flexItemStyle, groupStyle, planGroup, type GroupPlan } from '../groupLayout'
-import { isLayerLocked, saveFrameHtml, setFramesHidden, setLayersHidden, standaloneSelector } from '../layerEdits'
+import {
+  isLayerLocked,
+  isStackLocked,
+  saveFrameHtml,
+  setFramesHidden,
+  setLayersHidden,
+  standaloneSelector,
+} from '../layerEdits'
 import { groupableCanvasShapes, groupCanvasShapes, selectedCanvasGroup, ungroupCanvasGroup } from '../canvasGroups'
 import {
   alignBoxes,
@@ -116,9 +123,17 @@ function patchFrames(changes: { frame: Frame; patch: FramePatch }[]) {
 
 const boxOf = (f: Frame): Box => ({ x: f.x, y: f.y, width: f.width, height: f.height })
 
-function arrangeFrames(frames: Frame[], place: (boxes: Box[]) => Spot[]): boolean {
-  const movable = frames.filter((f) => !f.locked)
-  if (movable.length < 2) return false
+export function movableFrames() {
+  return selectedFrames().filter((frame) => !isStackLocked(frame))
+}
+
+function movableLayers(p: Picked) {
+  return p.selectors.filter((selector) => !isLayerLocked(p.frame, selector))
+}
+
+function arrangeFrames(place: (boxes: Box[]) => Spot[], min: number): boolean {
+  const movable = movableFrames()
+  if (movable.length < min) return false
   const spots = place(movable.map(boxOf))
   patchFrames(movable.map((frame, i) => ({ frame, patch: { x: Math.round(spots[i]!.x), y: Math.round(spots[i]!.y) } })))
   return true
@@ -134,10 +149,9 @@ async function infosOf(frame: Frame, selectors: string[]) {
 }
 
 /** Move each picked layer to where `place` puts its box, in frame px. */
-async function arrangeLayers(p: Picked, place: (boxes: Box[]) => Spot[], min = 2): Promise<boolean> {
-  if (p.frame.locked) return false
+async function arrangeLayers(p: Picked, place: (boxes: Box[]) => Spot[], min: number): Promise<boolean> {
   const items = await infosOf(p.frame, p.selectors)
-  if (items.length < min) return false
+  if (items.length < min || !canEdit() || !unchangedFrame(p.frame)) return false
   const spots = place(items.map(({ info }) => info.rect))
   await Promise.all(
     items.map(async ({ selector, info }, i) => {
@@ -165,16 +179,14 @@ const ALIGN_GEOMETRY: Record<AlignEdge, { axis: Axis; edge: 'start' | 'center' |
  *  other. */
 export function align(edge: AlignEdge): boolean {
   const p = pickedLayers()
-  if (p && !p.standalone) {
-    if (p.selectors.length === 1) {
-      const { axis, edge: to } = ALIGN_GEOMETRY[edge]
-      void editElementGeometry(p.frame.id, p.selectors[0]!, { kind: 'align', axis, edge: to })
-      return true
-    }
-    void arrangeLayers(p, (boxes) => alignBoxes(boxes, edge))
+  if (p && !p.standalone && p.selectors.length === 1) {
+    const selector = p.selectors[0]!
+    if (isLayerLocked(p.frame, selector)) return false
+    const { axis, edge: to } = ALIGN_GEOMETRY[edge]
+    void editElementGeometry(p.frame.id, selector, { kind: 'align', axis, edge: to })
     return true
   }
-  return arrangeFrames(selectedFrames(), (boxes) => alignBoxes(boxes, edge))
+  return arrange((boxes) => alignBoxes(boxes, edge), 2)
 }
 
 /** The selection, frames or layers, laid out by `place`; `min` is how many
@@ -182,12 +194,12 @@ export function align(edge: AlignEdge): boolean {
 function arrange(place: (boxes: Box[]) => Spot[], min: number): boolean {
   const p = pickedLayers()
   if (p && !p.standalone) {
-    if (p.selectors.length < min) return false
-    void arrangeLayers(p, place, min)
+    const selectors = movableLayers(p)
+    if (selectors.length < min) return false
+    void arrangeLayers({ ...p, selectors }, place, min)
     return true
   }
-  const frames = selectedFrames()
-  return frames.length >= min && arrangeFrames(frames, place)
+  return arrangeFrames(place, min)
 }
 
 export const distributeSpacingOf = (axis: Axis) => arrange((boxes) => distributeSpacing(boxes, axis), 3)
@@ -196,16 +208,30 @@ export const distributeEdgesOf = (axis: Axis, edge: DistributeEdge) =>
 export const tidy = () => arrange((boxes) => tidyUp(boxes), 2)
 export const pack = (axis: Axis) => arrange((boxes) => packBoxes(boxes, axis), 2)
 
-/** Arrange commands need two (align, pack, tidy) or three (distribute) things selected. */
+// Every Arrange row asks about the same selection when a menu opens.
+// Read each shape's HTML once per store snapshot. Execution rechecks locks.
+const counts = new WeakMap<State, number>()
+
 export function arrangeCount(): number {
+  const state = useStore.getState()
+  const cached = counts.get(state)
+  if (cached !== undefined) return cached
   const p = pickedLayers()
-  if (p && !p.standalone) return p.frame.locked ? 0 : p.selectors.length
-  return selectedFrames().filter((frame) => !frame.locked).length
+  const count = p && !p.standalone ? movableLayers(p).length : movableFrames().length
+  counts.set(state, count)
+  return count
+}
+
+/** A single layer aligns in its parent. A multi-pick must still have a pair
+ *  after filtering locks, or it would unexpectedly move the last layer. */
+export function canAlign(): boolean {
+  const p = pickedLayers()
+  return arrangeCount() >= (p && !p.standalone && p.selectors.length === 1 ? 1 : 2)
 }
 
 /** Round to pixel: the selected frames' position and size to whole pixels. */
 export function roundFramesToPixel(): boolean {
-  const frames = selectedFrames().filter((f) => !f.locked)
+  const frames = movableFrames()
   if (!frames.length) return false
   patchFrames(
     frames.map((frame) => ({
@@ -226,8 +252,10 @@ export function roundFramesToPixel(): boolean {
 /** Flip the picked layers (frames do not flip). */
 export function flip(axis: 'x' | 'y'): boolean {
   const p = pickedLayers()
-  if (!p || p.frame.locked) return false
-  for (const selector of p.selectors) void editElementGeometry(p.frame.id, selector, { kind: 'flip', axis })
+  if (!p) return false
+  const selectors = movableLayers(p)
+  if (!selectors.length) return false
+  for (const selector of selectors) void editElementGeometry(p.frame.id, selector, { kind: 'flip', axis })
   return true
 }
 
@@ -235,8 +263,10 @@ export function flip(axis: 'x' | 'y'): boolean {
 export function rotateBy(by: number): boolean {
   const p = pickedLayers()
   if (p && !p.standalone) {
-    if (p.frame.locked) return false
-    void infosOf(p.frame, p.selectors).then((items) => {
+    const selectors = movableLayers(p)
+    if (!selectors.length) return false
+    void infosOf(p.frame, selectors).then((items) => {
+      if (!canEdit() || !unchangedFrame(p.frame)) return
       for (const { selector, info } of items) {
         if (info.geometry.rotation === null) continue
         const edit: GeometryEdit = { kind: 'rotate', value: info.geometry.rotation + by }
@@ -245,7 +275,7 @@ export function rotateBy(by: number): boolean {
     })
     return true
   }
-  const frames = selectedFrames().filter((f) => !f.locked)
+  const frames = movableFrames()
   if (!frames.length) return false
   patchFrames(frames.map((frame) => ({ frame, patch: { rotation: normalizeRotation((frame.rotation ?? 0) + by) } })))
   return true

@@ -98,7 +98,9 @@ describe('editable vector paths', () => {
   )
   it('reads what a file or an agent wrote: relative commands, shorthands, quadratics and arcs', () => {
     expect(editablePathData(parseEditablePath('m 10 10 h 20 v 20 h -20 z')!)).toBe('M 10 10 L 30 10 L 30 30 L 10 30 Z')
-    expect(editablePathData(parseEditablePath('M 0 0 Q 10 20 30 40')!)).toBe('M 0 0 C 6.67 13.33 16.67 26.67 30 40')
+    expect(editablePathData(parseEditablePath('M 0 0 Q 10 20 30 40')!)).toBe(
+      'M 0 0 C 6.666667 13.333333 16.666667 26.666667 30 40',
+    )
     /* a half circle: two quarter-turn cubics, bulging upward */
     const arc = parseEditablePath('M 0 10 A 10 10 0 0 1 20 10')!
     expect(arc.subpaths[0]!.points).toHaveLength(3)

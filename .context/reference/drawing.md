@@ -92,9 +92,13 @@ page: [INDEX.md](INDEX.md).
   highlights the target, and previews a closed curve when approaching the first anchor.
   Shift places the next anchor in 45° steps from the previous one, with existing anchors
   taking priority. Alt bypasses anchor and guide snapping. The preview uses the same placement.
-  Undo and redo while drawing step through unfinished points with their handles, down to an empty
-  draft. A new point clears redo. Double-clicking a native path opens `PathEditor.tsx`: anchors and
-  Bézier handles can be dragged, and points can switch between corners and curves or be deleted.
+  Keyboard, menu and palette Undo and Redo step through unfinished points and their handles.
+  Even at zero points the draft keeps document history protected. Delete and Backspace, with
+  or without Shift, undo a point. A new point clears redo. Holding Z to zoom or leaving the
+  window between points preserves the draft. Changing tools or pages, losing edit access,
+  finishing or cancelling the path returns Undo to the document. Double-clicking a native path
+  opens `PathEditor.tsx`. Drag anchors and Bézier handles, switch points between corners and
+  curves or delete them.
   Inside an unselected frame the path waits for the double-click's own layer hit test to select
   the frame, even when the mouse is already up. A newer selection cancels that pending click.
   Drawing and editing keep their guides and markers the same size at every zoom, with 18px hit
@@ -103,8 +107,9 @@ page: [INDEX.md](INDEX.md).
   handle independently. A broken tangent stays independent.
   Tab and Shift+Tab walk the anchors and handles, including overlapping ones. The bar shows the
   selected control’s canvas coordinates. Arrows move just that control by one canvas pixel, Shift
-  by ten and Alt by a tenth. A burst of steps previews locally and saves as one undo step after
-  the usual nudge pause. Escape cancels a preview. Each completed drag is one undo step.
+  by ten and Alt by a tenth, including on scaled SVGs. Tabbing out of the editor toolbar keeps
+  Delete and Backspace from removing the whole object. A burst of steps previews locally and
+  saves as one undo step after the usual nudge pause. Escape cancels a preview. Each completed drag is one undo step.
   `pathEditing.ts` reads existing line/cubic SVGs, preserves their affine transforms,
   resizes standalone bounds, and refuses to overwrite a concurrently changed path. The editor
   overlays the world canvas while the iframe hides the original through a transient marker.
@@ -131,7 +136,7 @@ page: [INDEX.md](INDEX.md).
   Path tool wears the nib, with a ring over the first anchor (close) and a square over one it
   already placed (`penCursor` from `useCanvasDrawing`, forced over frames by `Stage`); the editor
   shows a node badge on anchors, a dot badge on handles and the pen with + on the outline.
-  Tests include `penDraft.test.tsx`, `pathBend.fast.test.ts`, `pathControls.fast.test.ts`,
+  Tests include `penDraft.test.tsx`, `penCommands.browser.test.ts`, `pathBend.fast.test.ts`, `pathControls.fast.test.ts`,
   `pathEditing.test.ts`, `drawingShapes.browser.test.ts` and `svgImport.browser.test.ts`.
 
 ## Moving, resizing and rotating
