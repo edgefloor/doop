@@ -14,6 +14,7 @@ import { requestFrame } from '../frameBridge'
 import { clearElementId, elementIdAt, elementName, setElementName } from '../layers'
 import { useStore } from '../store'
 import { loadFramePages } from '../ws'
+import { historyChanged } from './push'
 import {
   isConflict,
   type Command,
@@ -198,15 +199,23 @@ export const changedNotice = (direction: Direction) =>
    be reached across that gap, so check their source before replay and
    don't merge the next typing burst into one of them. */
 export function guardEarlierHtml(frameId: string) {
-  function guard(entry: Entry) {
-    if (entry.type === 'group') entry.entries.forEach(guard)
-    if (entry.type !== 'update' || entry.frameId !== frameId || entry.after.html === undefined) return
+  // Existence steps can delete the whole document. A transfer depends on
+  // every child landing, so never allow it to run only its other half.
+  function keep(entry: Entry, inTransfer = false): boolean {
+    if (entry.type === 'group' || entry.type === 'transfer')
+      return entry.entries.every((child) => keep(child, inTransfer || entry.type === 'transfer'))
+    if (entry.type === 'create' || entry.type === 'delete') return entry.frameId !== frameId
+    if (entry.type !== 'update' || entry.frameId !== frameId || entry.after.html === undefined) return true
+    if (inTransfer) return false
     entry.recoveredHtml ??= 'confirmed'
     entry.discrete = true
+    return true
   }
-  const { undo, redo } = editorSession().history
-  undo.forEach(guard)
-  redo.forEach(guard)
+  const { history } = editorSession()
+  const { undo, redo } = history
+  history.undo = undo.filter((entry) => keep(entry))
+  history.redo = redo.filter((entry) => keep(entry))
+  if (undo.length !== history.undo.length || redo.length !== history.redo.length) historyChanged()
 }
 
 /* Replaying a recovered draft replaces the entire document. Wait for the

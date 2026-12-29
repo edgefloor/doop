@@ -309,8 +309,9 @@ page: [INDEX.md](INDEX.md).
   Actor retries and their HTTP fallback return the current frame. The Inspector can compare
   that snapshot but cannot use it to advance the save base or claim history. Earlier HTML
   edits on this frame then require a source and revision check on Undo and Redo, and new
-  typing starts a separate step. An interrupted Undo requests fresh actor HTML and keeps
-  its step while only metadata is available.
+  typing starts a separate step. Both stacks drop earlier frame creation or deletion steps
+  and transfers that would replace this document, including any enclosing group.
+  An interrupted Undo requests fresh actor HTML and keeps its step while only metadata is available.
   A late save cannot clear the draft of a frame that has disappeared.
   Closing a review leaves a pending retry running without dismissing another review. If the
   canvas disappears, the not-found screen offers a read-only copy of each remaining draft.

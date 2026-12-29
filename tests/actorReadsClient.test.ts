@@ -9,7 +9,7 @@ import { resetActorReads, setActorReadDeadline } from '../src/lib/actorReads'
 import { resetActorConnection } from '../src/lib/actorFrames'
 import { changeInstance } from '../src/lib/components'
 import { openEditorSession } from '../src/lib/editorSession'
-import { recordFrameAround, recordUpdate, undo } from '../src/lib/history'
+import { recordCreate, recordFrameAround, recordLayersTransfer, recordUpdate, undo } from '../src/lib/history'
 import { saveHtmlDraft } from '../src/hooks/use-frame-html-editor'
 import { api } from '../src/lib/api'
 import { frameHtmlReady } from '../src/lib/pages'
@@ -437,6 +437,56 @@ it.each(['socket', 'fallback'])(
     }
   },
 )
+
+it.each(['creation', 'layer transfer'])('retires an older %s after a matching actor retry', async (kind) => {
+  const { session, draft } = await openDraft()
+  const remove = vi.spyOn(api, 'deleteFrame')
+  try {
+    const frames = useStore.getState().canvas!.frames
+    const a = frames.find((f) => f.id === 'a')!
+    const b = frames.find((f) => f.id === 'b')!
+    const unrelated = recordUpdate('b', { x: 10 }, { x: 0 })!
+    const older =
+      kind === 'creation'
+        ? recordCreate(a)
+        : recordLayersTransfer({ before: { ...a, html: '<p>before move</p>' }, after: a }, [
+            { before: { ...b, html: '<p>b</p><p>moved</p>' }, after: b },
+          ])
+    // Model an undone delete or transfer inside a group on the opposite stack.
+    const opposite = older.type === 'create' ? { ...older, type: 'delete' as const } : structuredClone(older)
+    const rename = { type: 'update' as const, frameId: 'a', before: { name: 'a' }, after: { name: 'renamed' }, at: 1 }
+    session.history.redo.push(rename, { type: 'group', entries: [opposite] })
+    const saved = frame('a', 'p1', draft.html, 2)
+    held.set('a', saved)
+    let attempts = 0
+    editAnswer = ({ requestId }) => {
+      if (++attempts === 1) return editSockets.at(-1)!.close()
+      return { type: 'edited', requestId, revision: 2, repeated: true, frame: saved }
+    }
+    await saveHtmlDraft('a', draft)
+    expect(attempts).toBe(2)
+    expect(session.htmlDrafts.getState().a).toEqual({ state: 'saved' })
+    const peer = frame('a', 'p1', '<p>peer</p>', 3)
+    held.set('a', peer)
+    actor!.deliver(event([{ id: 'a', change: 'updated', updatedAt: 3, htmlChanged: true }], 'peer'))
+    await until(() => htmlOf('a') === peer.html)
+    const writes: Sent[] = []
+    editAnswer = (command) => {
+      writes.push(command)
+      return { type: 'edited', requestId: command.requestId, revision: 4, frame: held.get(String(command.frameId)) }
+    }
+    await undo()
+    expect(remove).not.toHaveBeenCalled()
+    expect(writes.map(({ frameId, patch }) => ({ frameId, patch }))).toEqual([{ frameId: 'b', patch: { x: 10 } }])
+    expect(htmlOf('a')).toBe(peer.html)
+    expect(htmlOf('b')).toBe(b.html)
+    expect(session.history.redo).toEqual([rename, unrelated])
+    expect(session.history.undo).toEqual([])
+  } finally {
+    remove.mockRestore()
+    session.dispose()
+  }
+})
 
 it('never makes a Redo from the peer frame in a repeated Undo answer', async () => {
   const { session, draft } = await openDraft()
