@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { createPortal } from 'react-dom'
 import type { Frame } from '../../shared/types'
 import type { ImageCropQuery } from '../frame-runtime/images'
+import { matchesChord } from '../lib/actions/chords'
+import { ACTIONS } from '../lib/actions/registry'
 import { api } from '../lib/api'
 import { queueDrawingSave } from '../lib/drawing'
 import { handleCursor, movesWidth, RESIZE_CORNERS, RESIZE_EDGES, type ResizeHandle } from '../lib/elementResize'
@@ -185,6 +187,17 @@ async function saveShellCrop(
   )
 }
 
+interface CropDraft {
+  box: Rect
+  image: Rect
+  // The visible image may be clamped at minimum zoom. Keep its unclamped focal point too.
+  zoomOrigin: Rect
+}
+
+function openingCrop(initial: ImageCropSource): CropDraft {
+  return { box: initial.initialBox, image: initial.initialImage, zoomOrigin: initial.initialImage }
+}
+
 const NUDGE: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
@@ -221,17 +234,15 @@ export function ImageCropEditor({
   onClose: () => void
 }) {
   const t = useT()
-  const [boxRect, setBoxRect] = useState<Rect>(initial.initialBox)
-  const [imageRect, setImageRect] = useState<Rect>(initial.initialImage)
+  const [draft, setDraft] = useState(() => openingCrop(initial))
+  const { box: boxRect, image: imageRect } = draft
   const [activeDrag, setActiveDrag] = useState<'pan' | 'image' | 'box' | null>(null)
   const [snapped, setSnapped] = useState({ x: false, y: false })
   const [saving, setSaving] = useState(false)
 
-  const boxRef = useRef(boxRect)
-  const imageRef = useRef(imageRect)
+  const draftRef = useRef(draft)
+  const redo = useRef<CropDraft | null>(null)
   const controls = useRef<HTMLDivElement>(null)
-  const zoomOrigin = useRef(initial.initialImage)
-  const redo = useRef<{ box: Rect; image: Rect } | null>(null)
   const closedRef = useRef(false)
   const cleanupDragRef = useRef<(() => void) | null>(null)
 
@@ -240,15 +251,19 @@ export function ImageCropEditor({
   const proportions = initial.initialImage
   const screenTurn = initial.rotation + (frame.rotation ?? 0)
 
-  const updateCrop = useCallback((nextBox: Rect, nextImage: Rect, zooming = false) => {
-    if (sameRect(nextBox, boxRef.current) && sameRect(nextImage, imageRef.current)) return
-    if (!zooming) zoomOrigin.current = nextImage
-    redo.current = null
-    boxRef.current = nextBox
-    imageRef.current = nextImage
-    setBoxRect(nextBox)
-    setImageRect(nextImage)
+  const restoreCrop = useCallback((next: CropDraft, pendingRedo: CropDraft | null = null) => {
+    draftRef.current = next
+    redo.current = pendingRedo
+    setDraft(next)
   }, [])
+
+  const updateCrop = useCallback(
+    (box: Rect, image: Rect, zoomOrigin = image) => {
+      if (sameRect(box, draftRef.current.box) && sameRect(image, draftRef.current.image)) return
+      restoreCrop({ box, image, zoomOrigin })
+    },
+    [restoreCrop],
+  )
 
   const cancelAndClose = useCallback(() => {
     if (closedRef.current) return
@@ -263,7 +278,8 @@ export function ImageCropEditor({
     closedRef.current = true
     cleanupDragRef.current?.()
     cleanupDragRef.current = null
-    if (sameRect(boxRef.current, initial.initialBox) && sameRect(imageRef.current, initial.initialImage)) {
+    const { box, image } = draftRef.current
+    if (sameRect(box, initial.initialBox) && sameRect(image, initial.initialImage)) {
       onClose()
       return
     }
@@ -282,13 +298,7 @@ export function ImageCropEditor({
         return
       }
       if (initial.kind === 'shell') {
-        await saveShellCrop(
-          initial,
-          boxRef.current,
-          imageRef.current,
-          t('stage.cropSaveFailed'),
-          t('inspector.imageDesignChanged'),
-        )
+        await saveShellCrop(initial, box, image, t('stage.cropSaveFailed'), t('inspector.imageDesignChanged'))
       } else {
         // Restore any temporarily hidden inline background before inspecting/editing styles.
         await requestFrame(frame.id, 'tondo:crop-editing', { selector: null })
@@ -298,12 +308,7 @@ export function ImageCropEditor({
           useStore.getState().pushNotice(t('inspector.imageDesignChanged'))
           return
         }
-        const patch = cropToStylePatch(
-          initial.kind,
-          { width: boxRef.current.width, height: boxRef.current.height },
-          imageRef.current,
-          initial.natural,
-        )
+        const patch = cropToStylePatch(initial.kind, box, image, initial.natural)
         await styleGesture(frame.id, initial.selector, 'begin')
         await styleElement(frame.id, initial.selector, patch)
         await styleGesture(frame.id, initial.selector, 'commit')
@@ -362,6 +367,12 @@ export function ImageCropEditor({
       }
       void applyAndClose()
     }
+    // Native cut and paste bypass the action registry. Leave text edits to the field.
+    const onClipboardEdit = (event: ClipboardEvent) => {
+      if (isTypingTarget(event.target) || isModalTarget(event.target) || isMenuTarget(event.target)) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target
       if (event.isComposing || isModalTarget(target) || isMenuTarget(target) || closedRef.current) return
@@ -401,12 +412,19 @@ export function ImageCropEditor({
         claim()
         cleanupDragRef.current?.()
         if (key === 'y' || event.shiftKey) {
-          if (redo.current) updateCrop(redo.current.box, redo.current.image)
+          if (redo.current) restoreCrop(redo.current)
         } else if (!redo.current) {
-          const draft = { box: boxRef.current, image: imageRef.current }
-          updateCrop(initial.initialBox, initial.initialImage)
-          redo.current = draft
+          restoreCrop(openingCrop(initial), draftRef.current)
         }
+        return
+      }
+      // Reserve all canvas edits (including Paste to Replace) without taking view shortcuts.
+      if (
+        ACTIONS.some(
+          (action) => action.edit && !action.hintOnly && action.keys?.some((chord) => matchesChord(event, chord)),
+        )
+      ) {
+        claim()
         return
       }
       if (!inBar && isControlTarget(target)) return
@@ -421,18 +439,21 @@ export function ImageCropEditor({
       if (cleanupDragRef.current) return
       const step = event.shiftKey ? 10 : 1
       const { dx, dy } = derotateDelta({ dx: arrow[0] * step, dy: arrow[1] * step }, screenTurn)
-      const image = imageRef.current
-      const box = boxRef.current
+      const { image, box } = draftRef.current
       updateCrop(box, clampImagePan({ ...image, x: image.x + dx, y: image.y + dy }, box))
     }
     window.addEventListener('pointerdown', onOutsidePointerDown, true)
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('cut', onClipboardEdit, true)
+    window.addEventListener('paste', onClipboardEdit, true)
     return () => {
       unsubscribe()
       window.removeEventListener('pointerdown', onOutsidePointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('cut', onClipboardEdit, true)
+      window.removeEventListener('paste', onClipboardEdit, true)
     }
-  }, [frame.id, frame.canvasId, initial, applyAndClose, cancelAndClose, updateCrop, screenTurn])
+  }, [frame.id, frame.canvasId, initial, applyAndClose, cancelAndClose, restoreCrop, updateCrop, screenTurn])
 
   function startDrag(event: ReactPointerEvent, mode: 'pan' | 'image' | 'box', handle?: ResizeHandle) {
     if (
@@ -454,15 +475,10 @@ export function ImageCropEditor({
     if (target.setPointerCapture) target.setPointerCapture(pointerId)
     const startX = event.clientX
     const startY = event.clientY
-    const startBox = boxRef.current
-    const startImage = imageRef.current
+    const start = draftRef.current
+    const { box: startBox, image: startImage } = start
     const startRedo = redo.current
-    const startZoomOrigin = zoomOrigin.current
-    const restoreStart = () => {
-      updateCrop(startBox, startImage)
-      redo.current = startRedo
-      zoomOrigin.current = startZoomOrigin
-    }
+    const restoreStart = () => restoreCrop(start, startRedo)
     setActiveDrag(mode)
 
     const stop = () => {
@@ -529,8 +545,8 @@ export function ImageCropEditor({
   function setZoom(factor: number) {
     if (closedRef.current) return
     // Zooming out may clamp a subject at the edge. Zooming back must recover it.
-    const nextImage = zoomCropImage(zoomOrigin.current, boxRef.current, proportions, factor)
-    updateCrop(boxRef.current, nextImage, true)
+    const { box, zoomOrigin } = draftRef.current
+    updateCrop(box, zoomCropImage(zoomOrigin, box, proportions, factor), zoomOrigin)
   }
 
   const zoomFactor = cropZoomFactor(imageRect, boxRect, proportions)

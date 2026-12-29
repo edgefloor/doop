@@ -84,6 +84,122 @@ describe.skipIf(!findBrowserPath())('crop controls on the canvas', () => {
   const save = '[data-crop-editor] button:last-child'
   const bar = '[data-crop-editor][role="group"]'
 
+  it('keeps canvas edits including Paste to Replace away from a standalone crop', async () => {
+    const page = await pages.open()
+    page.setDefaultTimeout(5000)
+    await page.setViewport({ width: 1440, height: 820 })
+    const source = canvasFrame({ id: 'source', name: 'Source', x: 0, y: 0, width: 200, height: 200 })
+    const shell = canvasFrame({ id: 'photo', name: 'Photo', x: 250, y: 0, width: 300, height: 200 })
+    const src =
+      'data:image/svg+xml,' +
+      encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><rect width="100%" height="100%" fill="teal"/></svg>',
+      )
+    shell.html = `<!doctype html><html style="width:100%;height:100%"><body data-tondo-canvas-element="true" style="margin:0;width:100%;height:100%"><img data-tondo-drawing="image" src="${src}" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover"></body>`
+    await openCanvasPage(page, [source, shell])
+    await waitForFrameZoom(page, 2)
+    const photo = (await page.waitForSelector('iframe[title="Photo"]'))!
+    await (await photo.contentFrame())!.waitForFunction(() => document.images[0]?.naturalWidth === 600)
+    await page.locator('[data-frame-title]').click()
+    // Copy through the real handler without writing the system clipboard.
+    const copied = await page.evaluate(() => {
+      // The fixture returns an empty object for POST. A completed replacement needs a frame.
+      const request = window.fetch
+      window.fetch = async (input, init) => {
+        const response = await request(input, init)
+        if (init?.method !== 'POST' || !response.url.endsWith('/api/canvases/c/frames')) return response
+        return Response.json({ ...JSON.parse(String(init.body)), id: 'copy', updatedAt: 1 })
+      }
+      const data = new DataTransfer()
+      document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: data }))
+      return data.getData('text/plain')
+    })
+    expect(copied).toBeTruthy()
+    await page.click('::-p-text(Photo)')
+    await page.locator('[data-frame-surface]:has(iframe[title="Photo"])').click({ count: 2 })
+    await page.waitForSelector('[data-crop-box]')
+    await page.keyboard.press('ArrowRight')
+    expect(await page.$eval(bar, (el) => el === document.activeElement)).toBe(true)
+    const edits: string[] = []
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname
+      if (request.method() !== 'GET' && (path.startsWith('/api/frames/') || path === '/api/canvases/c/frames'))
+        edits.push(request.method() + ' ' + path)
+    })
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    const replace = async () => {
+      await page.keyboard.down(mod)
+      await page.keyboard.down('Shift')
+      await page.keyboard.press('r')
+      await page.keyboard.up('Shift')
+      await page.keyboard.up(mod)
+    }
+    await replace()
+    await nextFrames(page)
+    expect(edits).toEqual([])
+    await page.keyboard.down(mod)
+    await page.keyboard.press('d')
+    await page.keyboard.down('Shift')
+    await page.keyboard.press('l')
+    await page.keyboard.up('Shift')
+    await page.keyboard.up(mod)
+    await page.evaluate((token) => {
+      const data = new DataTransfer()
+      data.setData('text/plain', token)
+      for (const type of ['paste', 'cut']) {
+        document.activeElement!.dispatchEvent(
+          new ClipboardEvent(type, { bubbles: true, cancelable: true, clipboardData: data }),
+        )
+      }
+    }, copied)
+    await nextFrames(page)
+    expect(edits).toEqual([])
+    expect(await page.$('[data-crop-box]')).toBeTruthy()
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-crop-box]', { hidden: true })
+    // With crop closed, the same shortcut reaches the canvas with the copied frame.
+    await replace()
+    await expect.poll(() => edits).toContain('DELETE /api/frames/photo')
+  })
+
+  it('restores the zoom focal point on redo even when zooming out clamped the vertical pan', async () => {
+    const { page, crop, writes } = await open(1440)
+    const { x, y } = await crop()
+    const zoom = async (value: string) => {
+      await page.click(field, { count: 3 })
+      await page.keyboard.type(value)
+      await page.keyboard.press('Enter')
+      await nextFrames(page)
+    }
+    const position = () =>
+      page.$eval('[data-crop-faded]', (el) => {
+        const { x, y } = el.getBoundingClientRect()
+        return { x, y }
+      })
+    const opening = await position()
+    await zoom('200')
+    const centered = await position()
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 42, y + 32, { steps: 3 })
+    await page.mouse.up()
+    await nextFrames(page)
+    const panned = await position()
+    expect(panned.y - centered.y).toBeCloseTo(32, 0)
+    await zoom('100')
+    const clamped = await position()
+    expect(clamped.x).not.toEqual(opening.x)
+    await page.keyboard.down('Control')
+    await page.keyboard.press('z')
+    expect(await position()).toEqual(opening)
+    await page.keyboard.press('y')
+    expect(await position()).toEqual(clamped)
+    await page.keyboard.up('Control')
+    await zoom('200')
+    expect(await position()).toEqual(panned)
+    expect(writes).toEqual([])
+  })
+
   it('cycles Tab through crop controls and protects the canvas if another button gains focus', async () => {
     const { page, crop, writes } = await open(1440)
     await crop()
