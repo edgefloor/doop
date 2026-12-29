@@ -93,6 +93,28 @@ describe('carriedCss', () => {
     expect(css).not.toContain('.theme')
   })
 
+  it('keeps the variable cascade independent of which property is read first', () => {
+    const head = `<style>
+      :root { --ink: red }
+      @media (max-width: 500px) { :root { --paper: white; --ink: blue } }
+    </style>`
+    const copy = (style: string) => carriedCss(page(head, `<div style="${style}">Title</div>`), 'div', 's')
+    const css = copy('background:var(--paper,black);color:var(--ink)')
+    expect(css).toEqual(copy('color:var(--ink);background:var(--paper,black)'))
+    expect(css).toMatch(/--ink: red;[\s\S]*@media \(max-width: ?500px\)[\s\S]*--paper: white;\s*--ink: blue;/)
+  })
+
+  it('keeps repeated media blocks on either side of an intervening default', () => {
+    const head = `<style>
+      @media (max-width: 500px) { :root { --ink: red } }
+      :root { --ink: green; --unused: gray }
+      @media (max-width: 500px) { :root { --ink: blue } }
+    </style>`
+    const css = carriedCss(page(head, '<p style="color:var(--ink)">Title</p>'), 'p', 's')
+    expect(css.match(/@media|--ink: \w+/g)).toEqual(['@media', '--ink: red', '--ink: green', '@media', '--ink: blue'])
+    expect(css).not.toContain('--unused')
+  })
+
   it('cuts off the ancestors a selector relied on outside the subtree', () => {
     const head = `<style>
       .wrapper .card{padding:8px}
@@ -425,6 +447,50 @@ describe('carriedCss on a layer moved before', () => {
     expect(css).toContain('color: var(--ink)')
     expect(css).toContain('--ink: red')
     expect(css).not.toContain('blue')
+  })
+
+  it('keeps sibling scopes separate through a group copy, then releases only the extracted child’s scope', () => {
+    const card = (name: string, color: string) => {
+      const mark = `[data-tondo-carried-scope="${name}"]`
+      return `${mark} { --ink: ${color}; }
+        :is(${mark}, ${mark} *):is(.card:hover)::before { color: var(--ink); }`
+    }
+    const head = `<style data-tondo-carried>${card('warm', 'red')}${card('cool', 'blue')}</style>`
+    const pair = `<div class="card" data-tondo-carried-scope="warm"></div>
+      <div class="card" data-tondo-carried-scope="cool"></div>`
+    const css = carriedCss(page(head, `<section>${pair}</section>`), 'section', 's')
+    for (const name of ['warm', 'cool']) {
+      const mark = `[data-tondo-carried-scope="${name}"]`
+      expect(css).toContain(S(mark))
+      expect(css).toContain(`${S(`:is(${mark}, ${mark} *):is(.card:hover)`)}::before`)
+    }
+
+    const grouped = page(
+      `<style data-tondo-carried>${css}</style>`,
+      `<section data-tondo-carried-scope="s">${pair}</section>`,
+    )
+    const extracted = carriedCss(grouped, '.card', 'next')
+    expect(extracted).toContain('--ink: red')
+    expect(extracted).toContain(':is(.card:hover)::before')
+    expect(extracted).not.toMatch(/warm|cool|blue/)
+  })
+
+  it('keeps font faces and animations named by a nested layer’s variables without applying them to its group', () => {
+    const child = '[data-tondo-carried-scope="kid"]'
+    const head = `<style data-tondo-carried>
+      ${child} { --face: Inter; --motion: pop; }
+      :is(${child}, ${child} *):is(.card) { font-family: var(--face); animation: var(--motion) 1s; }
+      @font-face { font-family: Inter; src: url(inter.woff2) }
+      @keyframes pop { from { opacity: 0 } }
+    </style>`
+    const css = carriedCss(
+      page(head, '<section><div class="card" data-tondo-carried-scope="kid"></div></section>'),
+      'section',
+      's',
+    )
+    expect(css).toContain('@font-face')
+    expect(css).toContain('@keyframes pop')
+    expect(css).not.toContain(`${ROOT} {`)
   })
 
   it('scopes the carried rules once, under the new mark only', () => {

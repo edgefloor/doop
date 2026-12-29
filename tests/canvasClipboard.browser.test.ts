@@ -10,6 +10,8 @@ declare global {
     canvasClipboardHarness: {
       seed: (frames: Frame[], role?: CanvasRole) => void
       pick: (...selectors: string[]) => void
+      pickIn: (frameId: string, ...selectors: string[]) => void
+      zoom: (zoom: number) => void
       frames: () => Frame[]
       selectedIds: () => string[]
       picked: () => string[]
@@ -161,7 +163,7 @@ describe.skipIf(!findBrowserPath() || !CLIPBOARD_IS_RELIABLE)('canvas clipboard 
           contentType: 'application/json',
           body: JSON.stringify({ url: '/clipboard-image.png' }),
         })
-      } else if (path === '/api/canvases/c/fonts') {
+      } else if (path === '/api/canvases/c/fonts' || path === '/api/canvases/book/fonts') {
         await request.respond({ status: 200, contentType: 'application/json', body: '[]' })
       } else if (path === '/api/auth/get-session') {
         /* signed out, as the server says it: a `{}` session has no `user` */
@@ -420,6 +422,182 @@ describe.skipIf(!findBrowserPath() || !CLIPBOARD_IS_RELIABLE)('canvas clipboard 
     await chord('v')
     await expect.poll(() => count('section, p')).toBe(4)
     expect(await page.evaluate(() => window.canvasClipboardHarness.picked())).toHaveLength(2)
+  })
+
+  it('keeps the variable cascade when pasting from a wide frame into a narrow one', async () => {
+    const source = {
+      ...FRAME,
+      width: 600,
+      html: `<style>
+        :root { --ink: red }
+        @media (max-width: 500px) { :root { --paper: white; --ink: blue } }
+      </style><div class="title" style="background:var(--paper,black);color:var(--ink)">Title</div>`,
+    }
+    const narrow = { ...FRAME, id: 'narrow', name: 'Narrow', x: 640, width: 320, html: '<body></body>' }
+    await seedShapes([source, narrow])
+    const wide = (await (await page.$('iframe[title="Frame"]'))!.contentFrame())!
+    const target = (await (await page.$('iframe[title="Narrow"]'))!.contentFrame())!
+    const colors = async (doc: typeof wide) => {
+      const title = await doc.waitForSelector('.title')
+      return title!.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor])
+    }
+    expect(await colors(wide)).toEqual(['rgb(255, 0, 0)', 'rgb(0, 0, 0)'])
+    await page.evaluate(() => window.canvasClipboardHarness.pick('.title'))
+    await chord('c')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('narrow'))
+    await chord('v')
+    expect(await colors(target)).toEqual(['rgb(0, 0, 255)', 'rgb(255, 255, 255)'])
+  })
+
+  it('keeps independently themed layers responsive when their new group crosses canvases', async () => {
+    // Let the pending measurement finish before navigating or removing the source.
+    async function copyBeforeLeaving() {
+      await chord('c')
+      const token = await page.evaluate(() => navigator.clipboard.readText())
+      await page.waitForFunction((token) => localStorage.getItem('tondo:clipboard-token') === token, {}, token)
+    }
+
+    const source = {
+      ...FRAME,
+      name: 'States',
+      html: `<style>
+        body { margin: 0 }
+        .warm { --ink: #923516; --paper: #ffdfbc; --size: 75% }
+        .cool { --ink: #144a55; --paper: #bbebe8; --size: 50% }
+        .card { box-sizing: border-box; padding: 14px; margin-bottom: 8px; width: var(--size);
+          color: var(--ink); background: var(--paper); border-radius: 12px; font: 16px/24px sans-serif }
+        .warm .card strong { font-weight: 700 }
+        .cool .card strong { font-weight: 400 }
+      </style>
+      <div class="warm"><article id="early" class="card"><strong>Morning light</strong></article></div>
+      <div class="cool"><article id="late" class="card"><strong>Blue hour</strong></article></div>`,
+    }
+    const group = {
+      ...FRAME,
+      id: 'group',
+      name: 'Collection',
+      x: 460,
+      html: '<body style="margin:0"><section id="pair"><h3 id="title">Field notes</h3></section></body>',
+    }
+    await page.setViewport({ width: 860, height: 440 })
+    await seedShapes([source, group])
+    await page.evaluate(() => window.canvasClipboardHarness.zoom(0.75))
+    await waitForFrameZoom(page, 2)
+    const collection = (await (await page.$('iframe[title="Collection"]'))!.contentFrame())!
+    await collection.waitForSelector('#title')
+    await page.evaluate(() => window.canvasClipboardHarness.pick('#late', '#early'))
+    await chord('c')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('group', '#title'))
+    await chord('v')
+    await collection.waitForSelector('#late-copy')
+
+    const cards = (doc: typeof collection) =>
+      doc.$$eval('section article', (els) =>
+        els.map((el) => [
+          el.textContent,
+          getComputedStyle(el).color,
+          getComputedStyle(el).backgroundColor,
+          getComputedStyle(el).width,
+          getComputedStyle(el.querySelector('strong')!).fontWeight,
+        ]),
+      )
+    const expected = (width: number) => [
+      ['Morning light', 'rgb(146, 53, 22)', 'rgb(255, 223, 188)', `${width * 0.75}px`, '700'],
+      ['Blue hour', 'rgb(20, 74, 85)', 'rgb(187, 235, 232)', `${width * 0.5}px`, '400'],
+    ]
+    expect(await cards(collection)).toEqual(expected(400))
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('group', '#pair'))
+    await copyBeforeLeaving()
+
+    await page.setViewport({ width: 500, height: 720 })
+    await page.goto(fixtureUrl('canvasClipboard.html?canvas=book'))
+    await page.waitForSelector('.stage')
+    const book = {
+      ...FRAME,
+      canvasId: 'book',
+      id: 'page',
+      name: 'Book',
+      width: 320,
+      height: 460,
+      html: '<style>body{margin:0}.card{color:purple}</style><div class="card">Index</div>',
+    }
+    await seedShapes([book])
+    await page.evaluate(() => {
+      window.canvasClipboardHarness.zoom(1.25)
+      window.canvasClipboardHarness.pickIn('page')
+    })
+    await waitForFrameZoom(page, 1)
+    const doc = (await (await page.$('iframe[title="Book"]'))!.contentFrame())!
+    await chord('v')
+    await doc.waitForSelector('#pair-copy')
+    await chord('v')
+    await doc.waitForSelector('#pair-copy-2')
+    expect(await cards(doc)).toEqual([...expected(320), ...expected(320)])
+    expect(await doc.$eval('body > .card', (el) => getComputedStyle(el).color)).toBe('rgb(128, 0, 128)')
+    await page.evaluate(() => window.canvasClipboardHarness.undo())
+    await doc.waitForSelector('#pair-copy-2', { hidden: true })
+    expect(await cards(doc)).toEqual(expected(320))
+
+    // Take a child back out of the remaining group, then undo that paste too.
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('page', '#early-copy-copy'))
+    await copyBeforeLeaving()
+    await page.evaluate(() => window.canvasClipboardHarness.undo())
+    expect(await count('section')).toBe(0)
+
+    await page.goto(fixtureUrl('canvasClipboard.html'))
+    await page.waitForSelector('.stage')
+    await seedShapes([{ ...group, x: 0 }])
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('group', '#title'))
+    const returned = (await (await page.$('iframe[title="Collection"]'))!.contentFrame())!
+    await chord('v')
+    await returned.waitForSelector('article')
+    expect(await cards(returned)).toEqual([expected(400)[0]])
+  })
+
+  it('keeps a copied collection’s font and animation and the color of text taken back out', async () => {
+    const source = {
+      ...FRAME,
+      html: `<style>
+        @font-face { font-family: FieldNotes; src: local("Liberation Sans") }
+        @keyframes glow { from { opacity: .8 } to { opacity: 1 } }
+        .theme { --face: var(--family); --family: FieldNotes; --motion: var(--effect); --effect: glow }
+        :where([data-capture-style]) { color: inherit }
+        [data-capture-style="0"] { color: red }
+        [data-capture-style="1"] { color: blue }
+      </style><main class="theme" data-capture-style="0">
+        <article data-capture-style="" style="font-family:var(--face);animation:var(--motion) 1s infinite">
+          <p data-capture-style="1"><span data-capture-style="">Blue hour</span></p>
+        </article>
+      </main>`,
+    }
+    const group = { ...FRAME, id: 'group', name: 'Group', x: 420, html: '<section><h2>Notes</h2></section>' }
+    const result = { ...FRAME, id: 'result', name: 'Result', y: 330, html: '<h1>Page</h1>' }
+    await seedShapes([source, group, result])
+    const collection = (await (await page.$('iframe[title="Group"]'))!.contentFrame())!
+    const doc = (await (await page.$('iframe[title="Result"]'))!.contentFrame())!
+    await page.evaluate(() => window.canvasClipboardHarness.pick('article'))
+    await chord('c')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('group', 'h2'))
+    await chord('v')
+    await collection.waitForSelector('article')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('group', 'section'))
+    await chord('c')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('result', 'h1'))
+    await chord('v')
+    await doc.waitForSelector('section article')
+    expect(await doc.evaluate(() => Array.from(document.fonts).map((face) => face.family))).toContain('FieldNotes')
+    expect(
+      await doc.$eval('article', (el) =>
+        el.getAnimations().some((a) => a instanceof CSSAnimation && a.animationName === 'glow'),
+      ),
+    ).toBe(true)
+
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('result', 'span'))
+    await chord('c')
+    await page.evaluate(() => window.canvasClipboardHarness.pickIn('result', 'h1'))
+    await chord('v')
+    const text = await doc.waitForSelector('h1 + span')
+    expect(await text!.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(0, 0, 255)')
   })
 
   it('copies through the element menu and pastes with the keyboard', async () => {

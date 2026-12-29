@@ -32,7 +32,8 @@ page: [INDEX.md](INDEX.md).
   relies on along (`src/lib/styleCarry.ts`: the matching rules, their keyframes, font faces and
   custom properties, as one `<style data-tondo-carried>`, every rule scoped through a
   `data-tondo-carried-scope` mark on the moved root so the destination's own layers keep their
-  look); copy/paste across frames carries it the same way. Pasting standalone shapes into a selected
+  look). When a copied group contains previously pasted layers, each keeps its own rules and
+  custom properties, even across canvases. Pasting standalone shapes into a selected
   editable frame centres them together, keeping their sizes, spacing and stacking order in one undo step.
   The clipboard keeps the standalone versions for later pastes on empty canvas. A cropped picture keeps
   its clipping box. Copies that include a whole frame stay together on the canvas, as do copies pasted

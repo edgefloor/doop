@@ -256,17 +256,31 @@ const SCOPE_MARK = new RegExp(`^${SCOPE}$`)
 /* the move a scoped part names */
 const SCOPE_VALUE = new RegExp(`${TONDO_ATTR.carriedScope}="([^"]*)"`)
 
-/* the selector's parts with an earlier move's wrapper taken off — only
-   where that move's mark is on the subtree or above it; a part scoped to
-   some other layer in the frame is not this layer's rule and is dropped */
-function unscope(selector: string, marks: Set<string>): string[] {
-  const parts: string[] = []
-  for (const part of splitSelectors(selector)) {
-    const m = SCOPED.exec(part)
-    if (!m) parts.push(part)
-    else if (marks.has(SCOPE_VALUE.exec(part)?.[1] ?? '')) parts.push(`${m[1]}${m[2]}`)
+type ScopeLocations = Map<string, 'enclosing' | 'nested'>
+
+/* A copied group can itself hold earlier copies. Remove only wrappers
+   that cover the entire selection. Keep a child's wrapper around its own
+   rules and skip unrelated copies without matching against the whole tree. */
+function unscope(selector: string, marks: ScopeLocations): string[] {
+  return splitSelectors(selector).flatMap((part) => {
+    const { inner, scopes } = unwrapScopes(part, marks)
+    return scopes.every((mark) => marks.has(mark)) ? [inner] : []
+  })
+}
+
+/** Stop at a child scope when copying a group. To resolve inheritance,
+ *  inspect all wrappers and check them against the active ancestry. */
+function unwrapScopes(part: string, marks?: ScopeLocations) {
+  const scopes: string[] = []
+  let match = SCOPED.exec(part)
+  while (match) {
+    const mark = SCOPE_VALUE.exec(part)![1]!
+    if (marks?.get(mark) === 'nested') break
+    scopes.push(mark)
+    part = `${match[1]}${match[2]}`
+    match = SCOPED.exec(part)
   }
-  return parts
+  return { inner: part, scopes }
 }
 
 /* (ids, classes and the like, types) of one compound selector; a functional
@@ -567,9 +581,9 @@ function animationNames(value: string): string[] {
 type Deferred = {
   keyframes: { rule: CSSRule; wrappers: string[] }[]
   fonts: { rule: CSSRule; wrappers: string[] }[]
-  /* declaration blocks that may define custom properties the subtree
-     inherits: root rules, `*` resets and rules matching an ancestor */
-  roots: { body: string; wrappers: string[]; rank: number }[]
+  /* Local definitions already travel in their own rule (null wrappers).
+     Follow their font and animation references without hoisting them. */
+  variables: { body: string; wrappers: string[] | null; rank: number }[]
 }
 
 /* A nested style rule read flat: `&` stands for the parent, a child with no
@@ -596,7 +610,7 @@ function keepRules(
   els: Element[],
   localEls: Element[],
   ancestors: Element[],
-  marks: Set<string>,
+  marks: ScopeLocations,
   scope: string,
   uses: Uses,
   deferred: Deferred,
@@ -621,7 +635,9 @@ function keepRules(
          in the source: the root's own `*` first, then each ancestor by
          distance, the document's root rules last */
       const global = selectors.filter(
-        (s) => /^(:root|html|body|\*)$/i.test(s) || (SCOPE_MARK.test(s) && marks.has(/"([^"]*)"/.exec(s)?.[1] ?? '')),
+        (s) =>
+          /^(:root|html|body|\*)$/i.test(s) ||
+          (SCOPE_MARK.test(s) && marks.get(SCOPE_VALUE.exec(s)?.[1] ?? '') === 'enclosing'),
       )
       const own = selectors.filter((s) => !global.includes(s))
       const nearest = own.length ? ancestors.findIndex((el) => matchesAny([el], own.join(', '))) : -1
@@ -631,12 +647,20 @@ function keepRules(
           : nearest >= 0
             ? nearest
             : ancestors.length + 1
-        deferred.roots.push({ body, wrappers, rank })
+        deferred.variables.push({ body, wrappers, rank })
       }
-      const matching = own.filter((part) => matchesAny(els, part))
+      // A nested copy travels whole. Test the original subject within its
+      // scopes, keeping the already localized selector and all its wrappers.
+      const matching = own.filter((part) => {
+        if (!SCOPED.test(part)) return matchesAny(els, part)
+        const { inner, scopes } = unwrapScopes(part)
+        return [...matchIndexes(els, inner)].some((i) =>
+          scopes.every((mark) => els[i]!.closest(`[${TONDO_ATTR.carriedScope}="${CSS.escape(mark)}"]`)),
+        )
+      })
       if (matching.length) {
         const local = matching
-          .map((part) => localize(part, els, localEls, scope))
+          .map((part) => (SCOPED.test(part) ? part : localize(part, els, localEls, scope)))
           .filter(Boolean)
           /* a rule an earlier move pinned to the root's mark is pinned to
              the new one, which replaces it; marks deeper in the subtree stay */
@@ -648,6 +672,7 @@ function keepRules(
           .join(', ')
         if (local) {
           out.push(`${scopeSelector(local, scope)} { ${body} }`)
+          if (body.includes('--')) deferred.variables.push({ body, wrappers: null, rank: -1 })
           noteUses(uses, `{${body}}`)
         }
       }
@@ -708,37 +733,43 @@ function captureInheritance(root: Element, ancestors: Element[], sheets: CSSStyl
   if (!root.hasAttribute('data-capture-style')) return ''
   const properties = new Set<string>()
   const indexed = new Map<string, CSSStyleDeclaration>()
-  const scoped = new Map<string, { mark: string; style: CSSStyleDeclaration }[]>()
-  const previous = new Map<string, CSSStyleDeclaration>()
+  const carried = new Map<string, { scopes: string[]; style: CSSStyleDeclaration }[]>()
+  const path = [...ancestors].reverse().concat(root)
+  const enclosing = new Set(path.map((el) => el.getAttribute(TONDO_ATTR.carriedScope)))
   for (const sheet of sheets) {
     for (const rule of sheet.cssRules) {
       if (!('selectorText' in rule) || !('style' in rule)) continue
-      const styleRule = rule as CSSStyleRule
-      const { selectorText, style } = styleRule
-      if (selectorText.includes(':where([data-capture-style])')) {
+      const { selectorText, style } = rule as CSSStyleRule
+      const { inner, scopes } = unwrapScopes(selectorText)
+      if (!scopes.every((mark) => enclosing.has(mark))) continue
+      if (inner.includes(':where([data-capture-style])')) {
         for (let i = 0; i < style.length; i++) {
           const prop = style.item(i)
           if (style.getPropertyValue(prop) === 'inherit') properties.add(prop)
         }
       }
-      const carried = SCOPED.exec(selectorText)
-      const id = /^\[data-capture-style="([a-z0-9]+)"\]$/.exec(carried?.[1] ?? selectorText)?.[1]
-      if (id && carried) {
-        const rules = scoped.get(id) ?? []
-        rules.push({ mark: SCOPE_VALUE.exec(selectorText)![1]!, style })
-        scoped.set(id, rules)
-      } else if (id) indexed.set(id, style)
-      else if (SCOPE_MARK.test(selectorText)) previous.set(SCOPE_VALUE.exec(selectorText)![1]!, style)
+      const id = /^\[data-capture-style="([a-z0-9]+)"\]$/.exec(inner)?.[1]
+      if (id && !scopes.length) indexed.set(id, style)
+      else if (id || SCOPE_MARK.test(inner)) {
+        const rules = carried.get(inner) ?? []
+        rules.push({ scopes, style })
+        carried.set(inner, rules)
+      }
     }
   }
   const inherited = document.createElement('span').style
   const activeScopes = new Set<string>()
-  for (const el of [...ancestors].reverse().concat(root)) {
+  for (const el of path) {
     const mark = el.getAttribute(TONDO_ATTR.carriedScope)
     if (mark) activeScopes.add(mark)
     const id = el.getAttribute('data-capture-style') ?? ''
-    const chain = [indexed.get(id), previous.get(mark ?? '')]
-    for (const rule of scoped.get(id) ?? []) if (activeScopes.has(rule.mark)) chain.push(rule.style)
+    const chain = [indexed.get(id)]
+    // Both the inherited values on a pasted root and an indexed capture
+    // rule can be wrapped by earlier pastes. Every wrapper must apply here.
+    for (const selector of [`[${TONDO_ATTR.carriedScope}="${mark}"]`, `[data-capture-style="${id}"]`]) {
+      for (const rule of carried.get(selector) ?? [])
+        if (rule.scopes.every((required) => activeScopes.has(required))) chain.push(rule.style)
+    }
     chain.push((el as HTMLElement | SVGElement).style)
     for (const prop of properties) {
       // Only a declaration on this element wins over inheritance. An explicit
@@ -776,10 +807,12 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
   const localEls = [localRoot, ...localRoot.querySelectorAll('*')]
   const ancestors: Element[] = []
   for (let el = root.parentElement; el && el !== doc.documentElement; el = el.parentElement) ancestors.push(el)
-  /* the marks of earlier moves this subtree is under: their rules are its */
-  const marks = new Set(
-    [...els, ...ancestors].map((el) => el.getAttribute(TONDO_ATTR.carriedScope)).filter((m): m is string => !!m),
-  )
+  /* Only the root and its ancestors can supply inherited custom properties. */
+  const marks: ScopeLocations = new Map()
+  for (const el of [...els, ...ancestors]) {
+    const mark = el.getAttribute(TONDO_ATTR.carriedScope)
+    if (mark) marks.set(mark, el.contains(root) ? 'enclosing' : 'nested')
+  }
   const uses: Uses = {
     fonts: new Set(),
     animations: new Set(),
@@ -792,7 +825,7 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
     const inline = el.getAttribute('style')
     if (inline) noteUses(uses, `{${inline}}`)
   }
-  const deferred: Deferred = { keyframes: [], fonts: [], roots: [] }
+  const deferred: Deferred = { keyframes: [], fonts: [], variables: [] }
   const out: string[] = []
   /* every sheet of the frame, sheets carried in earlier included (they are
      scoped again for this subtree); one inside the subtree travels with the
@@ -823,45 +856,51 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
   /* custom properties: what the kept rules and inline styles read, plus
      what those values read in turn; every definition is kept in its own
      group (a dark-mode @media keeps its override), on the moved root */
-  const defined = new Map<string, { value: string; wrappers: string[] }[]>()
+  const defined = new Map<string, string[]>()
+  const inheritedVars: { name: string; value: string; wrappers: string[] }[] = []
   /* farthest source first, nearest last, so the nearest wins as it did */
-  const sources = deferred.roots.map((root, order) => ({ ...root, order }))
+  const sources = deferred.variables.map((root, order) => ({ ...root, order }))
   sources.sort((a, b) => b.rank - a.rank || a.order - b.order)
   for (const { body, wrappers } of sources)
     for (const m of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)) {
-      const list = defined.get(m[1]!) ?? []
-      list.push({ value: m[2]!.trim(), wrappers })
-      defined.set(m[1]!, list)
+      const name = m[1]!
+      const value = m[2]!.trim()
+      const list = defined.get(name) ?? []
+      list.push(value)
+      defined.set(name, list)
+      if (wrappers) inheritedVars.push({ name, value, wrappers })
     }
-  const vars = new Map<string, { value: string; wrappers: string[] }[]>()
-  const queue = [...uses.vars]
-  while (queue.length) {
-    const name = queue.pop()!
-    if (vars.has(name)) continue
-    const definitions = defined.get(name)
-    if (!definitions) continue
-    vars.set(name, definitions)
-    for (const { value } of definitions) {
-      for (const m of value.matchAll(VAR)) {
-        queue.push(m[1]!)
-        /* a property read where a font or animation goes passes that on */
-        if (uses.fontVars.has(name)) uses.fontVars.add(m[1]!)
-        if (uses.animationVars.has(name)) uses.animationVars.add(m[1]!)
+  // Follow each kind of reference independently. A variable seen first
+  // as a plain value can still lead to a font or animation through an alias.
+  // Set iteration visits newly added names once, including in cyclic chains.
+  function follow(names: Set<string>, visit?: (value: string) => void) {
+    for (const name of names) {
+      for (const value of defined.get(name) ?? []) {
+        for (const m of value.matchAll(VAR)) names.add(m[1]!)
+        visit?.(value)
       }
-      noteUses(uses, `{x:${value}}`)
-      if (uses.fontVars.has(name)) for (const f of fontNames(value)) uses.fonts.add(f)
-      if (uses.animationVars.has(name)) for (const n of animationNames(value)) uses.animations.add(n)
     }
   }
-  const byGroup = new Map<string, { wrappers: string[]; lines: string[] }>()
-  for (const [name, definitions] of vars)
-    for (const { value, wrappers } of definitions) {
-      const key = wrappers.join('|')
-      const group = byGroup.get(key) ?? { wrappers, lines: [] }
-      group.lines.push(`  ${name}: ${value};`)
-      byGroup.set(key, group)
+  follow(uses.vars)
+  follow(uses.fontVars, (value) => {
+    for (const family of fontNames(value)) uses.fonts.add(family)
+  })
+  follow(uses.animationVars, (value) => {
+    for (const animation of animationNames(value)) uses.animations.add(animation)
+  })
+  // References decide which declarations travel, never their cascade order.
+  // Only consecutive declarations from the same enclosing block can merge.
+  const groups: { wrappers: string[]; lines: string[] }[] = []
+  for (const { name, value, wrappers } of inheritedVars) {
+    if (!uses.vars.has(name)) continue
+    let group = groups.at(-1)
+    if (!group || group.wrappers !== wrappers) {
+      group = { wrappers, lines: [] }
+      groups.push(group)
     }
-  const varBlocks = [...byGroup.values()].map(({ wrappers, lines }) =>
+    group.lines.push(`  ${name}: ${value};`)
+  }
+  const varBlocks = groups.map(({ wrappers, lines }) =>
     wrap(wrappers, `[${TONDO_ATTR.carriedScope}="${scope}"] {\n${lines.join('\n')}\n}`),
   )
   out.unshift(...varBlocks)
