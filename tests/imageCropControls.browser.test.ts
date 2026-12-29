@@ -10,7 +10,9 @@ import sharp from 'sharp'
 async function lookout(page: Page, box: BoundingBox) {
   await nextFrames(page)
   const clip = { x: box.x + 4, y: box.y + 4, width: box.width - 8, height: box.height - 8 }
-  const png = await page.screenshot({ clip })
+  // The crop is already visible. Capturing beyond the viewport can briefly
+  // resize Chromium to 1×1 and trigger a canvas refit before the next press.
+  const png = await page.screenshot({ clip, captureBeyondViewport: false })
   const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
   let x = 0
   let y = 0
