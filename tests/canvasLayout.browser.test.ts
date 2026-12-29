@@ -371,6 +371,62 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     expect(fits).toBe(true)
   })
 
+  it('keeps the first phone tap and Escape with Export when Agents becomes a sheet', async () => {
+    const page = await pages.open()
+    await resize(page, 1440, 'touch')
+    await openCanvasPage(page, [board, { ...board, id: 'flyer', name: 'Flyer', x: 360 }])
+    await page.waitForSelector(AGENTS)
+    await page.click('[data-slot="top-bar"] button::-p-text(Export)')
+    await page.locator('[data-slot="modal"] ::-p-text(PDF document)').click()
+    const move = '[aria-label="Move Board, Page 1"]'
+    await page.waitForSelector(move)
+    await page.focus(move)
+
+    await resize(page, 390, 'touch')
+    await page.waitForSelector('[aria-label="Canvas tools"][aria-orientation="horizontal"]')
+    await page.tap(move)
+    await page.waitForSelector('[role="menuitemradio"]')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(move + ':focus')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-slot="sheet-content"] textarea[aria-label="Ask Orbit"]')
+    expect(await page.$('[data-slot="modal"][data-state="open"]')).toBeNull()
+  })
+
+  it('keeps a focused draft through repeated layout changes with both desktop panels open', async () => {
+    const page = await pages.open()
+    await resize(page, 1440, 'touch')
+    await openCanvasPage(page, [board], '?frame=board')
+    await page.locator('button[title^="You are"]').click()
+    await page.waitForSelector('#display-name')
+    await page.focus('#display-name')
+    await page.keyboard.press('End')
+    await page.keyboard.type(' Studio')
+    const draft = () => page.$eval('#display-name', (input) => (input as HTMLInputElement).value)
+    const name = await draft()
+    await resize(page, 375, 'touch')
+    await page.waitForSelector('[aria-label="Canvas tools"][aria-orientation="horizontal"]')
+    await page.tap('#display-name')
+    await page.keyboard.press('End')
+    await page.keyboard.type('!')
+    expect(await draft()).toBe(name + '!')
+
+    await resize(page, 1440, 'touch')
+    await page.waitForSelector(AGENTS)
+    expect(await page.$('#display-name:focus')).not.toBeNull()
+    expect(await draft()).toBe(name + '!')
+    await resize(page, 900, 'touch')
+    await page.waitForSelector('[aria-label="Canvas tools"][aria-orientation="horizontal"]')
+    await page.touchscreen.tap(10, 10)
+    await page.waitForSelector('[data-slot="modal"]', { hidden: true })
+    const sheet = '[data-slot="sheet-content"][data-state="open"]'
+    await page.waitForSelector(sheet + ' textarea[aria-label="Ask Orbit"]')
+    expect(await page.$$(sheet)).toHaveLength(1)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(sheet + ' ::-p-text(Frame inspector)')
+    expect(await page.evaluate(() => window.canvasPageHarness.selectedIds())).toEqual(['board'])
+  })
+
   const layouts = [
     { width: 1440, pointer: 'mouse', items: '[data-slot="top-bar"] button' },
     { width: 760, pointer: 'mouse', items: '[role="menuitem"]' },
