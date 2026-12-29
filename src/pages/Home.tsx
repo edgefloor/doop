@@ -5,17 +5,18 @@ import { copyCanvasPrompt } from '../lib/canvasPrompt'
 import { AppIcon } from '../components/ui/brand-mark'
 import { DEFAULT_ROLE_ID } from '../../shared/agents'
 import { agentDisplayName } from '../lib/roleDisplayName'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ClientCanvas, CanvasMeta, WorkspaceSummary } from '../../shared/types'
 import { folderRoleAllows, type FolderSummary } from '../../shared/folders'
 import { colorFor } from '../../shared/types'
 import { MAX_CANVAS_NAME } from '../../shared/pages'
-import { api, errorMessage, paywalledWorkspace } from '../lib/api'
+import { api, ApiError, errorMessage, paywalledWorkspace } from '../lib/api'
 import { authClient } from '../lib/auth'
-import { focusComposerOnClick } from '../hooks/use-mobile'
+import { focusComposerOnClick, useCanvasLayout } from '../hooks/use-mobile'
 import { useUserEvents } from '../hooks/use-user-events'
 import { navigate } from '../lib/navigate'
 import { timeAgo } from '../lib/time'
+import { canvasWorkspacePath } from '../lib/canvasSearch'
 import { useCanvasPreferences } from '../lib/canvasPreferences'
 import { setPromptBoxHidden, useCanvasView, usePromptBoxHidden } from '../lib/homePreferences'
 import { useStore } from '../lib/store'
@@ -35,6 +36,8 @@ import {
 } from '../components/FolderModals'
 import { ConnectModal } from '../components/ConnectModal'
 import { FramePreview, FrameThumb } from '../components/FramePreview'
+import { CanvasTrash } from '../components/CanvasTrash'
+import { SearchField } from '../components/ui/search-field'
 import { HomeHero } from '../components/HomeHero'
 import { useOnboardingAsk } from '../hooks/use-onboarding'
 import { SourcePicker } from '../components/ImportSources'
@@ -79,7 +82,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   GridIcon,
-  HistoryIcon,
+  XIcon,
   ImportIcon,
   PaletteIcon,
   LockIcon,
@@ -94,7 +97,7 @@ import {
   UploadIcon,
 } from '../components/ui/icons'
 import { ConfirmDialog } from '../components/ui/alert-dialog'
-import { Toast } from '../components/ui/toast'
+import { Toast, ToastAction } from '../components/ui/toast'
 import { DashContent, DashHeader, DashLayout, DashMain } from '../components/ui/dash'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { prefetchWorkspace } from '../lib/workspaceCache'
@@ -103,8 +106,10 @@ import { Kbd } from '../components/ui/kbd'
 import { MOD_KEY, pressedKey } from '../lib/keys'
 
 /** how the list is ordered; the default is what the server already sends */
-type Sort = 'updated' | 'name' | 'created'
+type Sort = 'updated' | 'name' | 'created' | 'hidden'
+type HomeToast = { message: string } | { id: string; hidden: boolean; saved: boolean }
 const SORT_LABELS: Record<Sort, PlainMessageKey> = {
+  hidden: 'home.sortHidden',
   updated: 'home.sortUpdated',
   name: 'home.sortName',
   created: 'home.sortCreated',
@@ -121,10 +126,19 @@ export function Home() {
   /* an empty list is an answer too: someone removed from their last workspace */
   const [workspacesLoaded, setWorkspacesLoaded] = useState(false)
   const [scope, setScope] = useUrlParam('scope', { defaultValue: 'all', validate: isHomeScope })
-  const [sort, setSort] = useState<Sort>(() => {
-    const saved = history.state?.home?.sort
-    return typeof saved === 'string' && isSort(saved) ? saved : 'updated'
-  })
+  const inTrash = scope === 'trash'
+  const savedSort = history.state?.home?.sort
+  const [homeSort, setHomeSort] = useState<Sort>(() =>
+    !inTrash && typeof savedSort === 'string' && isSort(savedSort) && savedSort !== 'hidden' ? savedSort : 'updated',
+  )
+  const [trashSort, setTrashSort] = useState<Sort>(() =>
+    inTrash && typeof savedSort === 'string' && isSort(savedSort) ? savedSort : 'hidden',
+  )
+  const sort = inTrash ? trashSort : homeSort
+  const setSort = inTrash ? setTrashSort : setHomeSort
+  const trashField = useRef<HTMLInputElement>(null)
+  const [trashQuery, setTrashQuery] = useState('')
+  if (!inTrash && trashQuery) setTrashQuery('')
   const content = useRef<HTMLDivElement>(null)
   const [listFailed, setListFailed] = useState(false)
   const [spacesFailed, setSpacesFailed] = useState(false)
@@ -133,9 +147,9 @@ export function Home() {
   const [choosingStarter, setChoosingStarter] = useState(false)
   const [unfinished, setUnfinished] = useState<{ id: string; design: StarterDesign } | null>(null)
   const [view, setView] = useCanvasView()
+  const phone = useCanvasLayout() === 'phone'
   const [templateSource, setTemplateSource] = useState<CanvasMeta | null>(null)
   const [shareCanvas, setShareCanvas] = useState<ClientCanvas | null>(null)
-  const [deleteCanvas, setDeleteCanvas] = useState<CanvasMeta | null>(null)
   const [moveCanvas, setMoveCanvas] = useState<CanvasMeta | null>(null)
   const [folderMove, setFolderMove] = useState<CanvasMeta | null>(null)
   /* the scoped workspace's folders the person may open; null until they load */
@@ -152,15 +166,27 @@ export function Home() {
   const [importing, setImporting] = useState(false)
   /* the upgrade wall, aimed at one workspace, with what they were doing */
   const [upgrade, setUpgrade] = useState<{ workspaceId: string; reason?: string } | null>(null)
+  const [deletingId, setDeletingId] = useState<string>()
+  const [restoring, setRestoring] = useState(false)
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null)
   /* All creation paths share one lock, including the desktop shortcut. */
   const [starting, setStarting] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, setToast] = useState<HomeToast>()
+  const toastAction = useRef<HTMLButtonElement>(null)
+  const [paused, setPaused] = useState(false)
   /* Touch opens the composer without immediately bringing up the keyboard. */
   const [composerFocusAt, setComposerFocusAt] = useState(0)
   const { data: session } = authClient.useSession()
   const { pins, setPinned, trash, setTrashed } = useCanvasPreferences(session?.user.id)
-  const inTrash = scope === 'trash'
+  const feedback = toast && 'id' in toast ? canvases?.find((canvas) => canvas.id === toast.id) : undefined
+  // Another tab can restore this canvas or a refresh can remove access.
+  if (toast && 'id' in toast && (!feedback || toast.hidden !== trash.has(toast.id) || toast.hidden === inTrash))
+    setToast(undefined)
+  useEffect(() => {
+    if (!toast || paused) return
+    const timeout = window.setTimeout(() => setToast(undefined), 'id' in toast ? 8000 : 2400)
+    return () => window.clearTimeout(timeout)
+  }, [toast, paused])
   const scopedWorkspace = workspaceOf(scope)
   const scopedFolder = scopeParts(scope).folderId
   const currentWorkspace = scopedWorkspace ? workspaces.find((w) => w.id === scopedWorkspace) : undefined
@@ -176,6 +202,7 @@ export function Home() {
   const onboarding = useOnboardingAsk(session?.user.id)
   const t = useT()
 
+  const reloadOnEntry = useEffectEvent(reload)
   useEffect(() => {
     /* Consume launch requests once. Back from the new design should show the project first. */
     const url = new URL(location.href)
@@ -184,7 +211,7 @@ export function Home() {
       if (url.searchParams.get('workspace') === 'new') url.searchParams.delete('workspace')
       history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
     }
-    reload()
+    reloadOnEntry()
   }, [fromInvitation])
 
   /* a canvas shared with (or taken from) this account, elsewhere: refetch so
@@ -395,14 +422,6 @@ export function Home() {
     return id ? workspaces.find((w) => w.id === id)?.name : undefined
   }
 
-  /** delete and move are the owner's — and, in a workspace, its admins' */
-  function canManage(c: CanvasMeta): boolean {
-    if (!c.ownerId) return false
-    if (!c.shared) return true
-    const ws = c.workspaceId ? workspaces.find((w) => w.id === c.workspaceId) : undefined
-    return !!ws && ws.role !== 'member'
-  }
-
   async function duplicate(canvas: CanvasMeta) {
     if (duplicatingId) return
     setDuplicatingId(canvas.id)
@@ -429,8 +448,75 @@ export function Home() {
   }
 
   function showToast(message: string) {
-    setToast(message)
-    window.setTimeout(() => setToast(null), 2400)
+    setPaused(false)
+    setToast({ message })
+  }
+
+  function changeTrash(canvas: CanvasMeta, hidden: boolean) {
+    const saved = setTrashed(canvas.id, hidden)
+    setPaused(false)
+    setToast({ id: canvas.id, hidden, saved })
+    // The trigger leaves the DOM. Give keyboard users an immediate way back.
+    requestAnimationFrame(() => toastAction.current?.focus({ preventScroll: true }))
+  }
+
+  const pendingRestore = useRef<string | null>(null)
+
+  function restoreCanvas(canvas: CanvasMeta) {
+    if (pendingRestore.current || deletingId) return
+    setRestoring(true)
+    pendingRestore.current = canvas.id
+    void refreshCanvases()
+  }
+
+  // A background refresh can supersede the request started by Restore. Only
+  // the latest listing can settle the action, even if the first never arrives.
+  function finishRestore(list?: CanvasMeta[]) {
+    const id = pendingRestore.current
+    if (!id) return
+    pendingRestore.current = null
+    setRestoring(false)
+    if (!list) return
+    const available = list.find((item) => item.id === id)
+    if (!available) return showToast(t('home.restoreUnavailable'))
+    changeTrash(available, false)
+  }
+
+  function undoTrash(canvas: CanvasMeta) {
+    const saved = setTrashed(canvas.id, false)
+    setToast(undefined)
+    if (!saved) showToast(t('home.temporaryChange'))
+    requestAnimationFrame(() =>
+      content.current?.querySelector<HTMLElement>('[data-home-id="' + CSS.escape(canvas.id) + '"]')?.focus(),
+    )
+  }
+
+  async function deletePermanently(id: string, expectedUpdatedAt: number) {
+    if (deletingId) return
+    setDeletingId(id)
+    try {
+      await api.deleteCanvas(id, expectedUpdatedAt)
+      setCanvases((list) => list?.filter((canvas) => canvas.id !== id) ?? null)
+      posthog.capture('canvas_deleted')
+      closeTab(id, location.pathname)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        showToast(t('home.deleteChanged'))
+      } else {
+        console.error(error)
+        showToast(t('home.deleteFailed'))
+      }
+    } finally {
+      setDeletingId(undefined)
+      reload()
+    }
+  }
+
+  function searchTrash(query: string) {
+    if (listFailed) reload()
+    setScope('trash')
+    setTrashQuery(query)
+    requestAnimationFrame(() => trashField.current?.focus())
   }
 
   /* Figma-style in the desktop shell: the canvas gets its own tab and Home
@@ -456,43 +542,58 @@ export function Home() {
   function locationOf(c: CanvasMeta) {
     const owner = c.people?.find((person) => person.id === c.ownerId)
     if (scopedWorkspace && owner) return owner.name
-    if (c.workspaceId) return workspaceName(c.workspaceId) ?? t('rail.workspace')
+    if (c.workspaceId) return canvasWorkspacePath(c, workspaceName(c.workspaceId) ?? t('rail.workspace'))
     return c.shared && owner ? t('home.sharedBy', { name: owner.name }) : t('rail.personal')
   }
 
-  /* pings can start overlapping reloads; a response older than one already
-     shown is dropped, or an invite's slow answer would bring back a canvas
-     removed after it */
-  const reloadSeq = useRef(0)
-  const shown = useRef({ canvases: 0, workspaces: 0 })
+  /* A slow response must not reintroduce a canvas after access was revoked,
+     even when the most recent refresh failed. */
+  const canvasSeq = useRef(0)
 
-  function reload() {
-    const seq = ++reloadSeq.current
-    api
+  // An old account's pending Restore must not write preferences after Home unmounts.
+  useEffect(
+    () => () => {
+      canvasSeq.current++
+      pendingRestore.current = null
+    },
+    [],
+  )
+
+  function refreshCanvases() {
+    const seq = ++canvasSeq.current
+    return api
       .listCanvases()
       .then((list) => {
-        if (seq < shown.current.canvases) return
-        shown.current.canvases = seq
+        if (seq !== canvasSeq.current) return
         setListFailed(false)
         setCanvases(list)
         /* every fresh list is a chance to drop tabs for canvases that are
            gone — deleted here, in another session, or by someone else */
         pruneTabs(new Set(list.map((c) => c.id)))
+        finishRestore(list)
       })
       .catch(() => {
-        if (seq === reloadSeq.current) setListFailed(true)
+        if (seq !== canvasSeq.current) return
+        setCanvases(null)
+        setListFailed(true)
+        finishRestore()
       })
+  }
+
+  const workspaceSeq = useRef(0)
+  function reload() {
+    void refreshCanvases()
+    const seq = ++workspaceSeq.current
     api
       .listWorkspaces()
       .then((res) => {
-        if (seq < shown.current.workspaces) return
-        shown.current.workspaces = seq
+        if (seq !== workspaceSeq.current) return
         setWorkspaces(res.workspaces)
         setWorkspacesLoaded(true)
         setSpacesFailed(false)
       })
       .catch(() => {
-        if (seq === reloadSeq.current) setSpacesFailed(true)
+        if (seq === workspaceSeq.current) setSpacesFailed(true)
       })
   }
 
@@ -519,14 +620,11 @@ export function Home() {
   function canvasActions(c: CanvasMeta, compact = false) {
     return (
       <CanvasActions
+        phone={phone}
         compact={compact}
         pinned={pins.has(c.id)}
         onPin={() => setPinned(c.id, !pins.has(c.id))}
-        onRestore={inTrash ? () => setTrashed(c.id, false) : undefined}
-        onTrash={() => {
-          setTrashed(c.id, true)
-          showToast(t('home.trashed'))
-        }}
+        onTrash={() => changeTrash(c, true)}
         canvas={c}
         duplicating={duplicatingId === c.id}
         onShare={() => share(c)}
@@ -534,9 +632,8 @@ export function Home() {
         onDuplicate={() => duplicate(c)}
         onTemplate={session && c.ownerId === session.user.id ? () => setTemplateSource(c) : undefined}
         onRename={() => setRenameCanvas(c)}
-        onMove={workspaces.length && canManage(c) ? () => setMoveCanvas(c) : undefined}
-        onMoveToFolder={c.workspaceId && canManage(c) ? () => setFolderMove(c) : undefined}
-        onDelete={canManage(c) ? () => setDeleteCanvas(c) : undefined}
+        onMove={workspaces.length && c.canManage ? () => setMoveCanvas(c) : undefined}
+        onMoveToFolder={c.workspaceId && c.canManage ? () => setFolderMove(c) : undefined}
       />
     )
   }
@@ -556,6 +653,11 @@ export function Home() {
       if (scope === 'shared') return !!c.shared
       return scope === 'all'
     })
+    if (sort === 'hidden') {
+      // The preference stores IDs in insertion order, including across reloads.
+      const byId = new Map(list.map((c) => [c.id, c]))
+      return [...trash].reverse().flatMap((id) => byId.get(id) ?? [])
+    }
     if (sort === 'name') return [...list].sort((a, b) => a.name.localeCompare(b.name))
     if (sort === 'created') return [...list].sort((a, b) => b.createdAt - a.createdAt)
     return list
@@ -611,6 +713,7 @@ export function Home() {
         workspaces={workspacesLoaded ? workspaces : null}
         folders={scopedWorkspace ? folderList : undefined}
         onScope={setScope}
+        onSearchTrash={searchTrash}
         onCreateWorkspace={() => setCreatingWorkspace(true)}
       />
       <DashMain className="[background:var(--paper)]">
@@ -845,8 +948,28 @@ export function Home() {
             )}
             {fromWelcome && starters && <div className="mb-8 border-b border-line-soft pb-7">{starters}</div>}
             {(!starterInline || visible.length > 0) && (
-              <div className="flex items-center gap-2 max-[375px]:gap-0.5 sm:gap-3">
-                {!inTrash && (
+              <div className={`flex items-center gap-2 max-[375px]:gap-0.5 sm:gap-3 ${inTrash ? 'flex-wrap' : ''}`}>
+                {inTrash ? (
+                  <SearchField
+                    ref={trashField}
+                    aria-label={t('home.searchTrash')}
+                    className="h-10 min-w-0 basis-full max-sm:mb-2 sm:h-9 sm:max-w-sm sm:flex-1"
+                    placeholder={t('home.searchTrashHint')}
+                    value={trashQuery}
+                    autoComplete="off"
+                    onChange={(e) => setTrashQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && !e.nativeEvent.isComposing) setTrashQuery('')
+                    }}
+                    trailing={
+                      trashQuery && (
+                        <IconButton aria-label={t('rail.clearSearch')} size="sm" onClick={() => searchTrash('')}>
+                          <XIcon size={15} />
+                        </IconButton>
+                      )
+                    }
+                  />
+                ) : (
                   <Button
                     variant="bare"
                     size="bar"
@@ -882,11 +1005,13 @@ export function Home() {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start" width="sm">
                     <DropdownMenuRadioGroup value={sort} onValueChange={(next) => isSort(next) && setSort(next)}>
-                      {(Object.keys(SORT_LABELS) as Sort[]).map((key) => (
-                        <DropdownMenuRadioItem key={key} value={key}>
-                          {t(SORT_LABELS[key])}
-                        </DropdownMenuRadioItem>
-                      ))}
+                      {(Object.keys(SORT_LABELS) as Sort[])
+                        .filter((key) => key !== 'hidden' || inTrash)
+                        .map((key) => (
+                          <DropdownMenuRadioItem key={key} value={key}>
+                            {t(SORT_LABELS[key])}
+                          </DropdownMenuRadioItem>
+                        ))}
                     </DropdownMenuRadioGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -936,10 +1061,23 @@ export function Home() {
               </div>
             )}
 
-            {failed && !ready ? null : ready && visible.length === 0 ? (
+            {failed && !ready ? null : inTrash && ready ? (
+              <CanvasTrash
+                canvases={visible}
+                workspaces={workspaces}
+                query={trashQuery}
+                grid={view === 'grid'}
+                onOpen={openListed}
+                onRestore={restoreCanvas}
+                restoring={restoring}
+                deletingId={deletingId}
+                onDelete={deletePermanently}
+                onClear={() => searchTrash('')}
+              />
+            ) : ready && visible.length === 0 ? (
               shownFolders.length || starterInline ? null : (
                 <p className="mt-7 text-copy text-ink-soft">
-                  {inTrash ? t('home.trashEmpty') : currentFolder ? t('folders.emptyFolder') : t('home.nothingHere')}
+                  {currentFolder ? t('folders.emptyFolder') : t('home.nothingHere')}
                 </p>
               )
             ) : view === 'grid' ? (
@@ -976,21 +1114,19 @@ export function Home() {
                         <Meta
                           canvas={c}
                           onClaim={reload}
-                          workspace={scopedWorkspace ? undefined : workspaceName(c.workspaceId)}
+                          workspace={scopedWorkspace || !c.workspaceId ? undefined : locationOf(c)}
                         />
                       </div>
                       <AgentStack canvas={c} />
                       <PeopleStack canvas={c} />
-                      {!inTrash && (
-                        <IconButton
-                          aria-label={t(pins.has(c.id) ? 'rail.unpin' : 'rail.pin') + ' · ' + c.name}
-                          onClick={() => setPinned(c.id, !pins.has(c.id))}
-                          variant="quiet"
-                          className={`relative size-8 shrink-0 text-ink-soft pointer-coarse:size-10 ${pins.has(c.id) ? 'text-ink' : 'pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100'}`}
-                        >
-                          <PinIcon size={16} fill={pins.has(c.id) ? 'currentColor' : 'none'} strokeWidth={1.6} />
-                        </IconButton>
-                      )}
+                      <IconButton
+                        aria-label={t(pins.has(c.id) ? 'rail.unpin' : 'rail.pin') + ' · ' + c.name}
+                        onClick={() => setPinned(c.id, !pins.has(c.id))}
+                        variant="quiet"
+                        className={`relative size-8 shrink-0 text-ink-soft pointer-coarse:size-10 ${pins.has(c.id) ? 'text-ink' : 'pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100'}`}
+                      >
+                        <PinIcon size={16} fill={pins.has(c.id) ? 'currentColor' : 'none'} strokeWidth={1.6} />
+                      </IconButton>
                       {canvasActions(c)}
                     </TileBody>
                   </Tile>
@@ -1014,15 +1150,15 @@ export function Home() {
                         fit={c.fitPreview}
                         empty={<LayoutTemplateIcon aria-hidden />}
                       />
-                      {pins.has(c.id) && !inTrash && (
-                        <PinIcon size={14} fill="currentColor" className="shrink-0 text-ink-faint" />
-                      )}
+                      {pins.has(c.id) && <PinIcon size={14} fill="currentColor" className="shrink-0 text-ink-faint" />}
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-body font-medium max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:wrap-anywhere">
                           {c.name}
                         </span>
                         <span className="flex items-center gap-1.5 text-caption text-ink-soft">
-                          <span className="truncate">{locationOf(c)}</span>
+                          <span className="truncate" title={locationOf(c)}>
+                            {locationOf(c)}
+                          </span>
                           <span className="shrink-0 xs:hidden">· {timeAgo(c.updatedAt)}</span>
                         </span>
                       </span>
@@ -1101,9 +1237,6 @@ export function Home() {
                send the view back to all until the reload lands */
             setWorkspaces((list) => (list.some((w) => w.id === ws.id) ? list : [...list, ws]))
             reload()
-            /* only the list just asked for counts: one still in flight from
-               before predates the workspace and would take it away again */
-            shown.current.workspaces = reloadSeq.current
             setScope(`ws:${ws.id}`)
             /* a workspace that cannot grow yet goes straight to the plan picker */
             if (!ws.active)
@@ -1130,6 +1263,7 @@ export function Home() {
             setRenameCanvas(null)
             setCanvases((list) => list?.map((c) => (c.id === id ? { ...c, name } : c)) ?? list)
             renameTab(id, name)
+            reload()
           }}
         />
       )}
@@ -1164,7 +1298,8 @@ export function Home() {
             /* in the list before the view opens it: a folder the list does not know drops the view */
             keepFolder(folder)
             loadFolders(folder.workspaceId)
-            if (!naming.folder) setScope(`ws:${folder.workspaceId}/${folder.id}`)
+            if (naming.folder) reload()
+            else setScope(`ws:${folder.workspaceId}/${folder.id}`)
           }}
         />
       )}
@@ -1203,36 +1338,41 @@ export function Home() {
           setDeletingFolder(null)
         }}
       />
-      <ConfirmDialog
-        open={!!deleteCanvas}
-        onOpenChange={(open) => !open && setDeleteCanvas(null)}
-        title={t('home.deleteTitle', { name: deleteCanvas?.name ?? t('home.deleteFallbackName') })}
-        description={t('home.deleteDescription')}
-        confirmLabel={t('home.deleteConfirm')}
-        destructive
-        onConfirm={() => {
-          if (deleteCanvas) remove(deleteCanvas.id, reload, () => showToast(t('home.deleteFailed')))
-          setDeleteCanvas(null)
-        }}
-      />
-      {toast && <Toast>{toast}</Toast>}
+      {toast &&
+        ('message' in toast ? (
+          <Toast>{toast.message}</Toast>
+        ) : (
+          feedback && (
+            <Toast
+              className="bottom-[calc(16px+env(safe-area-inset-bottom))]"
+              onFocus={(e) => setPaused(e.target.matches(':focus-visible'))}
+              onBlur={() => setPaused(false)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setToast(undefined)
+              }}
+            >
+              {feedback.previewFrameId && (
+                <FrameThumb frameId={feedback.previewFrameId} fit={feedback.fitPreview} size="xs" unavailable={null} />
+              )}
+              <span className="min-w-0">
+                <span className="block truncate">{feedback.name}</span>
+                <span className="block text-label font-normal">
+                  {t(toast.hidden ? 'home.trashed' : 'home.restored')}
+                  {!toast.saved && <> · {t('home.temporaryChange')}</>}
+                </span>
+              </span>
+              <ToastAction
+                ref={toastAction}
+                className="pointer-coarse:min-h-10"
+                onClick={() => (toast.hidden ? undoTrash(feedback) : openListed(feedback))}
+              >
+                {t(toast.hidden ? 'actions.undo' : 'rail.openCanvas')}
+              </ToastAction>
+            </Toast>
+          )
+        ))}
     </DashLayout>
   )
-}
-
-function remove(id: string, done: () => void, failed: () => void) {
-  api
-    .deleteCanvas(id)
-    .then(() => {
-      posthog.capture('canvas_deleted')
-      /* a deleted canvas has no tab to come back to (desktop shell) */
-      closeTab(id, location.pathname)
-    })
-    .catch((err: unknown) => {
-      console.error(err)
-      failed()
-    })
-    .finally(done)
 }
 
 function BlankArtboard() {
@@ -1326,11 +1466,11 @@ function Meta({ canvas: c, onClaim, workspace }: { canvas: CanvasMeta; onClaim: 
 }
 
 function CanvasActions({
+  phone,
   canvas,
   pinned,
   onPin,
   onTrash,
-  onRestore,
   compact = false,
   duplicating,
   onShare,
@@ -1340,14 +1480,13 @@ function CanvasActions({
   onRename,
   onMove,
   onMoveToFolder,
-  onDelete,
 }: {
+  phone: boolean
   canvas: CanvasMeta
   compact?: boolean
   pinned: boolean
   onPin: () => void
   onTrash: () => void
-  onRestore?: () => void
   duplicating: boolean
   onShare: () => void
   onCopyPrompt: () => void
@@ -1357,7 +1496,6 @@ function CanvasActions({
   onMove?: () => void
   /** file it in a folder of its workspace */
   onMoveToFolder?: () => void
-  onDelete?: () => void
 }) {
   const t = useT()
   return (
@@ -1376,63 +1514,57 @@ function CanvasActions({
           <MoreHorizontalIcon size={19} strokeWidth={1.8} />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent width="md">
-        {onRestore ? (
-          <DropdownMenuItem onSelect={onRestore}>
-            <HistoryIcon className="size-4" /> {t('home.restoreCanvas')}
+      {/* Beside the trigger on phones so the last actions can use the full screen height. */}
+      <DropdownMenuContent width="md" side={phone ? 'left' : 'bottom'} align={phone ? 'center' : 'end'}>
+        <DropdownMenuItem onSelect={onPin}>
+          {pinned ? <PinOffIcon /> : <PinIcon />} {t(pinned ? 'rail.unpin' : 'rail.pin')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onShare}>
+          <ShareIcon className="size-4" /> {t('home.share')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onCopyPrompt}>
+          <AppIcon brand="codex" size={16} /> {t('connect.copyPrompt')}
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={duplicating} onSelect={onDuplicate}>
+          <CopyIcon className="size-4" /> {duplicating ? t('home.duplicating') : t('home.duplicate')}
+        </DropdownMenuItem>
+        {onTemplate && (
+          <DropdownMenuItem onSelect={onTemplate}>
+            <LayoutTemplateIcon /> {t('templates.saveTemplate')}
           </DropdownMenuItem>
-        ) : (
-          <>
-            <DropdownMenuItem onSelect={onPin}>
-              {pinned ? <PinOffIcon /> : <PinIcon />} {t(pinned ? 'rail.unpin' : 'rail.pin')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onShare}>
-              <ShareIcon className="size-4" /> {t('home.share')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onCopyPrompt}>
-              <AppIcon brand="codex" size={16} /> {t('connect.copyPrompt')}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={duplicating} onSelect={onDuplicate}>
-              <CopyIcon className="size-4" /> {duplicating ? t('home.duplicating') : t('home.duplicate')}
-            </DropdownMenuItem>
-            {onTemplate && (
-              <DropdownMenuItem onSelect={onTemplate}>
-                <LayoutTemplateIcon /> {t('templates.saveTemplate')}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onSelect={() => navigate(brandsPath(canvas.workspaceId, 'extract', canvas.id))}>
-              <ImportIcon /> {t('home.extractBrand')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => navigate(brandsPath(canvas.workspaceId, 'apply', canvas.id))}>
-              <PaletteIcon /> {t('home.applyBrand')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onRename}>
-              <EditIcon className="size-4" /> {t('home.rename')}
-            </DropdownMenuItem>
-            {onMove && (
-              <DropdownMenuItem onSelect={onMove}>
-                <BuildingIcon className="size-4" /> {canvas.workspaceId ? t('home.move') : t('home.moveToWorkspace')}
-              </DropdownMenuItem>
-            )}
-            {onMoveToFolder && (
-              <DropdownMenuItem onSelect={onMoveToFolder}>
-                <FolderIcon className="size-4" /> {t('folders.moveToFolder')}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={onTrash}>
-              <TrashIcon className="size-4" /> {t('home.moveToTrash')}
-            </DropdownMenuItem>
-          </>
         )}
-        {onRestore && onDelete && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem tone="danger" onSelect={onDelete}>
-              <TrashIcon className="size-4" /> {t('home.deleteForever')}
-            </DropdownMenuItem>
-          </>
+        <DropdownMenuItem onSelect={() => navigate(brandsPath(canvas.workspaceId, 'extract', canvas.id))}>
+          <ImportIcon /> {t('home.extractBrand')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => navigate(brandsPath(canvas.workspaceId, 'apply', canvas.id))}>
+          <PaletteIcon /> {t('home.applyBrand')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onRename}>
+          <EditIcon className="size-4" /> {t('home.rename')}
+        </DropdownMenuItem>
+        {onMove && (
+          <DropdownMenuItem onSelect={onMove}>
+            <BuildingIcon className="size-4" /> {canvas.workspaceId ? t('home.move') : t('home.moveToWorkspace')}
+          </DropdownMenuItem>
         )}
+        {onMoveToFolder && (
+          <DropdownMenuItem onSelect={onMoveToFolder}>
+            <FolderIcon className="size-4" /> {t('folders.moveToFolder')}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onSelect={onTrash}
+          aria-label={t('home.moveToTrash')}
+          aria-description={t('home.trashHint')}
+          className="items-start"
+        >
+          <TrashIcon className="mt-0.5 size-4 shrink-0" />
+          <span>
+            {t('home.moveToTrash')}
+            <span className="mt-0.5 block text-caption text-ink-soft">{t('home.trashHint')}</span>
+          </span>
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

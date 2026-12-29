@@ -45,11 +45,14 @@ describe('folder writes that take access away', () => {
       release = () => resolve([])
     })
     try {
-      folders.renameFolder(target, 'After')
+      const rename = folders.renameFolder(target, 'After')
       const drain = waitForWrites().then(() => 'drained')
       const turn = new Promise<string>((resolve) => setImmediate(() => resolve('pending')))
       expect(await Promise.race([drain, turn])).toBe('pending')
+      expect(target.name).toBe('Before')
       release()
+      await rename
+      expect(target.name).toBe('After')
       expect(await drain).toBe('drained')
     } finally {
       release()
@@ -70,6 +73,8 @@ describe('folder writes that take access away', () => {
     const { folder, group } = await sharedWithExec()
     database.state.refuse = true
 
+    await expect(folders.renameFolder(folder, 'Changed')).rejects.toThrow(AccessNotSaved)
+    expect(folder.name).toBe('Board')
     await expect(folders.setFolderAccess(folder, 'none')).rejects.toThrow(AccessNotSaved)
     await expect(folders.setGrant(folder, { principalType: 'user', principalId: 'cfo' }, null, 'a')).rejects.toThrow()
     await expect(folders.setGrant(folder, { principalType: 'user', principalId: 'cfo' }, 'view', 'a')).rejects.toThrow()

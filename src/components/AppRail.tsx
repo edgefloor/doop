@@ -193,6 +193,7 @@ export function AppRail({
   workspaces,
   folders,
   onScope,
+  onSearchTrash,
   onCreateWorkspace,
   workspacePane,
   onWorkspacePane,
@@ -208,6 +209,7 @@ export function AppRail({
   folders?: FolderSummary[] | null
   /** Home filters in place; any other page goes home with the scope in the URL */
   onScope?: (scope: HomeScope) => void
+  onSearchTrash?: (query: string) => void
   onCreateWorkspace?: () => void
   /** the pane the Workspace page shows; unset elsewhere, where the workspace's canvases are in view */
   workspacePane?: WorkspacePane
@@ -233,6 +235,10 @@ export function AppRail({
   const cached = previous?.userId === userId ? previous : null
   const all = useMemo(() => designs.list ?? cached?.canvases ?? [], [designs.list, cached])
   const list = useMemo(() => all.filter((c) => !trash.has(c.id)), [all, trash])
+  const hidden = useMemo(
+    () => (searching && designs.list && trash.size ? designs.list.filter((c) => trash.has(c.id)) : undefined),
+    [designs.list, searching, trash],
+  )
   const spaces = useMemo(() => teams.list ?? cached?.workspaces ?? [], [teams.list, cached])
   /* Only the rail rows can borrow a previous page's lists. The palette
      must never offer stale results while access is being checked. */
@@ -339,8 +345,9 @@ export function AppRail({
   const pinned = list.filter(
     (canvas) => pins.has(canvas.id) && (!openWorkspace || canvas.workspaceId === openWorkspace),
   )
+  const folderKey = `${userId}:${openWorkspace}`
   const [fetchedFolders, setFetchedFolders] = useState<FolderSummary[] | null>(() =>
-    openWorkspace ? (lastFolders.get(openWorkspace) ?? null) : null,
+    openWorkspace ? (lastFolders.get(folderKey) ?? null) : null,
   )
   useEffect(() => {
     if (folders !== undefined || !openWorkspace) return
@@ -348,18 +355,18 @@ export function AppRail({
     api
       .listFolders(openWorkspace)
       .then((res) => {
-        lastFolders.set(openWorkspace, res.folders)
+        lastFolders.set(folderKey, res.folders)
         if (live) setFetchedFolders(res.folders)
       })
       .catch(() => {})
     return () => {
       live = false
     }
-  }, [folders, openWorkspace])
+  }, [folders, openWorkspace, folderKey])
   const openFolders = useMemo(() => folders ?? fetchedFolders ?? [], [folders, fetchedFolders])
   useEffect(() => {
-    if (openWorkspace && folders) lastFolders.set(openWorkspace, folders)
-  }, [openWorkspace, folders])
+    if (openWorkspace && folders) lastFolders.set(folderKey, folders)
+  }, [openWorkspace, folders, folderKey])
   /* the top-level folder the folder in view sits under, lit in the rail */
   const activeTop = useMemo(() => {
     let folder = openFolders.find((f) => f.id === activeFolder)
@@ -418,6 +425,8 @@ export function AppRail({
       {searching && (
         <CanvasSearchModal
           canvases={designs.list ? list : []}
+          hidden={onSearchTrash ? hidden : undefined}
+          onSearchTrash={onSearchTrash}
           workspaces={teams.list ?? undefined}
           loading={
             designs.list === undefined ||

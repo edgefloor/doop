@@ -98,14 +98,24 @@ page: [INDEX.md](INDEX.md).
   the same `ui/dash.tsx` parts); it owns
   the ⌘K search palette (`CanvasSearchModal.tsx`), the connect-an-agent modal and the collapsed
   narrow state (remembered in `localStorage` under `tondo-rail`). Search ranks title matches first,
-  then matches across title, workspace and owner, preserving edit order within each rank. Pasted
+  then matches across title, workspace, visible folder path and owner, preserving edit order within each rank. Pasted
   canvas links resolve only against the accessible list outside local Trash. Arrows, Page Up/Down
   and scrolling reveal more than the first 24 results. Tests include `canvasSearch.fast.test.ts`
   and `canvasSearch.browser.test.ts`. Every full-width rail, Settings and
   Admin included, ends on `RailFooter`: the desktop-app card, Feedback, Upgrade to Pro and the account
   row, face, name and an up/down chevron, all one trigger for the account menu (`AccountMenu named`; the
   narrow rail keeps the face alone).
-  Home keeps the selected view in `/?scope=` (`mine`, `shared`, `ws:<id>` or `ws:<id>/<folderId>`, with
+  Home Trash (`CanvasTrash.tsx`) hides only for this account in this browser. The IDs in
+  `tondo.trash.<userId>` are intersected with the current listing and shown most recently hidden
+  first. Moving offers Undo. Restore leaves folder, sharing and pins alone and offers Open canvas.
+  Home search can carry a query into Trash when there are hidden matches, never opening one from
+  the palette. The listing gives the viewer only folder names they may see and the server's
+  management decision. Home sends the reviewed `updatedAt` with permanent deletion. The server
+  rechecks management rights and refuses a changed version with 409. Successful deletion and
+  folder renames tell affected Home sessions to refetch through the existing canvases event.
+  Restore checks a fresh list before changing local IDs or offering Open. Component saves advance
+  the canvas timestamp. Deletion holds the local write guard from the locked check through commit.
+  Home keeps the selected view in `/?scope=` (`mine`, `shared`, `trash`, `ws:<id>` or `ws:<id>/<folderId>`, with
   `/` for All canvases). Signing in returns to the Home link. Creating an account there still opens the
   first canvas. A missing folder falls back to its workspace, a missing workspace to All canvases.
   Only `?workspace=new` opens the creation dialog once.

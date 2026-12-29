@@ -82,16 +82,24 @@ export const home = {
 
   /* delete */
   moveToTrash: 'Move to Trash',
+  trashHint: 'Hide for your account in this browser. Others keep access.',
   trashed: 'Moved to Trash in this browser',
+  restoreUnavailable: 'This canvas was deleted or you no longer have access.',
+  restored: 'Restored to Home',
+  temporaryChange: 'Only until this page reloads',
+  sortHidden: 'Recently hidden',
+  onlyInTrash: 'Your matches are in this browser’s Trash.',
+  viewInTrash: 'View in Trash',
+  searchTrash: 'Search Trash',
+  searchTrashHint: 'Search by canvas, folder or owner',
   restoreCanvas: 'Restore',
   deleteForever: 'Delete permanently',
   trashEmpty: 'Trash is empty',
   trashDescription:
-    'Trash hides canvases from your dashboard in this browser. Shared links and access for other people stay the same.',
-  deleteTitle: 'Delete “{name}”?',
-  deleteFallbackName: 'canvas',
-  deleteDescription: 'This permanently deletes the canvas and everything in it. This can’t be undone.',
-  deleteConfirm: 'Delete canvas',
+    'Trash only affects this account in this browser. Shared links and other people’s access stay the same.',
+  deleteTitle: 'Permanently delete “{name}”?',
+  deleteDescription:
+    'This deletes the canvas and its contents for everyone, on every device. Shared links will stop working. This can’t be undone.',
 
   /* tile meta */
   claimTitle: 'This canvas predates accounts and is visible to everyone. Claim it to make it yours.',
@@ -214,5 +222,6 @@ export const home = {
   moving: 'Moving…',
   moveCanvas: 'Move canvas',
   moveFailed: 'Couldn’t move the canvas',
+  deleteChanged: 'This canvas changed. Review it before deleting.',
   deleteFailed: 'Couldn’t delete the canvas',
 } as const

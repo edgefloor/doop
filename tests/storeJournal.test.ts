@@ -118,11 +118,13 @@ describe('a transaction that is refused', () => {
     const other = blankComponent({ name: 'Card', by: 'Ada' })
     store.saveComponent(canvas.id, def)
     store.saveComponent(canvas.id, other)
+    const version = canvas.updatedAt
     refuse(() => {
       store.saveComponent(canvas.id, { ...def, rev: 3 })
       store.deleteComponent(canvas.id, other.id)
       store.saveComponent(canvas.id, blankComponent({ name: 'New', by: 'Ada' }))
     })
+    expect(canvas.updatedAt).toBe(version)
     expect(store.getComponents(canvas.id)).toEqual([def, other])
     expect(store.getComponents(canvas.id)[0]).toBe(def)
   })

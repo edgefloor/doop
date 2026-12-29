@@ -319,8 +319,12 @@ async function decideEach(
 /** Every canvas a user has for good, newest change first, as their dashboard lists it: read from
  *  Postgres (accessReads.ts `readCanvasesReaching`), each row decided like a single canvas.
  *  `people` is its owner, then the people invited to it. */
-export async function listedCanvasesFor(userId: string): Promise<{ meta: CanvasMeta; people: string[] }[]> {
-  const rows = await heldRows(userId)
+export async function listedCanvasesFor(
+  userId: string,
+  options?: { forHome: boolean },
+): Promise<{ meta: CanvasMeta; people: string[] }[]> {
+  const person = await personAccess(userId)
+  const rows = await heldRows(person)
   /* its name, last change and frames come from the server's copy: a content save reaches the row
      a moment after it, and Home shows a rename or an edit at once. Taken before the query below,
      which a canvas may leave memory during */
@@ -364,14 +368,17 @@ export async function listedCanvasesFor(userId: string): Promise<{ meta: CanvasM
       previewFrameId: frames?.previewFrameId,
       ...(frames?.fitPreview ? { fitPreview: true } : {}),
     }
+    if (options?.forHome) {
+      meta.canManage = managesFrom(person, access)
+      meta.folderPath = visibleFolderPath(person, access)
+    }
     return { meta, people: [...new Set([...(access.ownerId ? [access.ownerId] : []), ...access.invites.keys()])] }
   })
   return listed.sort((a, b) => b.meta.updatedAt - a.meta.updatedAt)
 }
 
 /** The rows of every canvas a user has for good, each decided like a single canvas. */
-async function heldRows(userId: string) {
-  const person = await personAccess(userId)
+async function heldRows(person: PersonAccess) {
   return (await readCanvasesReaching(person)).filter(({ access }) => durableFrom(person, access) !== null)
 }
 
@@ -413,7 +420,8 @@ export async function fileSourceCanvases(
 /** The name of every canvas a user has for good, as its row holds it: what Home's activity feed
  *  labels its lines with. Reads no frames. */
 export async function canvasNamesFor(userId: string): Promise<Map<string, string>> {
-  return new Map((await heldRows(userId)).map(({ access, name }) => [access.id, name]))
+  const rows = await heldRows(await personAccess(userId))
+  return new Map(rows.map(({ access, name }) => [access.id, name]))
 }
 
 /** Every canvas a user has for good, for their dashboard, search and agents (`listedCanvasesFor`). */
@@ -437,15 +445,32 @@ export async function ownsCanvas(userId: string | undefined, canvas: Canvas): Pr
  *  is invited to it: its owner while they can still edit it, and the
  *  owner/admins of the workspace it lives in — the org keeps control of the
  *  work done in its space. */
-export async function canManageCanvas(userId: string | undefined, canvas: Canvas): Promise<boolean> {
-  if (!userId) return false
-  const [person, access] = await both(userId, canvas)
+function managesFrom(person: PersonAccess | undefined, access: CanvasAccess | undefined): boolean {
   if (env.TONDO_HOSTED) return ownsFrom(person, access)
   const role = access?.workspaceId ? person?.workspaces.get(access.workspaceId) : undefined
   return (!!role && role !== 'member') || ownsFrom(person, access)
 }
 
+export async function canManageCanvas(userId: string | undefined, canvas: Canvas): Promise<boolean> {
+  if (!userId) return false
+  return managesFrom(...(await both(userId, canvas)))
+}
+
 /* ---- folders ---- */
+
+/** A canvas invite never grants access to the folder. Only show a complete path
+ *  inside the canvas's workspace, with the top-level folder's permission. */
+function visibleFolderPath(person: PersonAccess, { workspaceId, folderId }: CanvasAccess): string[] | undefined {
+  if (!workspaceId || !folderId || !person.workspaces.has(workspaceId)) return
+  const path: string[] = []
+  let folder = person.folders.get(folderId)
+  while (folder && folder.workspaceId === workspaceId && path.length < MAX_FOLDER_DEPTH) {
+    path.push(folder.name)
+    if (folder.parentId === null) return folderRoleOn(person, folder.id) ? path.reverse() : undefined
+    folder = person.folders.get(folder.parentId)
+  }
+  return undefined
+}
 
 /** What this person may do in a folder: null when they may not see it at all. */
 function folderRoleOn(person: PersonAccess, folderId: string): FolderRole | null {

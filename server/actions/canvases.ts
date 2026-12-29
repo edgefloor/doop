@@ -1,5 +1,8 @@
 import { afterCommit, atomic } from '../journal.ts'
 import { store } from '../store.ts'
+import { holdPropertyCommit, pendingPropertyCommit } from '../propertyCommit.ts'
+import { notifyUsers } from '../userEvents.ts'
+import { workspaceMemberIds } from '../workspaces.ts'
 import * as persist from '../db/persist.ts'
 import { accessWrite } from '../accessReads.ts'
 import * as thumbs from '../thumbs.ts'
@@ -14,10 +17,42 @@ import { dropComments } from './commentLog.ts'
 /** Remove a canvas with everything attached to it; viewers are told to leave. Its row and invites
  *  go first, awaited (`persist.deleteCanvasRow`), so nobody keeps access to it; when Postgres does
  *  not take that, nothing changes and the error goes to the caller (AccessNotSaved). */
-export async function deleteCanvas(canvasId: string): Promise<boolean> {
-  if (!store.getCanvas(canvasId)) return false
-  await accessWrite(persist.deleteCanvasRow(canvasId))
-  return dropCanvas(canvasId)
+export async function deleteCanvas(canvasId: string, expectedUpdatedAt?: number): Promise<boolean> {
+  const canvas = store.getCanvas(canvasId)
+  if (!canvas) return false
+  if (expectedUpdatedAt !== undefined && canvas.updatedAt !== expectedUpdatedAt) return false
+  // A row lock alone cannot stop a live editor. Take the same guard as a property
+  // commit at the final check, after queued saves drain, and keep it through COMMIT.
+  let release: (() => void) | undefined
+  const beginDelete = (storedUpdatedAt: number) => {
+    if (pendingPropertyCommit(canvasId) || store.canvasIfLoaded(canvasId) !== canvas) return false
+    if (
+      expectedUpdatedAt !== undefined &&
+      (storedUpdatedAt !== expectedUpdatedAt || canvas.updatedAt !== expectedUpdatedAt)
+    )
+      return false
+    release = holdPropertyCommit(canvasId, 'delete')
+    return true
+  }
+  try {
+    if (!(await accessWrite(persist.deleteCanvasRow(canvasId, beginDelete)))) return false
+  } finally {
+    // Drop synchronously before any waiting command can resume. On failure it can retry.
+    release?.()
+  }
+  if (!dropCanvas(canvasId)) return false
+  // Home tabs have no canvas room. Send only a refresh ping, even for restricted folders.
+  afterCommit(() =>
+    notifyUsers(
+      [
+        ...(canvas.ownerId ? [canvas.ownerId] : []),
+        ...(canvas.memberIds ?? []),
+        ...(canvas.workspaceId ? workspaceMemberIds(canvas.workspaceId) : []),
+      ],
+      { type: 'canvases' },
+    ),
+  )
+  return true
 }
 
 /** A canvas whose row is deleted already: the copy this server holds goes, and its viewers are told

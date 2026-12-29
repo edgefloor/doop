@@ -722,7 +722,8 @@ export const api = {
   },
   listCanvases: () => req<CanvasMeta[]>('/api/canvases'),
   getCanvas: (id: string) => req<ClientCanvas>(`/api/canvases/${id}`),
-  deleteCanvas: (id: string) => req(`/api/canvases/${id}`, { method: 'DELETE' }),
+  deleteCanvas: (id: string, expectedUpdatedAt: number) =>
+    req(`/api/canvases/${id}`, { method: 'DELETE', body: JSON.stringify({ expectedUpdatedAt }) }),
   homeActivity: () => req<HomeActivity[]>('/api/home/activity'),
   canvasActivity: (canvasId: string) => req<ActivityItem[]>(`/api/canvases/${canvasId}/activity`),
   /* a folder implies its workspace; neither is where the person's new canvases go */

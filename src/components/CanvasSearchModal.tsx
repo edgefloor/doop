@@ -1,12 +1,13 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { CanvasMeta, WorkspaceSummary } from '../../shared/types'
-import { indexCanvases, searchCanvases, type CanvasHit } from '../lib/canvasSearch'
+import { canvasWorkspacePath, indexCanvases, searchCanvases, type CanvasHit } from '../lib/canvasSearch'
 import { useLocale, useT, type Translate } from '../lib/i18n'
 import { isComposingEnter } from '../lib/keys'
 import { timeAgo } from '../lib/time'
 import { cn } from '@/lib/utils'
 import { FramePreview, FrameThumb } from './FramePreview'
 import { Button } from './ui/button'
+import { TrashIcon } from './ui/icons'
 import { Kbd } from './ui/kbd'
 import { Modal, ModalTitle } from './ui/modal'
 import { Pressable } from './ui/pressable'
@@ -20,12 +21,14 @@ const NO_SPACES: WorkspaceSummary[] = []
 type Selection = { id: string; keyboard: boolean }
 
 function locationOf({ canvas, workspace }: CanvasHit, t: Translate) {
-  if (canvas.workspaceId) return workspace ?? t('rail.workspace')
+  if (canvas.workspaceId) return canvasWorkspacePath(canvas, workspace ?? t('rail.workspace'))
   return canvas.shared ? t('rail.sharedWithMe') : t('rail.personal')
 }
 
 export function CanvasSearchModal({
   canvases,
+  hidden,
+  onSearchTrash,
   workspaces = NO_SPACES,
   loading,
   error,
@@ -34,6 +37,8 @@ export function CanvasSearchModal({
   onClose,
 }: {
   canvases: CanvasMeta[]
+  hidden?: CanvasMeta[]
+  onSearchTrash?: (query: string) => void
   workspaces?: WorkspaceSummary[]
   loading?: boolean
   error?: 'canvases' | 'workspaces'
@@ -52,6 +57,12 @@ export function CanvasSearchModal({
 
   const index = useMemo(() => indexCanvases(canvases, workspaces), [canvases, workspaces])
   const results = useMemo(() => searchCanvases(index, query), [index, query])
+  // A separate route to recovery. Hidden canvases never become options, even for an exact URL.
+  const hiddenIndex = useMemo(() => indexCanvases(hidden ?? [], workspaces), [hidden, workspaces])
+  const hiddenCount = useMemo(
+    () => (query.trim() ? searchCanvases(hiddenIndex, query).length : 0),
+    [hiddenIndex, query],
+  )
   const active = selection
     ? Math.max(
         0,
@@ -91,13 +102,28 @@ export function CanvasSearchModal({
     setSelection({ id: results[next]!.canvas.id, keyboard: true })
   }
 
+  const trashAction = hiddenCount > 0 && onSearchTrash && (
+    <Button
+      size="sm"
+      className="min-w-0 gap-1.5 pointer-coarse:min-h-9"
+      onClick={() => {
+        opener.current = null
+        onClose()
+        onSearchTrash(query)
+      }}
+    >
+      <TrashIcon aria-hidden /> {t('home.viewInTrash')} · {hiddenCount}
+    </Button>
+  )
   const status = loading
     ? t('common.loading')
     : error === 'canvases'
       ? t('rail.loadFailed')
-      : index.length === 0
-        ? t('rail.noCanvases')
-        : t('rail.noMatch', { query: query.trim() })
+      : trashAction
+        ? t('home.onlyInTrash')
+        : index.length === 0
+          ? t('rail.noCanvases')
+          : t('rail.noMatch', { query: query.trim() })
   const retry = (
     <Button
       size="sm"
@@ -196,11 +222,11 @@ export function CanvasSearchModal({
         ) : (
           <div className="absolute inset-0 m-auto flex h-fit max-h-full flex-col items-center gap-3 overflow-auto px-6 py-4 text-center text-copy wrap-anywhere text-ink-soft">
             <p role={error === 'canvases' ? 'alert' : 'status'}>{status}</p>
-            {error === 'canvases' && retry}
+            {error === 'canvases' ? retry : trashAction}
           </div>
         )}
       </div>
-      <div className="flex h-11 shrink-0 items-center gap-3 border-t border-line-soft px-4 text-caption text-ink-soft">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-t border-line-soft px-3 py-1 text-caption text-ink-soft sm:gap-3 sm:px-4">
         <span role="status" className="min-w-0 flex-1 truncate">
           {current && (
             <>
@@ -208,6 +234,7 @@ export function CanvasSearchModal({
             </>
           )}
         </span>
+        {current && trashAction}
         {query && (
           <Button
             size="sm"
@@ -220,7 +247,7 @@ export function CanvasSearchModal({
             {t('rail.clearSearch')}
           </Button>
         )}
-        {current && (
+        {current && !hiddenCount && (
           <span aria-hidden className="hidden items-center gap-1 sm:flex pointer-coarse:sm:hidden">
             <Kbd>↑</Kbd>
             <Kbd>↓</Kbd>

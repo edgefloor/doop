@@ -234,6 +234,12 @@ describe('canvas access model', () => {
 
   it('canvas deletion stays owner-only', async () => {
     await owner.post(`/api/canvases/${canvasId}/members`, { email: 'invited@test.dev' })
+    const remove = (user: Client, expectedUpdatedAt: unknown) =>
+      user.req(`/api/canvases/${canvasId}`, { method: 'DELETE', body: JSON.stringify({ expectedUpdatedAt }) })
+    expect((await remove(invited, 0)).status).toBe(403)
+    expect((await remove(owner, null)).status).toBe(400)
+    expect((await remove(owner, 0)).status).toBe(409)
+    expect((await invited.get(`/api/canvases/${canvasId}`)).ok).toBe(true)
     expect((await invited.delete(`/api/canvases/${canvasId}`)).status).toBe(403)
     expect((await owner.delete(`/api/canvases/${canvasId}`)).status).toBe(200)
     expect((await owner.get(`/api/canvases/${canvasId}`)).status).toBe(404)

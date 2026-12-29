@@ -236,11 +236,24 @@ export async function writeCanvasListing(
 /** Delete a canvas's row and its invites now, after the row's queued saves: what deleting a canvas
  *  awaits before it answers, so nobody keeps access to it. The rest of what it held goes with
  *  `deleteCanvas`. */
-export async function deleteCanvasRow(canvasId: string): Promise<void> {
+export async function deleteCanvasRow(
+  canvasId: string,
+  beforeDelete?: (storedUpdatedAt: number) => boolean,
+): Promise<boolean> {
   await pendingRowWrites(canvasId, t.canvases)
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
+    // Check both the locked row and live copy after waiting for queued saves and the row lock.
+    if (beforeDelete) {
+      const [row] = await tx
+        .select({ updatedAt: t.canvases.updatedAt })
+        .from(t.canvases)
+        .where(eq(t.canvases.id, canvasId))
+        .for('update')
+      if (!row || !beforeDelete(row.updatedAt)) return false
+    }
     await tx.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId))
     await tx.delete(t.canvases).where(eq(t.canvases.id, canvasId))
+    return true
   })
 }
 
