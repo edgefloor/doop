@@ -250,8 +250,10 @@ function clearCanvasPaint(win: Window, live: HTMLElement, owner: HTMLElement) {
   }
   if (rules.length) {
     const sheet = owner.ownerDocument.createElement('style')
-    sheet.textContent = rules.join('\n')
-    owner.ownerDocument.head.append(sheet)
+    // Important declarations in the first cascade layer win before
+    // specificity is compared. Keep it anonymous so authored rules cannot join it.
+    sheet.textContent = `@layer { ${rules.join('\n')} }`
+    owner.ownerDocument.head.prepend(sheet)
   }
   clear(owner)
 }

@@ -152,11 +152,16 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
     expect(out.picked).toEqual([0, 0, 255, 255])
   })
 
-  it('keeps inherited paint on generated content when the body supplies the canvas', async () => {
+  it.each([
+    ['ordinary', 'body::after { background: inherit }'],
+    ['more specific', 'html body::after { background: inherit !important }'],
+    ['layered', '@layer theme { #page::after { background-color: inherit !important } }'],
+  ])('keeps inherited paint on generated content under %s rules', async (_, rule) => {
     const html = `<style>
       body { margin: 0; background: #ff000080 }
-      body::after { content: ""; display: block; height: 100px; background: inherit }
-    </style><body></body>`
+      body::after { content: ""; display: block; height: 100px }
+      ${rule}
+    </style><body id="page"></body>`
     const out = await render({ html })
     expect(out.block).toEqual([255, 63, 63, 255])
     expect(out.paper).toEqual([255, 127, 127, 255])
