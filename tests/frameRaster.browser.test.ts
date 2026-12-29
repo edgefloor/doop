@@ -53,6 +53,91 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
     expect(simple.block).toEqual([255, 0, 0, 255])
   })
 
+  it('paints a translucent body background once across the 2x frame and keeps the body short', async () => {
+    const html = `<!doctype html><style>
+      body { position: relative; margin: 20px; background: #ff000080 }
+      main { height: 60px }
+      footer { position: absolute; bottom: 0; left: 0; width: 60px; height: 40px; background: blue }
+    </style><main></main><footer></footer>`
+    const out = await render({ html, scale: 2 })
+    // The margin, body interior and area below it get the same single coat of red over white.
+    expect(out.topLeft).toEqual([255, 127, 127, 255])
+    expect(out.picked).toEqual(out.topLeft)
+    expect(out.chained).toEqual(out.topLeft)
+    // The footer still ends at y=80 in frame pixels.
+    expect(out.block).toEqual([0, 0, 255, 255])
+  })
+
+  it('positions a propagated gradient from the frame edge even when the body has a margin', async () => {
+    const html = `<!doctype html><style>
+      body { margin: 20px; height: 60px; background: linear-gradient(to right, red 40px, blue 40px) }
+    </style><body></body>`
+    const out = await render({ html })
+    expect(out.topLeft).toEqual([255, 0, 0, 255])
+    // At x=50 the gradient has crossed the stop both inside and below the body.
+    expect(out.block).toEqual([0, 0, 255, 255])
+    expect(out.blobbed).toEqual([0, 0, 255, 255])
+  })
+
+  it('keeps the root background visible around and below a separately painted body', async () => {
+    const html = `<!doctype html><style>
+      html { background: blue }
+      body { margin: 20px; height: 60px; background: red }
+    </style><body></body>`
+    const out = await render({ html })
+    expect(out.topLeft).toEqual([0, 0, 255, 255])
+    expect(out.block).toEqual([255, 0, 0, 255])
+    expect(out.chained).toEqual([0, 0, 255, 255])
+  })
+
+  it('tiles the background at the original root height, including in a clipped export', async () => {
+    const html = `<!doctype html><style>
+      :root { --ink: blue }
+      body { margin: 0; background: linear-gradient(red 40%, var(--ink) 40%) }
+      main { height: 100px }
+    </style><main></main>`
+    const out = await render({ html, clip: { x: 0, y: 200, width: 100, height: 100 } })
+    expect(out.topLeft).toEqual([255, 0, 0, 255])
+    expect(out.block).toEqual([0, 0, 255, 255])
+  })
+
+  it('keeps negative layers in front of a repeating image loaded from frame CSS', async () => {
+    const html = `<!doctype html><style>
+      body { margin: 0; background: url("/tests/fixtures/raster/blue.svg") }
+      main { position: relative; z-index: -2; background: red; height: 100px }
+    </style><main></main>`
+    const out = await render({ html })
+    expect(out.block).toEqual([255, 0, 0, 255])
+    expect(out.chained).toEqual([0, 0, 255, 255])
+  })
+
+  it('waits for imported paint and the intrinsic height of a tiled background’s content', async () => {
+    const css = encodeURIComponent('body { margin: 0; background: linear-gradient(red 40%, blue 40%) }')
+    const html = `<!doctype html><style>@import url("data:text/css,${css}");</style>
+      <img style="display:block;width:100px" src="/tests/fixtures/raster/blue.svg">`
+    const out = await render({ html, clip: { x: 100, y: 200, width: 100, height: 100 } })
+    expect(out.topLeft).toEqual([255, 0, 0, 255])
+    expect(out.block).toEqual([0, 0, 255, 255])
+  })
+
+  it('paints a translucent :root background only once', async () => {
+    const out = await render({ html: '<style>:root { background: #ff000080 }</style>Hello' })
+    expect(out.chained).toEqual([255, 127, 127, 255])
+  })
+
+  it('keeps the background probe offline and removes it after measuring', async () => {
+    const requests: string[] = []
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/raster-probe') requests.push(request.url())
+    })
+    await render({
+      html: `<meta http-equiv="refresh" content="0;url=/raster-probe">
+      <style>body { background: red }</style><video src="/raster-probe"></video>`,
+    })
+    expect(requests).toEqual([])
+    expect(await page.evaluate(() => document.querySelectorAll('iframe').length)).toBe(0)
+  })
+
   it('paints short body backgrounds through the bottom of the WebKit frame', async () => {
     await page.evaluate(() => Object.defineProperty(navigator, 'vendor', { value: 'Apple Computer, Inc.' }))
     const out = await render({ html: '<style>body{margin:0;background:red}</style>Hello' })
@@ -195,8 +280,21 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
     expect(out.paper).toEqual([255, 255, 255, 255])
   })
 
+  it('keeps standalone PNG corners transparent and translucent ink intact, with white under JPEG', async () => {
+    const html = `<body data-tondo-canvas-element="true" style="margin:0">
+      <div style="width:300px;height:300px;border-radius:50%;background:#ff000080"></div>
+    </body>`
+    const png = await render({ html, scale: 2 })
+    expect(png.topLeft).toEqual([0, 0, 0, 0])
+    expect(png.paper).toEqual([255, 0, 0, 128])
+    const jpeg = await render({ html, type: 'jpeg' })
+    expect(jpeg.topLeft).toEqual([255, 255, 255, 255])
+  })
+
   it('exports what the runtime shows: script-made elements, canvas pixels, adopted sheets, picked sources', async () => {
     const out = await render({ live: true, html: '<html><body></body></html>' })
+    // Every child is positioned, so the live body's own height is zero.
+    expect(out.block).toEqual([255, 222, 159, 255])
     expect(out.made).toEqual([0, 128, 0, 255])
     expect(out.chart).toEqual([128, 0, 128, 255])
     expect(out.adopted).toEqual([255, 128, 0, 255])
