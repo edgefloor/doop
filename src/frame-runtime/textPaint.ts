@@ -22,12 +22,52 @@ function plainInk(cs: CSSStyleDeclaration): boolean {
   )
 }
 
+// Computed style resolves currentColor and a fixed fill to identical RGB
+// when they happen to agree. Keep the current reading in that case, but
+// only predict a color edit if the glyphs are known to follow it.
+function followsColor(el: HTMLElement): boolean {
+  function fixed(style: CSSStyleDeclaration) {
+    const fill = style.webkitTextFillColor
+    return fill && fill !== 'currentcolor'
+  }
+  for (let box: HTMLElement | null = el; box; box = box.parentElement) {
+    if (fixed(box.style)) return false
+  }
+  let remaining = 1024
+  function clear(rules: CSSRuleList): boolean {
+    for (const rule of rules) {
+      if (--remaining < 0 || rule instanceof CSSImportRule) return false
+      const { style, selectorText, cssRules } = rule as CSSStyleRule
+      if (style && fixed(style)) {
+        // Nested selectors and pseudo-elements cannot be tested with closest.
+        if (!selectorText || /&|::|:first-(line|letter)/i.test(selectorText) || el.closest(selectorText)) return false
+      }
+      if (cssRules && !clear(cssRules)) return false
+    }
+    return true
+  }
+  try {
+    for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) {
+      if (!sheet.disabled && !clear(sheet.cssRules)) return false
+    }
+    return true
+  } catch {
+    // Cross-origin sheets may also set the fill.
+    return false
+  }
+}
+
 // A first line or letter can be styled on the enclosing block, even when
 // the inspected text belongs to a span inside it.
 function changesInk(el: Element, cs: CSSStyleDeclaration, pseudo: string): boolean {
   const run = getComputedStyle(el, pseudo)
   return (
-    run.color !== cs.color || run.backgroundColor !== TRANSPARENT || run.backgroundImage !== 'none' || !plainInk(run)
+    run.fontSize !== cs.fontSize ||
+    run.fontWeight !== cs.fontWeight ||
+    run.color !== cs.color ||
+    run.backgroundColor !== TRANSPARENT ||
+    run.backgroundImage !== 'none' ||
+    !plainInk(run)
   )
 }
 
@@ -162,5 +202,7 @@ export function textPaint(el: HTMLElement): ElementInfo['textPaint'] {
     layers.push({ background: cs.backgroundColor, opacity })
     branch = box
   }
-  if (branch === document.documentElement) return layers
+  if (branch !== document.documentElement) return
+  if (!followsColor(el)) layers[0]!.uncertainFill = true
+  return layers
 }

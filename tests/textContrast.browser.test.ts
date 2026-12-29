@@ -105,6 +105,43 @@ describe.skipIf(!findBrowserPath())('text paint in the color picker', () => {
     expect(saved).toEqual([])
   })
 
+  it.each([
+    'p { font-size:24px } p::first-line { font-size:16px }',
+    'p { font:bold 20px Arial } p::first-line { font-weight:400 }',
+    'p { font-size:24px } p::first-letter { font-size:16px }',
+  ])('withholds AA for mixed text sizes or weights in %s', async (css) => {
+    const { reading } = await open(`<style>body{background:white;color:#888}${css}</style><p id="copy">Trail notes</p>`)
+    expect(await reading()).toContain('Contrast unavailable')
+    expect(await reading()).not.toContain('Meets AA')
+  })
+
+  it.each([
+    '<p id="copy" style="-webkit-text-fill-color:#777">',
+    '<style>p{-webkit-text-fill-color:#777}</style><p id="copy">',
+    '<style>body{-webkit-text-fill-color:#777}</style><p id="copy">',
+    '<style>@media screen { p::first-letter{-webkit-text-fill-color:#777} }</style><p id="copy">',
+  ])('offers no replacement when markup fixes the glyph fill to the current ink in %s', async (markup) => {
+    const { reading } = await open(`<style>body{background:white;color:#777}</style>${markup}Trail notes</p>`)
+    expect(await reading()).toContain('4.48:1')
+    expect(await reading()).not.toContain('Use #')
+  })
+
+  it('keeps inherited ink when the opacity arrow cannot increase the value', async () => {
+    const { page, frame, saved } = await open(
+      '<style>body{background:white;color:#777}.night{color:white;background:black}</style><p id="copy">Trail notes</p>',
+    )
+    await page.focus(opacity)
+    await page.keyboard.press('ArrowUp')
+    await page.evaluate(() =>
+      document.querySelector('iframe')!.contentWindow!.postMessage({ type: 'tondo:settle', reqId: -1 }, '*'),
+    )
+    await frameBarrier(page)
+    expect(await frame.$eval('#copy', (el) => (el as HTMLElement).style.color)).toBe('')
+    await frame.evaluate(() => document.body.classList.add('night'))
+    expect(await frame.$eval('#copy', (el) => getComputedStyle(el).color)).toBe('rgb(255, 255, 255)')
+    expect(saved).toEqual([])
+  })
+
   it('does not offer a fixed-background suggestion when the surface follows currentColor', async () => {
     const { reading, saved } = await open(
       '<body style="background:white"><p id="copy" style="background:currentColor;color:#777">Hidden trail</p></body>',
@@ -161,7 +198,7 @@ describe.skipIf(!findBrowserPath())('text paint in the color picker', () => {
     await expect.poll(() => page.evaluate(() => document.body.innerText)).toContain('4.48:1')
   })
 
-  it('keeps translucent text editable on a phone when opacity alone prevents AA', async () => {
+  async function phonePicker() {
     const page = await pages.open()
     await page.setViewport({ width: 320, height: 568, isMobile: true, hasTouch: true })
     await openCanvasPage(page, [
@@ -185,6 +222,40 @@ describe.skipIf(!findBrowserPath())('text paint in the color picker', () => {
     await page.waitForSelector(pick)
     await page.tap(pick)
     await page.waitForSelector(opacity)
+    return { page, panel }
+  }
+
+  it('commits a phone opacity scrub once and restores the starting ink with one Undo', async () => {
+    const { page, panel } = await phonePicker()
+    const writes: string[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'PATCH' && new URL(request.url()).pathname === '/api/frames/flyer')
+        writes.push(request.postData() ?? '')
+    })
+    const handle = (await page.waitForSelector(`label:has(${opacity}) [data-scrub]`))!
+    await handle.scrollIntoView()
+    const box = (await handle.boundingBox())!
+    const x = Math.round(box.x + box.width / 2)
+    const y = Math.round(box.y + box.height / 2)
+    const finger = await page.touchscreen.touchStart(x, y)
+    for (const dx of [6, 12, 18, 24]) await finger.move(x - dx, y)
+    await frameBarrier(page)
+    expect(writes).toEqual([])
+    await finger.end()
+    await expect.poll(() => writes.length).toBe(1)
+    const value = () => page.$eval(opacity, (el) => (el as HTMLInputElement).value)
+    await expect.poll(value).toBe('16')
+    await page.screenshot({ path: screenshotPath('tondo-text-scrub.png') })
+    const undo = panel + ' [aria-label="Undo"]:enabled'
+    await page.waitForSelector(undo)
+    await page.tap(undo)
+    await expect.poll(value).toBe('40')
+    await expect.poll(() => writes.length).toBe(2)
+    await page.screenshot({ path: screenshotPath('tondo-text-scrub-undo.png') })
+  })
+
+  it('keeps translucent text editable on a phone when opacity alone prevents AA', async () => {
+    const { page, panel } = await phonePicker()
     const content = () => page.$eval(panel, (el) => (el as HTMLElement).innerText)
     await expect.poll(content).toContain('Increase opacity')
     await page.$eval(opacity, (el) => el.scrollIntoView({ block: 'center' }))

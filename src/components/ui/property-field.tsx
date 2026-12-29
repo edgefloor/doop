@@ -270,7 +270,7 @@ export function NumberField({
     if (typed && draft.trim() !== '' && Number.isFinite(n) && n !== value) {
       const next = Math.min(max, Math.max(min, n))
       setDraft(String(next))
-      onCommit(next)
+      if (next !== value) onCommit(next)
     } else setDraft(shown)
   }
   // Percentage fields show the changing number alone, including during a drag.
@@ -379,7 +379,8 @@ export function NumberField({
                 const next = Math.min(max, Math.max(min, n + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1)))
                 setTyped(false)
                 setDraft(String(next))
-                onCommit(next)
+                // At a limit, even rewriting the same number can detach inherited CSS.
+                if (value === null || next !== (typed ? value : n)) onCommit(next)
               }
             }}
           />

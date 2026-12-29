@@ -169,8 +169,9 @@ export interface ElementInfo {
   textMixed?: Partial<
     Record<'fontFamily' | 'fontSize' | 'fontWeight' | 'lineHeight' | 'letterSpacing' | 'color', boolean>
   >
-  /** Plain text's background and group opacity at each box, from the text layer out to html. */
-  textPaint?: { background: string; opacity: number }[]
+  /** Background and group opacity from the text layer out to html. On the first
+   * layer uncertainFill means a color edit might not change the glyphs. */
+  textPaint?: { background: string; opacity: number; uncertainFill?: boolean }[]
   /** Font faces declared by this frame, including linked web fonts. */
   fontFamilies: string[]
   textAlign: string

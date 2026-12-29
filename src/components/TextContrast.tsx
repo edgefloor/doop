@@ -1,11 +1,11 @@
-import { useRef } from 'react'
+import { useContext, useRef } from 'react'
 import { colorAlpha, colorWithAlpha, rgbToHex } from '../lib/cssValues'
 import type { ElementInfo } from '../lib/frameBridge'
 import { getLocale, useT } from '../lib/i18n'
 import { textContrast } from '../lib/textContrast'
 import { Button } from './ui/button'
 import { AlertIcon, CheckIcon } from './ui/icons'
-import { NumberField, PropertyRow } from './ui/property-field'
+import { NumberField, PropertyRow, PropertyScrubContext } from './ui/property-field'
 
 /** Text paint has its own alpha, separate from the layer's opacity. */
 export function textColor(info: ElementInfo, hex: string | null) {
@@ -17,7 +17,8 @@ export function textPicker(info: ElementInfo, apply: (value: string | null) => v
   const bound = info.inline.color?.includes('var(')
   // Browsers resolve background:currentColor to the same RGB as the ink.
   // Never predict a replacement against a surface that might change with it.
-  const coupled = info.textPaint?.[0]?.background === info.color && colorAlpha(info.color) > 0
+  const paint = info.textPaint?.[0]
+  const coupled = paint?.uncertainFill || (paint?.background === info.color && colorAlpha(info.color) > 0)
   return {
     opacity: !bound && !info.textMixed?.color && <TextOpacity info={info} apply={apply} />,
     details: (preview: string | null) => (
@@ -28,15 +29,38 @@ export function textPicker(info: ElementInfo, apply: (value: string | null) => v
 
 function TextOpacity({ info, apply }: { info: ElementInfo; apply: (value: string) => void }) {
   const t = useT()
+  const value = Math.round(colorAlpha(info.color) * 100)
+  const scrub = useContext(PropertyScrubContext)
+  const pending = useRef<number | null>(null)
+  function commit(percent: number) {
+    apply(colorWithAlpha(rgbToHex(info.color, true) ?? info.color, percent / 100))
+  }
+  // The phone panel has no preview transaction. Let the field display its
+  // draft through the drag and send one edit on release.
+  const deferred = {
+    onStart() {
+      pending.current = value
+    },
+    onEnd(cancel: boolean) {
+      const percent = pending.current
+      pending.current = null
+      if (!cancel && percent !== null && percent !== value) commit(percent)
+    },
+  }
   return (
-    <NumberField
-      label={t('inspector.textOpacity')}
-      unit="%"
-      value={Math.round(colorAlpha(info.color) * 100)}
-      max={100}
-      className="gap-0 px-1!"
-      onCommit={(percent) => apply(colorWithAlpha(rgbToHex(info.color, true) ?? info.color, percent / 100))}
-    />
+    <PropertyScrubContext.Provider value={scrub ?? deferred}>
+      <NumberField
+        label={t('inspector.textOpacity')}
+        unit="%"
+        value={value}
+        max={100}
+        className="gap-0 px-1!"
+        onCommit={(percent) => {
+          if (pending.current === null) commit(percent)
+          else pending.current = percent
+        }}
+      />
+    </PropertyScrubContext.Provider>
   )
 }
 
