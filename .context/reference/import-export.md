@@ -19,9 +19,14 @@ page: [INDEX.md](INDEX.md).
   scripts and `srcset` are dropped, as are comments and attribute names only HTML reads (`@click`, `:class`), which no XML parser takes back (#508), a link's `media` kept; a nested document (iframe, object, embed) sends
   the frame to the server, since it would be a hole in the picture),
   and the SVG is drawn onto a canvas at 2x from a data: URL (a blob: URL taints the canvas in
-  Chromium) and encoded. A resource the browser cannot fetch (an image host without CORS)
-  rejects the whole render and the export falls back to `/i/<id>.<ext>` as before, so what the
-  person sees on the canvas is never the export's blocker. An element inside a frame exports
+  Chromium) and encoded. For local PNG and JPEG, a scriptless, offline iframe resolves the document
+  background after inlining. It paints once across the frame, even with a short body. Each image
+  uses the root’s border, padding or content box for positioning and tiling. Elements and generated
+  content that explicitly inherit the background keep their own paint. Cancelling during font loading
+  releases the measurement iframe. Ordinary frames sit on white as in the editor.
+  Local PNGs of standalone canvas elements retain transparent pixels. If a resource cannot be fetched
+  (an image host without CORS), the render rejects and export falls back to `/i/<id>.<ext>`.
+  An element inside a frame exports
   too (the element menu's Export… dialog and Copy as PNG, `downloadElementExport` /
   `copyElementPng`): the frame is rendered whole and cut to the element's live box
   (`tondo:inspect` rect, `clipToFrame`, the raster's `clip` option), so every style it inherits

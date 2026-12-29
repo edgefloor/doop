@@ -1,4 +1,7 @@
+import { isCanvasElementHtml } from '../../shared/canvasPreview'
 import type { Frame } from '../../shared/types'
+import { colorAlphaOf } from '../frame-runtime/cssValues'
+import { splitCss } from './fillOpacity'
 import { snapshotFrame } from './frameBridge'
 import { composeFrame } from './frameCompose'
 import { useStore } from './store'
@@ -63,10 +66,11 @@ export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise
   // for those exports, including images supplied by canvas components.
   const webkit = isWebKit()
   if (webkit && hasEmbeddedImage(html)) throw new Error('WebKit needs the server to render images')
-  const svg = await inlineDocument(html, { width: frame.width, height: frame.height, signal })
+  const svg = await inlineDocument(html, { width: frame.width, height: frame.height, signal, raster: true })
   // Backgrounds and masks can arrive in an external stylesheet.
   if (webkit && hasEmbeddedImage(svg)) throw new Error('WebKit needs the server to render images')
-  return drawSvg(svg, { width: frame.width, height: frame.height, ...opts })
+  const transparent = opts.type === 'png' && isCanvasElementHtml(html)
+  return drawSvg(svg, { width: frame.width, height: frame.height, ...opts, signal, transparent })
 }
 
 /** A small backing layer for the live document during a deep zoom out. Never
@@ -146,6 +150,8 @@ export async function cropRaster(
 }
 
 interface InlineOptions {
+  /** Reproduce the CSS canvas behind a local PNG or JPEG. */
+  raster?: boolean
   /** Automatic previews can only fetch public Tondo assets. */
   preview?: boolean
   width: number
@@ -179,6 +185,100 @@ export function pinViewportUnits(css: string, size: { width: number; height: num
             : Math.max(size.width, size.height)
     return `${Math.round(Number(amount) * side * 100) / 10_000}px`
   })
+}
+
+// Empty iframes use quirks mode, where html grows to viewport height.
+// Parse only a fixed standards-mode shell. Import the cleaned nodes without
+// reparsing authored HTML, in a sandbox with scripts and network disabled.
+async function loadRasterDocument(win: Window, source: Document, signal: AbortSignal): Promise<HTMLElement> {
+  signal.throwIfAborted()
+  const doc = win.document
+  doc.open()
+  doc.write(`<!doctype html><meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline' data:; img-src data:; font-src data:"><body>`)
+  const root = doc.importNode(source.documentElement, true)
+  for (const el of root.querySelectorAll('meta, link')) el.remove()
+
+  // A data: stylesheet can supply the background itself. Intrinsic image
+  // and font sizes can change its repeat interval even after inlining.
+  const loaded = new Promise<void>((resolve) => {
+    win.onload = () => resolve()
+  })
+  await new Promise<void>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    // Fonts can still be loading after the window load event.
+    void loaded
+      .then(() => doc.fonts.ready)
+      .then(() => resolve(), reject)
+      .finally(() => signal.removeEventListener('abort', abort))
+    doc.documentElement.replaceWith(root)
+    doc.close()
+  })
+  signal.throwIfAborted()
+  return root
+}
+
+/** When the owner's paint moves to the canvas, explicit inheritance
+ *  must still see it. Only direct children and generated content read
+ *  from this owner. An inherit further down will see the restored child. */
+function clearCanvasPaint(win: Window, live: HTMLElement, owner: HTMLElement) {
+  // The offline copy omits metadata. Pair the remaining children in order.
+  const children = owner.querySelectorAll(':scope > :not(meta, link)')
+  const subjects = [
+    ...Array.from(live.children, (child, i) => ({ style: win.getComputedStyle(child), target: children[i] })),
+    ...['::before', '::after'].map((pseudo) => ({ style: win.getComputedStyle(live, pseudo), target: pseudo })),
+  ]
+  const properties = ['background-color', 'background-image']
+  const before = subjects.map(({ style }) => properties.map((name) => style.getPropertyValue(name)))
+  const clear = (el: HTMLElement) => {
+    el.style.setProperty('background-color', 'transparent', 'important')
+    el.style.setProperty('background-image', 'none', 'important')
+  }
+  // Computed styles are live. Pin only properties that actually change.
+  const running = new Set(live.getAnimations({ subtree: true }))
+  live.style.setProperty('transition', 'none', 'important')
+  clear(live)
+  // Clearing can start a delayed transition on a child or pseudo-element,
+  // masking the change in its computed paint. Cancel it only in the probe.
+  for (const animation of live.getAnimations({ subtree: true })) {
+    if (!running.has(animation) && 'transitionProperty' in animation) animation.cancel()
+  }
+  const rules: string[] = []
+  for (const [i, { style, target }] of subjects.entries()) {
+    for (const [key, property] of properties.entries()) {
+      const value = before[i]![key]!
+      if (value === style.getPropertyValue(property)) continue
+      if (typeof target === 'string') rules.push(`${owner.localName}${target}{${property}:${value}!important}`)
+      else if (target instanceof HTMLElement || target instanceof SVGElement)
+        target.style.setProperty(property, value, 'important')
+    }
+  }
+  if (rules.length) {
+    const sheet = owner.ownerDocument.createElement('style')
+    // Important declarations in the first cascade layer win before
+    // specificity is compared. Keep it anonymous so authored rules cannot join it.
+    sheet.textContent = `@layer { ${rules.join('\n')} }`
+    owner.ownerDocument.head.prepend(sheet)
+  }
+  clear(owner)
+}
+
+// The CSS canvas paints to the viewport edges but positions each image
+// against the root's border, padding or content box. Padding on the export
+// layer extends the painted area without changing that positioning box.
+function positioningBox(root: DOMRect, style: CSSStyleDeclaration, origin: string) {
+  const inset = (border: string, padding: string) =>
+    origin === 'border-box' ? 0 : parseFloat(border) + (origin === 'content-box' ? parseFloat(padding) : 0)
+  const left = root.left + inset(style.borderLeftWidth, style.paddingLeft)
+  const top = root.top + inset(style.borderTopWidth, style.paddingTop)
+  const right = root.right - inset(style.borderRightWidth, style.paddingRight)
+  const bottom = root.bottom - inset(style.borderBottomWidth, style.paddingBottom)
+  return { left, top, right, bottom }
+}
+
+function hasBackground(style: CSSStyleDeclaration): boolean {
+  return colorAlphaOf(style.backgroundColor) > 0 || style.backgroundImage !== 'none'
 }
 
 /* CSSRule.MEDIA_RULE: the rules come from another window, so `instanceof`
@@ -223,6 +323,56 @@ class FrameViewport {
     }
   }
 
+  /** Inside foreignObject the root is no longer a document root. Measure
+   *  its canvas paint in a scriptless, offline copy at the frame size. */
+  async background(source: Document, signal: AbortSignal): Promise<string> {
+    const win = this.window()
+    const root = await loadRasterDocument(win, source, signal)
+    const body = root.querySelector('body')
+    if (!body) return ''
+    const htmlStyle = win.getComputedStyle(root)
+    if (htmlStyle.display === 'none') return ''
+    const bodyStyle = win.getComputedStyle(body)
+    const fromBody = !hasBackground(htmlStyle)
+    const paint = fromBody ? bodyStyle : htmlStyle
+    if (!hasBackground(paint)) return ''
+    if (fromBody && (htmlStyle.contain !== 'none' || bodyStyle.contain !== 'none' || bodyStyle.display === 'none')) {
+      return ''
+    }
+
+    const bounds = root.getBoundingClientRect()
+    const origins = splitCss(paint.backgroundOrigin)
+    const mixed = new Set(origins).size > 1
+    const layers = mixed ? splitCss(paint.background) : [paint.background]
+    const blends = splitCss(paint.backgroundBlendMode)
+    const result = layers.map((background, index) => {
+      const origin = origins[index % origins.length]!
+      const box = positioningBox(bounds, htmlStyle, origin)
+      const layer = source.createElement('tondo-background')
+      const blend = mixed ? blends[index % blends.length] : paint.backgroundBlendMode
+      const css = `
+        all: initial !important;
+        position: absolute !important;
+        left: ${Math.min(0, box.left)}px !important;
+        top: ${Math.min(0, box.top)}px !important;
+        width: ${Math.max(0, box.right - box.left)}px !important;
+        height: ${Math.max(0, box.bottom - box.top)}px !important;
+        padding-left: ${Math.max(0, box.left)}px !important;
+        padding-top: ${Math.max(0, box.top)}px !important;
+        padding-right: ${Math.max(0, this.size.width - box.right)}px !important;
+        padding-bottom: ${Math.max(0, this.size.height - box.bottom)}px !important;
+        background: ${background} !important;
+        ${index === layers.length - 1 ? 'background-blend-mode' : 'mix-blend-mode'}: ${blend} !important;
+        background-origin: content-box !important;
+        background-clip: border-box !important;
+      `
+      layer.setAttribute('style', css)
+      return new XMLSerializer().serializeToString(layer)
+    })
+    clearCanvasPaint(win, fromBody ? body : root, fromBody ? source.body : source.documentElement)
+    return result.reverse().join('')
+  }
+
   dispose(): void {
     this.frame?.remove()
     this.frame = null
@@ -239,6 +389,8 @@ class FrameViewport {
   private window(): Window {
     if (!this.frame) {
       const frame = document.createElement('iframe')
+      frame.sandbox.add('allow-same-origin')
+      frame.inert = true
       frame.setAttribute('aria-hidden', 'true')
       frame.tabIndex = -1
       frame.style.cssText = `position:fixed;left:-100000px;top:0;border:0;visibility:hidden;width:${this.size.width}px;height:${this.size.height}px`
@@ -300,11 +452,12 @@ function dropNonXml(root: Document | DocumentFragment): void {
 export async function inlineDocument(html: string, opts: InlineOptions): Promise<string> {
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const base = new URL(doc.querySelector('base[href]')?.getAttribute('href') ?? '', document.baseURI).href
-  const viewport = opts.standalone ? new FrameViewport(opts) : null
+  const viewport = new FrameViewport(opts)
+  const standalone = opts.standalone ? viewport : null
   try {
-    return await inlineInto(doc, base, new ResourceCache(opts.signal, viewport, opts.preview), viewport, opts)
+    return await inlineInto(doc, base, new ResourceCache(opts.signal, standalone, opts.preview), viewport, opts)
   } finally {
-    viewport?.dispose()
+    viewport.dispose()
   }
 }
 
@@ -312,9 +465,10 @@ async function inlineInto(
   doc: Document,
   base: string,
   resources: ResourceCache,
-  viewport: FrameViewport | null,
+  frame: FrameViewport,
   opts: InlineOptions,
 ): Promise<string> {
+  const viewport = opts.standalone ? frame : null
   const units = (css: string) => viewport?.units(css) ?? css
   const settleMedia = (css: string) => viewport?.media(css) ?? css
 
@@ -379,9 +533,9 @@ async function inlineInto(
     }
   }
 
-  // Inside a foreignObject, body backgrounds stop at the content instead
-  // of propagating to the viewport. Keep explicit author sizing in control.
-  if (isWebKit()) {
+  const background = opts.raster ? await frame.background(doc, opts.signal) : ''
+  // The other WebKit paths still rely on a minimum height for short pages.
+  if (!opts.raster && isWebKit()) {
     const sheet = doc.createElement('style')
     sheet.textContent = `:where(html, body) { min-height: ${opts.height}px }`
     doc.head.prepend(sheet)
@@ -390,10 +544,14 @@ async function inlineInto(
   const body = new XMLSerializer().serializeToString(doc.documentElement)
   const { width, height, clip } = opts
   const box = clip ? ` viewBox="${clip.x} ${clip.y} ${clip.width} ${clip.height}"` : ''
+  // The document's :root selectors also match the outer SVG.
+  const reset = opts.raster ? ' style="background:none!important"' : ''
+  // A separate foreignObject stays behind even negative z-index artwork.
+  const layer = (html: string) => `<foreignObject width="${width}" height="${height}">${html}</foreignObject>`
   const ground = opts.background ? `<rect width="${width}" height="${height}" fill="${opts.background}"/>` : ''
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${clip?.width ?? width}" height="${clip?.height ?? height}"${box}>` +
-    `${ground}<foreignObject width="${width}" height="${height}">${body}</foreignObject></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${clip?.width ?? width}" height="${clip?.height ?? height}"${box}${reset}>` +
+    `${ground}${background && layer(background)}${layer(body)}</svg>`
   )
 }
 
@@ -527,14 +685,14 @@ function toDataUrl(blob: Blob): Promise<string> {
 }
 
 interface DrawOptions extends RasterOptions {
+  transparent?: boolean
   width: number
   height: number
 }
 
 /** Draw the SVG onto a canvas at `scale` and encode it, the whole frame
- *  or the `clip` of it. The canvas is painted white first, as the server's
- *  renderer paints a frame with no background, and a JPEG has no alpha to
- *  keep. */
+ *  or the `clip` of it. Frames sit on white paper in the editor. Standalone
+ *  shapes and images have no paper, and PNG can keep their alpha. */
 async function drawSvg(svg: string, opts: DrawOptions): Promise<Blob> {
   return encode(await paintSvg(svg, opts), opts)
 }
@@ -549,8 +707,10 @@ async function paintSvg(svg: string, opts: Omit<DrawOptions, 'type'>): Promise<H
   canvas.height = Math.max(1, Math.round(clip.height * opts.scale))
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('no 2d canvas')
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  if (!opts.transparent) {
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
   /* the whole frame is drawn at scale, shifted so the clip lands at the origin */
   ctx.drawImage(
     image,

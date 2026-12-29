@@ -21,7 +21,7 @@
       const LIVE_HTML =
         `<!doctype html><html><head><style>
         * { margin: 0 }
-        body { background: #fff }
+        body { background: #ffde9f }
         .made { position: absolute; left: 0; top: 100px; width: 100px; height: 100px; background: rgb(0, 128, 0) }
         .chart { position: absolute; left: 100px; top: 100px; width: 100px; height: 100px }
         .adopted { position: absolute; left: 200px; top: 100px; width: 100px; height: 100px }
@@ -72,8 +72,8 @@
 
       const frameOf = (id, html) => ({ id, canvasId: 'c', name: 'Raster', x: 0, y: 0, width: 300, height: 300, html })
 
-      async function draw(frame, { scale = 1, type = 'png', clip } = {}) {
-        const blob = await rasterizeFrame(frame, { scale, type, clip })
+      async function draw(frame, { scale = 1, type = 'png', clip, signal } = {}) {
+        const blob = await rasterizeFrame(frame, { scale, type, clip, signal })
         const bitmap = await createImageBitmap(blob)
         const canvas = document.createElement('canvas')
         canvas.width = bitmap.width
