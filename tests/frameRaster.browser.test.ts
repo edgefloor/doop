@@ -167,6 +167,20 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
     expect(out.paper).toEqual([255, 127, 127, 255])
   })
 
+  it.each(['body::after', 'main'])('keeps inherited paint when %s delays background changes', async (selector) => {
+    const html = `<style>
+      body { margin: 0; height: 300px; background: #ff000080 }
+      ${selector} {
+        content: ""; display: block; height: 100px;
+        background: inherit !important;
+        transition: background-color 1s 2s;
+      }
+    </style><body><main></main></body>`
+    const out = await render({ html })
+    expect(out.block).toEqual([255, 63, 63, 255])
+    expect(out.paper).toEqual([255, 127, 127, 255])
+  })
+
   it('keeps the root margin and each layer’s origin in a clipped 2x export', async () => {
     const html = `<style>
       html { margin: 10px; padding: 20px; border: 10px solid transparent;

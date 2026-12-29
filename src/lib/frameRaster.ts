@@ -236,8 +236,14 @@ function clearCanvasPaint(win: Window, live: HTMLElement, owner: HTMLElement) {
     el.style.setProperty('background-image', 'none', 'important')
   }
   // Computed styles are live. Pin only properties that actually change.
+  const running = new Set(live.getAnimations({ subtree: true }))
   live.style.setProperty('transition', 'none', 'important')
   clear(live)
+  // Clearing can start a delayed transition on a child or pseudo-element,
+  // masking the change in its computed paint. Cancel it only in the probe.
+  for (const animation of live.getAnimations({ subtree: true })) {
+    if (!running.has(animation) && 'transitionProperty' in animation) animation.cancel()
+  }
   const rules: string[] = []
   for (const [i, { style, target }] of subjects.entries()) {
     for (const [key, property] of properties.entries()) {
