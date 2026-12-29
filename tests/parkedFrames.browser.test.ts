@@ -375,7 +375,8 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
     await open(() => {
       delete (Element.prototype as { moveBefore?: unknown }).moveBefore
     })
-    const frames = [frame('near', 0), frame('far', 700)]
+    // Resize vertically. A window width change also pans a manual camera.
+    const frames = [frame('near', 0), { ...frame('far', 0), y: 440 }]
     await seed(frames)
     const camera = { x: 40, y: 40, zoom: 2 }
     await page.evaluate((vp) => window.rulersHarness.viewport(vp), camera)
@@ -383,13 +384,13 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
     await expect.poll(() => density('near')).toBe(2)
     expect(await density('far')).toBe(1)
     // Arriving while zoomed in must not sharpen a document outside the stage.
-    await seed([...frames, frame('late', 750)])
+    await seed([...frames, { ...frame('late', 0), y: 500 }])
     await page.waitForSelector('iframe[title="late"]')
     await (await doc('late')).waitForSelector('output')
     expect(await density('late')).toBe(1)
 
-    // The frames start at x = 1440 and 1540. Only the viewport width changes.
-    await page.setViewport({ width: 1600, height: 800 })
+    // The frames start at y = 920 and 1040. Only the stage height changes.
+    await page.setViewport({ width: 1200, height: 1200 })
     await expect.poll(() => density('far')).toBe(2)
     await expect.poll(() => density('late')).toBe(2)
     expect(await page.evaluate(() => window.rulersHarness.state().viewport)).toEqual(camera)

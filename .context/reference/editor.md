@@ -61,6 +61,8 @@ page: [INDEX.md](INDEX.md).
   so Back leaves the canvas rather than walking page
   switches: `pageSearch` drops `page` on the default page, leaves a frame link on the open page
   alone, drops a frame, element or comment link to another page, and keeps every other parameter.
+  On a phone a frame link centers and selects the design without covering it with a sheet.
+  Tap the frame name to inspect its properties. See `canvasLayout.browser.test.ts`.
   A history entry that names a page opens it. The URL is this browser's view: a remote page-list
   change moves nobody, except off a deleted page. "Copy link to page" is in the page row's menu
   (`PagesPanel.tsx`, viewers too; the link always names its page). Agents get the form in the MCP

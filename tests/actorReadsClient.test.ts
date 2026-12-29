@@ -761,10 +761,15 @@ it('finishes a large page once, prioritizing the new view between batches after 
     held.set(id, { ...frame(id, 'p1', '<p>Frame ' + id + '</p>'), x: i * 2000 })
   }
   const batches: string[][] = []
+  const starts = vi.spyOn(session.startingFrames, 'values')
   vi.stubGlobal('fetch', async (url: string) => {
     const ids = new URL(url, 'https://example.org').searchParams.getAll('frameId')
     batches.push(ids)
-    if (batches.length === 1) useCamera.setState({ viewport: { x: -79 * 2000, y: 0, zoom: 1 } })
+    if (batches.length === 1) {
+      for (const id of ids) session.startingFrames.set(id, performance.now())
+      starts.mockClear()
+      useCamera.setState({ viewport: { x: -79 * 2000, y: 0, zoom: 1 } })
+    }
     return Response.json({
       version: 1,
       views: ids.map((frameId) => ({
@@ -778,20 +783,23 @@ it('finishes a large page once, prioritizing the new view between batches after 
   })
   try {
     await paged()
+    // The next automatic read waits for one of the first designs to appear.
+    await until(() => batches.length && starts.mock.calls.length)
+    expect(batches).toEqual([['0', '1', '2', '3', '4', '5']])
+    session.startingFrames.delete('0')
     await until(() => [...held.keys()].every((id) => frameHtmlReady(useStore.getState(), id)))
-    expect(batches[0]?.[0]).toBe('0')
+    expect(batches[1]).toHaveLength(12)
     expect(batches[1]?.[0]).toBe('79')
     expect(batches.flat().sort()).toEqual([...held.keys()].sort())
     expect(htmlOf('0')).toBe('<p>Frame 0</p>')
   } finally {
+    starts.mockRestore()
     session.dispose()
     useCamera.setState({ viewport: { x: 0, y: 0, zoom: 1 } })
   }
 })
 
-it('paces automatic reads behind starting iframes without blocking a selection or a page switch', async () => {
-  const session = openEditorSession('c1')
-  useStore.setState({ selectedId: null, selectedIds: [] })
+function recordViewRequests() {
   const requests: string[][] = []
   vi.stubGlobal('fetch', async (url: string) => {
     const ids = new URL(url, 'https://example.org').searchParams.getAll('frameId')
@@ -807,6 +815,83 @@ it('paces automatic reads behind starting iframes without blocking a selection o
       })),
     })
   })
+  return requests
+}
+
+it.each([150, 400])('opens a linked frame first in a six-frame batch on a board of %i', async (count) => {
+  const session = openEditorSession('c1')
+  useStore.getState().select(null)
+  held.clear()
+  for (let i = 0; i < count; i++) {
+    const id = String(i)
+    held.set(id, { ...frame(id, 'p1', '<p>' + id + '</p>'), x: i * 2000 })
+  }
+  const requests = recordViewRequests()
+  try {
+    await paged()
+    const target = String(count - 1)
+    useStore.getState().select(target)
+    await until(() => requests.length > 1)
+    expect(requests[0]).toHaveLength(6)
+    expect(requests[0]?.[0]).toBe(target)
+    expect(requests[1]).toHaveLength(12)
+  } finally {
+    session.dispose()
+    useStore.getState().select(null)
+  }
+})
+
+it('keeps full batches for an explicit page read after switching to another large empty page', async () => {
+  const session = openEditorSession('c1')
+  useStore.getState().select(null)
+  held.clear()
+  for (const [page, count] of [
+    ['p1', 24],
+    ['p2', 13],
+  ] as const) {
+    for (let i = 0; i < count; i++) {
+      const id = page + '-' + i
+      held.set(id, frame(id, page, '<p>' + id + '</p>'))
+    }
+  }
+  const requests = recordViewRequests()
+  try {
+    await paged()
+    const first = loadPages(['p1'])
+    useStore.getState().setActivePage('p2')
+    await first
+    expect(requests.map((ids) => ids.length)).toEqual([12, 12])
+    expect(requests.flat().every((id) => id.startsWith('p1-'))).toBe(true)
+    await until(() => requests.length > 2)
+    expect(requests[2]).toHaveLength(6)
+    expect(requests[2]!.every((id) => id.startsWith('p2-'))).toBe(true)
+  } finally {
+    session.dispose()
+  }
+})
+
+it('opens seven visible designs together when six hidden frames share the page', async () => {
+  const session = openEditorSession('c1')
+  useStore.getState().select(null)
+  held.clear()
+  for (let i = 0; i < 13; i++) {
+    const id = String(i)
+    held.set(id, { ...frame(id, 'p1', '<p>' + id + '</p>'), hidden: i >= 7 })
+  }
+  const requests = recordViewRequests()
+  try {
+    await paged()
+    await until(() => requests.length)
+    expect(requests[0]?.slice().sort()).toEqual(['0', '1', '2', '3', '4', '5', '6'])
+  } finally {
+    session.dispose()
+  }
+})
+
+it('paces automatic reads behind starting iframes without blocking a selection or a page switch', async () => {
+  const session = openEditorSession('c1')
+  useStore.setState({ selectedId: null, selectedIds: [] })
+  const requests = recordViewRequests()
   try {
     await paged()
     for (let i = 0; i < 24; i++) session.startingFrames.set('starting-' + i, performance.now())
