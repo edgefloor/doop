@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore as useDraftStore } from 'zustand'
 import type { Frame } from '../../shared/types'
+import { noteRoomHtml } from '../lib/actorReads'
 import { api, ApiError, errorMessage } from '../lib/api'
 import { editorSession, type EditorSession, type HtmlChange, type HtmlSource } from '../lib/editorSession'
 import { beginFrameSave } from '../lib/frameSaves'
@@ -40,6 +41,7 @@ function submit(session: EditorSession, id: string, change: HtmlChange & { base:
     if (!current || current.canvasId !== frame.canvasId || frame.id !== id) return 'missing'
     if (current.updatedAt > frame.updatedAt) return 'stale'
     if (!hasLocalEdit(id) && !state.streams[id]) {
+      if (state.canvas?.frameStore === 'actor') noteRoomHtml(frame)
       if (current.updatedAt < frame.updatedAt) state.upsertFrame(frame)
       // Actor metadata can arrive first, carrying the revision but no HTML.
       // Keep the room's fields and let the store prefer a newer rendering.
@@ -57,14 +59,10 @@ function submit(session: EditorSession, id: string, change: HtmlChange & { base:
         return
       }
       const prior = writes.get(id)
-      const savedFrame = prior
-        ? await api.updateFrame(
-            id,
-            { html: value },
-            base.updatedAt,
-            prior.then(() => base.updatedAt),
-          )
-        : await api.updateFrame(id, { html: value }, base.updatedAt)
+      const savedFrame = await api.updateFrame(id, { html: value }, base.updatedAt, {
+        requireCommit: true,
+        after: prior?.then(() => base.updatedAt),
+      })
       const before = base.html
       // Keystrokes made during this request share this base. A room update,
       // including one already newer than our reply, must never advance it.

@@ -306,13 +306,16 @@ page: [INDEX.md](INDEX.md).
   source against the step and send that frame revision with the write. This protection follows
   a failed Apply through further typing. A peer change stops the step. If an Undo reply is lost
   and the inverse is already present on retry, review keeps a copy without claiming Redo.
+  Actor retries and their HTTP fallback return the current frame. The Inspector can compare
+  that snapshot but cannot use it to advance the save base or claim history. An interrupted
+  Undo requests fresh actor HTML and keeps its step while only metadata is available.
   A late save cannot clear the draft of a frame that has disappeared.
   Closing a review leaves a pending retry running without dismissing another review. If the
   canvas disappears, the not-found screen offers a read-only copy of each remaining draft.
   Links, Back and Forward ask before leaving with dirty HTML. The browser warns on unload.
   Drafts are held only for this visit.
-  Tests in `inspectorAutosave.test.tsx`, `inspectorPageLoading.test.tsx`, `navigate.test.ts` and
-  `inspectorRecovery.browser.test.ts`.
+  Tests in `inspectorAutosave.test.tsx`, `inspectorPageLoading.test.tsx`, `actorReadsClient.test.ts`,
+  `navigate.test.ts` and `inspectorRecovery.browser.test.ts`.
 - Rulers and guides (`src/components/Rulers.tsx`, math in `src/lib/rulers.ts`): ⇧R or the zoom menu
   toggles `<canvas>` rulers docked on the stage's top and left edges (the top bar and the floating
   chrome step in by `RULER_PX`) (remembered under

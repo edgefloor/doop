@@ -100,8 +100,8 @@ it('saves both frames when typing in the next frame before the debounce expires'
   type('B1')
   await tick()
   expect(vi.mocked(api.updateFrame).mock.calls).toEqual([
-    ['a', { html: 'A2' }, 1],
-    ['b', { html: 'B1' }, 1],
+    ['a', { html: 'A2' }, 1, { requireCommit: true }],
+    ['b', { html: 'B1' }, 1, { requireCommit: true }],
   ])
   expect(useFrameSaves.getState().pending).toEqual({})
   expect(editorSession().history.undo).toMatchObject([{ frameId: 'a' }, { frameId: 'b' }])
@@ -138,7 +138,7 @@ it('submits the last edit on close and keeps late failures out of a new visit', 
   show(null)
   openEditorSession('c')
   await tick()
-  expect(api.updateFrame).toHaveBeenCalledWith('a', { html: 'A1' }, 1)
+  expect(api.updateFrame).toHaveBeenCalledWith('a', { html: 'A1' }, 1, { requireCommit: true })
   await act(async () => slow.reject(new Error('old failure')))
   expect(useStore.getState().notice).toBeNull()
   expect(editorSession().history.undo).toEqual([])
@@ -226,7 +226,7 @@ it('protects another edit while focused, retains the rejected draft and never ad
   vi.mocked(api.updateFrame).mockRejectedValueOnce(new ApiError(409, '{}'))
   type('old price + local title')
   await tick()
-  expect(api.updateFrame).toHaveBeenCalledWith('a', { html: 'old price + local title' }, 1)
+  expect(api.updateFrame).toHaveBeenCalledWith('a', { html: 'old price + local title' }, 1, { requireCommit: true })
   expect(editorSession().history.undo).toEqual([])
   expect(container.querySelector('footer')!.textContent).toContain('Unsaved')
   show(null)
@@ -253,7 +253,7 @@ it('retries a failed draft against its original revision after returning to the 
   const retry = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!
   act(() => retry.click())
   await tick()
-  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'local' }, 1)
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'local' }, 1, { requireCommit: true })
   expect(editorSession().history.undo).toEqual([])
   expect(container.textContent).toContain('This frame changed')
 })
@@ -271,8 +271,8 @@ it('recognizes a retry whose reply was lost without claiming a second write or u
     retry.click()
   })
   expect(vi.mocked(api.updateFrame).mock.calls).toEqual([
-    ['a', { html: committed.html }, 1],
-    ['a', { html: committed.html }, 1],
+    ['a', { html: committed.html }, 1, { requireCommit: true }],
+    ['a', { html: committed.html }, 1, { requireCommit: true }],
   ])
   expect(editorSession().htmlDrafts.getState().a).toEqual({ state: 'saved' })
   expect(useStore.getState().canvas?.frames[0]).toMatchObject(committed)
@@ -307,7 +307,7 @@ it('guards the autosave after editing a draft whose confirmed Apply was interrup
   type('Autumn Friday')
   await tick()
   show(null)
-  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Autumn Friday' }, 2)
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Autumn Friday' }, 2, { requireCommit: true })
   const peer = { ...a, html: 'Thursday', updatedAt: 4 }
   useStore.getState().upsertFrame(peer)
   await undo()
@@ -341,7 +341,7 @@ it('accepts the saved HTML after actor metadata arrives at the same revision', a
   await retry
   expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: draft.html, updatedAt: 2, x: 90 })
   await undo()
-  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'first' }, 2)
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'first' }, 2, { requireCommit: true })
 })
 
 async function applyReviewedDraft() {
@@ -358,7 +358,7 @@ async function applyReviewedDraft() {
   expect(draft.remote).toEqual({ html: 'Friday', updatedAt: 2 })
   vi.mocked(api.updateFrame).mockResolvedValueOnce({ ...a, html: 'Autumn Friday', updatedAt: 3 })
   await saveHtmlDraft('a', draft)
-  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Autumn Friday' }, 2)
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Autumn Friday' }, 2, { requireCommit: true })
 }
 
 it('undoes and redoes only the reviewed change, even before room echoes arrive', async () => {
@@ -376,10 +376,10 @@ it('undoes and redoes only the reviewed change, even before room echoes arrive',
     .mockResolvedValueOnce({ ...a, html: 'Friday', updatedAt: 4 })
     .mockResolvedValueOnce({ ...a, html: 'Autumn Friday', updatedAt: 5 })
   await undo()
-  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Friday' }, 3)
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Friday' }, 3, { requireCommit: true })
   expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: 'Friday', updatedAt: 4 })
   await redo()
-  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Autumn Friday' }, 4)
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Autumn Friday' }, 4, { requireCommit: true })
   expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: 'Autumn Friday', updatedAt: 5 })
 })
 
@@ -412,7 +412,7 @@ for (const direction of ['undo', 'redo'] as const) {
     expect(editorSession().history[direction]).toHaveLength(1)
     await replay()
     expect(api.updateFrame).toHaveBeenCalledTimes(2)
-    expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: target }, version)
+    expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: target }, version, { requireCommit: true })
     expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: target, updatedAt: version + 1 })
   })
 
@@ -495,7 +495,7 @@ it('can undo a recovered draft after a move leaves its HTML intact', async () =>
   useStore.getState().upsertFrame(moved)
   vi.mocked(api.updateFrame).mockResolvedValueOnce({ ...moved, html: 'Friday', updatedAt: 5 })
   await undo()
-  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Friday' }, 4)
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Friday' }, 4, { requireCommit: true })
   expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: 'Friday', x: 90 })
 })
 

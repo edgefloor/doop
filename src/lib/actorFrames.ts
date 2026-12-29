@@ -73,7 +73,11 @@ export function editOnActor(
     .then(attempt)
     /* unanswered: once more, under the same id, on a fresh socket (the actor keeps edits by id) */
     .catch((error: unknown) => (error instanceof EditUnanswered ? attempt() : Promise.reject(error)))
-    .catch((error: unknown) => (error instanceof EditConflict ? Promise.reject(error) : fallback(error, requestId)))
+    .catch(async (error: unknown) => {
+      if (error instanceof EditConflict) throw error
+      // The app answers with the frame it holds now, even for an earlier commit.
+      return { frame: await fallback(error, requestId), currentOnly: true }
+    })
   queues.set(frameId, edit)
   void edit
     .finally(() => {
@@ -121,8 +125,8 @@ export async function openActorSocket(
   return { socket, ...(role ? { role } : {}) }
 }
 
-/** A frame as an edit left it; its HTML missing only when the actor could not read it back. */
-export type Edited = EditedFrame
+/** A repeat proves the edit landed, but its frame can already include a peer's next edit. */
+export type Edited = { frame: EditedFrame; currentOnly: boolean }
 
 /** Close the connection (tests). */
 export function resetActorConnection() {
@@ -137,7 +141,7 @@ type Connection = {
   /** stops the ticket request, the socket and the wait for it to open */
   abort: AbortController
 }
-type Pending = { resolve: (frame: Edited) => void; reject: (error: Error) => void }
+type Pending = { resolve: (answer: Edited) => void; reject: (error: Error) => void }
 type Received =
   | { type: 'state_update'; changes: { committed?: FramesEvent | null } }
   | EditError
@@ -164,9 +168,9 @@ function send(
       DEADLINE_MS,
     )
     current.pending.set(requestId, {
-      resolve: (frame) => {
+      resolve: (answer) => {
         clearTimeout(timer)
-        resolve(frame)
+        resolve(answer)
       },
       reject: (error) => {
         clearTimeout(timer)
@@ -231,10 +235,10 @@ function receive(current: Connection, message: Received) {
     return
   }
   if (message.type === 'edited') {
-    const { requestId, frame } = message as EditAnswer
+    const { requestId, frame, repeated } = message as EditAnswer
     const request = settle(current, requestId)
     /* committed, but the frame is gone since: the app API answers that as it would */
-    if (frame) request?.resolve(frame)
+    if (frame) request?.resolve({ frame, currentOnly: !!repeated })
     else request?.reject(new Error('The edited frame is gone'))
     return
   }

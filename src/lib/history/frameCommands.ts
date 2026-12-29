@@ -3,7 +3,7 @@ import type { StackWrite } from '../../../shared/frameStack'
 import { canvasPages } from '../../../shared/pages'
 import type { Frame } from '../../../shared/types'
 import { api, ApiError } from '../api'
-import { actorHtmlCurrent, noteRoomHtml } from '../actorReads'
+import { actorHtmlCurrent, noteRoomHtml, rereadFrames } from '../actorReads'
 import { frameHtmlReady } from '../pages'
 import { hasLocalEdit } from '../localEdits'
 import { remapFrameTargets } from '../../../shared/prototype'
@@ -208,29 +208,28 @@ async function applyRecoveredHtml(e: Command<'update'>, direction: Direction) {
   function changed() {
     const live = useStore.getState()
     const current = live.canvas?.frames.find((f) => f.id === e.frameId)
+    if (e.recoveredHtml !== 'unconfirmed' || !current || typeof e.after.html !== 'string') {
+      changedNotice(direction)
+      return null
+    }
+    // Room metadata may advance ahead of the actual HTML. The old source
+    // can't tell us whether the interrupted write landed.
     if (
-      e.recoveredHtml === 'unconfirmed' &&
-      direction === 'undo' &&
-      current &&
-      current.html === target.html &&
-      typeof source.html === 'string'
-    ) {
-      // Retain the step until a trustworthy comparison can be shown.
-      if (
-        session.htmlDrafts.getState()[e.frameId]?.state === 'dirty' ||
-        live.streams[e.frameId] ||
-        !frameHtmlReady(live, e.frameId) ||
-        !actorHtmlCurrent(current) ||
-        hasLocalEdit(e.frameId)
-      )
-        throw new Error('Cannot compare recovered HTML yet')
+      live.streams[e.frameId] ||
+      !frameHtmlReady(live, e.frameId) ||
+      !actorHtmlCurrent(current) ||
+      hasLocalEdit(e.frameId)
+    )
+      throw new Error('Cannot compare recovered HTML yet')
+    if (current.html !== e.after.html) {
+      if (session.htmlDrafts.getState()[e.frameId]?.state === 'dirty') throw new Error('Draft already in review')
       const remote = { html: current.html, updatedAt: current.updatedAt }
       live.pushNotice(t('inspector.htmlConflict'))
       session.htmlDrafts.setState({
         [e.frameId]: {
           state: 'dirty',
           name: current.name,
-          html: source.html,
+          html: e.after.html,
           base: remote,
           remote,
           failure: 'conflict',
@@ -270,7 +269,7 @@ async function applyRecoveredHtml(e: Command<'update'>, direction: Direction) {
   }
 
   try {
-    const saved = await api.updateFrame(e.frameId, target, frame.updatedAt)
+    const saved = await api.updateFrame(e.frameId, target, frame.updatedAt, { requireCommit: true })
     if (session.disposed) return null
     receive(saved)
     target.html = saved.html
@@ -282,11 +281,14 @@ async function applyRecoveredHtml(e: Command<'update'>, direction: Direction) {
     if (!isConflict(error)) {
       if (!(error instanceof ApiError) || error.status >= 500 || error.status === 429 || error.status === 408) {
         e.recoveredHtml = 'unconfirmed'
+        // Our own committed event won't trigger a read if its answer was lost.
+        rereadFrames([e.frameId])
         throw error
       }
       useStore.getState().pushNotice(t('inspector.saveFailed'))
       return null
     }
+    if (error instanceof ApiError && error.body.currentOnly) e.recoveredHtml = 'unconfirmed'
     const remote = conflictFrame(error)
     if (remote) receive(remote)
     return changed()
