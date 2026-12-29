@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { locatePresence } from '../src/lib/locate'
-import { taskFrameId } from '../src/lib/taskFrame'
+import { locatePresence, taskFrameId } from '../src/lib/locate'
 import { useStore } from '../src/lib/store'
 import type { Canvas, Presence } from '../shared/types'
 
@@ -72,4 +71,14 @@ describe('agents sharing a name', () => {
     const streaming = seed({ presences: { [ana.clientId]: ana, [ben.clientId]: ben }, streams })
     expect(taskFrameId(task('mcp:ben'), streaming)).toBe('f2')
   })
+})
+
+it('keeps task links on their own work while Follow moves to the next frame', () => {
+  const task = { id: 't', agentName: 'Claude', status: 'working', startedAt: 1, color: '#000' }
+  const s = seed({ presences: {}, streams: { f2: { name: 'Claude', color: '#000' } } })
+  expect(taskFrameId(task, s)).toBe('f2')
+  expect(taskFrameId({ ...task, frameIds: ['f1', 'deleted'] }, s)).toBe('f1')
+  expect(locatePresence(agent, s)).toEqual({ frameId: 'f2' })
+  expect(taskFrameId({ ...task, failedAt: 2 }, s)).toBeUndefined()
+  expect(taskFrameId({ ...task, endedAt: 2 }, s)).toBeUndefined()
 })

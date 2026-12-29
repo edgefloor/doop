@@ -73,6 +73,16 @@ describe('follow state', () => {
     expect(useStore.getState().peerViewports.p1).toBeUndefined()
   })
 
+  it('replaces stale pointer packets with the cursor from the room snapshot', () => {
+    const s = useStore.getState()
+    s.setPresences([peer])
+    s.setCursor(peer.clientId, 20, 40)
+    s.setPresences([{ ...peer, cursor: { x: 10, y: 30 } }])
+    expect(useStore.getState().cursors.p1).toEqual({ x: 10, y: 30 })
+    s.setPresences([peer])
+    expect(useStore.getState().cursors.p1).toBeUndefined()
+  })
+
   it('seeds a peer camera from the roster and drops it on a fresh roster', () => {
     const s = useStore.getState()
     s.setPresences([{ ...peer, viewport: { x: 1, y: 2, zoom: 1, width: 800, height: 600 } }])

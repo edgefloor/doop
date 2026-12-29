@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import { canEditOpenCanvas, useStore, type PanelTab } from '../lib/store'
+import { agentActivity } from '../lib/agentActivity'
 import { useOpenThreadCount } from '../lib/comments'
 import { navigate } from '../lib/navigate'
 import { cn } from '@/lib/utils'
@@ -171,7 +172,7 @@ function PanelTabButtons({
   tooltipSide?: 'left' | 'bottom'
 }) {
   const t = useT()
-  const working = useStore((s) => s.tasks.filter((t) => t.agentName && !t.endedAt && !t.failedAt).length)
+  const working = useStore((s) => agentActivity(s).agentCount)
   const proposalPending = useStore((s) => s.proposals.some((p) => p.status === 'pending'))
   const openThreads = useOpenThreadCount()
   const canEdit = useStore(canEditOpenCanvas)

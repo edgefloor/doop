@@ -47,6 +47,7 @@ interface SharedToolContext {
   /** the canvas is read for reference while the agent designs on another (a Orbit run reading past its own) */
   reference?: boolean
   automated?: boolean
+  previewUpload?: boolean
 }
 
 type SharedToolOutcome =
@@ -56,6 +57,7 @@ type SharedToolOutcome =
       data: string | Record<string, unknown>
       /** What a run that made the call delivered (server/resident.ts `deliveredWork`): the call changed how the canvas
        *  is organised (its name, its pages), or wrote this many tokens. */
+      preview?: Buffer
       arranged?: boolean
       deletedFrame?: string
       tokenWrites?: number
@@ -157,12 +159,12 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
   },
   upload_asset: {
     access: 'edit',
-    async run({ source_url, data }, { canvas, actor, userId, surface }) {
+    async run({ source_url, data }, { canvas, actor, userId, surface, previewUpload }) {
       if (surface === 'resident' && (!source_url || !userId))
         return { ok: false, error: 'A signed-in requester and a public image URL are required.' }
       const limited = takeUploadSlot(userId ?? actor.name)
       if (limited) return { ok: false, error: limited }
-      return uploadImage(canvas.id, userId, actor.name, { source_url, data })
+      return uploadImage(canvas.id, userId, actor.name, { source_url, data, preview: previewUpload })
     },
   },
   delete_frame: {

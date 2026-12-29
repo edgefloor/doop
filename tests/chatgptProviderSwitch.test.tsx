@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   accounts: vi.fn(),
+  models: vi.fn(),
+  model: vi.fn(),
+  effort: vi.fn(),
   authorize: vi.fn(),
   device: vi.fn(),
   status: vi.fn(),
@@ -15,7 +18,9 @@ vi.mock('../src/lib/auth', () => ({ authClient: { useSession: () => ({ data: { u
 vi.mock('../src/lib/api', () => ({
   api: {
     modelAccounts: mocks.accounts,
-    agentModels: async () => ({ models: [], live: false }),
+    agentModels: mocks.models,
+    setAgentModel: mocks.model,
+    setAgentEffort: mocks.effort,
     chatgptAuthorize: mocks.authorize,
     startDeviceAuth: mocks.device,
     deviceAuthStatus: mocks.status,
@@ -77,6 +82,7 @@ beforeEach(async () => {
   vi.useFakeTimers()
   vi.spyOn(window, 'open').mockReturnValue(null)
   mocks.accounts.mockResolvedValue(keyOnly)
+  mocks.models.mockResolvedValue({ models: [], live: false })
   mocks.authorize.mockResolvedValue({ url: 'https://example.test/authorize', catching: false })
   mocks.device.mockResolvedValue({
     status: 'pending',
@@ -108,6 +114,47 @@ it('offers Connect on every unconnected row, and no Use instead anywhere', () =>
     'true',
   )
   expect(keyRow.querySelector('[aria-label="More for OpenAI API key"]')).not.toBeNull()
+})
+
+it('keeps the live menu and its effort scale when saving preferences', async () => {
+  const picked = (model: string, effort: string) => ({
+    ...keyOnly,
+    accounts: [{ ...keyOnly.accounts[0], model, effort }],
+  })
+  mocks.accounts.mockResolvedValue(picked('first', 'high'))
+  mocks.models.mockClear().mockResolvedValue({
+    live: true,
+    models: [
+      { id: 'first', name: 'Live One', efforts: ['medium', 'high'] },
+      { id: 'second', name: 'Live Two', efforts: ['medium', 'high'] },
+    ],
+  })
+  mocks.effort.mockResolvedValue(picked('first', 'medium'))
+  mocks.model.mockResolvedValue(picked('second', 'medium'))
+  await act(async () => root.render(<ModelAccountPanel key="live" />))
+  const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Model for OpenAI API key"]')!
+  expect(trigger.textContent).toContain('Live One')
+  act(() => {
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
+  })
+  const slider = document.querySelector<HTMLInputElement>('input[type="range"]')!
+  expect(slider.max).toBe('1')
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '0')
+    slider.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    slider.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }))
+  })
+  expect(mocks.effort).toHaveBeenCalledWith('openai-key', 'medium')
+  expect(slider.getAttribute('aria-valuetext')).toBe('Medium')
+  expect(slider.max).toBe('1')
+  const items = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+  expect(items.map((item) => item.textContent)).toEqual(['Live One', 'Live Two'])
+  await act(async () => items[1]!.click())
+  expect(mocks.model).toHaveBeenCalledWith('openai-key', 'second')
+  expect(trigger.textContent).toContain('Live Two')
+  expect(mocks.models).toHaveBeenCalledExactlyOnceWith('openai-key')
 })
 
 it('stops polling when device sign-in is cancelled', async () => {

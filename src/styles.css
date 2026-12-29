@@ -1272,6 +1272,27 @@ body[data-panel-resizing] * {
   }
 }
 
+/* Measure what remains above the composer, including when the keyboard
+   opens. In a short sheet let the reader switch between history and chat
+   instead of squeezing both into partial rows. */
+.mobile-agent-chat {
+  container: agent-chat / size;
+}
+@container agent-chat (height >= 220px) {
+  .mobile-single-task-toggle {
+    display: none;
+  }
+}
+@container agent-chat (height < 220px) {
+  .mobile-recent-tasks[data-expanded='false'] .mobile-task-rows,
+  .mobile-recent-tasks[data-expanded='true'] + section {
+    display: none;
+  }
+  .mobile-recent-tasks[data-expanded='true'] {
+    max-height: 100%;
+  }
+}
+
 /* Renaming only needs the title and keyboard. Keep the toolbars from
    floating across the drawing as a mobile browser opens its keyboard. */
 .canvas-paper:has([data-title-input]:focus) [data-canvas-tools] {

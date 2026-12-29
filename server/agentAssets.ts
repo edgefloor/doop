@@ -1,4 +1,5 @@
 import { frameExportSize } from '../shared/frameRotation.ts'
+import sharp from 'sharp'
 import {
   DEFAULT_EXPORT_SCALE,
   exportPixelSize,
@@ -15,7 +16,7 @@ export async function uploadImage(
   canvasId: string,
   ownerId: string | undefined,
   uploadedBy: string,
-  input: { data?: string; source_url?: string },
+  input: { data?: string; source_url?: string; preview?: boolean },
 ) {
   try {
     const cap = uploadCap({ canvasId, userId: ownerId })
@@ -24,10 +25,25 @@ export async function uploadImage(
       : await assets.fetchRemote(input.source_url!, cap.bytes)
     const asset = await assets.createAsset(buf, { canvasId, ownerId, uploadedBy }, cap)
     const url = `${env.BETTER_AUTH_URL}/a/${asset.id}.${asset.ext}`
+    // A vision run can judge the image from the bytes already in hand.
+    // Preview failure leaves the successful upload usable.
+    const preview =
+      input.preview && assets.isDescribableImage(asset.mime)
+        ? await sharp(buf, { limitInputPixels: 64_000_000, animated: false })
+            .autoOrient()
+            .resize(420, 420, { fit: 'inside', withoutEnlargement: true })
+            .flatten({ background: '#eeeeee' })
+            .jpeg({ quality: 84 })
+            .timeout({ seconds: 3 })
+            .toBuffer()
+            .catch(() => undefined)
+        : undefined
     return {
       ok: true as const,
+      ...(preview && { preview }),
       data: {
         ok: true,
+        asset_id: asset.id,
         url,
         mime: asset.mime,
         size_bytes: asset.size,

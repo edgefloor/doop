@@ -151,6 +151,13 @@ export function createToolContext(owner?: string, ownerId?: string, clientName?:
     noFrame,
     withFeedback,
     withFeedbackNotice,
+    // Searches can run without a canvas. Check the caller's role before
+    // appending feedback from an optional canvas to the search results.
+    async withSearchNotice<T extends ToolContent>(result: T, canvasId?: string, agentName?: string) {
+      if (!canvasId) return result
+      await roleOn(canvasId)
+      return withFeedbackNotice(result, canvasId, actorFrom(agentName))
+    },
     withStatusNudge,
     arrive,
     sharedHandler,

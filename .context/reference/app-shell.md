@@ -77,7 +77,8 @@ page: [INDEX.md](INDEX.md).
   as a normal editable frame in the selected destination without needing an agent. If the
   frame request fails, Retry checks the same canvas and only writes if it is still empty. Import
   opens the chosen source on a new canvas via `?import=<source>`.
-  Ask Orbit or ⌘/ reveals `HomeHero.tsx`. The open preference syncs across tabs under
+  The Ask Orbit button uses a static `OrbitMark`. Click it or press ⌘/ to reveal `HomeHero.tsx`.
+  The open preference syncs across tabs under
   `tondo.home.prompt-box-hidden` and in Settings → General. Unsent briefs stay in session storage
   per account and scope. With no available allowance or model the composer offers connection setup.
   Sending creates a canvas named from the brief (`src/lib/homePrompt.ts`), queues the requested

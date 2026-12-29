@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { isImportWriteFailure } from '../../canvasWrites.ts'
-import { viewWebsite } from '../../website.ts'
+import { viewWebsite, websiteSummary } from '../../website.ts'
 import { createImportedWebpageFrame } from '../../webpageImport.ts'
 import { normalizeImportUrl } from '../../importer.ts'
 import { websiteAccessErrorMessage } from '../../websiteAccess.ts'
@@ -19,7 +19,7 @@ export function registerWebsiteTools(server: McpServer, ctx: ToolContext): void 
     {
       title: 'View a website',
       description:
-        'Read-only inspection of a public web page: acquires its current HTML and returns a locally rendered desktop screenshot plus visible text without changing the canvas. Use it to study real copy, structure and branding. When the page should appear on the canvas as an editable source frame, use import_webpage instead.',
+        'Read-only inspection of a public web page: acquires its current HTML and returns a locally rendered desktop screenshot, visible text and same-origin image candidates with links without changing the canvas. Use it to study real copy, structure and branding. When the page should appear on the canvas as an editable source frame, use import_webpage instead.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.view_website,
@@ -35,13 +35,7 @@ export function registerWebsiteTools(server: McpServer, ctx: ToolContext): void 
             { type: 'image' as const, data: site.screenshot.toString('base64'), mimeType: 'image/jpeg' },
             {
               type: 'text' as const,
-              text:
-                `${site.title || site.finalUrl} — ${site.finalUrl}` +
-                (site.description ? `\nMeta description: ${site.description}` : '') +
-                (site.shotCropped
-                  ? `\nNote: the page is ${site.pageHeight}px tall — the screenshot shows only the top portion.`
-                  : '') +
-                `\n\nVisible page text${site.textTruncated ? ' (truncated)' : ''}:\n${site.text}`,
+              text: websiteSummary(site),
             },
           ],
         }

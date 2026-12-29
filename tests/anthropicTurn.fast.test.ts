@@ -94,7 +94,9 @@ afterAll(() => server.close())
 
 describe('runAnthropicTurn', () => {
   it('streams a 32k-token turn (a non-streaming request that size is refused by the SDK)', async () => {
+    const tools: string[] = []
     const result = await runAnthropicTurn(client, 'fake', {
+      onToolStart: (name) => tools.push(name),
       system: [{ text: 'You are the recon model.', cache: true }],
       tools: [],
       messages: [{ role: 'user', content: 'Reconstruct the settings screen.' }],
@@ -103,6 +105,7 @@ describe('runAnthropicTurn', () => {
     expect(requests.at(-1)).toMatchObject({ stream: true, max_tokens: 32_000 })
     expect(result.stop_reason).toBe('tool_use')
     expect(result.content).toEqual(CONTENT)
+    expect(tools).toEqual(['request_files'])
   })
 
   it('moves a breakpoint with tool turns without exceeding the four-slot limit', async () => {

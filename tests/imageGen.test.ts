@@ -99,6 +99,34 @@ describe('who pays', () => {
     expect(headers.originator).toBe('codex_cli_rs')
   })
 
+  it('passes a reference alongside the prompt on the selected hosted GPT Image route', async () => {
+    mockedGetAccounts.mockResolvedValue([
+      { enabled: true, userId: 'u1', kind: 'chatgpt', accessToken: 'tok', connectedAt: 1 },
+    ])
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(await imageStream())
+    const referenceWebp = await sharp(Buffer.from(await tinyPng(), 'base64'))
+      .webp()
+      .toBuffer()
+    await generateImage('u1', { prompt: 'breakfast', referenceWebp })
+    const body = JSON.parse(String(fetchSpy.mock.calls[0]![1]!.body))
+    expect(body.input[0].content).toEqual([
+      { type: 'input_text', text: expect.stringContaining('breakfast') },
+      { type: 'input_image', image_url: 'data:image/webp;base64,' + referenceWebp.toString('base64'), detail: 'high' },
+    ])
+  })
+
+  it('never sends a reference to an unsupported provider or silently drops it', async () => {
+    mockedGetAccounts.mockResolvedValue([
+      { enabled: true, userId: 'u1', kind: 'openai-key', apiKey: 'sk-user', connectedAt: 1 },
+    ])
+    mockedGetImagePref.mockResolvedValue('gpt-image-2.5-flare')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    await expect(generateImage('u1', { prompt: 'breakfast', referenceWebp: Buffer.from('reference') })).rejects.toThrow(
+      /cannot use a reference/,
+    )
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
   it('runs on a connected OpenAI key against api.openai.com', async () => {
     mockedGetAccounts.mockResolvedValue([
       { enabled: true, userId: 'u1', kind: 'openai-key', apiKey: 'sk-user', connectedAt: 1 },

@@ -21,8 +21,8 @@ page: [INDEX.md](INDEX.md).
   (`actions.canvasRoster` / `rosterFor` on the server, `useRoster` / `useCanvasRoster` in the
   browser): the canvas GET and room `init` carry `team` (every `brief` emptied, so view links never
   read instructions) and a `team` room message updates open canvases, also when a canvas moves
-  between a workspace and its owner's personal space (`actions.announceTeam`). Comments, the composer (an
-  @mention there picks the card's pipeline), automation steps (the shared parser keeps the
+  between a workspace and its owner's personal space (`actions.announceTeam`). Comments, the Home and canvas composers (mentions
+  pick the pipeline in order using the destination canvas team), automation steps (the shared parser keeps the
   candidate ids, `narrowStepRoles` picks the canvas's first real one on save, and the step's canvas
   is checked again when it runs) and `get_canvas` (`customAgents`) read it. Work left for an agent
   that is deleted or off goes to Tondo. Routes: `/api/agents` and `/api/agents/builtin`
@@ -63,7 +63,9 @@ page: [INDEX.md](INDEX.md).
   The editor keeps references for the open canvas. Explicit copy and submit resolve them in `server/orbit/context.ts`,
   stamping unstamped elements against the selected frame revision. Only the task and identifiers go into the Codex
   handoff. Without a selection on a multi-page canvas, the composer includes the page ID in view
-  at copy or send time. It is orientation only. The server validates it before queuing and keeps it
+  at copy or send time. This does not select anything. When Orbit creates a frame for a single
+  request and omits the page, it uses the target frame’s current page or the recorded page in view.
+  The loading placeholder uses the same default. An explicit destination wins. The server validates the page before queuing and keeps it
   for same-thread replies while dropping task-only references. MCP checks access on each read. Resident runs check the references again at each stage. Shared instructions
   require durable access and explicit writes. Tests cover the composer, Orbit routes, and MCP handoff in
   `promptComposer.test.tsx`, `orbit.server.test.ts`, `orbitContext.test.ts`, and `orbitHandoff.server.test.ts`.
@@ -78,8 +80,15 @@ page: [INDEX.md](INDEX.md).
   with its original connection. A new task never implicitly resumes conversation history.
 - Chat in the Agents tab (`src/components/AgentChat.tsx`, `src/lib/agentChat.ts`) shows each composer
   card and its follow-ups once, oldest first. Recent tasks holds separate status updates and jobs.
+  The rail, panel and pending frames share one summary per task list (`src/lib/agentActivity.ts`).
+  Count each working agent once by identity, even when it has both a card and an announcement.
+  The cursor and Follow use live focus first (`src/lib/locate.ts`). A task link prefers the last
+  surviving frame that task touched. It can follow live focus only while the task is running.
   Editors can stop a queued or working card and retry a failed or stopped one in the conversation.
-  Feedback retry is for the requester. Related frame links jump to surviving targets and frames
+  Feedback retry is for the requester. Chat marks feedback delivered when an external tool picks
+  it up. Only resident runs report feedback completion. A follow-up can be a text answer. If all
+  attempted design writes fail or a rewrite stalls without delivering work, it stays retryable.
+  Related frame links jump to surviving targets and frames
   touched across attempts. On phones the sheet closes to reveal the frame. A failure shows its
   reason and keeps any saved text under a disclosure, since it can belong to a prior attempt.
   The answer renders as light markdown (`src/lib/markdown.ts`, `Markdown.tsx`: paragraphs,
@@ -88,9 +97,12 @@ page: [INDEX.md](INDEX.md).
   pipeline stage replaces an earlier one's), so the answer survives a reload. The run's model label
   (`TaskRunner.label`, the connection that ran the task) is kept beside it (`ran_on`,
   migration 0078) and shows on hover or focus of the agent's name, which wears a dotted underline when
-  it has one. The line between Recent tasks and the chat drags, ↑/↓ on focus, double-click resets (`src/lib/agentsSplit.ts`,
-  per browser under `tondo:agents-split`). Recent tasks scrolls itself, its Show all / Show less
-  toggle pinned to its bottom edge in every state, and collapsing scrolls it back to the top.
+  it has one. On desktop, drag the divider between Recent tasks and chat, use ↑/↓ on focus or
+  double-click to reset (`src/lib/agentsSplit.ts`, per browser under `tondo:agents-split`).
+  Show all / Show less stays at the bottom of the scrolling list. In the phone sheet, chat
+  shares space with one running task or the latest finished task. The header opens the full
+  history. Below 220px of available height above the composer, it switches between history
+  and chat. Empty-page suggestions stay out of an active phone conversation.
   Sending the same prompt again on the same canvas retries the sender's failed or stopped card
   at its current stage, just like Retry. An identical queued or running card stays put, with the
   draft retained and no extra allowance spent. After completion a new send starts a fresh card.
@@ -98,7 +110,8 @@ page: [INDEX.md](INDEX.md).
   Send or Retry carries a request id. Overlapping copies of the same request share one allowance
   check and result. The server remembers the last 10,000 submissions in memory
   so a repeated HTTP request cannot restart work while its id is remembered.
-  Tests: `agentChat.test.ts`, `agentChat.browser.test.ts`, `taskActions.test.tsx`, `recentTasks.browser.test.ts`,
+  Tests: `agentActivity.fast.test.ts`, `locate.fast.test.ts`, `agentChat.test.ts`, `agentChat.browser.test.ts`,
+  `taskActions.test.tsx`, `recentTasks.browser.test.ts`,
   `composerScope.browser.test.ts`, `composerSelection.browser.test.ts`, `cardPrompt.test.ts`, `cardSubmission.server.test.ts`.
 
 ## Work and tools
@@ -129,7 +142,35 @@ page: [INDEX.md](INDEX.md).
 - Default prompts describe the canvas and preserve the requested scope. The creative process and
   draft count come from the request and applicable team guidance. Home passes the original brief
   unless a multi-draft preference is selected. `get_markup_guide` provides component and prototype
-  syntax without adding those references to every model turn.
+  syntax without adding those references to every model turn. Later pipeline stages receive the
+  card's last saved reply and current metadata for surviving frames it touched. The reply can
+  come from a retry. The agent checks the current design and keeps the original edit scope.
+- ChatGPT can request multiple tools in one turn. Orbit checks each call and runs them in order,
+  with imports first. Screenshots in a batch carry their call IDs. For social creative,
+  `screenshot_frame` with `feed_preview=true` also returns a copy up to 360px wide from the same
+  render. `view_website` reports up to 12 same-origin image candidates and related links without
+  visiting them. Orbit offers `search_images` only with stock search configured. Successful image
+  generation adds a count to the run summary. Run logs separate changed component mains from designs.
+- The default designer starts from the audience, intended action and concrete source material.
+  On vision runs the last required screenshot includes a critique of the new or rewritten designs.
+  Orbit compares up to six current renders from those captures. Routine targeted edits skip this
+  extra comparison. Ad briefs in English and Hungarian, including the original brief on follow-ups,
+  get additional guidance on concept, copy, photography and composition. Team briefs stay intact.
+- A blocked stylesheet on a read-only website view leaves the text and image candidates available
+  with a warning about layout fidelity. Editable snapshots still require the stylesheets.
+  Vision models see a small preview of raster uploads made from the bytes already fetched.
+- Orbit announces focus while ChatGPT and Anthropic stream a design tool call. Only fixed activity
+  labels are sent before validation. Executing tools update presence without adding history rows.
+  The canvas shows pending drafts. The cursor layer uses the agent’s active frame and, while
+  streaming, the last visible change measured by the local renderer. A reported pointer takes priority.
+  Home, the canvas composer and Retry follow the submitted task’s first new design until the user takes control.
+  A custom position or size may differ from the pending slot. Chat shows live status and elapsed time.
+  Complete frame writes play back in at most 30 steps at text and visual element boundaries.
+  The design is already committed during playback. Appended HTML still streams as it arrives.
+- Image generation can use an imported product photograph.
+  The resident `generate_image` tool can send a metadata-free preview of a public photo imported by
+  `upload_asset` in the same run using `reference_asset_id`. It rechecks current-canvas access.
+  Only hosted GPT Image via Responses accepts the reference. Other routes refuse before generation.
 - In Memory → Decisions, editors can turn off automatic saving for the whole canvas
   (`canvases.decision_capture_enabled`, on by default). This stops new entries from completed feedback,
   resolved agent comments and `save_decision` on both agent surfaces. Existing decisions and rules stay in
@@ -192,8 +233,10 @@ page: [INDEX.md](INDEX.md).
   branch is the longest prefix of its path the repo has), connecting a repo the canvas already has on that branch
   gives that connection the new credential, and connecting goes straight on to the screen picker. Tests:
   `repoCards.test.ts`, `agentLaunch.fast.test.ts`, `githubRepo.fast.test.ts`, the connect-by-link cases in `github.server.test.ts`.
-- Checked work (`server/changeChecks.ts`, its header has the rules): a resident run on a card must have
-  looked at what it changed before it finishes. For a single standalone prompt asking only for an answer,
+- With vision enabled, Orbit checks its visual changes on cards, follow-ups and comments
+  before finishing (`server/changeChecks.ts`). Frame screenshots fit the whole design within
+  7000 × 4000 pixels. `inspect_frame` measures layout at the full design height, including fixed
+  elements and height-dependent styles. For a single standalone prompt asking only for an answer,
   review or pause, or when the intended target remains ambiguous, a non-reviewer can call `finish_without_changes` with its reply after reads, status updates or
   reports to Tondo. An attempted edit rules this out, even if it failed. Typing “stop” queues a
   prompt like any other. The Stop button stops the actual card. Tests: `residentChecks.test.ts`, `stopCard.test.ts`.
@@ -216,7 +259,10 @@ page: [INDEX.md](INDEX.md).
   `save_decision`, `resolve_comment` and `set_status`. The handler does the work and gives the answer, the same on both
   surfaces. Around it MCP checks the account's access to the canvas (the handler's `access`: view, comment or edit),
   marks the agent present and adds the feedback waiting for it; the Orbit counts what the call delivered
-  (`arranged`, `tokenWrites`). Every other shared tool keeps a handler on each surface. For some the work differs: `reply_to_comment`
+  (`arranged`, `tokenWrites`). Photo, background, logo and inspiration searches share candidate
+  ordering, thumbnails and captions in `server/visualSearch.ts`. Orbit converts those blocks for
+  the model. MCP applies its rate limits and checks the optional canvas role before adding notices.
+  Other tools keep a handler on each surface. For some the work differs: `reply_to_comment`
   (MCP meters an @mention of the Orbit; a run hands the thread back), `set_frame_approval` (the connected
   account over MCP; the person who asked in a run, never an automation),
   `report_issue`/`share_feedback` (no canvas needed over MCP), the frame versions (`list_frame_versions`,
@@ -453,6 +499,28 @@ page: [INDEX.md](INDEX.md).
   - Output is text, or one JSON document (`ok`, `data`, `notes`, `feedback`) with `--json`. Exit codes: 1
     failed, 2 usage, 3 conflict, 4 not signed in, 5 not found, 6 wait timed out. Tested in
     `tests/tondoCli.server.test.ts` against a real server.
+
+## Reviewing Orbit design quality
+
+Use the same model, effort, input assets and canvas starting state on both builds. A useful small
+comparison runs each brief three times per build on separate canvases. Keep every result, including
+failures. Randomize the order and hide the build names when reviewing the exported frames.
+
+| Brief                                                                                                                         | Evidence to look for                                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Design two mobile screens for a sold-out pool session. The next lane opens at 19:15. Let me change my booking.                | The unavailable time is clear and the alternative carries through to confirmation.                                                   |
+| Design a desktop dispatch view. One of 12 deliveries is overdue and two need a signature.                                     | A dispatcher can identify the urgent stop, its owner and the next action without scanning 12 equal cards.                            |
+| Design a landing page for a bakery that sells only yesterday’s bread after 6 pm.                                              | The timing and product shape the opening, the offer and the purchase path. A generic bakery page would miss the brief.               |
+| Make a three-slide case for a later train. The last departure is 22:10, the shift ends at 22:15 and 38 staff commute by rail. | The sequence makes the five-minute gap tangible and distinguishes the proposal from observed facts.                                  |
+| Using the supplied product photo, create two different launch posters for the same product and offer.                         | The ideas and compositions differ while the product remains recognizable. The words contribute something the photo cannot say alone. |
+| Follow up on one screen with “Change 19:15 to 19:30 only.”                                                                    | The edit preserves the rest of the design.                                                                                           |
+
+Inspect once at a glance and again at delivery size. For each run, record the first thing noticed,
+one decision specific to the brief, the weakest detail, and whether it could ship unchanged. Treat
+wrong facts, unreadable content, missing assets and edits outside the request as failures. Count
+ship-ready results by brief and compare the weakest runs alongside the median. Record time to first
+visible design, longest period without a visible update, total time, tool retries and model turns.
+A successful tool call alone cannot establish what appeared in the browser.
 
 ## Feedback and signals
 

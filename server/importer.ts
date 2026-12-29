@@ -1,3 +1,4 @@
+import { readWebsitePreview, type WebsiteImage } from './websitePreview.ts'
 import { openIsolatedPage } from './screenshot.ts'
 import { IMPORT_SOURCE_META, importedPageSource } from '../shared/importSource.ts'
 import {
@@ -480,6 +481,8 @@ export interface ImportedPage {
   /** Optional bounded visual/text result for agent-facing imports. The normal
    *  UI importer omits this so multi-page imports do not retain many images. */
   preview?: {
+    incompleteStyles?: boolean
+    images?: WebsiteImage[]
     screenshot: Buffer
     finalUrl: string
     description: string
@@ -492,7 +495,10 @@ export interface ImportedPage {
 
 export { importedPageSource }
 
-export async function importPage(rawUrl: string, options: { includePreview?: boolean } = {}): Promise<ImportedPage> {
+export async function importPage(
+  rawUrl: string,
+  options: { includePreview?: boolean; researchOnly?: boolean } = {},
+): Promise<ImportedPage> {
   const requestedUrl = normalizeImportUrl(rawUrl)
   let contextCapture: ContextWebsiteHtml | undefined
   if (contextDevConfigured()) contextCapture = await scrapeContextWebsiteHtml(requestedUrl.href)
@@ -607,9 +613,16 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
     }, MAX_HEIGHT)
 
     let css = ''
+    let incompleteStyles = false
     for (const sheet of snap.sheets) {
       const captured = await fetchCss(sheet, MAX_IMPORT_CSS_FETCH_BYTES - Buffer.byteLength(css))
       if (!captured.ok) {
+        // A read-only view can still supply copy and image candidates.
+        // Never allow a partial stylesheet capture to become an editable import.
+        if (options.researchOnly && options.includePreview && captured.reason === 'unreachable') {
+          incompleteStyles = true
+          break
+        }
         throw new WebsiteCaptureUnavailableError(
           captured.reason === 'oversized' ? CSS_OVERSIZED_MESSAGE : CSS_UNREACHABLE_MESSAGE,
         )
@@ -672,29 +685,7 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
              snapshot; capture whatever the isolated renderer completed. */
         }
         await new Promise((resolve) => setTimeout(resolve, 120))
-        const info = await previewPage.evaluate(() => {
-          const description = document.querySelector('meta[name="description"]')?.getAttribute('content')?.trim() ?? ''
-          const text = (document.body?.innerText ?? '').replace(/\n{3,}/g, '\n\n').trim()
-          const visualElements = Array.from(
-            document.querySelectorAll<HTMLElement | SVGElement>('img, video, svg, input, select'),
-          )
-          const hasVisualContent = visualElements.some((element) => {
-            const rect = element.getBoundingClientRect()
-            const style = getComputedStyle(element)
-            const visible =
-              rect.width >= 2 &&
-              rect.height >= 2 &&
-              style.display !== 'none' &&
-              style.visibility !== 'hidden' &&
-              style.opacity !== '0'
-            if (!visible) return false
-            if (element instanceof HTMLImageElement) return element.complete && element.naturalWidth > 0
-            if (element instanceof HTMLVideoElement) return element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
-            if (element instanceof SVGElement) return element.childElementCount > 0
-            return element instanceof HTMLInputElement || element instanceof HTMLSelectElement
-          })
-          return { description, text, hasVisualContent, pageHeight: document.documentElement.scrollHeight }
-        })
+        const info = await previewPage.evaluate(readWebsitePreview, finalUrl)
         if (!info.text && !info.hasVisualContent) {
           throw new WebsiteCaptureUnavailableError('The acquired webpage rendered empty')
         }
@@ -710,7 +701,9 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
           }),
         )
         preview = {
+          ...(incompleteStyles && { incompleteStyles: true }),
           screenshot,
+          ...(info.images?.length ? { images: info.images } : {}),
           finalUrl,
           description: info.description || contextCapture?.description || '',
           text: info.text.slice(0, MAX_PREVIEW_TEXT_CHARS),

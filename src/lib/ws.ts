@@ -18,7 +18,7 @@ import {
   startActorReads,
   stopActorReads,
 } from './actorReads'
-import { useStore } from './store'
+import { canEditOpenCanvas, useStore } from './store'
 import { readCanvasLayout } from '../hooks/use-mobile'
 import { noteTheirSave } from './theirSaves'
 
@@ -90,6 +90,8 @@ export function disconnect() {
   cancelRetry()
   socket?.close()
   socket = null
+  joined = false
+  useStore.getState().setConnected(false)
 }
 
 export function sendWs(msg: ClientMessage) {
@@ -109,8 +111,6 @@ function open() {
     joined = false
     announcedShown = null
     requested.clear()
-    /* join first: flipping `connected` makes the Stage announce its camera,
-       and the server drops anything sent before the socket has a canvas */
     sendWs({
       type: 'join',
       canvasId,
@@ -126,7 +126,6 @@ function open() {
       ...(actorReadsOff.has(canvasId) ? {} : { actorReads: true }),
       ...openingPage(canvasId),
     })
-    useStore.getState().setConnected(true)
   }
 
   // Stream chunks are complete snapshots. On phones keep only the latest per
@@ -172,6 +171,7 @@ function open() {
     /* a superseded socket must not trigger reconnects */
     if (socket !== s) return
     stopViews()
+    joined = false
     useStore.getState().setConnected(false)
     if (joinedAsGuest && (ev.code === 4401 || ev.code === 4403)) {
       /* a guest may not look (any more): App swaps in the sign-in form at
@@ -267,6 +267,14 @@ function requestWantedPages() {
 }
 
 useStore.subscribe((state, previous) => {
+  if (
+    state.connected &&
+    state.canvas?.id === currentCanvasId &&
+    canEditOpenCanvas(state) &&
+    (state.selectedId !== previous.selectedId || (!previous.connected && state.selectedId))
+  ) {
+    sendWs({ type: 'editing', frameId: state.selectedId })
+  }
   /* a shown frame may move to another page */
   const moved = shownFrames.size > 0 && state.canvas !== previous.canvas
   if (moved || state.activePageId !== previous.activePageId || state.stalePages !== previous.stalePages)
@@ -494,6 +502,9 @@ function handle(msg: ServerMessage) {
       s.setDecisions(msg.decisions)
       s.setProposals(msg.proposals)
       joined = true
+      // The server joins asynchronously and drops presence until init. Reannounce
+      // the camera and selection even when neither changed during an outage.
+      s.setConnected(true)
       requestWantedPages()
       break
     case 'views:invalidate':

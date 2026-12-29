@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import sharp from 'sharp'
 import { frameScreenshot } from '../server/previews.ts'
+import { frameImageBlocks } from '../server/resident/images.ts'
 import { withSettleMarker } from '../server/quickScreenshot.ts'
 import { findBrowserPath, openIsolatedPage } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
@@ -29,6 +31,34 @@ function frame(id: string, css: string): Frame {
 }
 
 describe.skipIf(!findBrowserPath())('agent screenshots', () => {
+  it('returns a feed-size copy without reflowing the design for a phone viewport', async () => {
+    const ad = frame('feed', '@media (min-width: 1000px) { div { height: 100vh; background: red } }')
+    const blocks = await frameImageBlocks({ ...ad, width: 1080, height: 1350 }, { feedPreview: true })
+    const [full, small] = blocks.flatMap((block) =>
+      block.type === 'image' && block.source.type === 'base64' ? [sharp(Buffer.from(block.source.data, 'base64'))] : [],
+    )
+    expect(await full!.metadata()).toMatchObject({ width: 1080, height: 1350 })
+    expect(await small!.metadata()).toMatchObject({ width: 360, height: 450 })
+    const pixel = await small!.extract({ left: 180, top: 225, width: 1, height: 1 }).raw().toBuffer()
+    expect(pixel[0]).toBeGreaterThan(240)
+    expect(pixel[2]).toBeLessThan(15)
+  }, 30_000)
+
+  it('shows Orbit the footer of a tall page at the original design breakpoint', async () => {
+    const tall = frame(
+      'footer',
+      '@media (min-width: 390px) and (min-height: 8000px) { div { position: fixed; bottom: 0; width: 100%; background: red } }',
+    )
+    const [image, note] = await frameImageBlocks({ ...tall, width: 390, height: 8000 }, {})
+    if (image?.type !== 'image' || image.source.type !== 'base64') throw new Error('Expected screenshot')
+    const shot = sharp(Buffer.from(image.source.data, 'base64'))
+    expect(await shot.metadata()).toMatchObject({ width: 195, height: 4000 })
+    const pixel = await shot.extract({ left: 80, top: 3980, width: 1, height: 1 }).raw().toBuffer()
+    expect(pixel[0]).toBeGreaterThan(240)
+    expect(pixel[1]).toBeLessThan(15)
+    expect(note).toMatchObject({ type: 'text', text: expect.stringContaining('390×8000') })
+  }, 30_000)
+
   it('finishes an entrance triggered by the final viewport, even for a cropped screenshot', async () => {
     const hero = frame('hero', '@media (min-height: 4100px) { div { animation: reveal 1s 60s both } }')
     const options = { maxHeight: 100 }

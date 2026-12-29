@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest'
-import { scopeFromTargets, scopeTargets } from '../shared/cardScope'
+import { cardPageId, scopeFromTargets, scopeTargets } from '../shared/cardScope'
 import { MAX_ORBIT_REFERENCES, parseOrbitContext, type OrbitContext } from '../shared/orbitContext'
 import type { Frame } from '../shared/types'
 import { api } from '../src/lib/api'
@@ -189,4 +189,16 @@ it('does not resurrect a reference if a pending send finished while away', () =>
   state.setComposerDraft('design', '')
   state.setCanvas(canvas)
   expect(orbitHandoff('design')?.references).toBeUndefined()
+})
+
+it('uses the current page of the selected frame or a surviving page from the prompt', () => {
+  const pages = [
+    { id: 'one', name: 'Page one' },
+    { id: 'two', name: 'Page two' },
+  ]
+  const current = { ...canvas, pages, frames: [{ ...frame, pageId: 'two' }] }
+  expect(cardPageId(current, { scope: { frameId: frame.id } })).toBe('two')
+  expect(cardPageId(current, { context: { viewingPageId: 'one' } })).toBe('one')
+  expect(cardPageId(current, { context: { viewingPageId: 'deleted' } })).toBeUndefined()
+  expect(cardPageId(current, { scope: { frameId: 'gone' } })).toBeUndefined()
 })

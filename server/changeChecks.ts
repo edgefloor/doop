@@ -118,7 +118,8 @@ const FRAMES_NAMED = 4
 
 /** What is left, as the line a tool result ends with. `nameOf` gives a frame's name. */
 export function stillToCheck(items: readonly Unchecked[], nameOf: (frameId: string) => string): string {
-  if (!items.length) return 'Everything this run changed has been checked.'
+  if (!items.length)
+    return 'All required screenshots are captured. Compare them to the brief, fix any visible issues in scope and recheck after edits.'
   const frame = (id: string) => `"${nameOf(id)}" (${id})`
   const parts = items.map((item) => {
     if (!item.component) return `screenshot_frame ${frame(item.frameIds[0]!)}`

@@ -1,3 +1,5 @@
+import { htmlTokens } from '../../shared/htmlTokens.ts'
+import { headSlots } from '../../shared/htmlSlots.ts'
 import { sharedEnd, sharedStart } from '../../shared/commonEnds.ts'
 import { healPartialHtml } from '../../shared/partialHtml.ts'
 import { afterCommit, inTransaction } from '../journal.ts'
@@ -17,9 +19,8 @@ import { endAutoTask } from './tasks.ts'
 /* escape latch, and a timeout for agents that never send done=true.   */
 /*                                                                     */
 /* One-shot writes (set_frame_html, agent create_frame with html) play */
-/* back as a short typewriter reveal so a paste reads as designing     */
-/* rather than blinking in — drained against a fixed deadline so       */
-/* playback time never grows with document size.                       */
+/* back at body boundaries. Styles arrive with the first content and   */
+/* one long tag never consumes most of the playback time.               */
 /* ------------------------------------------------------------------ */
 
 /** A stream as the server keeps it (shared/streamCommands.ts `StreamRecord`): the actor is
@@ -58,20 +59,36 @@ interface RevealState {
   actor: Actor
   /** how many chars of the frame's html are currently revealed to viewers */
   shown: number
-  /** when the playback should have fully drained */
-  deadline: number
+  steps: number[]
+  started: number
 }
 
 const reveals = new Map<string, RevealState>() // frameId -> state
 
 const TICK_MS = 80
-const REVEAL_MIN_MS = 2500 // even a tiny one-shot plays for a beat
-const REVEAL_MAX_MS = 5000 // even a huge one-shot lands within 5s
-const REVEAL_CHARS_PER_MS = 8
+const MAX_REVEAL_STEPS = 30
 const STREAM_IDLE_MS = 30_000
 
-function revealDuration(chars: number): number {
-  return Math.min(REVEAL_MAX_MS, Math.max(REVEAL_MIN_MS, chars / REVEAL_CHARS_PER_MS))
+/** Whole text runs and visual elements. Skip the invisible head and coalesce
+ * nearby stops so even a large page costs at most 30 broadcasts. */
+export function revealSteps(html: string, shown: number): number[] {
+  const start = Math.max(shown, headSlots(html).end)
+  const gap = Math.ceil((html.length - start) / MAX_REVEAL_STEPS)
+  const steps: number[] = []
+  for (const token of htmlTokens(html)) {
+    if (token.end <= start || token.end >= html.length - gap) continue
+    if (token.end - (steps.at(-1) ?? -Infinity) < gap) continue
+    if (token.kind === 'text' && !token.raw && html.slice(token.start, token.end).trim()) steps.push(token.end)
+    else if (
+      token.kind === 'tag' &&
+      (token.closing
+        ? ['svg', 'tondo-use', 'section', 'div'].includes(token.name)
+        : ['img', 'video', 'canvas', 'input', 'hr'].includes(token.name))
+    )
+      steps.push(token.end)
+  }
+  steps.push(html.length)
+  return steps
 }
 
 export { healPartialHtml }
@@ -106,10 +123,12 @@ export function startReveal(frame: Frame, actor: Actor, shown: number) {
     held: inTransaction(),
     actor,
     shown,
-    deadline: Date.now() + revealDuration(frame.html.length - shown),
+    steps: revealSteps(frame.html, shown),
+    started: Date.now(),
   }
   setKey(reveals, frame.id, reveal)
   afterCommit(() => {
+    reveal.started = Date.now()
     reveal.held = false
   })
   broadcast(frame.canvasId, { type: 'frame:streaming', frameId: frame.id, active: true, actor })
@@ -146,19 +165,16 @@ function tickFrames() {
       finishReveal(frameId)
       continue
     }
-    const total = frame.html.length
-    const remaining = total - r.shown
-
-    if (remaining <= 0) {
-      /* fully revealed: emit the exact html and close */
+    // Give each change a beat, skipping ahead if the event loop was busy.
+    const interval = Math.min(280, 2400 / r.steps.length)
+    const next = r.steps[Math.floor((now - r.started) / interval)] ?? frame.html.length
+    if (next === r.shown && next < frame.html.length) continue
+    r.shown = next
+    if (r.shown >= frame.html.length) {
       broadcast(frame.canvasId, { type: 'frame:updated', frame, actor: r.actor })
       finishReveal(frameId)
       continue
     }
-
-    /* drain the rest evenly so the playback lands exactly at the deadline */
-    const ticksLeft = Math.max(1, Math.ceil((r.deadline - now) / TICK_MS))
-    r.shown = Math.min(total, r.shown + Math.ceil(remaining / ticksLeft))
     broadcast(frame.canvasId, {
       type: 'frame:updated',
       frame: { ...frame, html: revealedHtml(frame, r.shown) },
@@ -245,6 +261,7 @@ export function rewindReveal(frame: Frame, prefix: () => number, actor?: Actor):
   edit(open)
   if (actor) open.actor = actor
   open.shown = Math.min(open.shown, prefix())
-  open.deadline = Date.now() + revealDuration(frame.html.length - open.shown)
+  open.steps = revealSteps(frame.html, open.shown)
+  open.started = Date.now()
   return true
 }

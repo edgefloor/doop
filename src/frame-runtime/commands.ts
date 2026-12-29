@@ -380,10 +380,10 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
       if (d.reqId) answer('tondo:html-result', d.reqId, { outdated: true })
       return
     }
-    render(d.html, d.boundedImages === true)
+    const point = render(d.html, d.boundedImages === true, d.trackChanges === true)
     notifyFrameUpdated()
     protoHtmlChanged()
-    if (d.reqId) answer('tondo:html-result', d.reqId, {})
+    if (d.reqId) answer('tondo:html-result', d.reqId, point ? { point } : {})
   },
   'tondo:text-format': (d) => {
     if (Array.isArray(d.selectors))

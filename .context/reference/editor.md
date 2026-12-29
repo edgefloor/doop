@@ -256,7 +256,9 @@ page: [INDEX.md](INDEX.md).
 - Following (`src/lib/follow.ts`, the loop in `Stage.tsx`, `FollowFrame.tsx`): every face in the
   presence stack is a toggle. A person is followed by their camera (`cameraToFollow`). An agent is
   followed to the frame it works on (`agentFollowFrame`, by `locatePresence`), fitted into the open
-  stage, onto its page first, and again whenever that frame changes, moves or grows. Agents leave
+  stage, onto its page first, and again when it changes page, position or width. On reconnect
+  the new room snapshot replaces cached cursors. The editor announces its viewport and current
+  selection after the room sends init, even if neither changed while disconnected. Agents leave
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named and the pill says it is idle). Opening a comment
   pin, choosing a camera destination or moving the camera ends a follow immediately, as do Esc, the

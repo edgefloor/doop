@@ -61,14 +61,14 @@ const canvas = { id: 'c1', name: 'Canvas', frames: [], pages: [] } as unknown as
 let container: HTMLDivElement
 let root: Root
 
-async function render() {
+async function render(surface: 'floating' | 'inline' = 'floating') {
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
   await act(async () =>
     root.render(
       <TooltipProvider>
-        <ActivityPanel canvasId="c1" onClose={() => {}} />
+        <ActivityPanel canvasId="c1" onClose={() => {}} surface={surface} />
       </TooltipProvider>,
     ),
   )
@@ -1053,7 +1053,27 @@ describe('the Agents tab composer', () => {
     expect(useStore.getState().tasks).toHaveLength(1)
   })
 
+  const designCard = {
+    id: 'design',
+    status: 'a hero',
+    queuedBy: 'Alice',
+    agentName: 'Doop',
+    color: '#333',
+    startedAt: 1,
+    frameIds: ['delivered'],
+  }
+
+  it('makes room for phone chat without hiding frame shortcuts', async () => {
+    await render('inline')
+    expect(button('Design a landing page')).toBeTruthy()
+    await act(async () => useStore.setState({ tasks: [{ ...designCard, frameIds: [] }] }))
+    expect(container.textContent).not.toContain('Design a landing page')
+    await act(async () => useStore.getState().upsertFrame(frameOn(canvas.id, 'hero')))
+    expect(button('Edit hero')).toBeTruthy()
+  })
+
   it('flies the camera to the first new frame on this canvas only', async () => {
+    mocks.addCard.mockResolvedValueOnce(designCard)
     await render()
     await type('a hero')
     await press('Enter')
@@ -1064,11 +1084,12 @@ describe('the Agents tab composer', () => {
     useStore.setState({ canvas: null })
     useStore.setState({ canvas: { ...canvas, id: 'c2', frames: [frameOn('c2', 'elsewhere')] } as Canvas })
     expect(useStore.getState().flyTo).toBeNull()
-    useStore.setState({ canvas: { ...canvas, frames: [frameOn('c1', 'late')] } as Canvas })
+    useStore.setState({ canvas: { ...canvas, frames: [frameOn('c1', 'delivered')] } as Canvas })
     expect(useStore.getState().flyTo).toBeNull()
   })
 
   it('leaves the reviewer in place when a frame arrives after they open a thread', async () => {
+    mocks.addCard.mockResolvedValueOnce(designCard)
     await render()
     await type('a hero')
     await press('Enter')
@@ -1079,12 +1100,44 @@ describe('the Agents tab composer', () => {
   })
 
   it('flies the camera to the first new frame after a send', async () => {
+    mocks.addCard.mockResolvedValueOnce(designCard)
     await render()
     await type('a hero')
     await press('Enter')
     useStore.setState({ canvas: null }) // a reconnect, not a navigation
     useStore.setState({ canvas: { ...canvas, frames: [frameOn('c1', 'delivered')] } as Canvas })
     expect(useStore.getState().flyTo).toMatchObject({ frameId: 'delivered' })
+  })
+
+  it('leaves the camera alone after a manual zoom on the stage', async () => {
+    const { flyToNextFrame } = await import('../src/lib/composerFlight')
+    useStore.setState({ canvas, tasks: [designCard] })
+    flyToNextFrame(canvas.id, designCard.id, [])
+    const stage = document.createElement('div')
+    stage.className = 'stage'
+    document.body.append(stage)
+    stage.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 10 }))
+    stage.remove()
+    useStore.getState().upsertFrame(frameOn(canvas.id, 'delivered'))
+    expect(useStore.getState().flyTo).toBeNull()
+  })
+
+  it('waits for a slow Home card, including a task update after the frame, and skips unrelated work', async () => {
+    const { flyToNextFrame } = await import('../src/lib/composerFlight')
+    vi.useFakeTimers()
+    try {
+      useStore.setState({ canvas: null })
+      flyToNextFrame(canvas.id, designCard.id, [])
+      useStore.setState({ canvas, tasks: [{ ...designCard, frameIds: [] }] })
+      vi.advanceTimersByTime(237_000)
+      useStore.getState().upsertFrame(frameOn(canvas.id, 'collaborator'))
+      useStore.getState().upsertFrame(frameOn(canvas.id, 'delivered'))
+      expect(useStore.getState().flyTo).toBeNull()
+      useStore.getState().upsertTask(designCard)
+      expect(useStore.getState().flyTo).toMatchObject({ frameId: 'delivered' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('lets an operator-managed installation recover a failed refresh without a picker', async () => {

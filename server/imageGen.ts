@@ -79,6 +79,8 @@ export interface ImageRequest {
   prompt: string
   aspect?: ImageAspect
   quality?: ImageQuality
+  /** Metadata-free preview of a public source image, never a caller-provided URL. */
+  referenceWebp?: Buffer
 }
 
 export interface GeneratedImage {
@@ -98,6 +100,7 @@ export type Generator =
   | {
       ok: true
       label: string
+      supportsReference?: boolean
       /** set on server-key generators: the env var to blame when auth fails */
       authHint?: string
       /** set when a custom provider draws a catalogue model: its name */
@@ -129,7 +132,24 @@ function requestBody(routerModel: string, imageModel: string, req: ImageRequest)
   return {
     model: routerModel,
     instructions: INSTRUCTIONS,
-    input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text }] }],
+    input: [
+      {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text },
+          ...(req.referenceWebp
+            ? [
+                {
+                  type: 'input_image',
+                  image_url: `data:image/webp;base64,${req.referenceWebp.toString('base64')}`,
+                  detail: 'high',
+                },
+              ]
+            : []),
+        ],
+      },
+    ],
     tools: [
       {
         type: 'image_generation',
@@ -173,6 +193,7 @@ function chatgptGenerator(account: ModelAccount, imageModel: string): Generator 
   return {
     ok: true,
     label: 'ChatGPT',
+    supportsReference: true,
     run: async (req) => {
       const live = await withFreshToken(account)
       return generateViaResponses(
@@ -195,6 +216,7 @@ function apiKeyGenerator(apiKey: string, label: string, routerModel: string, ima
   return {
     ok: true,
     label,
+    supportsReference: true,
     ...(label === 'server' ? { authHint: 'OPENAI_API_KEY' } : {}),
     run: (req) =>
       generateViaResponses(
@@ -470,11 +492,11 @@ const NO_ACCOUNTS: PayerAccounts = { all: [], on: [], own: false }
 
 /* Included in errors when no image provider is available. */
 const DRAW_INSTEAD =
-  'Retrying fails the same way until the person connects one; meanwhile use search_images for photography or draw the visual as inline SVG/CSS.'
+  'Retrying fails the same way until the person connects one; meanwhile use available source photos or draw the visual as inline SVG/CSS.'
 
 /** Provider guidance for the resident agent. MCP clients get setup instructions on failure. */
 export const IMAGE_PROVIDER_NOTE =
-  'It needs an image provider: the person’s ChatGPT subscription, OpenAI API key, Gemini API key or a custom provider with image models, connected and switched on in Settings → Orbit (a Claude, OpenRouter, DeepSeek or Kimi connection cannot draw images), or the server’s own image key for someone who has connected no model account. Without one it fails at once saying what to connect: do not retry, use search_images or draw the visual as inline SVG/CSS.'
+  'It needs an image provider: the person’s ChatGPT subscription, OpenAI API key, Gemini API key or a custom provider with image models, connected and switched on in Settings → Orbit (a Claude, OpenRouter, DeepSeek or Kimi connection cannot draw images), or the server’s own image key for someone who has connected no model account. Without one it fails at once saying what to connect: do not retry, use available source photos or draw the visual as inline SVG/CSS.'
 
 /* the accounts that can pay for some image model */
 const IMAGE_ACCOUNT_KINDS: readonly string[] = ['chatgpt', 'openai-key', 'gemini-key']
@@ -563,7 +585,7 @@ function serverGenerator(option: ImageModelOption, own: boolean): Generator | un
 }
 
 const OR_GATEWAY = 'or list it among a custom provider’s image models'
-const MEANWHILE = 'Meanwhile draw the visual as inline SVG/CSS or use search_images.'
+const MEANWHILE = 'Meanwhile draw the visual as inline SVG/CSS or use available source photos.'
 
 /** Why the picked model cannot run, phrased as the fix. */
 function unavailableReason(option: ImageModelOption): string {
@@ -699,6 +721,10 @@ export async function generateImage(payerId: string | undefined, req: ImageReque
   if (prompt.length > MAX_PROMPT_CHARS) throw new Error(`prompt is too long (max ${MAX_PROMPT_CHARS} characters)`)
   const generator = await generatorFor(payerId)
   if (!generator.ok) throw new Error(generator.reason)
+  if (req.referenceWebp && !generator.supportsReference)
+    throw new Error(
+      'The selected image route cannot use a reference photo. No image was requested. Use the original photo directly or compose a separate setting for it.',
+    )
   try {
     const png = await generator.run({ ...req, prompt })
     return finish(png, generator.label)

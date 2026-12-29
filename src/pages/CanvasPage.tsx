@@ -13,7 +13,7 @@ import { isPortalModalOpen, MOD_KEY } from '../lib/keys'
 import { setActionHost, type ActionHost } from '../lib/actions/registry'
 import { presentStartFrame } from '../lib/present'
 import { canHideUi, hideUiHinted } from '../lib/hideUi'
-import { connect, disconnect, sendWs } from '../lib/ws'
+import { connect, disconnect } from '../lib/ws'
 import { api, createCanvasBeside, errorMessage } from '../lib/api'
 import { guardNavigation, navigate } from '../lib/navigate'
 import { ConfirmDialog } from '../components/ui/alert-dialog'
@@ -484,11 +484,6 @@ export function CanvasPage({
     document.addEventListener('visibilitychange', refresh)
     return () => document.removeEventListener('visibilitychange', refresh)
   }, [loadedCanvasId, fontScope, guest])
-
-  /* broadcast which frame I'm focused on */
-  useEffect(() => {
-    sendWs({ type: 'editing', frameId: selectedId })
-  }, [selectedId])
 
   useCanvasKeyboard(!!presenting)
   useCanvasClipboard(canvasId, setToast, setShowImport)
@@ -1284,7 +1279,7 @@ export function CanvasPage({
               side="bottom"
               showCloseButton={false}
               onOpenAutoFocus={focusEditorSheet}
-              className={editorSheet}
+              className={cn(editorSheet, 'data-[side=bottom]:h-[94dvh]')}
             >
               <SheetTitle className="sr-only">{t('canvas.canvasActivity')}</SheetTitle>
               <ActivityPanel canvasId={canvasId} onClose={() => setAgentsOpen(false)} surface="inline" />

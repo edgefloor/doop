@@ -3,7 +3,9 @@ import { posthog } from '../lib/posthog'
 import { navigate } from '../lib/navigate'
 import { BrandMark, type Brand } from './ui/brand-mark'
 import { EffortSlider } from './ConnectionTable'
-import { ModelAccountPanel, useAgentModels } from './ModelAccount'
+import { ModelAccountPanel } from './ModelAccount'
+import { useAgentCatalogs } from '../lib/agentCatalogs'
+import { useStore } from '../lib/store'
 import { useAgentRunners, useRunnerPick } from '../lib/runnerPick'
 import {
   harnessName,
@@ -221,7 +223,9 @@ export function ConnectionPicker({
     resolved && !resolved.runner.signedOut && !isLocalProvider(resolved.runner.provider)
       ? resolved.runner.provider
       : undefined
-  const { catalog, retryCatalog } = useAgentModels(liveKind, open && !failed)
+  const generation = useStore((s) => s.allowanceVersion)
+  const { catalogs, retryCatalog } = useAgentCatalogs(liveKind ? [liveKind] : [], generation, open && !failed)
+  const catalog = liveKind && catalogs[liveKind]
   /* The live catalog is also the metadata used when the composer submits a
      task. Keep that external store current when a model's efforts change. */
   useEffect(() => {

@@ -40,7 +40,7 @@ describe('read-only website view', () => {
       shotCropped: false,
       pageHeight: 700,
     })
-    expect(importerMocks.importPage).toHaveBeenCalledWith('example.com', { includePreview: true })
+    expect(importerMocks.importPage).toHaveBeenCalledWith('example.com', { includePreview: true, researchOnly: true })
   })
 
   it('rejects an acquired page that cannot produce a preview', async () => {

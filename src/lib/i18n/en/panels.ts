@@ -171,6 +171,7 @@ export const panels = {
   chatLabel: 'Chat with the agents',
   chatQueued: 'Waiting for an agent…',
   chatWorking: 'Working on it…',
+  chatDelivered: 'Feedback delivered.',
   chatDone: 'Done.',
   chatReply: 'Reply',
   chatReplyTo: 'Reply to “{prompt}”',

@@ -1,3 +1,5 @@
+import { isChatCard } from './agentActivity'
+import { taskAgentKey } from '../../shared/agentIdentity'
 import { DEFAULT_ROLE_NAME } from '../../shared/agents'
 import { harnessName, type RunnerPick } from '../../shared/agentRunner'
 import type { AgentTask, TaskFeedback } from '../../shared/types'
@@ -21,13 +23,15 @@ export interface ChatTurn {
   text: string
   /** the agent that answered or is answering; empty while nobody has it */
   agentName: string
+  /** Presence identity before the role is relabelled for display. */
+  agentKey?: string
   reply?: string
   savedReply?: string
   claimedAt?: number
   finishedAt?: number
   /** the model the answer ran on */
   ranOn?: string
-  state: 'queued' | 'working' | 'done' | 'failed'
+  state: 'queued' | 'working' | 'delivered' | 'done' | 'failed'
   failureReason?: string
 }
 
@@ -44,14 +48,18 @@ function outcome(finishedAt: number | undefined, work: AgentTask | TaskFeedback)
   return {}
 }
 
+function feedbackState(fb: TaskFeedback): ChatTurn['state'] {
+  if (fb.failedAt) return 'failed'
+  if (fb.completedAt) return 'done'
+  // External tools acknowledge receipt only. Their next live status may
+  // belong to different work, even to another agent with the same name.
+  if (fb.claimedByResident === false && fb.deliveredAt) return 'delivered'
+  return fb.claimedBy ? 'working' : 'queued'
+}
+
 /** The failure line that can take the place of a separate toast. */
 export function chatFailureId(taskId: string) {
   return `chat-failure-${taskId}`
-}
-
-/** A card the composer sent: a prompt, so a turn in the chat. */
-export function isChatCard(task: AgentTask): boolean {
-  return !!task.queuedBy && !task.kind
 }
 
 /** Composer cards and the feedback left on them, as chat turns oldest first.
@@ -75,6 +83,7 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       mine,
       text: task.status,
       agentName: speaker(task.agentName, task.runner),
+      agentKey: taskAgentKey(task),
       claimedAt: task.claimedAt,
       ...outcome(task.endedAt, task),
       state: task.failedAt ? 'failed' : task.endedAt ? 'done' : task.agentName ? 'working' : 'queued',
@@ -97,9 +106,12 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       mine,
       text: fb.text,
       agentName: speaker(fb.claimedBy ?? '', fb.runner),
+      // The feedback's agentKey belongs to the original author. Its
+      // resident claimant can be a different role.
+      agentKey: fb.claimedBy,
       claimedAt: fb.deliveredAt,
       ...outcome(fb.completedAt, fb),
-      state: fb.failedAt ? 'failed' : fb.completedAt ? 'done' : fb.claimedBy ? 'working' : 'queued',
+      state: feedbackState(fb),
     })
   }
   return turns.sort((a, b) => a.at - b.at)

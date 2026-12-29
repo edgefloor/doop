@@ -28,17 +28,22 @@ function failJob(task: AgentTask, now: number, cause: string) {
 /** Say what an agent is doing next to its face, without logging a task: for
  *  work whose board cards already are the tasks (a repo import), so a failed
  *  card never leaves a narration behind that reads as finished work. */
-export function narrateAgent(canvasId: string, actor: Actor, status: string) {
-  agentTouch(canvasId, actor, undefined, status.trim() || null)
+export function narrateAgent(canvasId: string, actor: Actor, status: string, frameId?: string | null) {
+  agentTouch(canvasId, actor, frameId, status.trim() || null)
 }
 
 /** Agent announces what it is working on right now (empty string clears it).
  *  `failed` is a status saying why a run stopped ("Hit a snag — waiting for
  *  a retry"): its row closes as a failure at once, so the clear at the end
  *  of the run cannot close it as done work. */
-function setAgentStatusNow(canvasId: string, actor: Actor, status: string, options: { failed?: boolean } = {}) {
+function setAgentStatusNow(
+  canvasId: string,
+  actor: Actor,
+  status: string,
+  options: { failed?: boolean; frameId?: string | null } = {},
+) {
   const clean = status.trim()
-  agentTouch(canvasId, actor, undefined, clean || null)
+  agentTouch(canvasId, actor, options.frameId, clean || null)
 
   /* board cards stay open until explicitly completed — a status change
      narrates work ON a card, it doesn't end it */

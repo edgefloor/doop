@@ -3,7 +3,6 @@ import { templatesPath } from '../lib/tondoTemplates'
 import { brandsPath } from '../lib/brands'
 import { copyCanvasPrompt } from '../lib/canvasPrompt'
 import { AppIcon } from '../components/ui/brand-mark'
-import { DEFAULT_ROLE_ID } from '../../shared/agents'
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ClientCanvas, CanvasMeta, WorkspaceSummary } from '../../shared/types'
@@ -21,7 +20,7 @@ import { useCanvasPreferences } from '../lib/canvasPreferences'
 import { setPromptBoxHidden, useCanvasView, usePromptBoxHidden } from '../lib/homePreferences'
 import { useStore } from '../lib/store'
 import { isResidentLimit } from '../components/TeamAllowance'
-import { canvasNameFromPrompt, draftsCardTitle, type DraftCount } from '../lib/homePrompt'
+import { canvasNameFromPrompt, draftsCardTitle, promptPipeline, type DraftCount } from '../lib/homePrompt'
 import { currentRunnerPick } from '../lib/runnerPick'
 import { AgentTile } from '../components/AgentIcon'
 import { AppRail, railLayout, scopeParts } from '../components/AppRail'
@@ -39,6 +38,7 @@ import { FramePreview, FrameThumb } from '../components/FramePreview'
 import { CanvasTrash } from '../components/CanvasTrash'
 import { SearchField } from '../components/ui/search-field'
 import { HomeHero } from '../components/HomeHero'
+import { OrbitMark } from '../components/OrbitMark'
 import { useOnboardingAsk } from '../hooks/use-onboarding'
 import { SourcePicker } from '../components/ImportSources'
 import { importSources } from '../components/importSourceList'
@@ -50,6 +50,7 @@ import { posthog } from '../lib/posthog'
 import { claimNewCanvas, closeTab, openCanvasTab, pruneTabs, renameTab } from '../lib/desktop'
 import { AvatarStack } from '../components/ui/avatar'
 import { RecentCanvases } from '../components/RecentCanvases'
+import { flyToNextFrame } from '../lib/composerFlight'
 import { startFirstEdit } from '../lib/firstDesign'
 import { StarterGallery } from '../components/StarterGallery'
 import type { StarterDesign } from '../lib/starterDesigns'
@@ -318,14 +319,18 @@ export function Home() {
     try {
       const canvas = await api.createCanvas(canvasNameFromPrompt(text), workspaceId, scopedFolder)
       try {
-        await api.addCard(
+        // A new canvas has no room roster yet. Resolve workspace handles
+        // only when the brief can contain a mention.
+        const team = text.includes('@') ? (canvas.team ?? (await api.canvasTeam(canvas.id))) : undefined
+        const card = await api.addCard(
           canvas.id,
           draftsCardTitle(text, drafts),
-          [DEFAULT_ROLE_ID],
+          promptPipeline(text, team).agents,
           undefined,
           undefined,
           currentRunnerPick(),
         )
+        if (!card.endedAt && !card.failedAt) flyToNextFrame(canvas.id, card.id, [])
         posthog.capture('home_prompt_submitted', { drafts, workspace: !!workspaceId })
       } catch (error) {
         /* the brief — with its draft count — rides along as the canvas
@@ -730,20 +735,9 @@ export function Home() {
                 variant="bare"
                 size="bar"
                 onClick={(e) => askOrbit(focusComposerOnClick(e))}
-                className="shrink-0 gap-2 rounded-full px-2 text-ink-soft hover:bg-paper-deep md:ml-1 md:bg-paper-deep/65 md:px-3.5 md:text-ink"
+                className="shrink-0 gap-1 rounded-full pl-1 pr-2 text-ink-soft hover:bg-paper-deep md:ml-1 md:bg-paper-deep/65 md:pr-3.5 md:text-ink"
               >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  aria-hidden
-                >
-                  <path d="M2 7v2m3-5v8M8 2v12m3-9v6m3-4v2" />
-                </svg>
+                <OrbitMark active={false} />
                 {t('panels.promptAria')}
               </Button>
             )}

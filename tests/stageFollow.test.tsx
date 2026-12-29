@@ -116,6 +116,16 @@ it('lets a new follow take over from a pending jump and follow the person betwee
   expect(camera()).toEqual({ x: -300, y: -400, zoom: 2 })
 })
 
+it('follows the same agent frame to another page without a geometry change', () => {
+  act(() => store().setEditing(agent.clientId, frame.id))
+  act(() => store().setFollowing(agent.clientId))
+  settle()
+  expect(store().activePageId).toBe('two')
+  act(() => store().upsertFrame({ ...frame, pageId: 'one' }))
+  settle()
+  expect(store()).toMatchObject({ following: agent.clientId, activePageId: 'one' })
+})
+
 it('leaves the camera still when switching to an idle agent and reading a pin', () => {
   const before = camera()
   act(() => store().setFollowing(agent.clientId))

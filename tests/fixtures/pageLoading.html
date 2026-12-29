@@ -15,6 +15,10 @@
       /* the room's socket, played by the test: what the page sends is kept in
          `room.sent`, and `room.deliver` hands it a message as the server would */
       window.room = { sent: [], socket: null }
+      window.room.drop = () => {
+        window.room.socket.close()
+        window.room.socket.onclose({ code: 1006 })
+      }
       window.room.deliver = (message) => window.room.socket?.onmessage?.({ data: JSON.stringify(message) })
       window.WebSocket = class {
         static OPEN = 1
@@ -52,6 +56,7 @@
       window.loadingState = () => {
         const s = useStore.getState()
         return {
+          connected: s.connected,
           activePageId: s.activePageId,
           stalePages: Object.keys(s.stalePages),
           selectedId: s.selectedId,

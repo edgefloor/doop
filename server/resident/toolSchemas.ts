@@ -1,3 +1,4 @@
+import { photoSearchEnabled } from '../imageSearch.ts'
 import { COPY_IMAGE_DESCRIPTION, LIST_FILES_DESCRIPTION, READ_FILE_DESCRIPTION } from '../canvasFiles.ts'
 import { signalsEnabled } from '../glassray.ts'
 import { inspectInstances } from '../agentPropertyEdits.ts'
@@ -63,6 +64,13 @@ const OTHER_CANVAS = z
     'Another canvas to read instead of this one, by id: one the person you work for can view, such as a canvas they point you at as the style to follow. Leave it out for this canvas.',
   )
 
+export const residentScreenshotParameters = frameScreenshotParameters.extend({
+  feed_preview: z
+    .boolean()
+    .optional()
+    .describe('Also show a small copy of this render at up to 360px wide to check feed legibility.'),
+})
+
 /** Each shared tool's parameters, with the Orbit's own wording where its run reads one differently. A shared
  *  tool left out, or a name that is not one, fails the type check. */
 const SHARED_PARAMETERS = {
@@ -101,7 +109,18 @@ const SHARED_PARAMETERS = {
     required: ['source_url'],
   }),
   search_images: residentParameters(TOOL_SHAPES.search_images),
-  generate_image: residentParameters(TOOL_SHAPES.generate_image),
+  generate_image: residentParameters(TOOL_SHAPES.generate_image, {
+    extend: {
+      reference_asset_id: z
+        .string()
+        .min(1)
+        .max(128)
+        .optional()
+        .describe(
+          'Optional asset_id from a public photo imported with upload_asset in this run. Sends a resized copy to the selected image provider for visual guidance. Hosted GPT Image only. Check the result against the original before use.',
+        ),
+    },
+  }),
   list_backgrounds: residentParameters(TOOL_SHAPES.list_backgrounds),
   search_icons: residentParameters(TOOL_SHAPES.search_icons),
   search_logos: residentParameters(TOOL_SHAPES.search_logos),
@@ -200,7 +219,8 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'upload_asset',
-    description: 'Import an image from a public URL for use on this canvas. Returns a permanent public URL.',
+    description:
+      'Import an image from a public URL. Returns a permanent public URL and, for vision models, a small raster preview when available. Judge the preview directly. Group independent uploads in one turn.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.upload_asset),
   },
   {
@@ -325,7 +345,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'generate_image',
-    description: `Generate an image from a text prompt with AI and get a permanent URL to embed, plus a preview to judge. ${imageGen.IMAGE_PROVIDER_NOTE} For visuals stock search cannot supply: brand-specific illustration, product renders, mascots, abstract hero art in the frame's exact palette. Prefer search_images for ordinary photography. It spends the requester's quota or money and takes 20–60 seconds, so write ONE considered prompt (subject, style, composition, palette hexes, lighting, what to leave out) and refine a near miss by prompt.`,
+    description: `Generate an image from a text prompt with AI and get a permanent URL to embed, plus a preview to judge. ${imageGen.IMAGE_PROVIDER_NOTE} Prefer real source photos. For a new scene, specify the decisive action, subject scale, camera position, light direction, material detail and space for editable copy. Keep text out of the picture. Use reference_asset_id to ground product appearance when supported. Never rely on generated lettering for exact packaging. It spends the requester's quota or money and takes 20–60 seconds, so write ONE considered prompt (subject, style, composition, palette hexes, lighting, what to leave out) and refine a near miss by prompt.`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.generate_image),
   },
   {
@@ -349,7 +369,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'view_website',
     description:
-      'Read-only inspection of a public web page: acquires its current HTML and returns a locally rendered desktop screenshot plus visible text without changing the canvas. Use import_webpage instead when the page needs to land on the canvas as an editable HTML snapshot.',
+      'Read-only inspection of a public web page: acquires its current HTML and returns a locally rendered desktop screenshot, visible text and same-origin image candidates with links without changing the canvas. Use import_webpage instead when the page needs to land on the canvas as an editable HTML snapshot.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.view_website),
   },
   {
@@ -497,7 +517,7 @@ const TOOLS: Anthropic.Tool[] = [
     name: 'screenshot_frame',
     description:
       'Render a frame and SEE it as an image. Call this after every visual change to verify the feedback is actually addressed. It also shows a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).',
-    input_schema: jsonSchemaOf(frameScreenshotParameters),
+    input_schema: jsonSchemaOf(residentScreenshotParameters),
   },
   {
     name: 'export_layer',
@@ -565,9 +585,12 @@ if (signalsEnabled())
 const POSTHOG_TOOLS = new Set(['list_posthog_pages', 'get_page_insights'])
 
 export function toolsForRun(postHogConnected: boolean, allowNoChange: boolean) {
+  const photos = photoSearchEnabled()
   return TOOLS.filter(
     (tool) =>
-      (postHogConnected || !POSTHOG_TOOLS.has(tool.name)) && (allowNoChange || tool.name !== 'finish_without_changes'),
+      (photos || tool.name !== 'search_images') &&
+      (postHogConnected || !POSTHOG_TOOLS.has(tool.name)) &&
+      (allowNoChange || tool.name !== 'finish_without_changes'),
   )
 }
 
@@ -579,7 +602,7 @@ const TOOL_PARAMETERS = new Map<string, z.ZodObject>(
     ['get_markup_guide', GUIDE_PARAMETERS] as const,
     ['list_frames', frameListParameters] as const,
     ['get_frame_images', frameImageParameters] as const,
-    ['screenshot_frame', frameScreenshotParameters] as const,
+    ['screenshot_frame', residentScreenshotParameters] as const,
     ...COMPONENT_TOOLS.map((tool) => [tool.name, residentParameters(tool.shape)] as const),
     ['screenshot_component', SCREENSHOT_COMPONENT_PARAMETERS] as const,
     ['finish_without_changes', NO_CHANGE_PARAMETERS] as const,

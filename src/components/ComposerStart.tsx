@@ -30,6 +30,7 @@ export function useContinuation(enabled: boolean) {
 }
 
 interface StartProps {
+  mobileChat?: boolean
   disabled: boolean
   onTarget: (frameId: string, focus: boolean) => void
   onInsert: (text: string) => void
@@ -80,13 +81,13 @@ function frameChoice({ canvas, activePageId }: State) {
   return single
 }
 
-function FrameStart({ disabled, onTarget, onInsert }: StartProps) {
+function FrameStart({ disabled, onTarget, onInsert, mobileChat }: StartProps) {
   const t = useT()
   const choice = useStore(frameChoice)
   const name = useStore((s) => choice && s.canvas?.frames.find((f) => f.id === choice)?.name)
   const keyboard = useRef(false)
   const picked = useRef<string | null>(null)
-  if (choice === undefined) return <OrbitSuggestions disabled={disabled} onInsert={onInsert} />
+  if (choice === undefined) return mobileChat ? null : <OrbitSuggestions disabled={disabled} onInsert={onInsert} />
   return (
     <div className="p-0.5">
       {choice === null ? (

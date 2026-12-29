@@ -415,3 +415,77 @@ describe('an MCP agent and the Orbit get the same answer from a shared tool', ()
     expect(refused.run).toEqual(refused.mcp)
   })
 })
+
+describe('visual searches over MCP and in Orbit', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  async function search(name: string, query: string) {
+    const input = { query, count: 2 }
+    const mcp = await client.callTool({ name, arguments: { ...input, agent_name: 'Claude', canvas_id: canvasId } })
+    const run = await execTool({ type: 'tool_use', id: 't1', name, input }, canvasId, actor(), newRunState())
+    expect(mcp.isError).toBeFalsy()
+    expect(run.is_error).toBeFalsy()
+    return { mcp: mcp.content, run: run.content }
+  }
+
+  it('keeps captions in order when one photo has no thumbnail', async () => {
+    const images = await import('../server/imageSearch.ts')
+    vi.spyOn(images, 'photoSearchEnabled').mockReturnValue(true)
+    const photo = { width: 200, height: 100, photographer: 'Ada', avg_color: '#234' }
+    vi.spyOn(images, 'searchPhotos').mockResolvedValue([
+      { ...photo, alt: 'Forest', thumb_url: 'missing', image_url: '/forest' },
+      { ...photo, alt: 'Fields', thumb_url: 'available', image_url: '/fields' },
+    ])
+    vi.spyOn(images, 'fetchThumb').mockImplementation(async (url) =>
+      url === 'missing' ? null : { mime: 'image/jpeg', data: 'YWJj' },
+    )
+    const { mcp, run } = await search('search_images', 'landscape')
+    const heading = { type: 'text', text: expect.stringContaining('2 photo(s)') }
+    const first = { type: 'text', text: expect.stringMatching(/#1 — Forest.*\nimage_url: \/forest/) }
+    const second = { type: 'text', text: expect.stringMatching(/#2 — Fields.*\nimage_url: \/fields/) }
+    expect(run).toEqual([
+      heading,
+      first,
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'YWJj' } },
+      second,
+    ])
+    expect(mcp).toEqual([
+      heading,
+      first,
+      { type: 'image', mimeType: 'image/jpeg', data: 'YWJj' },
+      second,
+      { type: 'text', text: expect.stringContaining('Pexels license') },
+    ])
+  })
+
+  it('puts vector marks before cached favicons without fetching the same thumbnail again', async () => {
+    const images = await import('../server/imageSearch.ts')
+    vi.spyOn(images, 'lookupLogos').mockResolvedValue({
+      vector: [{ id: 'logos:test', svg_url: '/test.svg' }],
+      brands: [
+        {
+          name: 'Test',
+          domain: 'test.example',
+          source: 'favicon',
+          logo_url: '/logo',
+          thumb_url: '/logo',
+          thumb: { mime: 'image/png', data: 'YWJj' },
+        },
+      ],
+    })
+    const fetch = vi.spyOn(images, 'fetchThumb').mockResolvedValue(null)
+    const { mcp, run } = await search('search_logos', 'Test')
+    for (const result of [mcp, run]) {
+      expect(result).toMatchObject([
+        { text: expect.stringContaining('Logo results') },
+        { text: expect.stringContaining('/test.svg') },
+        { type: 'image' },
+        { text: expect.stringContaining('favicon') },
+        { text: images.LOGO_USAGE_NOTE },
+      ])
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})

@@ -14,7 +14,7 @@ import { posthog } from '../lib/posthog'
 import { formatMegabytes } from '../lib/planFeatures'
 import { PRO_UPLOAD_BYTES } from '../../shared/billing'
 import { uploadImageFrames } from '../lib/frameClipboard'
-import { arrivedDeliverable } from '../lib/composerFlight'
+import { flyToNextFrame } from '../lib/composerFlight'
 import { isResidentLimit, meterText, useAllowance } from './TeamAllowance'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -36,7 +36,7 @@ import {
   type RunnerPick,
 } from '../../shared/agentRunner'
 import { isCustomProviderKind } from '../../shared/customProvider'
-import { AGENT_ROLES, DEFAULT_ROLE_ID, mentionedRoles } from '../../shared/agents'
+import { promptPipeline } from '../lib/homePrompt'
 import { MAX_ORBIT_REFERENCES, orbitPageId, type OrbitContext } from '../../shared/orbitContext'
 import { exceedsCardTargetLimit, MAX_CARD_TARGETS, MAX_CARD_CHARS } from '../../shared/cardScope'
 import { useOrbitDraft } from '@/lib/orbitContext'
@@ -64,54 +64,6 @@ export const SCOPE_ROW_CLEARANCE = 'pb-12 phone:pb-2'
 const MAX_COMPOSER_LINES = 6
 /** a ⌘/ older than this is ignored by a composer that mounts later */
 const FOCUS_REQUEST_TTL_MS = 2000
-
-/** How long after a submit a newly created frame still gets the camera. */
-const FLY_WINDOW_MS = 3 * 60_000
-
-let cancelPendingFlight: (() => void) | null = null
-
-/**
- * After a submit, the first frame that wasn't on the canvas before gets a
- * camera flight — the deliverable must stream in on-screen, never somewhere
- * off-canvas the user has to go find. A store subscription rather than an
- * effect: the composer lives in a panel tab, and switching tabs (or closing
- * the panel) while the agent works must not cancel the flight. Leaving the
- * canvas does: another canvas's frames are all "new" to this watch, and a
- * flight there would land on something unrelated. A newer submit replaces
- * an older watch. A component's main is not the deliverable: the watch
- * keeps waiting past it rather than pulling the person onto the Components
- * page.
- */
-function flyToNextFrame(canvasId: string, taskId: string, extraKnown: string[]) {
-  cancelPendingFlight?.()
-  const known = new Set([...(useStore.getState().canvas?.frames ?? []).map((f) => f.id), ...extraKnown])
-  const unsubscribe = useStore.subscribe((s, previous) => {
-    /* null while a canvas loads — only a different canvas ends the watch */
-    if (!s.canvas) return
-    if (s.canvas.id !== canvasId) return stop()
-    // A reviewer who opened a thread or chose a leader owns the camera,
-    // even if the agent delivers after they finish reading.
-    if (s.openCommentThreadId || s.following) return stop()
-    // An in-place edit or a stopped request has no new frame coming.
-    // Don't fly to the next thing a collaborator happens to draw.
-    if (previous.tasks !== s.tasks) {
-      const current = s.tasks.find((task) => task.id === taskId)
-      if (current?.endedAt || current?.failedAt) return stop()
-    }
-    if (s.canvas.frames === previous.canvas?.frames) return
-    const arrived = arrivedDeliverable(s.canvas, known)
-    if (!arrived) return
-    stop()
-    s.requestFlyTo(arrived.id)
-  })
-  const timer = window.setTimeout(stop, FLY_WINDOW_MS)
-  function stop() {
-    unsubscribe()
-    window.clearTimeout(timer)
-    if (cancelPendingFlight === stop) cancelPendingFlight = null
-  }
-  cancelPendingFlight = stop
-}
 
 /** How long to keep the send acknowledgement for assistive technology. */
 const SENT_NOTE_MS = 5000
@@ -168,11 +120,11 @@ async function sendPrompt(args: {
       throw new Error(translate('panels.orbitStale'))
     /* "@copy tighten the hero" goes to the Copywriter, "@copy @a11y …" to
        both in that order; no mention is Tondo's */
-    const mentioned = mentionedRoles(text, store.canvas?.team ?? AGENT_ROLES).map((role) => role.id)
+    const pipeline = promptPipeline(text, store.canvas.team)
     const card = await api.addCard(
       canvasId,
       text,
-      mentioned.length > 0 ? mentioned : [DEFAULT_ROLE_ID],
+      pipeline.agents,
       refFrames.map((f) => f.id),
       scope,
       runner,
@@ -193,7 +145,7 @@ async function sendPrompt(args: {
     posthog.capture('prompt_bar_submitted', {
       retried: card.submission === 'retry',
       attachments: refFrames.length,
-      agents: mentioned.length,
+      agents: pipeline.mentions,
       scope: scope ? (scope.selector ? 'element' : 'frame') : 'none',
       targets: scope ? 1 + (scope.additionalTargets?.length ?? 0) : 0,
       runner: runner?.provider ?? 'default',
@@ -203,7 +155,7 @@ async function sendPrompt(args: {
       flyToNextFrame(
         canvasId,
         card.id,
-        refFrames.map((f) => f.id),
+        [...store.canvas.frames, ...refFrames].map((f) => f.id),
       )
     store.setComposerDraft(canvasId, '')
     const sent: ComposerSend = { canvasId, status: 'sent', at: Date.now() }
@@ -249,12 +201,17 @@ interface Attachment {
   preview: string
 }
 
-export function PromptBar({ canvasId }: { canvasId: string }) {
-  const workspaceId = useStore((s) => s.canvas?.workspaceId)
-  return <CanvasComposer key={JSON.stringify([canvasId, workspaceId])} canvasId={canvasId} />
+interface PromptBarProps {
+  canvasId: string
+  mobileChat?: boolean
 }
 
-function CanvasComposer({ canvasId }: { canvasId: string }) {
+export function PromptBar({ canvasId, mobileChat }: PromptBarProps) {
+  const workspaceId = useStore((s) => s.canvas?.workspaceId)
+  return <CanvasComposer key={JSON.stringify([canvasId, workspaceId])} canvasId={canvasId} mobileChat={mobileChat} />
+}
+
+function CanvasComposer({ canvasId, mobileChat }: PromptBarProps) {
   const t = useT()
   const { context, setContext, reset } = useOrbitDraft(canvasId)
   const { scope, references = [] } = context
@@ -569,6 +526,7 @@ function CanvasComposer({ canvasId }: { canvasId: string }) {
             <OrbitSuggestions scope={scope} disabled={busy} onInsert={insert} />
           ) : (
             <ComposerStart
+              mobileChat={mobileChat}
               disabled={busy}
               continuation={continuation}
               onTarget={(frameId, focus) => {

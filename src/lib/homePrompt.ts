@@ -1,3 +1,11 @@
+import { AGENT_ROLES, DEFAULT_ROLE_ID, mentionedRoles, type Roster } from '../../shared/agents'
+
+/** The same ordered team for a brief submitted from Home or from its canvas. */
+export function promptPipeline(text: string, roster: Roster = AGENT_ROLES) {
+  const ids = mentionedRoles(text, roster).map((role) => role.id)
+  return { agents: ids.length ? ids : [DEFAULT_ROLE_ID], mentions: ids.length }
+}
+
 /**
  * The home composer's pure parts: it starts a fresh canvas from a prompt and
  * queues that prompt as the first board card, optionally asking for several
@@ -42,6 +50,13 @@ export function draftsCardTitle(text: string, drafts: DraftCount): string {
   const prompt = text.trim()
   if (drafts <= 1) return prompt
   return `Make ${drafts} distinct drafts of this, each as its own frame side by side, so they can be compared:\n\n${prompt}`
+}
+
+/** Only count the composer's own header. Ordinary prompts can mention any number. */
+export function requestedDrafts(status: string): number | undefined {
+  const count = /^Make (\d+) distinct drafts /.exec(status)?.[1]
+  const drafts = count && parseDraftCount(count)
+  return drafts && drafts > 1 && status.startsWith(draftsCardTitle('', drafts)) ? drafts : undefined
 }
 
 export function readStoredDrafts(storage: Pick<Storage, 'getItem'> | undefined): DraftCount {

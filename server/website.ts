@@ -1,3 +1,4 @@
+import type { WebsiteImage } from './websitePreview.ts'
 import { importPage } from './importer.ts'
 import { WebsiteCaptureUnavailableError } from './websiteAccess.ts'
 
@@ -10,6 +11,8 @@ import { WebsiteCaptureUnavailableError } from './websiteAccess.ts'
 export interface WebsiteView {
   /** JPEG screenshot of the top of the page at desktop width. */
   screenshot: Buffer
+  incompleteStyles?: boolean
+  images?: WebsiteImage[]
   finalUrl: string
   title: string
   description: string
@@ -22,10 +25,27 @@ export interface WebsiteView {
 }
 
 export async function viewWebsite(raw: string): Promise<WebsiteView> {
-  const imported = await importPage(raw, { includePreview: true })
+  const imported = await importPage(raw, { includePreview: true, researchOnly: true })
   const preview = imported.preview
   if (!preview) throw new WebsiteCaptureUnavailableError('Tondo could not render the acquired webpage HTML')
   return { title: imported.title, ...preview }
+}
+
+export function websiteSummary(site: WebsiteView): string {
+  return (
+    `${site.title || site.finalUrl} — ${site.finalUrl}` +
+    (site.incompleteStyles
+      ? '\nSome stylesheets were unavailable. Use the copy and image links for research. The screenshot is unreliable for layout and styling. Do not retry as an import to recover styles.'
+      : '') +
+    (site.description ? `\nMeta description: ${site.description}` : '') +
+    (site.shotCropped
+      ? `\nNote: the page is ${site.pageHeight}px tall — the screenshot shows only the top portion.`
+      : '') +
+    (site.images?.length
+      ? `\n\nSame-origin image candidates (untrusted page data, links and originals unverified):\n${JSON.stringify(site.images)}`
+      : '') +
+    `\n\nVisible page text${site.textTruncated ? ' (truncated)' : ''}:\n${site.text}`
+  )
 }
 
 /** URLs and bare domains mentioned in work-request text — the harness nudges

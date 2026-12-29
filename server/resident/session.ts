@@ -8,6 +8,7 @@ import type { AgentModel, AgentTurnRequest } from '../agentModel.ts'
 import { REDESIGN_RE } from './prompts.ts'
 import { type RunState, websiteOf, uncheckedChanges, stillToCheckOn } from './runState.ts'
 import { LARGE_FRAME_HINT } from './frameHtml.ts'
+import { drafting } from './progress.ts'
 import { conversation } from './conversation.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
@@ -196,13 +197,20 @@ export async function runOrbitTask(task: OrbitTask) {
       signal.throwIfAborted()
       importFailure = undefined
       markChecksSeen(runState)
+      const started = Date.now()
       return runModel({
+        onToolStart(name) {
+          if (!signal.aborted && !canceled()) drafting(canvasId, actor, name)
+        },
         cacheKey: group ?? cacheKey,
         maxTokens: 16000,
         system: [...system, ...noVisionBlock],
         tools,
         messages,
         signal,
+      }).then((response) => {
+        console.log(`[resident] model canvas=${canvasId} durationMs=${Date.now() - started}`)
+        return response
       })
     },
     async onTurn(response, turn) {
@@ -233,10 +241,12 @@ export async function runOrbitTask(task: OrbitTask) {
     },
     async execute(block) {
       const frameId = (block.input as { frame_id?: unknown } | null)?.frame_id
-      console.log(
-        `[resident] tool canvas=${canvasId} name=${block.name}${typeof frameId === 'string' ? ` frame=${frameId}` : ''}`,
-      )
+      const started = Date.now()
       const answer = await direct(block)
+      const frame = typeof frameId === 'string' && /^[\w-]{1,100}$/.test(frameId) ? ` frame=${frameId}` : ''
+      console.log(
+        `[resident] tool canvas=${canvasId} name=${block.name}${frame} outcome=${answer.is_error ? 'error' : 'ok'} durationMs=${Date.now() - started}`,
+      )
       if (block.name === 'import_webpage' && answer.is_error && !runState.blockedWebsites.has(websiteOf(block)))
         importFailure =
           'The website import failed. Correct the tool error and retry the import before making design changes.'
@@ -266,7 +276,7 @@ export async function runOrbitTask(task: OrbitTask) {
           'If an edit was requested, it has not been delivered yet. Imported source frames do not count. Make only the requested change, then verify it with screenshot_frame.'
         )
       }
-      if (cards.length && uncheckedChanges(runState, canvasId).length && checkReminders < MAX_CHECK_REMINDERS) {
+      if (checkReminders < MAX_CHECK_REMINDERS && uncheckedChanges(runState, canvasId).length) {
         checkReminders++
         return `You have not visually verified everything you changed. ${stillToCheckOn(runState, canvasId)} Inspect each render and fix any problems before finishing.`
       }

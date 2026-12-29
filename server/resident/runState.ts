@@ -1,3 +1,4 @@
+import type { DesignProof } from './images.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from '../store.ts'
 import { type CheckState, stillToCheck, unchecked } from '../changeChecks.ts'
@@ -13,6 +14,8 @@ export interface RunState extends CheckState {
   signal?: AbortSignal
   /** One standalone prompt can ask for an answer alone. A write attempt removes that option. */
   noChange?: { answer?: string }
+  /** A rejected design edit cannot count as a successful text-only reply. */
+  failedFrameWrite?: boolean
   sourceFrames: Set<string>
   rewriteDrafts: Map<string, { html: string; updatedAt: number }>
   /** the websites the run could not reach, by URL, each with why and the run's work then
@@ -23,8 +26,15 @@ export interface RunState extends CheckState {
   requesterId?: string
   /** images actually produced in this run — capped, since each one spends the payer's quota or money */
   imagesGenerated: number
+  /** Public imports made by this run, eligible as image generation references. */
+  importedImages: Set<string>
+  /** New and rewritten designs get a visual critique without classifying the user's language or medium. */
+  composedFrames: Set<string>
+  review?: 'design' | 'redesign' | 'ad'
+  /** Reuse bounded thumbnails from the required screenshots. */
+  designProofs?: Map<string, DesignProof>
   /** where a new frame goes unless the model says otherwise: the page (and,
-   *  for a canvas comment, the point) of the comment this run is about */
+   *  for a canvas comment, the point) of the request */
   placement?: FramePlacement
   /** root ids of the threads the agent answered itself through reply_to_comment,
    *  so the run's closing summary is not posted on top of its own words */
@@ -59,6 +69,7 @@ export interface RunState extends CheckState {
 export function newRunState(overrides: Partial<RunState> = {}): RunState {
   return {
     mutatedFrames: new Set(),
+    composedFrames: new Set(),
     frameWrites: 0,
     blockedWebsites: new Map(),
     sourceFrames: new Set(),
@@ -71,6 +82,7 @@ export function newRunState(overrides: Partial<RunState> = {}): RunState {
     rewriteDrafts: new Map(),
     vision: false,
     imagesGenerated: 0,
+    importedImages: new Set(),
     repliedThreads: new Set(),
     awaitingThreads: new Set(),
     tokenWrites: 0,
@@ -116,7 +128,7 @@ export function placeBeside(
 }
 
 /** What the create_frame tool asks for, placed: the model's own page and x/y win,
- *  otherwise the run's placement (the comment's page, and beside its pin when the
+ *  otherwise the run's placement (the request's page, and beside a comment pin when the
  *  frame lands on that page). */
 export function createFrameInput(
   raw: { name?: string; width?: number; height?: number; html: string; x?: number; y?: number; pageId?: string },

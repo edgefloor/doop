@@ -33,6 +33,7 @@ import {
   parseHtmlPage,
   parseSitemap,
 } from '../server/importer.ts'
+import { viewWebsite, websiteSummary } from '../server/website.ts'
 import { PRUNE_WAIT_MS } from '../server/cssPrune.ts'
 
 interface PageStubOptions {
@@ -279,6 +280,33 @@ describe('webpage capture', () => {
       expect.objectContaining({ redirect: 'manual' }),
     )
     expect(page.close).toHaveBeenCalledOnce()
+  })
+
+  it('keeps research usable after a blocked stylesheet while editable previews remain strict', async () => {
+    publicUrlMocks.fetchPinned.mockImplementation(async () => blocked(403))
+    const page = stubContextPageWithSheets(['https://example.com/app.css'])
+    // No CSS was available to prune. The next evaluation reads the passive preview.
+    page.evaluate
+      .mockReset()
+      .mockResolvedValueOnce({
+        sheets: ['https://example.com/app.css'],
+        title: 'Product',
+        height: 600,
+        html: '<body>Three finishes</body>',
+      })
+      .mockResolvedValueOnce({
+        text: 'Three finishes',
+        pageHeight: 600,
+        images: [{ src: 'https://example.com/pro.jpg' }],
+      })
+    const summary = websiteSummary(await viewWebsite('example.com'))
+    expect(summary).toContain('Three finishes')
+    expect(summary).toContain('pro.jpg')
+    expect(summary).toContain('unreliable for layout')
+    stubContextPageWithSheets(['https://example.com/app.css'])
+    await expect(importPage('example.com', { includePreview: true })).rejects.toThrow(
+      'stylesheets could not be fully loaded',
+    )
   })
 
   it('rejects a partial stylesheet capture instead of accepting a materially unstyled page', async () => {

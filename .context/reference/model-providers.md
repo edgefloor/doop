@@ -60,11 +60,14 @@ page: [INDEX.md](INDEX.md).
   migration 0047, so a trimmed task history cannot move it). Tests: `agentRunner.fast.test.ts`,
   `runnerQueue.test.ts`, `modelPickerRunners.test.tsx`, the pick cases in
   `localAgentRouting.test.ts`.
-- Model menus (`server/modelCatalog.ts`, `GET /api/model-account/models`): the connected
-  account's picker asks the provider's catalog with the user's own key when it opens (the
-  composer's `ModelPicker`) or mounts (Settings, `useAgentModels`), merging the curated entries of
-  `shared/modelMenu.ts` / `shared/localAgent.ts` on top as `recommended`; a provider without a
-  loader, or one that cannot be reached, gets the curated menu with `live: false`. Anthropic and
+- Model menus (`server/modelCatalog.ts`, `GET /api/model-account/models`) use the same loader
+  (`src/lib/agentCatalogs.ts`) in Settings and the composer. Settings loads all connected accounts
+  on mount. The composer requests the selected account when the picker opens. Each discards
+  replies from superseded requests. The server queries the provider with the user's key and merges
+  the curated entries from `shared/modelMenu.ts` and `shared/localAgent.ts` as `recommended`.
+  Providers without a loader or unreachable providers get the curated menu with `live: false`. Settings keeps
+  the live list and supported effort levels when saving a preference. Connecting, disconnecting
+  or replacing a key refreshes the catalogs. Anthropic and
   OpenAI (`/v1/models`), Gemini (`/v1beta/models`) and ChatGPT subscriptions (the Codex backend's
   catalog, `CHATGPT_MODELS_URL`, asked with the account's token as Codex CLI
   `CHATGPT_CODEX_CLIENT_VERSION`; the route refreshes the token first) have loaders, each with a

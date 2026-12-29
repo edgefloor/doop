@@ -5,7 +5,8 @@ import { isDesktopShell } from '../lib/shell'
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from '../lib/api'
-import type { AgentModelCatalog, AgentModelOption, DeviceFlow, ModelAccountKind, ModelAccounts } from '../lib/api'
+import { useAgentCatalogs } from '../lib/agentCatalogs'
+import type { AgentModelOption, DeviceFlow, ModelAccountKind, ModelAccounts } from '../lib/api'
 import type { RunnerProvider } from '../../shared/agentRunner'
 import { isLocalProvider } from '../../shared/localAgent'
 import { AvailableRow, ConnectionRow, FieldError, ConnectionSection, ModelSelect } from './ConnectionTable'
@@ -55,85 +56,6 @@ function useModelAccounts(): {
   }, [])
   useEffect(refresh, [refresh, version])
   return { view, failed, refresh, set: setView }
-}
-
-/**
- * One account's live model list, asked for while `wanted` is true (the
- * composer's picker is open) and again whenever the kind changes. Null until
- * it arrives and whenever it belongs to another account, so callers fall back
- * to the curated menu.
- */
-export function useAgentModels(kind: ModelAccountKind | undefined, wanted: boolean) {
-  const [attempt, setAttempt] = useState(0)
-  const generation = useStore((state) => state.allowanceVersion)
-  const [loaded, setLoaded] = useState<{ kind: ModelAccountKind; generation: number; catalog: AgentModelCatalog }>()
-  useEffect(() => {
-    if (!kind || !wanted) return
-    let stale = false
-    api.agentModels(kind).then(
-      (catalog) => {
-        if (!stale) setLoaded({ kind, generation, catalog })
-      },
-      () => {
-        if (!stale)
-          setLoaded({
-            kind,
-            generation,
-            catalog: { models: [], live: false, error: translate('agents.catalogFailed') },
-          })
-      },
-    )
-    return () => {
-      stale = true
-    }
-  }, [kind, wanted, generation, attempt])
-  const catalog = loaded && loaded.kind === kind && loaded.generation === generation ? loaded.catalog : null
-  function retryCatalog() {
-    setLoaded(undefined)
-    setAttempt((n) => n + 1)
-  }
-  return { catalog, retryCatalog }
-}
-
-/**
- * Every connected account's live model list, for the Settings pane, asked for
- * again whenever the set of accounts changes or `generation` is bumped: the
- * pane bumps it on every connect, rotation and disconnect, since a rotated
- * key keeps the account's kind and would otherwise keep showing the old key's
- * models. A kind missing from the result shows its curated menu.
- */
-function useAgentCatalogs(
-  kinds: readonly ModelAccountKind[],
-  generation: number,
-): Partial<Record<ModelAccountKind, AgentModelCatalog>> {
-  const key = kinds.join(',')
-  const [loaded, setLoaded] = useState<{
-    key: string
-    generation: number
-    catalogs: Partial<Record<ModelAccountKind, AgentModelCatalog>>
-  }>()
-  useEffect(() => {
-    if (!key) return
-    let stale = false
-    const wanted = key.split(',') as ModelAccountKind[]
-    void Promise.all(
-      wanted.map((kind) =>
-        api.agentModels(kind).then(
-          (catalog) => [kind, catalog] as const,
-          () => undefined,
-        ),
-      ),
-    ).then((entries) => {
-      if (stale) return
-      const catalogs: Partial<Record<ModelAccountKind, AgentModelCatalog>> = {}
-      for (const entry of entries) if (entry) catalogs[entry[0]] = entry[1]
-      setLoaded({ key, generation, catalogs })
-    })
-    return () => {
-      stale = true
-    }
-  }, [key, generation])
-  return loaded && loaded.key === key && loaded.generation === generation ? loaded.catalogs : {}
 }
 
 /**
@@ -229,7 +151,7 @@ export function ModelAccountPanel({ onChange, reconnect }: { onChange?: () => vo
   const [errorAt, setErrorAt] = useState<ModelAccountKind | null>(null)
   /* bumped by `settle`, so a rotated key reloads the catalog it unlocks */
   const [catalogGeneration, setCatalogGeneration] = useState(0)
-  const catalogs = useAgentCatalogs(
+  const { catalogs } = useAgentCatalogs(
     reconnect ? [] : (view?.accounts.filter((a) => !a.signedOut).map((a) => a.kind) ?? []),
     catalogGeneration,
   )
@@ -248,9 +170,11 @@ export function ModelAccountPanel({ onChange, reconnect }: { onChange?: () => vo
   const [customForm, setCustomForm] = useState<'new' | CustomProviderKind | null>(null)
 
   const settle = useCallback(
-    (next: ModelAccounts) => {
+    (next: ModelAccounts, catalog: 'refresh' | 'keep' = 'refresh') => {
       set(next)
-      setCatalogGeneration((generation) => generation + 1)
+      // A preference change can't alter the live catalog. Dropping it
+      // mid-pick would briefly replace the open menu with the curated list.
+      if (catalog === 'refresh') setCatalogGeneration((generation) => generation + 1)
       setAuthUrl('')
       setWaiting(false)
       setDevice(null)
@@ -311,11 +235,16 @@ export function ModelAccountPanel({ onChange, reconnect }: { onChange?: () => vo
 
   /* one request that answers with the whole view; a failure re-reads it and
      shows under the connection it was about */
-  const act = async (at: ModelAccountKind | null, request: () => Promise<ModelAccounts>, done?: () => void) => {
+  const act = async (
+    at: ModelAccountKind | null,
+    request: () => Promise<ModelAccounts>,
+    done?: () => void,
+    catalog?: 'refresh' | 'keep',
+  ) => {
     setBusy(true)
     setError('')
     try {
-      settle(await request())
+      settle(await request(), catalog)
       done?.()
     } catch (e) {
       fail(e, at)
@@ -438,12 +367,14 @@ export function ModelAccountPanel({ onChange, reconnect }: { onChange?: () => vo
       kind,
       () => api.setAgentModel(kind, model),
       () => posthog.capture('agent_model_changed', { kind, model }),
+      'keep',
     )
   const pickEffort = (kind: ModelAccountKind, effort: string) =>
     act(
       kind,
       () => api.setAgentEffort(kind, effort),
       () => posthog.capture('agent_effort_changed', { kind, effort }),
+      'keep',
     )
   const toggle = (kind: ModelAccountKind, enabled: boolean) =>
     act(

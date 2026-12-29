@@ -239,7 +239,8 @@ export interface State {
   flashes: Record<string, { color: string; at: number }>
   /** frameId -> actor currently streaming a design into it */
   /** frame id -> the agent streaming into it (agentKey: shared/agentIdentity.ts) */
-  streams: Record<string, StreamActor>
+  // The local iframe may have a design-space cursor point for this stream.
+  streams: Record<string, StreamActor & { point?: { x: number; y: number } }>
   /** a transient toast — in the store so long actions fired from surfaces
    *  that close at once (a context menu) can still report back. A `busy`
    *  notice (an export in flight) stays up until the next notice replaces it. */
@@ -471,7 +472,7 @@ export interface State {
   /** add or move (guide set) or remove (null) a ruler guide on the open canvas */
   setGuideLocal(id: string, guide: CanvasGuide | null): void
   flash(frameId: string, color: string): void
-  setStream(frameId: string, actor: StreamActor | null): void
+  setStream(frameId: string, actor: State['streams'][string] | null): void
 }
 
 const LAYERS_OPEN_KEY = 'tondo:layers-open'
@@ -806,6 +807,8 @@ export const useStore = create<State>((set, get) => ({
   setPresences: (list) =>
     set((s) => ({
       presences: Object.fromEntries(list.map((p) => [p.clientId, p])),
+      // A new room snapshot supersedes every cursor packet from the old socket.
+      cursors: Object.fromEntries(list.flatMap((p) => (p.cursor ? [[p.clientId, p.cursor]] : []))),
       peerViewports: Object.fromEntries(list.flatMap((p) => (p.viewport ? [[p.clientId, p.viewport]] : []))),
       /* a fresh roster (new canvas, reconnect) without our leader ends the
          follow, unless the leader is an agent: it is only idle */

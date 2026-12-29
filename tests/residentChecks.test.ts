@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type Anthropic from '@anthropic-ai/sdk'
-import type { AgentTask, TaskFeedback } from '../shared/types.ts'
+import type { AgentTask, ElementComment, TaskFeedback } from '../shared/types.ts'
 import type { LocalHarnessRequest } from '../server/localAgentRuns.ts'
 import type { LocalAgentResult } from '../shared/localAgent.ts'
 import type { AgentTurnRequest } from '../server/agentModel.ts'
@@ -51,7 +51,7 @@ type RunState = Parameters<typeof resident.execTool>[3]
 
 const OWNER = 'ann'
 const STILL_TO_CHECK = 'Still to check before you finish'
-const ALL_CHECKED = 'Everything this run changed has been checked'
+const ALL_CHECKED = 'All required screenshots are captured'
 const REMINDER = 'You have not visually verified'
 const actor = () => actions.resolveActor({ name: roleName(DEFAULT_ROLE_ID), kind: 'agent' })
 const page = (body: string) => `<!doctype html><html><head></head><body>${body}</body></html>`
@@ -384,6 +384,76 @@ async function runCard(model: unknown, given: Partial<AgentTask> = {}, another =
   )
   return (await settled())!
 }
+
+it('shows live progress before the first tool, during drafting and at inspection, then clears it', async () => {
+  const touch = vi.fn()
+  actions.wire(() => {}, touch)
+  let turn = 0
+  const card = await runCard({
+    provider: 'chatgpt',
+    label: 'ChatGPT',
+    userId: OWNER,
+    run(req: AgentTurnRequest) {
+      if (turn++ === 0) {
+        req.onToolStart?.('edit_frame_html')
+        return Promise.resolve({ stop_reason: 'tool_use', content: [editNotes(), shot(notesId)] })
+      }
+      return Promise.resolve({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Updated.' }] })
+    },
+  })
+  expect(card.failureReason).toBeUndefined()
+  const activity = touch.mock.calls.filter((args) => args[3] !== undefined).map((args) => args.slice(2))
+  expect(activity[0]).toEqual([null, 'Reading the brief…'])
+  expect(activity).toContainEqual([undefined, 'Composing changes…'])
+  expect(activity).toContainEqual([notesId, 'Checking the design…'])
+  expect(activity).toContainEqual([null, null])
+  expect((await actions.tasks(canvasId)).filter((task) => !task.queuedBy).map((task) => task.status)).toEqual([
+    'Reading the brief…',
+  ])
+})
+
+it('offers stock photography only when configured and keeps the feed check available', async () => {
+  const { toolsForRun } = await import('../server/resident/toolSchemas.ts')
+  const search = await import('../server/imageSearch.ts')
+  const enabled = vi.spyOn(search, 'photoSearchEnabled').mockReturnValue(false)
+  const names = () => toolsForRun(false, false).map((tool) => tool.name)
+  expect(names()).not.toContain('search_images')
+  expect(names()).toContain('search_icons')
+  enabled.mockReturnValue(true)
+  expect(names()).toContain('search_images')
+  const shot = toolsForRun(false, false).find((tool) => tool.name === 'screenshot_frame')
+  expect(shot?.input_schema.properties).toHaveProperty('feed_preview')
+})
+
+it('hands the reviewer the live work and last response without replaying the designer’s tools', async () => {
+  const prompts: string[] = []
+  const card = await runCard(
+    {
+      provider: 'claude-local',
+      label: 'Claude CLI',
+      userId: OWNER,
+      async runHarness(req: LocalHarnessRequest) {
+        prompts.push(req.prompt)
+        if (prompts.length === 1) {
+          await req.execute(editNotes())
+          await req.execute(shot(notesId))
+          return { success: true, text: 'Renamed the heading. Check alignment.' }
+        }
+        await req.execute(shot(notesId))
+        return { success: true, text: 'Heading aligned.' }
+      },
+    },
+    { status: 'Update the heading and check alignment', pipeline: [DEFAULT_ROLE_ID, 'polish'] },
+  )
+  expect(card.reply).toBe('Heading aligned.')
+  expect(prompts).toHaveLength(2)
+  expect(prompts[0]).not.toContain(notesId)
+  expect(prompts[1]).toContain('stage 2 of 2')
+  expect(prompts[1]).toContain('Renamed the heading. Check alignment.')
+  expect(prompts[1]).toContain(notesId)
+  expect(prompts[1]).toContain(new Date(store.getFrame(notesId)!.updatedAt).toISOString())
+  for (const hidden of [hoursId, 'Pools', 'tool_result']) expect(prompts[1]).not.toContain(hidden)
+})
 
 it('leaves an unscoped redesign brief in charge of the deliverables', async () => {
   const status = 'Redesign the site at https://example.com in one frame'
@@ -724,6 +794,114 @@ describe('finishing a card', () => {
     const card = await runCard(model, given, another)
     return { card, results, prompt: nudges[0], nudges: nudges.slice(1) }
   }
+
+  it('compares a new interface across screens without a campaign keyword or a second capture', async () => {
+    const { default: sharp } = await import('sharp')
+    const jpeg = await sharp({ create: { width: 390, height: 844, channels: 3, background: 'white' } })
+      .jpeg()
+      .toBuffer()
+    vi.mocked(screenshot.renderFrame).mockResolvedValue(jpeg)
+    let turn = 0
+    const requests: string[] = []
+    const card = await runCard(
+      {
+        provider: 'chatgpt',
+        label: 'ChatGPT',
+        userId: OWNER,
+        run(req: AgentTurnRequest) {
+          requests.push(JSON.stringify(req.messages))
+          const names = ['Select a slot', 'Review booking']
+          if (turn++ === 0)
+            return Promise.resolve({
+              stop_reason: 'tool_use',
+              content: names.map((name) =>
+                call('create_frame', { name, width: 390, height: 844, html: page(`<main><h1>${name}</h1></main>`) }),
+              ),
+            })
+          if (turn === 2)
+            return Promise.resolve({
+              stop_reason: 'tool_use',
+              content: store
+                .getCanvas(canvasId)!
+                .frames.filter((f) => names.includes(f.name))
+                .map((f) => shot(f.id)),
+            })
+          return Promise.resolve({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] })
+        },
+      },
+      { status: 'Készíts két képernyőt időpontfoglaláshoz.' },
+    )
+    expect(card.failureReason).toBeUndefined()
+    expect(requests[2]).toContain('Design review of')
+    expect(requests[2]).toContain('continuity')
+    expect(requests[2]).not.toContain('Feed review')
+    expect(screenshot.renderFrame).toHaveBeenCalledTimes(2)
+  })
+
+  it('checks four ad renders at both sizes in one tool turn', async () => {
+    const { default: sharp } = await import('sharp')
+    const ads = ['Poster', 'Sauce', 'Portrait', 'Breakfast'].map((name, index) =>
+      actions.createFrame(
+        canvasId,
+        { name, width: 1080, height: 1350, html: page('<h1>Draft</h1>'), x: 1160 * index, y: 0 },
+        actor(),
+      )!,
+    )
+    const jpeg = await sharp({ create: { width: 1080, height: 1350, channels: 3, background: 'red' } })
+      .jpeg()
+      .toBuffer()
+    vi.mocked(screenshot.renderFrame).mockResolvedValue(jpeg)
+    const changes = ads.map((frame) =>
+      call('edit_frame_html', { frame_id: frame.id, old_str: 'Draft', new_str: frame.name }),
+    )
+    const checks = ads.map((frame) => call('screenshot_frame', { frame_id: frame.id, feed_preview: true }))
+    const { card, results, nudges } = await onApi([changes, checks], {
+      status: 'Update four social ads for example.com',
+    })
+    expect(card.failureReason).toBeUndefined()
+    expect(nudges).toEqual([])
+    expect(screenshot.renderFrame).toHaveBeenCalledTimes(4)
+    for (const check of checks) {
+      const blocks = results.find((result) => result.tool_use_id === check.id)?.content
+      if (!Array.isArray(blocks)) throw new Error('Missing tool images')
+      expect(blocks.filter((block) => block.type === 'image')).toHaveLength(check === checks.at(-1) ? 3 : 2)
+    }
+    const last = results.at(-1)!
+    expect(text(last)).toContain('Art direction check')
+    for (const frame of ads) expect(text(last)).toContain(frame.id)
+    const sheet = Array.isArray(last.content) && last.content.filter((block) => block.type === 'image').at(-1)
+    if (!sheet || sheet.source.type !== 'base64') throw new Error('Missing comparison sheet')
+    expect(await sharp(Buffer.from(sheet.source.data, 'base64')).metadata()).toMatchObject({ width: 768, height: 1012 })
+  })
+
+  it('reports successful image generation and separates component mains from verified designs', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const generator = await import('../server/imageGen.ts')
+    const assets = await import('../server/assets.ts')
+    vi.spyOn(generator, 'generateImage')
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValue({
+        buf: Buffer.from('test'),
+        mime: 'image/webp',
+        width: 1024,
+        height: 1024,
+        preview: { data: 'cHJldmlldw==', mime: 'image/jpeg' },
+        billedTo: 'server',
+      })
+    vi.spyOn(assets, 'createAsset').mockResolvedValue({ id: 'asset', mime: 'image/webp', ext: 'webp', size: 4 })
+    const generate = () => call('generate_image', { prompt: 'private photo prompt' })
+    const { card } = await onApi([
+      [generate()],
+      [generate()],
+      [editNotes(), shot(notesId)],
+      [call('update_frame', { frame_id: mainFrameId, width: 368, height: 120 }), shot(mainFrameId)],
+    ])
+    expect(card.reply).toContain('Orbit generated 1 image')
+    const logs = log.mock.calls.map((args) => String(args[0])).join('\n')
+    expect(logs).toContain('name=generate_image outcome=error durationMs=')
+    expect(logs).toContain('componentMains=1 deliverables=1 verifiedDeliverables=1 imagesGenerated=1')
+    expect(logs).not.toContain('private photo prompt')
+  })
 
   const noChange = (answer = 'The labels are easy to read.') =>
     call('finish_without_changes', { reason: 'review', answer })
@@ -1081,6 +1259,119 @@ function replyToCard(id: string, status: string, text: string) {
   return { task, reply }
 }
 
+it('keeps a follow-up retryable when every attempted frame write failed', async () => {
+  const { task, reply } = replyToCard('rejected', 'A timetable', 'Add two alternatives')
+  actions.hydrateLogs({
+    tasks: new Map([[canvasId, [task]]]),
+    feedback: new Map([[canvasId, [reply]]]),
+    decisions: new Map(),
+    proposals: new Map(),
+  })
+  const invalid = { width: 400, height: 300, html: '<p>Incomplete</p>' }
+  mocks.pickRunner.mockResolvedValue({
+    provider: 'claude-local',
+    label: 'Mock',
+    userId: OWNER,
+    async runHarness(req: LocalHarnessRequest) {
+      await req.execute(call('create_frame', { ...invalid, name: 'First' }))
+      await req.execute(call('create_frame', { ...invalid, name: 'Second' }))
+      return { success: true, text: 'Ready' }
+    },
+  })
+  resident.onFeedback(canvasId)
+  await vi.waitFor(() => expect(reply.completedAt ?? reply.failedAt).toBeDefined())
+  expect(reply.completedAt).toBeUndefined()
+  expect(reply.failureReason).toContain('without changing')
+})
+
+it('creates a follow-up design on the original page unless the tool specifies another', async () => {
+  const canvas = store.getCanvas(canvasId)!
+  const pages = canvas.pages!
+  const viewed = { id: 'posters', name: 'Posters' }
+  store.setPages(canvasId, [...pages, viewed])
+  const { task, reply } = replyToCard('posters', 'A timetable', 'Add two alternatives')
+  task.context = { viewingPageId: viewed.id }
+  actions.hydrateLogs({
+    tasks: new Map([[canvasId, [task]]]),
+    feedback: new Map([[canvasId, [reply]]]),
+    decisions: new Map(),
+    proposals: new Map(),
+  })
+  const design = { width: 400, height: 300, html: page('<main><h1>Timetable</h1><p>Summer departures</p></main>') }
+  const results: Anthropic.ToolResultBlockParam[] = []
+  mocks.pickRunner.mockResolvedValue({
+    provider: 'claude-local',
+    label: 'Mock',
+    userId: OWNER,
+    vision: false,
+    async runHarness(req: LocalHarnessRequest) {
+      results.push(await req.execute(call('create_frame', { ...design, name: 'Implicit' })))
+      results.push(await req.execute(call('create_frame', { ...design, name: 'Explicit', pageId: pages[0]!.id })))
+      return { success: true, text: 'Ready' }
+    },
+  })
+  resident.onFeedback(canvasId)
+  await vi.waitFor(() => expect(reply.completedAt ?? reply.failedAt).toBeDefined(), { timeout: 5000 })
+  expect(reply.failureReason).toBeUndefined()
+  const frames = store.getCanvas(canvasId)!.frames
+  expect(results.map(text)).toEqual([
+    expect.stringContaining('created frame'),
+    expect.stringContaining('created frame'),
+  ])
+  expect(frames.find((f) => f.name === 'Implicit')?.pageId).toBe(viewed.id)
+  expect(frames.find((f) => f.name === 'Explicit')?.pageId).toBe(pages[0]!.id)
+})
+
+it('reminds a follow-up to check its edit before accepting the reply', async () => {
+  const { task, reply } = replyToCard('labels', 'Update Notes', 'Rename Lanes to Pools')
+  actions.hydrateLogs({
+    tasks: new Map([[canvasId, [task]]]),
+    feedback: new Map([[canvasId, [reply]]]),
+    decisions: new Map(),
+    proposals: new Map(),
+  })
+  const run = vi
+    .fn()
+    .mockResolvedValueOnce({ stop_reason: 'tool_use', content: [editNotes()] })
+    .mockResolvedValueOnce({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Premature' }] })
+    .mockResolvedValueOnce({ stop_reason: 'tool_use', content: [shot(notesId)] })
+    .mockResolvedValueOnce({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Checked Pools' }] })
+  mocks.pickRunner.mockResolvedValue({ provider: 'anthropic-key', label: 'Mock', userId: OWNER, run })
+  resident.onFeedback(canvasId)
+  await vi.waitFor(() => expect(reply.completedAt ?? reply.failedAt).toBeDefined())
+  expect(run.mock.calls[2]?.[0].messages.at(-1).content).toContain(REMINDER)
+  expect(reply.completedAt).toBeDefined()
+  expect(reply.reply).toBe('Checked Pools')
+})
+
+it('leaves a comment open when the harness ends without checking its edit', async () => {
+  const comment: ElementComment = {
+    id: 'check-comment',
+    canvasId,
+    frameId: notesId,
+    snippet: '',
+    from: 'Ann',
+    fromUserId: OWNER,
+    text: 'Rename Lanes to Pools',
+    at: 100,
+    forAgent: true,
+  }
+  actions.setComments(canvasId, [comment])
+  mocks.pickRunner.mockResolvedValue({
+    provider: 'claude-local',
+    label: 'Mock',
+    userId: OWNER,
+    async runHarness(req: LocalHarnessRequest) {
+      await req.execute(editNotes())
+      return { success: true, text: 'Done' }
+    },
+  })
+  resident.onFeedback(canvasId)
+  await vi.waitFor(() => expect(comment.resolvedAt ?? comment.failedAt).toBeDefined())
+  expect(comment.resolvedAt).toBeUndefined()
+  expect(comment.failureReason).toMatch(/could not verify/)
+})
+
 it('restores a feedback conversation without crossing task or requester boundaries', async () => {
   const otherCanvas = store.createCanvas('Other', OWNER)
   const outside = actions.createFrame(
@@ -1224,6 +1515,74 @@ it('shares page changes and frame deletion while keeping writes on the assigned 
   await exec(state, 'delete_frame', { frame_id: notesId })
   expect(store.getFrame(notesId)).toBeUndefined()
   expect(pending(state)).toEqual([])
+})
+
+it('limits ad comparisons to current designs, even if a component was checked last', async () => {
+  const { default: sharp } = await import('sharp')
+  const jpeg = await sharp({ create: { width: 390, height: 844, channels: 3, background: 'orange' } })
+    .jpeg()
+    .toBuffer()
+  vi.mocked(screenshot.renderFrame).mockResolvedValue(jpeg)
+  const state = resident.newRunState({
+    vision: true,
+    review: 'ad',
+    designProofs: new Map(),
+    mutatedFrames: new Set([poolId, bookedId, notesId, hoursId, mainFrameId]),
+    sourceFrames: new Set([poolId]),
+  })
+  for (const id of [poolId, bookedId, notesId, hoursId]) await exec(state, 'screenshot_frame', { frame_id: id })
+  const stale = store.getFrame(bookedId)!
+  stale.updatedAt++
+  const last = await exec(state, 'screenshot_frame', { frame_id: mainFrameId })
+  const review = last.split('Feed review of ')[1]
+  expect(review).toContain(notesId)
+  expect(review).toContain(hoursId)
+  for (const id of [mainFrameId, poolId, bookedId]) expect(review).not.toContain(id)
+  expect(await exec(state, 'screenshot_frame', { frame_id: notesId })).not.toContain('Feed review')
+})
+
+it('only sends an editor-checked preview of a public import from this run to the image provider', async () => {
+  const files = await import('../server/canvasFiles.ts')
+  const assets = await import('../server/assets.ts')
+  const gen = await import('../server/imageGen.ts')
+  const preview = vi.spyOn(files, 'previewImage').mockResolvedValue(Buffer.from('stripped photo'))
+  const generate = vi.spyOn(gen, 'generateImage').mockRejectedValue(new Error('stub stopped here'))
+  vi.spyOn(assets, 'fetchRemote').mockResolvedValue(Buffer.from('photo'))
+  vi.spyOn(assets, 'createAsset').mockResolvedValue({ id: 'jar', size: 5, mime: 'image/jpeg', ext: 'jpg' })
+  const state = resident.newRunState({ requesterId: OWNER })
+  const source = JSON.parse(await exec(state, 'upload_asset', { source_url: 'https://example.org/jar.jpg' }))
+  expect(source.asset_id).toBe('jar')
+  const request = call('generate_image', { prompt: 'breakfast', reference_asset_id: source.asset_id })
+  const rejected = await resident.execTool(request, canvasId, actor(), resident.newRunState({ requesterId: OWNER }))
+  expect(rejected.is_error).toBe(true)
+  expect(preview).not.toHaveBeenCalled()
+  expect(generate).not.toHaveBeenCalled()
+  await resident.execTool(request, canvasId, actor(), state)
+  expect(preview).toHaveBeenCalledWith({ canvasId, userId: OWNER, scope: 'canvas', picker: true }, 'jar')
+  expect(generate).toHaveBeenCalledWith(
+    undefined,
+    expect.objectContaining({ referenceWebp: Buffer.from('stripped photo') }),
+  )
+})
+
+it('shows a bounded upload preview in the same response without reading the file again', async () => {
+  const { default: sharp } = await import('sharp')
+  const state = resident.newRunState({ requesterId: OWNER, vision: true })
+  const asset = await import('../server/assets.ts')
+  const bytes = await sharp({ create: { width: 840, height: 600, channels: 3, background: 'blue' } })
+    .png()
+    .toBuffer()
+  const download = vi.spyOn(asset, 'fetchRemote').mockResolvedValue(bytes)
+  vi.spyOn(asset, 'createAsset').mockResolvedValue({ id: 'hero', size: bytes.length, mime: 'image/png', ext: 'png' })
+  const request = call('upload_asset', { source_url: 'https://example.org/hero.png' })
+  const result = await resident.execTool(request, canvasId, actor(), state)
+  const first = Array.isArray(result.content) && result.content[0]
+  if (!first || first.type !== 'image' || first.source.type !== 'base64') throw new Error('No preview')
+  expect(await sharp(Buffer.from(first.source.data, 'base64')).metadata()).toMatchObject({ width: 420, height: 300 })
+  expect(text(result)).toContain('/a/hero.png')
+  expect(download).toHaveBeenCalledOnce()
+  state.vision = false
+  expect(JSON.parse(await exec(state, request.name, request.input as Record<string, unknown>)).asset_id).toBe('hero')
 })
 
 it('exports an image and uploads a remote asset as the requester with the canvas upload cap', async () => {

@@ -1,14 +1,13 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import type { AgentTask } from '../shared/types'
 import { pagePerTest } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 
-/* The Agents tab's Recent tasks strip shows three rows and a "Show all"
-   toggle. Opened on a long history the rows scroll, and the toggle, now
-   "Show less", must stay in reach however far they are scrolled: it stays
-   after the rows, pinned to the strip's bottom edge. */
+/* Recent tasks shows three rows on desktop and one above phone chat.
+   The toggle stays in reach when scrolling long histories, pinned to the
+   bottom on desktop and in the header on phones. */
 
 /** A finished status task, ended `i` minutes before the test runs. */
 function finished(i: number): AgentTask {
@@ -37,12 +36,15 @@ const many = Array.from({ length: 40 }, (_, i) => finished(i + 1))
 describe.skipIf(!findBrowserPath())('the Recent tasks toggle', () => {
   const pages = pagePerTest()
   let page: Page
-  beforeEach(async () => {
+  async function open(phone = false) {
     page = await pages.open()
     page.setDefaultTimeout(10_000)
-    await page.setViewport({ width: 1400, height: 800 })
+    await page.setViewport(
+      phone ? { width: 400, height: 710, isMobile: true, hasTouch: true } : { width: 1400, height: 800 },
+    )
     await openCanvasPage(page, [canvasFrame({ id: 'board', name: 'Board', x: 0, y: 0, width: 300, height: 200 })])
-  })
+    if (phone) await page.tap('button[aria-label^="Agents"]')
+  }
 
   const toggleSelector = 'section[aria-label="Recent tasks"] button[aria-expanded]'
 
@@ -110,11 +112,13 @@ describe.skipIf(!findBrowserPath())('the Recent tasks toggle', () => {
   }
 
   it('stays in reach over a long history, then collapses it', { timeout: 20_000 }, async () => {
+    await open()
     await seed(many)
     await expandScrollAndCollapse()
   })
 
   it('stays in reach above the chat, then collapses it', { timeout: 20_000 }, async () => {
+    await open()
     await seed([chatCard, ...many])
     /* the line between the strip and the chat is still there to drag */
     const separator = '[role="separator"][aria-label^="Drag to resize the chat"]'
@@ -131,5 +135,76 @@ describe.skipIf(!findBrowserPath())('the Recent tasks toggle', () => {
       await scrollList(to)
       expect(await toggleReachable(), `toggle reachable in the smallest strip scrolled to the ${to}`).toBe(true)
     }
+  })
+
+  it('keeps a full running task and the latest answer visible in the phone sheet', { timeout: 20_000 }, async () => {
+    await open(true)
+    const active = {
+      id: 'live',
+      agentName: 'Orbit',
+      color: '#0177d3',
+      startedAt: Date.now(),
+      status: 'Drawing three concepts for a new identity and preparing the presentation',
+    }
+    const prompt = {
+      ...active,
+      id: 'prompt',
+      queuedBy: 'Tester',
+      queuedByUserId: 'u',
+      status: 'Use a distinct palette for each direction. '.repeat(24),
+    }
+    await seed([active, prompt, ...many])
+    const chat = 'section[aria-label="Chat with the agents"]'
+    await page.waitForSelector(chat)
+    await page.evaluate(async () => {
+      await Promise.allSettled(
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+          .map((a) => a.finished),
+      )
+    })
+    const recent = 'section[aria-label="Recent tasks"]'
+    const status = await page.$eval(recent, (section) => {
+      const row = section.querySelector('[title^="Drawing"]')!.getBoundingClientRect()
+      const toggle = section.querySelector('button[aria-expanded]')!.getBoundingClientRect()
+      return {
+        clear: toggle.bottom <= row.top && row.bottom <= section.getBoundingClientRect().bottom,
+        rows: section.querySelectorAll('b').length,
+      }
+    })
+    expect(status).toEqual({ clear: true, rows: 1 })
+    expect(await page.$eval(chat, (el) => el.clientHeight)).toBeGreaterThan(300)
+    const atBottom = () =>
+      page.waitForFunction(
+        (sel) => {
+          const el = document.querySelector(sel)!
+          return el.scrollHeight - el.scrollTop - el.clientHeight < 2
+        },
+        {},
+        chat,
+      )
+    await atBottom()
+    await page.tap(toggleSelector)
+    await page.waitForSelector(toggleSelector + '[aria-expanded="true"]')
+    await atBottom()
+    expect((await scrollList('bottom')).end).toBeGreaterThan(0)
+    expect(await toggleReachable()).toBe(true)
+    await atBottom()
+    await page.tap(toggleSelector)
+    await page.waitForSelector(toggleSelector + '[aria-expanded="false"]')
+    await atBottom()
+
+    // With only keyboard-sized space, switch views instead of clipping a row.
+    await page.setViewport({ width: 375, height: 360, isMobile: true, hasTouch: true })
+    await page.waitForSelector('[title^="Drawing"]', { hidden: true })
+    expect(await toggleReachable()).toBe(true)
+    await atBottom()
+    await page.tap(toggleSelector)
+    await page.waitForSelector('[title^="Drawing"]', { visible: true })
+    await page.waitForSelector(chat, { hidden: true })
+    await page.tap(toggleSelector)
+    await page.waitForSelector(chat, { visible: true })
+    await atBottom()
   })
 })

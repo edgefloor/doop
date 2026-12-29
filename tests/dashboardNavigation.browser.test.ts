@@ -658,7 +658,8 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
   async function openWithOrbitClosed() {
     await page.evaluateOnNewDocument((key) => localStorage.removeItem(key), PROMPT_BOX_STORAGE_KEY)
     await page.goto(web.origin)
-    await page.waitForSelector('::-p-aria(Ask Orbit[role="button"])')
+    const trigger = await page.waitForSelector('::-p-aria(Ask Orbit[role="button"])')
+    expect(await trigger!.$('canvas[aria-hidden="true"]')).not.toBeNull()
   }
 
   it('focuses the home composer when Ask Orbit is pressed on desktop', async () => {

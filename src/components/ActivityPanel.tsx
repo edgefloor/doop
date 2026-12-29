@@ -1,9 +1,9 @@
 import { agentDisplayName } from '../lib/roleDisplayName'
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { AgentTask } from '../../shared/types'
 import { canEditOpenCanvas, canEditSelection, useStore } from '../lib/store'
 import { api } from '../lib/api'
-import { taskAgentKey } from '../../shared/agentIdentity'
+import { agentActivity, isOpenTask, isWaitingRepoCard } from '../lib/agentActivity'
 import { authClient } from '../lib/auth'
 import { timeAgo } from '../lib/time'
 import { cn } from '@/lib/utils'
@@ -29,9 +29,9 @@ import { CardAction, visitTaskFrame } from './TaskActions'
 import { CommentsPanel } from './CommentsPanel'
 import { PromptBar, SCOPE_ROW_CLEARANCE } from './PromptBar'
 import { AgentChat } from './AgentChat'
-import { elapsedTime, isChatCard } from '../lib/agentChat'
+import { elapsedTime } from '../lib/agentChat'
 import { clampRecentHeight, MIN_CHAT_PX, MIN_RECENT_PX, readRecentHeight, writeRecentHeight } from '../lib/agentsSplit'
-import { taskFrameId } from '../lib/taskFrame'
+import { taskFrameId } from '../lib/locate'
 import { useOpenThreadCount } from '../lib/comments'
 import { useT } from '@/lib/i18n'
 
@@ -65,15 +65,9 @@ export function ActivityPanel({
   const tab = useStore((s) => (canEdit ? s.panelTab : 'comments'))
   const [, tick] = useState(0)
   const openThreads = useOpenThreadCount()
-  // An agent can hold a card and announce a status at the same time.
-  const working = useStore((s) => {
-    const agents = new Set<string>()
-    for (const task of s.tasks) {
-      if (task.agentName && !task.endedAt && !task.failedAt) agents.add(taskAgentKey(task))
-    }
-    return agents.size
-  })
-  const hasChat = useStore((s) => s.tasks.some(isChatCard))
+  const working = useStore((s) => agentActivity(s).agentCount)
+  const hasChat = useStore((s) => agentActivity(s).hasChat)
+  const mobileChat = surface === 'inline' && hasChat
   const t = useT()
 
   /* refresh relative timestamps and running durations */
@@ -139,7 +133,12 @@ export function ActivityPanel({
         {/* the Agents tab is a column: what the agents are doing on top, the
             conversation with them under it, the prompt composer docked below */}
         <PanelTabPanel value="tasks" className={tabEnter}>
-          {hasChat ? (
+          {mobileChat ? (
+            <div className="mobile-agent-chat flex min-h-0 flex-1 flex-col">
+              <RecentTasks compact />
+              <AgentChat className={cn('flex-1', SCOPE_ROW_CLEARANCE)} />
+            </div>
+          ) : hasChat ? (
             <AgentsSplit />
           ) : (
             /* the strip scrolls itself, so the clearance for the composer's
@@ -150,7 +149,7 @@ export function ActivityPanel({
             </div>
           )}
           {/* the composer briefs agents to change frames: editors only */}
-          {canPrompt && <PromptBar canvasId={canvasId} />}
+          {canPrompt && <PromptBar canvasId={canvasId} mobileChat={mobileChat} />}
         </PanelTabPanel>
         <PanelTabPanel value="comments" className={tabEnter}>
           <CommentsPanel />
@@ -173,7 +172,7 @@ const SPLIT_STEP_PX = 16
    chat more room, down gives it to the tasks. Until someone drags it, Recent
    tasks takes what it needs up to 45%; a double-click goes back to that. */
 function AgentsSplit() {
-  const showRecent = useStore((s) => s.tasks.some(inRecentTasks))
+  const showRecent = useStore((s) => agentActivity(s).recentCount > 0)
   const column = useRef<HTMLDivElement>(null)
   const recent = useRef<HTMLDivElement>(null)
   /* where the line started, and where the latest move put it: a release can
@@ -275,29 +274,62 @@ function AgentsSplit() {
 /** How many tasks the strip shows before "Show all". */
 const RECENT_SHOWN = 3
 
-/* The "Recent tasks" strip at the top of the Agents tab: what each agent is
-   working on or just finished, and for whom. "Show all" opens the whole
-   history in the same rows, split into what is running and what is done.
-   The strip scrolls itself, and its toggle after the rows is pinned to the
-   strip's bottom edge, so "Show less" stays in reach however long the list is
-   and wherever it is scrolled. */
-function RecentTasks() {
-  const tasks = useStore((s) => s.tasks)
+/* Phone chat shows one live task with the toggle in its header. The
+   resizable desktop strip keeps its toggle pinned below the rows. */
+function RecentTasks({ compact = false }: { compact?: boolean }) {
+  const { working, finished, recentCount } = useStore(agentActivity)
   const [all, setAll] = useState(false)
   const strip = useRef<HTMLElement>(null)
-  /* unclaimed board cards have no agent yet, so they are not activity, except
-     repo import cards, which can wait a long while (for the person's own
-     agent, or for their desktop to come online) and must show that they do */
-  const claimed = useMemo(() => tasks.filter(inRecentTasks), [tasks])
-  const working = useMemo(() => claimed.filter((t) => !t.endedAt && !t.failedAt), [claimed])
-  const finished = useMemo(() => claimed.filter((t) => t.endedAt || t.failedAt), [claimed])
   const t = useT()
-  const hasMore = claimed.length > RECENT_SHOWN
+  const hasMore = recentCount > (compact ? 1 : RECENT_SHOWN)
 
   const toggle = () => {
     /* collapsing goes back to the top, where the three rows left are */
     if (all && strip.current) strip.current.scrollTop = 0
     setAll(!all)
+  }
+
+  const toggleButton = (
+    <Button
+      variant="bare"
+      className={cn(
+        'h-[26px] justify-start gap-1.5 rounded-row px-1.5 text-caption font-normal text-ink-soft phone:h-10',
+        compact && !hasMore && !all && 'mobile-single-task-toggle',
+      )}
+      aria-expanded={all}
+      onClick={toggle}
+    >
+      {all ? t('panels.activityShowLess') : t('panels.activityShowAll')}
+      <ChevronDownIcon className={cn('size-3 text-ink-faint transition-transform', all && 'rotate-180')} />
+    </Button>
+  )
+  const history = (
+    <>
+      {working.length > 0 && <TaskGroup label={t('panels.activityWorkingOn')} tasks={working} />}
+      {finished.length > 0 && <TaskGroup label={t('panels.activityWorkedOn')} tasks={finished} />}
+    </>
+  )
+
+  // In a phone sheet the toggle has its own row beside the heading. A single
+  // live status fits above the conversation without a draggable split.
+  if (compact) {
+    const current = working[0] ?? finished[0]
+    if (!current) return null
+    return (
+      <section
+        aria-label={t('panels.activityRecentTasks')}
+        data-expanded={all}
+        className="mobile-recent-tasks flex max-h-[60%] flex-none flex-col border-b border-line-soft"
+      >
+        <div className="flex min-h-9 shrink-0 items-center justify-between pl-3 pr-1.5">
+          <h3 className="text-caption font-normal text-ink-faint">{t('panels.activityRecentTasks')}</h3>
+          {toggleButton}
+        </div>
+        <div key={all ? 'history' : 'current'} className="mobile-task-rows min-h-0 overflow-y-auto overscroll-contain">
+          {all ? history : <RecentTaskRow key={current.id} task={current} />}
+        </div>
+      </section>
+    )
   }
 
   return (
@@ -309,30 +341,15 @@ function RecentTasks() {
       <h3 className="flex h-7 flex-none items-center px-3 text-caption font-normal text-ink-faint">
         {t('panels.activityRecentTasks')}
       </h3>
-      {claimed.length === 0 ? (
+      {recentCount === 0 ? (
         <p className="px-3 pb-2 text-label text-ink-faint">{t('panels.activityNoTasks')}</p>
       ) : all ? (
-        <>
-          {working.length > 0 && <TaskGroup label={t('panels.activityWorkingOn')} tasks={working} />}
-          {finished.length > 0 && <TaskGroup label={t('panels.activityWorkedOn')} tasks={finished} />}
-        </>
+        history
       ) : (
         [...working, ...finished].slice(0, RECENT_SHOWN).map((task) => <RecentTaskRow key={task.id} task={task} />)
       )}
       {hasMore && (
-        /* pinned to the strip's bottom edge, on the panel's own fill so the
-           rows scroll under it */
-        <div className="sticky bottom-0 z-[1] flex flex-none bg-surface px-1.5 pt-0.5 pb-1">
-          <Button
-            variant="bare"
-            className="h-[26px] justify-start gap-1.5 rounded-row px-1.5 text-caption font-normal text-ink-soft"
-            aria-expanded={all}
-            onClick={toggle}
-          >
-            {all ? t('panels.activityShowLess') : t('panels.activityShowAll')}
-            <ChevronDownIcon className={cn('size-3 text-ink-faint transition-transform', all && 'rotate-180')} />
-          </Button>
-        </div>
+        <div className="sticky bottom-0 z-[1] flex flex-none bg-surface px-1.5 pt-0.5 pb-1">{toggleButton}</div>
       )}
     </section>
   )
@@ -372,7 +389,7 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
     visitTaskFrame(frameId)
   }
   const t = useT()
-  const running = !task.endedAt && !task.failedAt
+  const running = isOpenTask(task)
   const waiting = isWaitingRepoCard(task)
   const userId = authClient.useSession().data?.user.id
   /* a waiting card has no agent yet: name who it waits for, whose it is */
@@ -460,17 +477,6 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
       )}
     </div>
   )
-}
-
-// Chat already shows the full brief, outcome and controls. Leave room here
-// for what the agent announces separately and for structured jobs.
-function inRecentTasks(task: AgentTask) {
-  return !isChatCard(task) && (!!task.agentName || isWaitingRepoCard(task) || !!(task.kind && task.failedAt))
-}
-
-/** A repo import card nobody has taken yet. */
-function isWaitingRepoCard(task: AgentTask): boolean {
-  return !!task.queuedBy && !!task.kind && !task.agentName && !task.endedAt && !task.failedAt
 }
 
 /** Where a task stands, as one 12px glyph: the working matrix, a done check,

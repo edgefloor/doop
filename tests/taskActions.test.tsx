@@ -23,7 +23,7 @@ const stopped = { ...queued, failedAt: 2, failureReason: 'Stopped by Ana.' }
 let root: Root
 let host: HTMLElement
 beforeEach(() => {
-  useStore.setState({ canvas, tasks: [stopped], limitWall: false, notice: null })
+  useStore.setState({ canvas, flyTo: null, tasks: [stopped], limitWall: false, notice: null })
   host = document.createElement('div')
   root = createRoot(host)
 })
@@ -55,6 +55,33 @@ it('stops an unclaimed card and accepts the response without a socket', async ()
   await act(async () => button.click())
   expect(stop).toHaveBeenCalledExactlyOnceWith('c', 'poster')
   expect(useStore.getState().tasks).toEqual([stopped])
+})
+
+it('tracks the first new design from Retry even when the room beats the response', async () => {
+  const running = { ...queued, agentName: 'Doop', frameIds: ['new'] }
+  vi.spyOn(api, 'retryCard').mockImplementation(async () => {
+    useStore.getState().upsertTask(running)
+    return queued
+  })
+  const button = show(stopped)!
+  await act(async () => button.click())
+  const frame = {
+    id: 'new',
+    name: 'Draft',
+    canvasId: 'c',
+    x: 30,
+    y: 30,
+    width: 400,
+    height: 300,
+    createdAt: 1,
+    updatedAt: 1,
+    updatedBy: 'Doop',
+    html: '',
+  }
+  act(() => useStore.getState().upsertFrame({ ...frame, id: 'unrelated' }))
+  expect(useStore.getState().flyTo).toBeNull()
+  act(() => useStore.getState().upsertFrame(frame))
+  expect(useStore.getState().flyTo).toMatchObject({ frameId: 'new' })
 })
 
 it('guards retries across a remount and leaves a newer room update in place', async () => {

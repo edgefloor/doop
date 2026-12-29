@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentTask } from '../../shared/types'
 import { scopeTargets } from '../../shared/cardScope'
@@ -6,7 +6,8 @@ import { agentDisplayName } from '../lib/roleDisplayName'
 import { canEditSelection, useStore, type State } from '../lib/store'
 import { authClient } from '../lib/auth'
 import { timeAgo } from '../lib/time'
-import { taskFrameId } from '../lib/taskFrame'
+import { taskFrameId } from '../lib/locate'
+import { agentPresence, isWorkingTask } from '../lib/agentActivity'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 import { focusComposerOnClick } from '../hooks/use-mobile'
@@ -57,6 +58,7 @@ export function AgentChat({ className }: { className?: string }) {
   const scroller = useRef<HTMLElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const stuck = useRef(true)
+  const viewport = useRef({ width: 0, height: 0 })
   const resizingDisclosure = useRef(false)
   const t = useT()
 
@@ -72,6 +74,7 @@ export function AgentChat({ className }: { className?: string }) {
     const el = scroller.current
     if (!el || !content.current) return
     const follow = () => {
+      viewport.current = { width: el.clientWidth, height: el.clientHeight }
       // Opening a long saved reply or list should reveal its beginning.
       if (resizingDisclosure.current) {
         resizingDisclosure.current = false
@@ -93,7 +96,10 @@ export function AgentChat({ className }: { className?: string }) {
           e.target instanceof Element && !!e.target.closest('[data-slot="collapsible-trigger"]')
       }}
       onScroll={(e) => {
-        stuck.current = nearEnd(e.currentTarget)
+        // Layout can fire a scroll before ResizeObserver restores the end.
+        const el = e.currentTarget
+        if (el.clientWidth === viewport.current.width && el.clientHeight === viewport.current.height)
+          stuck.current = nearEnd(el)
       }}
       className={cn('min-h-0 overflow-y-auto overscroll-contain px-3 py-3', className)}
     >
@@ -120,13 +126,29 @@ interface ExchangeProps {
 
 type FrameNames = ReadonlyMap<string, string>
 
+function Elapsed({ start }: { start: number }) {
+  const [time, setTime] = useState(() => elapsedTime(start))
+  useEffect(() => {
+    const timer = window.setInterval(() => setTime(elapsedTime(start)), 1000)
+    return () => window.clearInterval(timer)
+  }, [start])
+  return time
+}
+
+function WorkingStatus({ turn }: { turn: ChatTurn }) {
+  const t = useT()
+  const status = useStore((s) => agentPresence(s, turn.agentKey)?.status)
+  return <span className="min-w-0 wrap-anywhere">{status || t('panels.chatWorking')}</span>
+}
+
 function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { frameNames: FrameNames }) {
   const promptId = useId()
-  const time = turn.finishedAt
-    ? timeAgo(turn.finishedAt)
-    : turn.state === 'working' && turn.claimedAt
-      ? elapsedTime(turn.claimedAt)
-      : null
+  const timestamp = turn.state === 'delivered' ? turn.claimedAt : turn.finishedAt
+  const time = timestamp ? (
+    timeAgo(timestamp)
+  ) : turn.state === 'working' && turn.claimedAt ? (
+    <Elapsed start={turn.claimedAt} />
+  ) : null
   const t = useT()
   return (
     <article aria-labelledby={promptId} className="flex min-w-0 flex-col gap-2.5 text-body">
@@ -184,6 +206,7 @@ function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { 
 
 function AgentAnswer({ turn, promptId, disabled, userId }: ExchangeProps & { promptId: string }) {
   const t = useT()
+  if (turn.state === 'delivered') return <p>{t('panels.chatDelivered')}</p>
   if (turn.state === 'done') return turn.reply ? <Markdown source={turn.reply} /> : <p>{t('panels.chatDone')}</p>
 
   const failed = turn.state === 'failed'
@@ -203,7 +226,7 @@ function AgentAnswer({ turn, promptId, disabled, userId }: ExchangeProps & { pro
           ) : turn.state === 'working' ? (
             <>
               <DotMatrix />
-              {t('panels.chatWorking')}
+              <WorkingStatus turn={turn} />
             </>
           ) : (
             <>
@@ -245,7 +268,7 @@ function RelatedFrames({ card, frameNames }: { card: AgentTask; frameNames: Fram
     const targets = card.scope ? scopeTargets(card.scope).map((target) => target.frameId) : []
     return [...new Set([...touched, ...targets])]
   }, [card])
-  const live = useStore((s) => card.agentName && !card.endedAt && !card.failedAt && taskFrameId(card, s))
+  const live = useStore((s) => isWorkingTask(card) && taskFrameId(card, s))
   const frames = ids.filter((id) => frameNames.has(id))
   if (live && !frames.includes(live)) frames.unshift(live)
   if (!frames.length) return null

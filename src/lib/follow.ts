@@ -64,11 +64,11 @@ export function agentFollowFrame(s: State): Frame | undefined {
 }
 
 /** What makes the camera move again while following an agent: another frame,
- *  or the same frame moved or made wider. Not taller: a design streaming in
+ *  or a change to its page, position or width. Not taller: a design streaming in
  *  grows its frame chunk by chunk, and refitting each time would zoom out
  *  step by step until the section being written is too small to read. */
 export function agentFollowKey(frame: Frame | undefined): string {
-  return frame ? `${frame.id}:${frame.x},${frame.y},${frame.width}` : ''
+  return frame ? `${frame.id}:${frame.pageId ?? ''}:${frame.x},${frame.y},${frame.width}` : ''
 }
 
 /** Whether locating the followed agent could have changed between two states:

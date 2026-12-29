@@ -62,6 +62,15 @@ const BROKEN = frame(`
 `)
 
 describe.skipIf(!findBrowserPath())('inspectFrame', () => {
+  it('measures fixed content against the full frame height on long pages', async () => {
+    const tall = frame('<footer style="position:fixed;bottom:0;height:50px">Contact</footer>', {
+      width: 390,
+      height: 8000,
+    })
+    const { elements } = await inspectFrame(tall, { selectors: ['footer'] })
+    expect(elements).toMatchObject([{ rect: { y: 7950 } }])
+  }, 30_000)
+
   it('reports text past the edge, cut off by its box, and overlapping', async () => {
     const { problems, problemCount } = await inspectFrame(frame(FAULTY_LAYOUT))
     const byType = (type: string) => problems.filter((p) => p.type === type)
@@ -126,12 +135,19 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
       <picture><source media="(min-width:800px)" srcset="${COVER}"><img></picture>
       <picture><source srcset="${COVER}"><img src="${FAILED}"></picture>
       <picture><source srcset="${FAILED}"><img id="chosen" src="${COVER}"></picture>
-      <img id="deferred" loading="lazy" src="data:image/png,offscreen" style="position:absolute;top:8000px">
+      <img id="footer" loading="lazy" src="data:image/png,broken" style="position:absolute;top:8000px">
+      <div style="overflow:auto;height:200px">
+        <div style="height:8000px"></div>
+        <img id="deferred" loading="lazy" src="data:image/png,offscreen">
+      </div>
     `,
       { width: 400, height: 8400 },
     )
     const { problems } = await inspectFrame(images)
-    expect(problems).toMatchObject([{ type: 'broken-image', selector: '#chosen' }])
+    expect(problems).toMatchObject([
+      { type: 'broken-image', selector: '#chosen' },
+      { type: 'broken-image', selector: '#footer', rect: { y: 8000 } },
+    ])
   }, 30_000)
 
   it('identifies the failed copy in a nested card and reports only its visible area', async () => {

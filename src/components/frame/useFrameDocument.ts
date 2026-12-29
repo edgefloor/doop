@@ -134,7 +134,14 @@ export function useFrameDocument({
     const request = ++htmlRequest.current
     noteFrameDocument(frame.id, null)
     let cancelled = false
-    void requestFrame(frame.id, 'tondo:html', { html: composed, basis, boundedImages: mobile }).then((reply) => {
+    const state = useStore.getState()
+    const stream = state.viewOptions.cursors && state.streams[frame.id]
+    void requestFrame(frame.id, 'tondo:html', {
+      html: composed,
+      basis,
+      boundedImages: mobile,
+      trackChanges: !!stream,
+    }).then((reply) => {
       /* outdated: the runtime has edited since; that edit's save comes back instead */
       if (!reply || reply.outdated) return
       /* the runtime shows documents in the order they were posted: a crop
@@ -144,6 +151,23 @@ export function useFrameDocument({
       /* the runtime shows it whether or not this effect is still current */
       noteFrameDocument(frame.id, html)
       if (!cancelled) setRuntimeDocument({ html, request })
+      const point = reply.point
+      if (
+        !cancelled &&
+        stream &&
+        point &&
+        live &&
+        Number.isFinite(point.x) &&
+        Number.isFinite(point.y) &&
+        point.x >= 0 &&
+        point.x <= live.width &&
+        point.y >= 0 &&
+        point.y <= live.height &&
+        (point.x !== stream.point?.x || point.y !== stream.point?.y) &&
+        useStore.getState().streams[frame.id] === stream
+      ) {
+        state.setStream(frame.id, { ...stream, point })
+      }
     })
     return () => {
       cancelled = true

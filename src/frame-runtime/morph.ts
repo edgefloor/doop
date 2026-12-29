@@ -1,3 +1,4 @@
+import { designRect, frameHeight, frameWidth } from './bleed'
 import { prepareImages } from './imageQueue'
 import { markDesignHeadNode, isScriptMadeStyle } from './designHead'
 import { syncCropVisibility } from './cropVisibility'
@@ -163,12 +164,40 @@ function activateScripts(): void {
   firstPaint()
 }
 
-export function render(html: string, bounded = false): void {
+// Inspect only synchronous edits in this morph. No observer survives the
+// render, and no document content leaves the iframe with the point.
+function lastChange(records: MutationRecord[]) {
+  for (let i = records.length - 1; i >= Math.max(0, records.length - 12); i--) {
+    const change = records[i]!
+    const node = change.type === 'childList' ? change.addedNodes[change.addedNodes.length - 1] : change.target
+    if (!node?.isConnected || (node.nodeType === Node.TEXT_NODE && !node.nodeValue?.trim())) continue
+    const el = node instanceof Element ? node : node.parentElement
+    if (
+      !el ||
+      el === document.body ||
+      (typeof el.checkVisibility === 'function' &&
+        !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+    )
+      continue
+    const r = designRect(el)
+    const left = Math.max(0, r.x)
+    const top = Math.max(0, r.y)
+    const width = Math.min(frameWidth(), r.x + r.width) - left
+    const height = Math.min(frameHeight(), r.y + r.height) - top
+    if (width > 0 && height > 0) return { x: left + Math.min(width / 2, 16), y: top + Math.min(height / 2, 16) }
+  }
+}
+
+export function render(html: string, bounded = false, trackChanges = false) {
+  const changes = trackChanges ? new MutationObserver(() => {}) : undefined
   holdStill()
   try {
     clearReview()
+    changes?.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
     morph(html, bounded)
+    if (changes) return lastChange(changes.takeRecords())
   } finally {
+    changes?.disconnect()
     releaseStill()
   }
 }

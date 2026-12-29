@@ -265,6 +265,59 @@ describe('OpenAI API-key transport', () => {
     expect(req.messages).toEqual([{ role: 'user', content: 'hi' }])
   })
 
+  it('requests a batch on ChatGPT and keeps each screenshot with its call across the next turn', async () => {
+    const drafts = ['poster', 'sauce', 'portrait', 'breakfast']
+    const calls = drafts.map((id) => ({
+      type: 'function_call',
+      call_id: `call_${id}`,
+      name: 'screenshot_frame',
+      arguments: JSON.stringify({ frame_id: id, feed_preview: true }),
+    }))
+    const send = vi.fn(
+      async (_url: string, _init: RequestInit) =>
+        new Response(
+          [
+            ...calls.map((item) => ({ type: 'response.output_item.done', item })),
+            { type: 'response.completed', response: { status: 'completed' } },
+          ]
+            .map((event) => 'data: ' + JSON.stringify(event) + '\n\n')
+            .join(''),
+        ),
+    )
+    vi.stubGlobal('fetch', send)
+    const result = await runOpenAiTurn(
+      { ...account, kind: 'chatgpt', accessToken: 'token' },
+      { ...turn, tools: [{ name: 'screenshot_frame', input_schema: { type: 'object' } }] },
+    )
+    expect(JSON.parse(String(send.mock.calls[0]![1].body))).toMatchObject({ parallel_tool_calls: true })
+    expect(result.content).toMatchObject(
+      drafts.map((id) => ({ type: 'tool_use', id: `call_${id}`, input: { frame_id: id, feed_preview: true } })),
+    )
+    const items = toInput([
+      { role: 'assistant', content: result.content },
+      {
+        role: 'user',
+        content: calls.map(({ call_id }) => ({
+          type: 'tool_result',
+          tool_use_id: call_id,
+          content: ['full', 'feed'].map((size) => ({
+            type: 'image',
+            source: { type: 'base64', media_type: 'image/jpeg', data: `${call_id}_${size}` },
+          })),
+        })),
+      },
+    ]) as Item[]
+    const ids = calls.map((call) => call.call_id)
+    expect(items.map((item) => item.call_id)).toEqual([...ids, ...ids, undefined])
+    expect(items.at(-1)?.content).toMatchObject(
+      ids.flatMap((id) => [
+        { type: 'input_text', text: `Images for tool call ${id}` },
+        { type: 'input_image', image_url: `data:image/jpeg;base64,${id}_full` },
+        { type: 'input_image', image_url: `data:image/jpeg;base64,${id}_feed` },
+      ]),
+    )
+  })
+
   it('uses the conversation key for ChatGPT session routing and collects streamed cache usage', async () => {
     const send = vi.fn(async (_url: string, _init: RequestInit) => {
       const response = {
@@ -404,6 +457,20 @@ describe('Codex-backend SSE stream', () => {
         },
       }),
     )
+
+  it('announces only the incoming tool name while the document is still being written', async () => {
+    const started: string[] = []
+    const body = await _internal.readEventStream(
+      sse([
+        'data: {"type":"response.output_item.added","item":{"type":"reasoning","name":"ignore"}}\n',
+        'data: {"type":"response.output_item.added","item":{"type":"function_call","name":"create_frame","arguments":"private"}}\n',
+        'data: {"type":"response.completed","response":{"status":"completed"}}\n',
+      ]),
+      (name) => started.push(name),
+    )
+    expect(started).toEqual(['create_frame'])
+    expect(body.output).toEqual([])
+  })
 
   /* The Codex backend's response.completed carries only bookkeeping — reading
      output off it alone produced an empty turn on every real run. */

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { AgentTask } from '../../shared/types'
 import { readCanvasLayout } from '../hooks/use-mobile'
+import { flyToNextFrame } from '../lib/composerFlight'
 import { api, ApiError } from '../lib/api'
 import { useT } from '../lib/i18n'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -42,8 +43,15 @@ export function CardAction({ task, promptId }: { task: AgentTask; promptId?: str
     try {
       const result = (await (retry ? api.retryCard(id, task.id) : api.stopCard(id, task.id))) as AgentTask
       // The room may have already delivered a newer state, even a completion.
-      if (here() && result?.id === task.id && result.queuedBy && useStore.getState().tasks.includes(task))
-        s.upsertTask(result)
+      if (!here() || result?.id !== task.id || !result.queuedBy) return
+      if (useStore.getState().tasks.includes(task)) s.upsertTask(result)
+      const current = useStore.getState().tasks.find((item) => item.id === task.id)
+      if (retry && current && !current.kind && !current.failedAt && !current.endedAt)
+        flyToNextFrame(
+          id,
+          task.id,
+          s.canvas.frames.map((frame) => frame.id),
+        )
     } catch (error) {
       if (!here() || !useStore.getState().tasks.includes(task)) return
       if (isResidentLimit(error)) s.setLimitWall(true)

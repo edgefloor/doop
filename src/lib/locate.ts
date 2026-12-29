@@ -1,35 +1,57 @@
-import type { Presence } from '../../shared/types'
-import { agentKeyOf, isAgentsTask } from '../../shared/agentIdentity'
-import type { useStore } from './store'
+import { agentKeyOf, isAgentsTask, taskAgentKey } from '../../shared/agentIdentity'
+import type { AgentTask, Presence } from '../../shared/types'
+import { agentPresence, isWorkingTask } from './agentActivity'
+import type { State } from './store'
 
-type State = ReturnType<typeof useStore.getState>
+type Scene = Pick<State, 'canvas' | 'streams'>
 
-/** Where a peer is on the canvas, as somewhere the camera can fly to: a
- *  frame, or a bare world point. People are wherever their cursor is (or the
- *  frame they have picked); agents are the frame they are editing, streaming
- *  into, or last touched on their newest task. Undefined when unknown. */
+/** Cursor, Follow and task links agree on a live agent's focus. A stream
+ * can arrive before the corresponding presence. */
+export function liveAgentFrame(
+  agent: Pick<Presence, 'name' | 'agentKey' | 'activeFrameId'>,
+  { canvas, streams }: Scene,
+) {
+  if (!canvas) return
+  const editing = agent.activeFrameId && canvas.frames.find((f) => f.id === agent.activeFrameId)
+  if (editing) return editing
+  const key = agentKeyOf(agent)
+  const stream = Object.entries(streams).find(([, actor]) => agentKeyOf(actor) === key)
+  if (stream) return canvas.frames.find((f) => f.id === stream[0])
+}
+
+function lastTouched(task: AgentTask, { canvas }: Scene) {
+  if (!canvas || !task.frameIds) return
+  for (let i = task.frameIds.length - 1; i >= 0; i--) {
+    const id = task.frameIds[i]
+    if (canvas.frames.some((f) => f.id === id)) return id
+  }
+}
+
+/** A task stays linked to its own work after the agent moves on. Only an
+ * active task with no surviving edits can follow the agent's live focus. */
+export function taskFrameId(task: AgentTask, s: Pick<State, 'canvas' | 'streams' | 'presences'>) {
+  const touched = lastTouched(task, s)
+  if (touched || !isWorkingTask(task)) return touched
+  const agent = agentPresence(s, taskAgentKey(task))
+  return liveAgentFrame(agent ?? { name: task.agentName, agentKey: task.agentKey }, s)?.id
+}
+
+/** Follow prefers live focus, then the last surviving frame on the newest
+ * task with edits. People are at their cursor or the frame they picked. */
 export function locatePresence(
   p: Presence,
   s: State,
 ): { frameId: string } | { point: { x: number; y: number } } | undefined {
-  const frames = s.canvas?.frames ?? []
-  const exists = (id: string | null | undefined) => (id && frames.some((f) => f.id === id) ? id : undefined)
-
   if (p.kind === 'user') {
     const cursor = s.cursors[p.clientId] ?? p.cursor
     if (cursor) return { point: cursor }
-    const picked = exists(p.activeFrameId)
-    return picked ? { frameId: picked } : undefined
+    const picked = p.activeFrameId
+    return picked && s.canvas?.frames.some((f) => f.id === picked) ? { frameId: picked } : undefined
   }
 
-  const editing = exists(p.activeFrameId)
-  if (editing) return { frameId: editing }
-  const streaming = exists(Object.entries(s.streams).find(([, actor]) => agentKeyOf(actor) === agentKeyOf(p))?.[0])
-  if (streaming) return { frameId: streaming }
+  const live = liveAgentFrame(p, s)
+  if (live) return { frameId: live.id }
   const task = s.tasks.find((t) => isAgentsTask(t, p) && t.frameIds?.length)
-  for (let i = (task?.frameIds?.length ?? 0) - 1; i >= 0; i--) {
-    const id = exists(task?.frameIds?.[i])
-    if (id) return { frameId: id }
-  }
-  return undefined
+  const frameId = task && lastTouched(task, s)
+  return frameId ? { frameId } : undefined
 }

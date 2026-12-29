@@ -7,6 +7,8 @@ import { WriteRefusedError } from '../writeRefusal.ts'
 import { type RunState, WEBSITE_TOOLS, websiteOf, uncheckedChanges, stillToCheckOn } from './runState.ts'
 import { checkedInput, RESIDENT_TOOL_NAMES } from './toolSchemas.ts'
 import { canReadCanvas, readerOf, FRAME_NOT_READABLE, canvasReadElsewhere, withCanvasHeld } from './toolAccess.ts'
+import { compareDesigns } from './images.ts'
+import { showOperation } from './progress.ts'
 import { runResidentTool } from './toolHandlers.ts'
 
 /* Only reads, status updates and reports to Tondo may precede an answer-only finish. Check before dispatch
@@ -45,6 +47,15 @@ const BEFORE_ANSWER = new Set([
   'search_inspiration',
   'list_posthog_pages',
   'get_page_insights',
+])
+
+const FRAME_WRITES = new Set([
+  'create_frame',
+  'edit_frame_html',
+  'set_frame_html',
+  'begin_frame_rewrite',
+  'append_frame_rewrite',
+  'commit_frame_rewrite',
 ])
 
 export async function execTool(
@@ -88,6 +99,7 @@ export async function execTool(
   /* one tool call is one operation, as over MCP: a work budget of its own (server/workBudget.ts) */
   /* a write refused for what it would leave behind was undone with its operation: the agent
      hears why (shared/writeRefusal.ts) */
+  if (checked.ok && !elsewhere) showOperation(canvasId, actor, block.name, input.frame_id, runState.importedImages.size)
   const answered = !checked.ok
     ? fail(checked.error)
     : outOfReach
@@ -111,10 +123,28 @@ export async function execTool(
         )
   /* a call that changed what is left to look at says what is left: the desktop harness
      has no turn of its own to be reminded in */
+  const toCheckAfter = uncheckedKey(uncheckedChanges(runState, canvasId))
   const result =
-    !answered.is_error && uncheckedKey(uncheckedChanges(runState, canvasId)) !== toCheckBefore
+    !answered.is_error && toCheckAfter !== toCheckBefore
       ? withNote(answered, stillToCheckOn(runState, canvasId))
       : answered
+  if (
+    toCheckBefore &&
+    !toCheckAfter &&
+    runState.designProofs?.size &&
+    Array.isArray(result.content) &&
+    !result.is_error
+  ) {
+    // The last outstanding check may have been a component or reference.
+    const comparison = await compareDesigns(
+      canvasId,
+      runState.designProofs,
+      runState.verifiedFrames,
+      runState.review === 'ad',
+    )
+    result.content.push(...comparison)
+  }
+  if (result.is_error && FRAME_WRITES.has(block.name)) runState.failedFrameWrite = true
   /* a website the run could not reach, reached on a later call */
   if (WEBSITE_TOOLS.has(block.name) && !result.is_error) runState.blockedWebsites.delete(websiteOf(block))
   /* Only registered tool names can leave the run. The error text stays local

@@ -105,22 +105,26 @@ describe('chatTurns', () => {
 
   it('names the external harness on a default-role task and its feedback while keeping specialist names', () => {
     const runner = { provider: 'claude-local' as const }
-    const tasks = [card({ agentName: 'Doop', runner }), card({ id: 'other', agentName: 'Copywriter', runner })]
+    const tasks = [
+      card({ agentName: 'Doop', agentKey: 'external', runner }),
+      card({ id: 'other', agentName: 'Copywriter', runner }),
+    ]
     const reply = {
       id: 'f',
       taskId: 'c',
       canvasId: 'x',
       agentName: 'Doop',
+      agentKey: 'external',
       claimedBy: 'Doop',
       from: 'Kevin',
       text: 'More',
       at: 2,
       runner,
     }
-    expect(chatTurns(tasks, [reply], 'u1').map((turn) => turn.agentName)).toEqual([
-      'Claude Code',
-      'Copywriter',
-      'Claude Code',
+    expect(chatTurns(tasks, [reply], 'u1').map((turn) => [turn.agentName, turn.agentKey])).toEqual([
+      ['Claude Code', 'external'],
+      ['Copywriter', 'Copywriter'],
+      ['Claude Code', 'Doop'],
     ])
   })
 
@@ -157,6 +161,13 @@ describe('chatTurns', () => {
     completedAt: 4,
     reply: 'Updated.',
   }
+
+  it('distinguishes external delivery from a resident run with the same name', () => {
+    const item = { ...followUp, claimedBy: 'Claude', deliveredAt: 4, completedAt: undefined, reply: undefined }
+    const turn = (claimedByResident: boolean) => chatTurns([finished], [{ ...item, claimedByResident }], 'u1')[1]
+    expect(turn(false)).toMatchObject({ state: 'delivered', agentName: 'Claude', canReply: false })
+    expect(turn(true)).toMatchObject({ state: 'working', agentName: 'Claude' })
+  })
 
   it('links completed feedback back to the original card from reloaded history', () => {
     const turns = chatTurns([card({ id: 'newer', startedAt: 5 }), finished], [followUp], 'u1')

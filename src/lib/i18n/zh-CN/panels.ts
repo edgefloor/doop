@@ -169,6 +169,7 @@ export const panels: Catalog['panels'] = {
   chatLabel: '与 Agent 对话',
   chatQueued: '正在等待 Agent…',
   chatWorking: '正在处理…',
+  chatDelivered: '反馈已送达。',
   chatDone: '已完成。',
   chatReply: '回复',
   chatReplyTo: '回复“{prompt}”',

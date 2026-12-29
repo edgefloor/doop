@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
+import { draftsCardTitle } from '../src/lib/homePrompt'
 import { findBrowserPath } from '../server/screenshot'
 import type { AgentTask } from '../shared/types'
 import { nextFrames, pagePerTest } from './browser'
@@ -27,6 +28,77 @@ async function seed(page: Page, tasks: AgentTask[]) {
 
 describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
   const pages = pagePerTest()
+  it('keeps requested drafts visible through off-page work and follows the agent across designs', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1400, height: 900 })
+    const master = { ...frames[2]!, pageId: 'components' }
+    const canvas = {
+      pages: [
+        { id: 'designs', name: 'Designs' },
+        { id: 'components', name: 'Components' },
+      ],
+    }
+    const show = (current: typeof frames) =>
+      page.evaluate((current, canvas) => window.canvasPageHarness.seed(current, canvas), current, canvas)
+    const second = { ...frames[1]!, x: 1200, width: 1080, height: 1350 }
+    await openCanvasPage(page, [], '', canvas)
+    const task = { ...card, agentName: 'Doop', claimedAt: Date.now(), status: draftsCardTitle('Design a timetable', 2) }
+    const agent = { clientId: 'agent:Doop', name: 'Doop', color: '#004477', kind: 'agent' as const }
+    const update = async (activeFrameId: string | null, status?: string) => {
+      await page.evaluate((p) => window.canvasPageHarness.join(p), { ...agent, activeFrameId, status })
+      await nextFrames(page)
+    }
+    const pending = () => page.$$eval('[data-pending-frame]', (els) => els.length)
+    const cursor = () => page.$eval('[data-agent-cursor]', (el) => (el as HTMLElement).style.translate)
+    await seed(page, [task])
+    await update(null, 'Reading the brief…')
+    expect(await pending()).toBe(2)
+    expect(await page.$eval(chat, (el) => el.textContent)).toContain('Reading the brief…')
+    await show([master])
+    await seed(page, [{ ...task, frameIds: ['Schedule'] }])
+    await update('Schedule', 'Designing components…')
+    expect(await pending()).toBe(2)
+    await show([master, second])
+    await seed(page, [{ ...task, frameIds: ['Schedule', 'Ticket'] }])
+    await update('Ticket', 'Checking the design…')
+    expect(await pending()).toBe(1)
+    expect(await page.$eval('[data-pending-frame]', (el) => (el as HTMLElement).style.left)).toBe('0px')
+    const first = await cursor()
+    await show([master, second, frames[0]!])
+    await seed(page, [{ ...task, frameIds: ['Schedule', 'Ticket', 'Poster'] }])
+    await update('Poster', 'Checking the design…')
+    expect(await cursor()).not.toBe(first)
+    expect(await pending()).toBe(0)
+    await update(null)
+    expect(await page.$('[data-agent-cursor]')).toBeNull()
+  })
+
+  it('shows pending drafts on the page the prompt came from, even when it is not first', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1400, height: 900 })
+    await openCanvasPage(page, [], '?page=posters', {
+      pages: [
+        { id: 'one', name: 'One' },
+        { id: 'posters', name: 'Posters' },
+      ],
+    })
+    const task = { ...card, agentName: 'Doop', status: draftsCardTitle('Timetable', 2) }
+    await seed(page, [{ ...task, context: { viewingPageId: 'posters' } }])
+    await page.evaluate(() =>
+      window.canvasPageHarness.join({
+        clientId: 'agent:Doop',
+        name: 'Doop',
+        color: '#333',
+        kind: 'agent',
+        status: 'Preparing',
+      }),
+    )
+    const count = () => page.$$eval('[data-pending-frame]', (els) => els.length)
+    await expect.poll(count).toBe(2)
+    await seed(page, [{ ...task, context: { viewingPageId: 'one' } }])
+    await expect.poll(count).toBe(0)
+  })
+
   it('keeps Stop and Retry on the original turn even before an agent claims it', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 1400, height: 800 })
@@ -58,6 +130,23 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
     await seed(page, [{ ...card, agentName: 'Doop', claimedAt: Date.now(), reply: 'Older result.' }])
     expect(await text()).not.toContain('Older result.')
     expect(await text()).toContain('Working on it')
+  })
+
+  it('counts an agent with both a prompt and a status once in the panel and rail', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1400, height: 800 })
+    await openCanvasPage(page, frames)
+    const working = { ...card, agentName: 'Claude', agentKey: 'one' }
+    const status = { ...working, id: 'step', queuedBy: undefined, status: 'Checking' }
+    await seed(page, [working, status])
+    expect(await page.$eval('[data-slot="panel-icon-tab"][data-state="active"] em', (el) => el.textContent)).toBe('1')
+    await page.click('[aria-label="Close panel"]')
+    await page.waitForSelector('button[aria-label^="Agents · 1 working"]')
+    await page.evaluate(
+      (tasks) => window.canvasPageHarness.setTasks(tasks),
+      [working, status, { ...status, id: 'other', agentKey: 'two' }],
+    )
+    await page.waitForSelector('button[aria-label^="Agents · 2 working"]')
   })
 
   it('keeps announcements separate and links surviving frames once, most recent first', async () => {

@@ -1,16 +1,12 @@
 import { peerDisplayName } from '../lib/roleDisplayName'
 import type { CSSProperties } from 'react'
 import type { Presence } from '../../shared/types'
+import { isActiveAgent } from '../lib/agentActivity'
 import { useStore } from '../lib/store'
 import { Avatar } from './ui/avatar'
 import { Pressable } from './ui/pressable'
 import { cn } from '@/lib/utils'
 import { useT, type Translate } from '../lib/i18n'
-
-/** True for an agent that is working right now — it posted a status. */
-export function isActiveAgent(p: Presence): boolean {
-  return p.kind === 'agent' && !!p.status
-}
 
 /** One face in the presence stack — the shared Avatar, under the name the
  *  canvas chrome has always called it. */

@@ -88,6 +88,8 @@ const PARAM_DIFFERENCES: Record<string, { mcp?: string[]; resident?: string[] }>
      resident runs on the server with no files of its own, so it uploads from a public URL only */
   // The MCP transport can also return binary PDF resources.
   export_frame: { mcp: ['frame_ids', 'bleed_mm', 'crop_marks', 'pdfx', 'profile', 'print_colors'] },
+  // Only Orbit tracks public imports made within the current run.
+  generate_image: { resident: ['reference_asset_id'] },
   upload_asset: { mcp: ['local_file', 'data'] },
   upload_font: { mcp: ['local_file', 'data'] },
   /* the resident answers a comment it cannot act on yet and hands the request back to the

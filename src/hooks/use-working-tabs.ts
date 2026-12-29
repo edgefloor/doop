@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { isActiveAgent } from '../components/PeerAvatars'
+import { isActiveAgent } from '../lib/agentActivity'
 import { api } from '../lib/api'
 import type { CanvasTab } from '../lib/desktop'
 import { useStore } from '../lib/store'

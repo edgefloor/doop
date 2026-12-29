@@ -279,7 +279,7 @@ export function frameViewport(width: number, height: number, deviceScaleFactor =
 async function loadFrameInto(
   page: Page,
   frame: Frame,
-  fitting = false,
+  purpose: 'capture' | 'fit' | 'inspect' = 'capture',
   delayMs = DEFAULT_CAPTURE_DELAY_MS,
 ): Promise<void> {
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
@@ -292,9 +292,12 @@ async function loadFrameInto(
       url.origin === 'https://fonts.googleapis.com' ||
       url.origin === 'https://fonts.gstatic.com',
   })
-  /* A viewport does not need to span an entire imported landing page for
-     layout/computed-style inspection; full-page content remains in the DOM. */
-  await page.setViewport(frameViewport(frame.width, fitting ? frame.height : Math.min(frame.height, 4000)))
+  /* Captures set their final viewport later. Inspections need the actual height
+     for viewport units, height queries and fixed elements from the start. */
+  const fitting = purpose === 'fit'
+  await page.setViewport(
+    frameViewport(frame.width, purpose === 'capture' ? Math.min(frame.height, 4000) : frame.height),
+  )
   const html = frameDocument(frame)
   try {
     await page.setContent(html, {
@@ -367,7 +370,7 @@ export function inspectFrame(frame: Frame, options: InspectOptions = {}): Promis
 const MAX_PROBLEMS = 30
 
 async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Promise<FrameInspection> {
-  await loadFrameInto(page, frame)
+  await loadFrameInto(page, frame, 'inspect')
   {
     const inspection = await page.evaluate(
       ({ asked, frameWidth, frameHeight, maxProblems }) => {
@@ -831,7 +834,7 @@ const FOLLOW_PROBE_PX = 200
  *  design out. */
 export function measureContent<T>(frame: Frame, settle: (probe: ContentProbe) => Promise<T>): Promise<T> {
   return renderer.withPage('measuring the frame', RENDER_TIMEOUT_MS, async (page) => {
-    await loadFrameInto(page, frame, true)
+    await loadFrameInto(page, frame, 'fit')
     let released: { width: number; rule: string } | undefined
     const layOut = async (width: number, height: number, release: boolean) => {
       await page.evaluate(holdRelease, release, released?.rule ?? '')
@@ -875,7 +878,7 @@ function documentOverflow() {
  * are installed. The search page has already released its renderer slot. */
 export function freshFrameOverflow(frame: Frame) {
   return renderer.withPage('verifying the fitted frame', RENDER_TIMEOUT_MS, async (page) => {
-    await loadFrameInto(page, frame, true)
+    await loadFrameInto(page, frame, 'fit')
     await page.evaluate(settleDocument)
     return page.evaluate(documentOverflow)
   })
@@ -1073,7 +1076,7 @@ export function renderFrame(
       'rendering the frame',
       RENDER_TIMEOUT_MS,
       async (page) => {
-        await loadFrameInto(page, frame, false, opts.delayMs)
+        await loadFrameInto(page, frame, 'capture', opts.delayMs)
         return screenshotOn(page, frame, scale, opts)
       },
       { priority: opts.priority },

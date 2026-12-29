@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import * as actions from '../server/actions.ts'
-import { startReveal, finishReveal, memoryStreams } from '../server/actions/playback.ts'
+import { revealSteps, startReveal, finishReveal, memoryStreams } from '../server/actions/playback.ts'
 import { store } from '../server/store.ts'
 import { broadcast } from '../server/realtime/broadcast.ts'
 import { joinRoom } from '../server/realtime/join.ts'
@@ -76,6 +76,18 @@ it('closes a join whose canvas cannot be read, so the browser retries instead of
   await join()
   expect(closed()).toBe(1011)
   expect(messages).toEqual([])
+})
+
+it('reveals body content first even when styles and image attributes dominate the document', () => {
+  const head = `<head><style>/* <body> ${'x'.repeat(3000)} */</style></head>`
+  const hero = `<img alt="one > two" src="${'a'.repeat(500)}">`
+  const html = `${head}<body><h1>Title</h1>${hero}<p>Detail</p></body>`
+  const steps = revealSteps(html, 0)
+  expect(html.slice(0, steps[0])).toBe(head + '<body><h1>Title')
+  expect(html.slice(0, steps[1])).toContain(hero)
+  expect(steps.at(-1)).toBe(html.length)
+  expect(revealSteps('<p>Hello</p>'.repeat(5000), 0).length).toBeLessThanOrEqual(30)
+  expect(html.slice(0, revealSteps(html, steps[0]!)[0])).toContain(hero)
 })
 
 it('joins mid-reveal and mid-append with only the open canvas’s public stream identities', async () => {

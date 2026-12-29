@@ -7,11 +7,12 @@ import type { ClientMessage, Frame, ServerMessage, WireCanvas, WireFrame } from 
 
 declare global {
   interface Window {
-    room: { sent: ClientMessage[]; deliver: (message: ServerMessage) => void }
+    room: { drop: () => void; sent: ClientMessage[]; deliver: (message: ServerMessage) => void }
     openPage: (pageId: string) => void
     flyTo: (frameId: string) => void
     camera: () => { x: number; y: number; zoom: number }
     loadingState: () => {
+      connected: boolean
       activePageId: string
       stalePages: string[]
       selectedId: string | null
@@ -113,6 +114,59 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
       frames,
     )
   }
+
+  it('announces an unchanged selection and viewport after the room accepts a reconnect', async () => {
+    await open('?frame=home', ['first'])
+    await page.waitForFunction(() => window.loadingState().selectedId === 'home')
+    await page.evaluate(() => {
+      window.room.sent.length = 0
+      window.room.drop()
+    })
+    await page.waitForFunction(() => window.room.sent.some((m) => m.type === 'join'))
+    expect(await page.evaluate(() => window.loadingState().connected)).toBe(false)
+    await page.evaluate(() => {
+      window.room.sent.length = 0
+    })
+    await deliverCanvas(['first'])
+    await page.waitForFunction(() => window.room.sent.some((m) => m.type === 'viewport'))
+    expect(await page.evaluate(() => window.room.sent)).toContainEqual({ type: 'editing', frameId: 'home' })
+  })
+
+  it('follows rendered changes inside a streaming frame without a status or a pointer packet', async () => {
+    await open('', ['first'])
+    const agent = { name: 'Claude', kind: 'agent', color: '#765', agentKey: 'mcp:test' } as const
+    const clientId = 'agent:mcp:test'
+    await page.evaluate(
+      (agent, clientId) => {
+        window.room.deliver({ type: 'presence:join', presence: { ...agent, clientId } })
+        window.room.deliver({ type: 'frame:streaming', frameId: 'home', active: true, actor: agent })
+      },
+      agent,
+      clientId,
+    )
+    const cursor = '[data-agent-cursor="agent:mcp:test"]'
+    const marker = () => page.$eval(cursor, (el) => (el as HTMLElement).style.translate)
+    const post = (top: number) =>
+      page.evaluate(
+        (frame, actor, top) => {
+          const html = `<body style="margin:0"><div style="position:absolute;width:60px;height:40px;left:20px;top:${top}px">New</div></body>`
+          window.room.deliver({ type: 'frame:updated', frame: { ...frame, html }, actor })
+        },
+        home,
+        agent,
+        top,
+      )
+    await page.waitForSelector(cursor)
+    await post(20)
+    await expect.poll(marker).toBe('36px 36px')
+    await post(100)
+    await expect.poll(marker).toBe('36px 116px')
+    await page.evaluate((clientId) => window.room.deliver({ type: 'cursor', clientId, x: 12, y: 15 }), clientId)
+    await expect.poll(marker).toBe('12px 15px')
+    expect(await page.$$(cursor)).toHaveLength(1)
+    await page.evaluate((clientId) => window.room.deliver({ type: 'presence:leave', clientId }), clientId)
+    await page.waitForSelector(cursor, { hidden: true })
+  })
 
   it('reopens a phone canvas mid-stream and renders the latest draft when selected', async () => {
     await page.setViewport({ width: 390, height: 844, hasTouch: true })

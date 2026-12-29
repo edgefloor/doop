@@ -1,5 +1,19 @@
 import { elementIdOf, elementIdSelector, isElementId } from './elementId.ts'
-import type { CardScope, CardTarget } from './types.ts'
+import type { AgentTask, Canvas, CardScope, CardTarget } from './types.ts'
+import { canvasPages, framePageId } from './pages.ts'
+
+/** The default page for new work. A selected frame can move after submission. */
+export function cardPageId(
+  canvas: Pick<Canvas, 'id' | 'pages' | 'frames'>,
+  task: Pick<AgentTask, 'scope' | 'context'>,
+) {
+  if (task.scope) {
+    const frame = canvas.frames.find((f) => f.id === task.scope?.frameId)
+    return frame && framePageId(canvas, frame)
+  }
+  const viewed = task.context?.viewingPageId
+  return viewed && canvasPages(canvas).some((page) => page.id === viewed) ? viewed : undefined
+}
 
 export const MAX_CARD_CHARS = 4_000
 export const MAX_CARD_TARGETS = 128

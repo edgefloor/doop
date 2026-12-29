@@ -66,6 +66,8 @@ type Provider = ServerProvider | AccountKind
 export interface AgentTurnRequest {
   /** Stable for a conversation, including retries. Omit for one-shot requests. */
   cacheKey?: string
+  /** A streamed tool call has begun. Arguments are still incomplete and private. */
+  onToolStart?: (name: string) => void
   /** ordered system blocks; `cache` marks an Anthropic cache breakpoint */
   system: { text: string; cache?: boolean }[]
   tools: Anthropic.Tool[]
@@ -139,23 +141,27 @@ export async function runAnthropicTurn(
   // A moving breakpoint covers the growing tool transcript. It needs one of
   // four slots, in addition to the stable system, skills and code blocks.
   const rolling = req.cacheKey && req.system.filter((block) => block.cache).length < 4
-  const res = await client.messages
-    .stream(
-      {
-        model,
-        max_tokens: req.maxTokens,
-        ...(rolling && { cache_control: { type: 'ephemeral' as const } }),
-        system: req.system.map((block) => ({
-          type: 'text' as const,
-          text: block.text,
-          ...(block.cache ? { cache_control: { type: 'ephemeral' as const } } : {}),
-        })),
-        tools: req.tools,
-        messages: req.messages,
-      },
-      { signal: req.signal },
-    )
-    .finalMessage()
+  const stream = client.messages.stream(
+    {
+      model,
+      max_tokens: req.maxTokens,
+      ...(rolling && { cache_control: { type: 'ephemeral' as const } }),
+      system: req.system.map((block) => ({
+        type: 'text' as const,
+        text: block.text,
+        ...(block.cache ? { cache_control: { type: 'ephemeral' as const } } : {}),
+      })),
+      tools: req.tools,
+      messages: req.messages,
+    },
+    { signal: req.signal },
+  )
+  if (req.onToolStart)
+    stream.on('streamEvent', (event) => {
+      if (event.type === 'content_block_start' && event.content_block.type === 'tool_use')
+        req.onToolStart?.(event.content_block.name)
+    })
+  const res = await stream.finalMessage()
   const stop: StopReason =
     res.stop_reason === 'refusal'
       ? 'refusal'

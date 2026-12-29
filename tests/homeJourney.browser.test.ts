@@ -112,6 +112,27 @@ describe.skipIf(!findBrowserPath())('Home creation and return', () => {
     expect(await page.$('[aria-label="Resize Agents panel"]')).toBeNull()
   })
 
+  it('sends the ordered agent mentions from Home to the newly created canvas', async () => {
+    const user = await new Client(server).signUp('team@journey.test', 'Lea')
+    const page = await enter(user)
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/agent-allowance')) {
+        void request.respond({
+          contentType: 'application/json',
+          body: JSON.stringify({ byoModel: true, used: 0, limit: 0 }),
+        })
+      } else void request.continue()
+    })
+    await page.reload()
+    await page.locator('::-p-aria(Ask Orbit[role="button"])').click()
+    await page.waitForSelector('[aria-label="Send"]')
+    await page.locator('textarea').fill('@orbit design a menu, @copy tighten it, @polish check spacing')
+    const sent = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/cards'))
+    await page.keyboard.press('Enter')
+    expect(JSON.parse((await sent).postData()!).agents).toEqual(['doop', 'copy', 'polish'])
+  })
+
   it('keeps an unconnected brief through setup without making an empty canvas', async () => {
     const user = await new Client(server).signUp('brief@journey.test', 'Mora')
     const page = await enter(user)

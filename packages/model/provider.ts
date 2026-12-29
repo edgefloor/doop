@@ -8,6 +8,8 @@ export type StopReason = 'end_turn' | 'tool_use' | 'max_tokens' | 'refusal'
 
 export interface TurnRequest {
   cacheKey?: string
+  /** A streamed tool call has begun. Arguments are still incomplete and private. */
+  onToolStart?: (name: string) => void
   system: string
   tools: Anthropic.Tool[]
   messages: Anthropic.MessageParam[]

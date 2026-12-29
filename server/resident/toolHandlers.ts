@@ -15,12 +15,14 @@ import { inspectFrame } from '../screenshot.ts'
 import { fitNotes, readFitAxes, updateFrameMetaWithFit } from '../frameFit.ts'
 import { commentPeople, threadAuthorIds } from '../canvasPeople.ts'
 import * as imageSearch from '../imageSearch.ts'
+import { photoResults, backgroundResults, logoResults, inspirationResults, type SearchBlock } from '../visualSearch.ts'
 import * as imageGen from '../imageGen.ts'
+import { previewImage } from '../canvasFiles.ts'
 import * as assets from '../assets.ts'
 import { imagesForFrames, isStandaloneImage } from '../assets.ts'
 import { frameListParameters, listResidentFrames } from '../residentFrames.ts'
 import * as backgrounds from '../backgrounds.ts'
-import { viewWebsite } from '../website.ts'
+import { viewWebsite, websiteSummary } from '../website.ts'
 import { createImportedWebpageFrame, findImportedWebpageFrame } from '../webpageImport.ts'
 import { z } from 'zod'
 import { compactFrameHtml, findComponent, usageOf } from '../componentActions.ts'
@@ -38,14 +40,7 @@ import { createDocument, editDocument, saveDocument } from '../agentDocuments.ts
 import { COMPONENT_TOOL_NAMES, componentWriteNotes, libraryFeatureEvent, runComponentTool } from '../componentTools.ts'
 import { canApproveCanvas, canvasesFor } from '../access.ts'
 import { PreviewQueryError, previewCombinations, previewProps } from '../componentPreview.ts'
-import {
-  describeInspiration,
-  INSPIRATION_NO_MATCH_NOTE,
-  INSPIRATION_UNAVAILABLE_NOTE,
-  INSPIRATION_USAGE_NOTE,
-  inspirationSearchEnabled,
-  searchInspiration,
-} from '../inspiration.ts'
+import { INSPIRATION_NO_MATCH_NOTE, INSPIRATION_UNAVAILABLE_NOTE, inspirationSearchEnabled } from '../inspiration.ts'
 import { canvasPages, framePageId } from '../../shared/pages.ts'
 import { frameMetaError } from '../pageTools.ts'
 import { listedFrameVersions, readFrameVersion, sharedToolHandler } from '../sharedToolHandlers.ts'
@@ -61,8 +56,7 @@ import {
 } from '../../shared/agentFeedback.ts'
 import { type RunState, createFrameInput, websiteOf, workKey } from './runState.ts'
 import { replyInThread } from './comments.ts'
-import type { frameScreenshotParameters } from '../agentToolShapes.ts'
-import type { frameImageParameters } from './toolSchemas.ts'
+import type { residentScreenshotParameters, frameImageParameters } from './toolSchemas.ts'
 import {
   completeHtml,
   DOCUMENT_HINT,
@@ -179,6 +173,7 @@ export async function runResidentTool(
         })
         if (!created.ok) return fail('inline' in created ? created.inline : 'canvas not found')
         const { frame: f, fit, review } = created
+        runState.composedFrames.add(f.id)
         noteFrameChange(runState, f.id)
         return ok(
           [
@@ -284,6 +279,7 @@ export async function runResidentTool(
           ifUpdatedAt: input.if_updated_at ? Date.parse(input.if_updated_at) : undefined,
         })
         if (!saved.ok) return fail('inline' in saved ? saved.inline : 'frame not found on this canvas')
+        runState.composedFrames.add(input.frame_id)
         noteFrameChange(runState, input.frame_id)
         return ok(
           [
@@ -336,6 +332,7 @@ export async function runResidentTool(
         /* the draft stays for another try */
         if (!committed.ok) return fail('inline' in committed ? committed.inline : 'frame not found on this canvas')
         runState.rewriteDrafts.delete(input.frame_id)
+        runState.composedFrames.add(input.frame_id)
         noteFrameChange(runState, input.frame_id)
         return ok(
           [
@@ -361,38 +358,18 @@ export async function runResidentTool(
       case 'search_images': {
         if (!imageSearch.photoSearchEnabled())
           return fail('photo search is not configured on this server — draw the visual as inline SVG/CSS instead')
-        const raw = block.input as { query?: string; orientation?: string; count?: number }
-        const query = String(raw.query || '').trim()
+        const { query: given, ...options } = block.input as {
+          query: string
+          orientation?: imageSearch.PhotoOrientation
+          count?: number
+        }
+        const query = given.trim()
         if (!query) return fail('query must be a non-empty string')
-        const orientation = ['landscape', 'portrait', 'square'].includes(String(raw.orientation))
-          ? (raw.orientation as imageSearch.PhotoOrientation)
-          : undefined
-        const photos = await imageSearch.searchPhotos(query, { orientation, count: Number(raw.count) || undefined })
-        if (photos.length === 0) return ok(`no results for "${query}" — try a broader or more visual query`)
-        const thumbs = await Promise.all(photos.map((p) => imageSearch.fetchThumb(p.thumb_url)))
-        const blocks: NonNullable<Exclude<Anthropic.ToolResultBlockParam['content'], string>> = [
-          { type: 'text', text: `${photos.length} photo(s) for "${query}" — thumbnails below, pick by number:` },
-        ]
-        photos.forEach((p, i) => {
-          const thumb = thumbs[i]
-          if (thumb)
-            blocks.push({
-              type: 'image',
-              source: {
-                type: 'base64',
-                media_type: thumb.mime as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif',
-                data: thumb.data,
-              },
-            })
-          blocks.push({
-            type: 'text',
-            text: `#${i + 1}${p.alt ? ` — ${p.alt}` : ''} (${p.width}×${p.height}, avg ${p.avg_color}, by ${p.photographer})\nimage_url: ${p.image_url}`,
-          })
-        })
-        return ok(blocks)
+        const results = await photoResults(query, options)
+        return ok(results ? searchContent(results) : `no results for "${query}" — try a broader or more visual query`)
       }
       case 'generate_image': {
-        const raw = block.input as { prompt?: string; aspect?: string; quality?: string }
+        const raw = block.input as { prompt?: string; aspect?: string; quality?: string; reference_asset_id?: string }
         const prompt = String(raw.prompt || '').trim()
         if (!prompt) return fail('prompt must be a non-empty string')
         if (runState.imagesGenerated >= MAX_IMAGES_PER_RUN) {
@@ -406,7 +383,18 @@ export async function runResidentTool(
         const quality = (imageGen.IMAGE_QUALITIES as readonly string[]).includes(String(raw.quality))
           ? (raw.quality as imageGen.ImageQuality)
           : undefined
-        const image = await imageGen.generateImage(runState.payerId, { prompt, aspect, quality })
+        const ref = raw.reference_asset_id
+        const userId = runState.requesterId
+        if (ref && (!userId || !runState.importedImages.has(ref)))
+          return fail('Use the asset_id returned by upload_asset for a public image in this run.')
+        const image = await imageGen.generateImage(runState.payerId, {
+          prompt,
+          aspect,
+          quality,
+          ...(ref && userId
+            ? { referenceWebp: await previewImage({ canvasId, userId, scope: 'canvas', picker: true }, ref) }
+            : {}),
+        })
         const asset = await assets.createAsset(image.buf, {
           canvasId,
           ...(runState.payerId ? { ownerId: runState.payerId } : {}),
@@ -420,7 +408,7 @@ export async function runResidentTool(
           { type: 'image', source: { type: 'base64', media_type: image.preview.mime, data: image.preview.data } },
           {
             type: 'text',
-            text: `Generated ${image.width}×${image.height} (${asset.mime}, billed to ${image.billedTo}) — preview above, judge it before embedding.\nurl: ${url}\nusage: <img src="${url}" alt="" style="object-fit: cover">`,
+            text: `Generated ${image.width}×${image.height} (${asset.mime}, billed to ${image.billedTo}) — preview above, judge it before embedding. Mention what you generated in your final reply.\nurl: ${url}\nusage: <img src="${url}" alt="" style="object-fit: cover">`,
           },
         ])
       }
@@ -429,35 +417,13 @@ export async function runResidentTool(
           return fail(
             'the background library is empty on this server — draw the background as layered CSS gradients instead',
           )
-        const raw = block.input as { query?: string; tone?: string; style?: string; slot?: string; count?: number }
-        const query = String(raw.query || '').trim() || undefined
-        const pick = <T extends string>(list: readonly T[], v: unknown): T | undefined =>
-          list.includes(v as T) ? (v as T) : undefined
-        const listing = backgrounds.browseBackgrounds(
-          {
-            query,
-            tone: pick(backgrounds.BACKGROUND_TONES, raw.tone),
-            style: pick(backgrounds.BACKGROUND_STYLES, raw.style),
-            slot: pick(backgrounds.BACKGROUND_SLOTS, raw.slot),
-            count: Number(raw.count) || undefined,
-          },
-          env.BETTER_AUTH_URL,
+        const options = block.input as backgrounds.BrowseOptions
+        const results = await backgroundResults({ ...options, query: options.query?.trim() || undefined })
+        return ok(
+          results
+            ? searchContent(results)
+            : 'no backgrounds match the tone/style/slot filters you set — drop one and call again',
         )
-        const { results } = listing
-        if (results.length === 0)
-          return ok('no backgrounds match the tone/style/slot filters you set — drop one and call again')
-        const thumbs = await Promise.all(results.map((r) => backgrounds.fetchThumb(r.id)))
-        const blocks: NonNullable<Exclude<Anthropic.ToolResultBlockParam['content'], string>> = [
-          { type: 'text', text: backgrounds.listHeadline(listing, query) },
-        ]
-        results.forEach((r, i) => {
-          const thumb = thumbs[i]
-          if (thumb)
-            blocks.push({ type: 'image', source: { type: 'base64', media_type: 'image/webp', data: thumb.data } })
-          blocks.push({ type: 'text', text: backgrounds.describeBackground(r, i) })
-        })
-        blocks.push({ type: 'text', text: backgrounds.BACKGROUND_USAGE_NOTE })
-        return ok(blocks)
       }
       case 'search_icons': {
         const raw = block.input as { query?: string; limit?: number }
@@ -473,49 +439,13 @@ export async function runResidentTool(
         const raw = block.input as { query?: string; count?: number }
         const query = String(raw.query || '').trim()
         if (!query) return fail('query must be a non-empty string')
-        const { brands, vector } = await imageSearch.lookupLogos(query, Number(raw.count) || undefined)
-        if (brands.length === 0 && vector.length === 0) {
+        const results = await logoResults(query, raw.count)
+        if (!results) {
           return ok(
             `no logo found for "${query}" — retry with the company's exact domain (e.g. "acme.io"); if that also fails, search a different real brand instead of drawing a placeholder or guessing a logo URL`,
           )
         }
-        type Blocks = NonNullable<Exclude<Anthropic.ToolResultBlockParam['content'], string>>
-        const blocks: Blocks = [{ type: 'text', text: `Logo results for "${query}":` }]
-        const brandBlocks: Blocks = []
-        if (brands.length > 0) {
-          const thumbs = await Promise.all(
-            brands.map(async (b) => b.thumb ?? (await imageSearch.fetchThumb(b.thumb_url))),
-          )
-          brands.forEach((b, i) => {
-            const thumb = thumbs[i]
-            if (thumb)
-              brandBlocks.push({
-                type: 'image',
-                source: {
-                  type: 'base64',
-                  media_type: thumb.mime as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif',
-                  data: thumb.data,
-                },
-              })
-            brandBlocks.push({
-              type: 'text',
-              text: `#${i + 1} — ${b.name} (${b.domain})${b.source === 'favicon' ? ' · favicon' : ''}\nlogo_url: ${b.logo_url}`,
-            })
-          })
-        }
-        const vectorBlocks: Blocks =
-          vector.length > 0
-            ? [
-                {
-                  type: 'text',
-                  text: `Open-source vector marks:\n${vector.map((v) => `${v.id} → ${v.svg_url}`).join('\n')}`,
-                },
-              ]
-            : []
-        if (imageSearch.vectorFirst(brands, vector)) blocks.push(...vectorBlocks, ...brandBlocks)
-        else blocks.push(...brandBlocks, ...vectorBlocks)
-        blocks.push({ type: 'text', text: imageSearch.LOGO_USAGE_NOTE })
-        return ok(blocks)
+        return ok(searchContent(results))
       }
       case 'view_website': {
         const raw = block.input as { url?: string }
@@ -529,14 +459,7 @@ export async function runResidentTool(
           },
           {
             type: 'text',
-            text:
-              `${site.title || site.finalUrl} — ${site.finalUrl}` +
-              (site.description ? `\nMeta description: ${site.description}` : '') +
-              (site.shotCropped
-                ? `\nNote: the page is ${site.pageHeight}px tall — the screenshot shows only the top portion.`
-                : '') +
-              `\n\nVisible page text${site.textTruncated ? ' (truncated)' : ''}:\n${site.text}` +
-              '\n\nRead-only view — nothing was added to the canvas.',
+            text: websiteSummary(site) + '\n\nRead-only view — nothing was added to the canvas.',
           },
         ]
         return ok(blocks)
@@ -589,30 +512,8 @@ export async function runResidentTool(
         const query = String(raw.query || '').trim()
         if (!query) return fail('query must be a non-empty string')
         if (!inspirationSearchEnabled()) return ok(INSPIRATION_UNAVAILABLE_NOTE)
-        const results = await searchInspiration(query, Number(raw.count) || 4)
-        if (results.length === 0) return ok(`no inspiration for "${query}" — ${INSPIRATION_NO_MATCH_NOTE}`)
-        const thumbs = await Promise.all(results.map((r) => imageSearch.fetchThumb(r.thumb_url)))
-        const blocks: NonNullable<Exclude<Anthropic.ToolResultBlockParam['content'], string>> = [
-          {
-            type: 'text',
-            text: `${results.length} exemplar(s) for "${query}" — study each thumbnail with its style facts:`,
-          },
-        ]
-        results.forEach((r, i) => {
-          const thumb = thumbs[i]
-          if (thumb)
-            blocks.push({
-              type: 'image',
-              source: {
-                type: 'base64',
-                media_type: thumb.mime as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif',
-                data: thumb.data,
-              },
-            })
-          blocks.push({ type: 'text', text: describeInspiration(r, i) })
-        })
-        blocks.push({ type: 'text', text: INSPIRATION_USAGE_NOTE })
-        return ok(blocks)
+        const results = await inspirationResults(query, raw.count)
+        return ok(results ? searchContent(results) : `no inspiration for "${query}" — ${INSPIRATION_NO_MATCH_NOTE}`)
       }
       case 'reply_to_comment': {
         const awaiting = (block.input as { awaiting_answer?: unknown }).awaiting_answer === true
@@ -810,14 +711,25 @@ export async function runResidentTool(
       case 'screenshot_frame': {
         const f = readableFrame(input.frame_id)
         if (!f) return fail(FRAME_NOT_READABLE)
-        const { finish_animations: finishAnimations, delay_ms: delayMs } = block.input as z.infer<
-          typeof frameScreenshotParameters
-        >
+        const {
+          finish_animations: finishAnimations,
+          delay_ms: delayMs,
+          feed_preview: feedPreview,
+        } = block.input as z.infer<typeof residentScreenshotParameters>
         /* a text-only model cannot see the render — skip the (paid, slow)
            screenshot entirely and point it at the textual surfaces, while
            keeping the verified-frames bookkeeping coherent */
+        const designProofs =
+          runState.designProofs &&
+          (runState.review !== 'design' || runState.composedFrames.has(f.id)) &&
+          f.canvasId === canvasId &&
+          runState.mutatedFrames.has(f.id) &&
+          !runState.sourceFrames.has(f.id) &&
+          !store.getComponents(canvasId).some((component) => component.mainFrameId === f.id)
+            ? runState.designProofs
+            : undefined
         const blocks = runState.vision
-          ? await frameImageBlocks(f, { finishAnimations, delayMs })
+          ? await frameImageBlocks(f, { finishAnimations, delayMs, feedPreview, designProofs })
           : `Screenshot skipped: the selected model cannot view images. Frame "${f.name}" is ${f.width}×${f.height}px. Verify your work with get_frame_html and inspect_frame instead.`
         noteFrameScreenshot(runState, f.id, (componentId) => frameShows(canvasId, f.id, componentId))
         return ok(blocks)
@@ -851,8 +763,25 @@ export async function runResidentTool(
             surface: 'resident',
             reference: !!elsewhere,
             automated: runState.automated,
+            previewUpload: runState.vision,
           })
           if (!outcome.ok) return fail(outcome.error)
+          if (
+            block.name === 'upload_asset' &&
+            !input.data &&
+            typeof outcome.data !== 'string' &&
+            typeof outcome.data.asset_id === 'string'
+          ) {
+            runState.importedImages.add(outcome.data.asset_id)
+            if (outcome.preview)
+              return ok([
+                {
+                  type: 'image',
+                  source: { type: 'base64', media_type: 'image/jpeg', data: outcome.preview.toString('base64') },
+                },
+                { type: 'text', text: JSON.stringify(outcome.data) },
+              ])
+          }
           if (outcome.deletedFrame) {
             runState.mutatedFrames.delete(outcome.deletedFrame)
             runState.verificationFrames.delete(outcome.deletedFrame)
@@ -908,4 +837,20 @@ export async function runResidentTool(
     }
     return fail(blocked ?? (e instanceof Error ? e.message : 'tool failed'))
   }
+}
+
+// The thumbnail loaders only return these four image types.
+function searchContent(blocks: SearchBlock[]): Anthropic.ToolResultBlockParam['content'] {
+  return blocks.map((block) =>
+    block.type === 'text'
+      ? block
+      : {
+          type: 'image',
+          source: {
+            type: 'base64',
+            media_type: block.mimeType as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif',
+            data: block.data,
+          },
+        },
+  )
 }

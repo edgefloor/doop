@@ -107,6 +107,7 @@ function toInput(messages: Anthropic.MessageParam[]): unknown[] {
     }
     const userParts: Part[] = []
     const trailingImages: Part[] = []
+    const batch = message.content.filter((block) => block.type === 'tool_result').length > 1
     for (const block of message.content) {
       switch (block.type) {
         case 'text':
@@ -127,6 +128,8 @@ function toInput(messages: Anthropic.MessageParam[]): unknown[] {
         case 'tool_result': {
           const { text, images } = flattenToolResult(block)
           items.push({ type: 'function_call_output', call_id: block.tool_use_id, output: text })
+          if (batch && images.length)
+            trailingImages.push({ type: 'input_text', text: `Images for tool call ${block.tool_use_id}` })
           trailingImages.push(...images)
           break
         }
@@ -144,7 +147,7 @@ function toInput(messages: Anthropic.MessageParam[]): unknown[] {
       items.push({
         type: 'message',
         role: 'user',
-        content: [...trailingImages, { type: 'input_text', text: IMAGE_NOTE }],
+        content: batch ? trailingImages : [...trailingImages, { type: 'input_text', text: IMAGE_NOTE }],
       })
     }
   }
@@ -233,7 +236,7 @@ function fromResponse(body: ResponseBody): TurnResult {
  * and no output array, so trusting that event alone yields an empty turn.
  * api.openai.com does include the array, and it wins when present.
  */
-export async function readEventStream(res: Response): Promise<ResponseBody> {
+export async function readEventStream(res: Response, onToolStart?: (name: string) => void): Promise<ResponseBody> {
   if (!res.body) throw new Error('OpenAI returned no response body')
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -264,7 +267,9 @@ export async function readEventStream(res: Response): Promise<ResponseBody> {
       } catch {
         continue
       }
-      if (event.type === 'response.output_item.done' && event.item) streamed.push(event.item)
+      if (event.type === 'response.output_item.added' && event.item?.type === 'function_call' && event.item.name)
+        onToolStart?.(event.item.name)
+      else if (event.type === 'response.output_item.done' && event.item) streamed.push(event.item)
       else if (event.type === 'response.completed' || event.type === 'response.incomplete') final = event.response
       else if (event.type === 'response.failed') failure = event.response?.error?.message || 'the response failed'
       else if (event.type === 'error') failure = event.error?.message || event.message || 'stream error'
@@ -324,7 +329,9 @@ async function runChatgpt(account: ModelAccount, req: TurnRequest): Promise<Turn
       ...responsePrompt(req, 'chatgpt', modelFor(account)),
       tools: toTools(req.tools),
       tool_choice: 'auto',
-      parallel_tool_calls: false,
+      // Request independent calls in one turn. Orbit still checks and executes
+      // them in order, including the import barrier and per-call access checks.
+      parallel_tool_calls: true,
       reasoning: { effort: effortFor(account), summary: 'auto' },
       store: false,
       stream: true,
@@ -332,7 +339,7 @@ async function runChatgpt(account: ModelAccount, req: TurnRequest): Promise<Turn
     signal: req.signal,
   })
   if (!res.ok) throw await responseError(res, 'ChatGPT')
-  return fromResponse(await readEventStream(res))
+  return fromResponse(await readEventStream(res, req.onToolStart))
 }
 
 /** One turn against a plain OpenAI API key. */

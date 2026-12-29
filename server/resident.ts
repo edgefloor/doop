@@ -2,21 +2,13 @@ import { resolveOrbitContext, staleContext } from './orbit/context.ts'
 import { env } from './env.ts'
 import { canEditCanvas } from './access.ts'
 import { membership } from './tondo/membership.ts'
-import { scopeTargets } from '../shared/cardScope.ts'
+import { cardPageId, scopeTargets } from '../shared/cardScope.ts'
 import { store } from './store.ts'
 import { ModelAuthError, ModelConfigurationError, ModelUnavailableError } from './agentModel.ts'
 import { pickRunner } from './taskRunner.ts'
 import { RESIDENT_TASK_LIMIT } from './allowance.ts'
 import * as actions from './actions.ts'
-import {
-  AGENT_ROLES,
-  agentDisplayName,
-  roleDisplayName,
-  DEFAULT_ROLE_ID,
-  roleById,
-  roleByAgentName,
-  roleName,
-} from '../shared/agents.ts'
+import { AGENT_ROLES, roleDisplayName, DEFAULT_ROLE_ID, roleById, roleByAgentName } from '../shared/agents.ts'
 import { runnerKey } from '../shared/agentRunner.ts'
 import { referencedUrls } from './website.ts'
 import { isAutomationCard } from '../shared/automations.ts'
@@ -31,8 +23,13 @@ import { getConnection as getPostHogConnection } from './posthog/connection.ts'
 import { crashReason, failureDetail } from './runFailure.ts'
 import {
   systemFor,
+  AD_BRIEF,
+  AD_DIRECTION,
+  REDESIGN_RE,
   type FeedbackItem,
   earlierInThread,
+  followUpFrames,
+  pipelinePrompt,
   requestedSkillsPrompt,
   describeCommentAnchor,
 } from './resident/prompts.ts'
@@ -156,29 +153,6 @@ async function sweep(canvasId: string) {
 
 type RunOutcome = 'ran' | 'idle' | 'no-model'
 
-/** A card records the frames it touched. Recheck them on this canvas before
- * mentioning them as leads, without reinstating a selection or its references. */
-function followUpFrames(canvasId: string, task: AgentTask | undefined): string {
-  const viewed = task?.context?.viewingPageId
-  const page = viewed ? `\nPage in view for the original request (context only): page_id="${viewed}".` : ''
-  if (!task?.frameIds) return page
-  const frames = task.frameIds.flatMap((id) => {
-    const frame = store.getFrame(id)
-    if (frame?.canvasId !== canvasId || frame.demo || task.attachments?.includes(id)) return []
-    return [
-      {
-        id,
-        name: frame.name.slice(0, 100),
-        updatedAt: new Date(frame.updatedAt).toISOString(),
-        updatedBy: frame.updatedBy.slice(0, 100),
-      },
-    ]
-  })
-  if (!frames.length) return page
-  const ended = task.endedAt ? ` (ended ${new Date(task.endedAt).toISOString()})` : ''
-  return `${page}\nFrames touched by the original task${ended}, as of this follow-up:\n${JSON.stringify(frames)}\nInspect the relevant ones before editing.`
-}
-
 /**
  * Work one requester's queue for one agent. A run bills exactly one person:
  * the account behind the oldest claimable item, resolved BEFORE anything is
@@ -292,11 +266,13 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
     }
     if (claimed.length === 0 && comments.length === 0 && cards.length === 0) {
       clearInterval(heartbeat)
-      await actions.setAgentStatus(canvasId, actor, '')
+      await actions.setAgentStatus(canvasId, actor, '', { frameId: null })
       return 'ran'
     }
   }
 
+  // Reset the previous run's focus even when this role is already in the room.
+  const focus = cards[0]?.scope?.frameId ?? comments[0]?.frameId
   const checks = stopChecks.get(canvasId) ?? new Set()
   stopChecks.set(canvasId, checks.add(stopCheck))
   /* set once the run has a state: what it tells Glassray on its way out, however it ends */
@@ -312,7 +288,8 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
     await actions.setAgentStatus(
       canvasId,
       actor,
-      items.length + comments.length > 0 ? 'Reading feedback…' : 'Picking up a card…',
+      items.length + comments.length > 0 ? 'Reading feedback…' : 'Reading the brief…',
+      { frameId: focus && store.getFrame(focus)?.canvasId === canvasId ? focus : null },
     )
 
     const canvas = store.getCanvas(canvasId)
@@ -351,13 +328,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
         `Queued cards — work requests humans left on the board for you:\n` +
           cards
             .map((c) => {
-              const pipeline = actions.pipelineOf(c)
-              const stage = Math.min(c.stage ?? 0, pipeline.length - 1)
-              const route =
-                pipeline.length > 1
-                  ? ` [stage ${stage + 1} of ${pipeline.length}: ${pipeline.map((id) => agentDisplayName(roleName(id, roster))).join(' → ')}` +
-                    (stage > 0 ? `; earlier stages have already run — build on what they left]` : `]`)
-                  : ''
+              const route = pipelinePrompt(canvasId, c, roster)
               const attached = (c.attachments ?? [])
                 .map((id) => {
                   const f = store.getFrame(id)
@@ -399,6 +370,10 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       ...cards.map((card) => card.status),
       ...comments.map((comment) => comment.text),
     ].join('\n')
+    const adBrief =
+      role.id === DEFAULT_ROLE_ID &&
+      !role.briefByTeam &&
+      (AD_BRIEF.test(workText) || items.some((item) => AD_BRIEF.test(item.about)))
     const urls = referencedUrls(workText)
     /* A single answer cannot speak for other work in the same run or pipeline. */
     const requireMutation = cards.length > 0 && !role.reviewer
@@ -417,7 +392,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
         ? '\n\nThis canvas has design guidelines. Use list_guidelines and read each relevant guide with get_guidelines before editing. Follow its rules.'
         : '')
     const websiteContext = urls.length
-      ? 'Use view_website for read-only inspection or import_webpage for an editable snapshot. Mark sources for a separate design as_reference=true and preserve them.'
+      ? 'Use view_website for research. Check linked product pages for facts and larger image candidates. Prefer the original photo over a thumbnail for upload_asset. Use import_webpage only when a snapshot belongs on the canvas. Mark reference imports as_reference=true and preserve them.'
       : ''
     const kickoff =
       sections.join('\n\n') +
@@ -435,14 +410,23 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       `[resident] run start canvas=${canvasId} agent=${role.name} model=${target.label}${target.userId ? ` on=${target.userId}` : ''} feedback=${claimed.length} comments=${comments.length} cards=${cards.length}`,
     )
     let closingText = ''
+    // A batch can cover unrelated pages. Only infer a page for a single
+    // request, including a follow-up to the original card.
+    const request =
+      cards.length + claimed.length === 1
+        ? (cards[0] ?? tasks.find((task) => task.id === claimed[0]?.taskId))
+        : undefined
+    const pageId = canvas && request && cardPageId(canvas, request)
     const runState = newRunState({
       signal: abort.signal,
       noChange: allowNoChange ? {} : undefined,
       vision: target.vision !== false,
+      ...(role.id === DEFAULT_ROLE_ID && !role.briefByTeam && target.vision !== false
+        ? { designProofs: new Map(), review: adBrief ? 'ad' : REDESIGN_RE.test(workText) ? 'redesign' : 'design' }
+        : {}),
       ...(target.userId ? { payerId: target.userId } : {}),
       ...(payer ? { requesterId: payer } : {}),
-      /* a run about a comment delivers on that comment's page */
-      ...(comments[0] ? { placement: placementFor(comments[0], canvas) } : {}),
+      placement: comments[0] ? placementFor(comments[0], canvas) : pageId ? { pageId } : undefined,
       ...(signalsEnabled() && {
         signals: {
           feedbackCount: items.length,
@@ -453,7 +437,12 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       }),
       automated,
     })
-    const missingWork = () => requireMutation && !deliveredWork(runState) && !runState.noChange?.answer
+    // A follow-up can be a question. Once it tries to write a design, a
+    // rejected edit or an unfinished rewrite needs a successful recovery.
+    const missingWork = () => {
+      const incompleteReply = claimed.length > 0 && (runState.failedFrameWrite || runState.rewriteDrafts.size > 0)
+      return (requireMutation || incompleteReply) && !deliveredWork(runState) && !runState.noChange?.answer
+    }
     /* What Glassray hears from the run, once: each distinct tool failure, and
        each reply the agent marked as a correction, in the person's own words.
        A reply it did not mark asks for something more, which is no complaint
@@ -499,6 +488,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
       const runTools = toolsForRun(postHogConnected, allowNoChange)
       const skillsPrompt = canvas && requestedSkillsPrompt(canvas, { items, cards, comments }, role)
       const system = [{ text: systemFor(role, roster, !!target.runHarness), cache: true }]
+      if (adBrief) system.push({ text: AD_DIRECTION, cache: true })
       if (skillsPrompt) system.push({ text: skillsPrompt, cache: true })
       const granted = target.runHarness ? runTools.filter((tool) => tool.name !== 'generate_image') : runTools
       const execute = bindCanvasTools({ tools: granted, canvasId, actor, runState, allowed, canceled })
@@ -612,7 +602,10 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
 
     /* only a NATURALLY finished run completes its work — refused, crashed,
        or out-of-turns runs pause so nothing gets a false Done or auto-retry */
-    const deliverableFrames = deliverableFrameIds(runState)
+    const changed = deliverableFrameIds(runState)
+    const mains = new Set(store.getComponents(canvasId).map((component) => component.mainFrameId))
+    const designs = changed.filter((id) => !mains.has(id))
+    const verifiedDesigns = designs.filter((id) => runState.verifiedFrames.has(id))
     /* a website it could not reach fails only that call: the run carries on and is
        judged by its work. It names the failure of a run that delivered nothing after it,
        which stopped there to ask for screenshots as the website error tells it to. */
@@ -639,8 +632,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
     if (exhausted)
       await actions.setAgentStatus(canvasId, actor, 'Hit its limit — waiting for a retry', { failed: true })
     const noMutation = finished && missingWork() && !blockedWebsiteAccess
-    const unverifiedMutation =
-      finished && !blockedWebsiteAccess && cards.length > 0 && uncheckedChanges(runState, canvasId).length > 0
+    const unverifiedMutation = finished && !blockedWebsiteAccess && uncheckedChanges(runState, canvasId).length > 0
     if (blockedWebsiteAccess && !staleAccount) {
       await actions.setAgentStatus(canvasId, actor, 'Website blocked — needs screenshots', { failed: true })
     }
@@ -649,13 +641,19 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
     if (unverifiedMutation)
       await actions.setAgentStatus(canvasId, actor, 'Change not verified — waiting for a retry', { failed: true })
     console.log(
-      `[resident] run end canvas=${canvasId} agent=${role.name} turns=${turnsUsed} finished=${finished} capped=${capped} refused=${refused} crashed=${crashed} mutations=${runState.mutatedFrames.size} sources=${runState.sourceFrames.size} deliverables=${deliverableFrames.length} tokenWrites=${runState.tokenWrites} arrangeWrites=${runState.arrangeWrites} componentWrites=${runState.componentWrites} verified=${runState.verifiedFrames.size}`,
+      `[resident] run end canvas=${canvasId} agent=${role.name} turns=${turnsUsed} finished=${finished} capped=${capped} refused=${refused} crashed=${crashed} mutations=${runState.mutatedFrames.size} sources=${runState.sourceFrames.size} componentMains=${changed.length - designs.length} deliverables=${designs.length} verifiedDeliverables=${verifiedDesigns.length} imagesGenerated=${runState.imagesGenerated} tokenWrites=${runState.tokenWrites} arrangeWrites=${runState.arrangeWrites} componentWrites=${runState.componentWrites} verified=${runState.verifiedFrames.size}`,
     )
     let summary = ''
     if (finished) {
       /* The closing summary remains useful when a no-op card is returned to
          the queue: it tells the human why no deliverable was accepted. */
       summary = runState.noChange?.answer ?? (cappedDone ? CAPPED_SUMMARY : closingText)
+      if (runState.imagesGenerated) {
+        const count = runState.imagesGenerated
+        summary = [summary.trim(), `Orbit generated ${count} ${count === 1 ? 'image' : 'images'} during this run.`]
+          .filter(Boolean)
+          .join('\n\n')
+      }
       console.log(`[resident] summary canvas=${canvasId} ${summary.replace(/\s+/g, ' ').trim().slice(0, 500)}`)
       actions.agentSummary(canvasId, actor, summary)
       /* the agent's answer in the Agents tab's chat, beside the prompt */
@@ -714,7 +712,7 @@ async function runQueuedTask(canvasId: string, agentName: string, stalled: Set<s
     if (checks.size === 0) stopChecks.delete(canvasId)
     clearInterval(heartbeat)
     /* clear the status — this completes the agent's task in the panel */
-    await actions.setAgentStatus(canvasId, actor, '')
+    await actions.setAgentStatus(canvasId, actor, '', { frameId: null })
   }
   return 'ran'
 }
