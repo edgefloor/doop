@@ -73,7 +73,7 @@ import { FrameHistoryModal } from '../components/FrameHistoryModal'
 import { getIdentity, setName } from '../lib/identity'
 import { hasIncoming, pasteFilesCentered, singlePdf, splitIncoming, type PdfSource } from '../lib/frameClipboard'
 import { openEditorSession } from '../lib/editorSession'
-import { CanvasSaveStatus } from '../components/HtmlDraftRecovery'
+import { CanvasSaveStatus, MissingCanvas } from '../components/HtmlDraftRecovery'
 import { libraryResumeWaits } from '../lib/libraryResume'
 import { authClient } from '../lib/auth'
 import { avatarUrl } from '../../shared/avatar'
@@ -88,7 +88,6 @@ import {
 import { cn } from '@/lib/utils'
 import { Button } from '../components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet'
-import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import {
   BrainIcon,
   CopyIcon,
@@ -416,8 +415,9 @@ export function CanvasPage({
     connect(canvasId, guest)
     const warn = (event: BeforeUnloadEvent) => event.preventDefault()
     const hasDraft = () => Object.values(session.htmlDrafts.getState()).some((draft) => draft.state === 'dirty')
+    const canvasPath = location.pathname
     const unguard = guardNavigation((destination, proceed) => {
-      if (destination.pathname === location.pathname || !hasDraft()) return proceed()
+      if (destination.pathname === canvasPath || !hasDraft()) return proceed()
       setLeave(() => proceed)
     })
     const stop = session.htmlDrafts.subscribe(() => {
@@ -779,21 +779,30 @@ export function CanvasPage({
     setShowConnect(true)
   }
 
-  /* the id in the URL isn't a canvas — a typo, a stale link, or one someone
-     just deleted. Say so plainly rather than opening a canvas shell that
-     can't load anything and never will. */
-  if (canvasNotFound) {
+  const leaveDialog = leave && (
+    <ConfirmDialog
+      open
+      title={t('inspector.leaveCanvas')}
+      description={t('inspector.leaveDrafts')}
+      confirmLabel={t('inspector.leave')}
+      destructive
+      onOpenChange={(open) => {
+        if (open) return
+        setLeave(undefined)
+        // Closing a desktop tab removes it before asking to navigate.
+        if (location.pathname === `/c/${canvasId}`) ensureTab(canvasId, canvasName)
+      }}
+      onConfirm={leave}
+    />
+  )
+
+  if (canvasNotFound)
     return (
-      <AuthScreen>
-        <AuthCard title={t('canvas.notFoundTitle')} align="center">
-          <AuthCardText>{t('canvas.notFoundBody', { id: canvasId })}</AuthCardText>
-          <Button className="self-center" onClick={() => navigate('/')}>
-            {t('canvas.backToCanvases')}
-          </Button>
-        </AuthCard>
-      </AuthScreen>
+      <>
+        <MissingCanvas canvasId={canvasId} />
+        {leaveDialog}
+      </>
     )
-  }
 
   return (
     /* --app-inset is 0 normally; the impersonation shell raises it so this
@@ -1351,22 +1360,7 @@ export function CanvasPage({
         <Toast>{toast}</Toast>
       ) : null}
       <NoticeToast notice={!updateReady && !toast ? storeNotice : null} />
-      {leave && (
-        <ConfirmDialog
-          open
-          title={t('inspector.leaveCanvas')}
-          description={t('inspector.leaveDrafts')}
-          confirmLabel={t('inspector.leave')}
-          destructive
-          onOpenChange={(open) => {
-            if (open) return
-            setLeave(undefined)
-            // Closing a desktop tab removes it before asking to navigate.
-            if (location.pathname === `/c/${canvasId}`) ensureTab(canvasId, canvasName)
-          }}
-          onConfirm={leave}
-        />
-      )}
+      {leaveDialog}
       <CardFailureNotices />
     </div>
   )

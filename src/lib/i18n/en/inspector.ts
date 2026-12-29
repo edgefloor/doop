@@ -41,6 +41,7 @@ export const inspector = {
   leaveCanvas: 'Leave this canvas?',
   leaveDrafts: 'Unsaved HTML drafts will be lost. Stay to review or copy them.',
   leave: 'Leave canvas',
+  canvasGone: 'This canvas is no longer available. You can still copy your unsaved HTML before leaving.',
   visitOnly: 'Copy your draft before leaving this canvas or reloading.',
   discardHtml: 'Discard draft',
   discardHtmlHint: 'The code editor will show the current frame. Your unsaved HTML will be lost.',

@@ -52,7 +52,7 @@ function submit(
   async function save() {
     try {
       const state = useStore.getState()
-      if (!canEditOpenCanvas(state) || !state.canvas?.frames.some((frame) => frame.id === id)) {
+      if (state.canvasNotFound || !canEditOpenCanvas(state) || !state.canvas?.frames.some((frame) => frame.id === id)) {
         htmlDrafts.setState({ [id]: { ...change, failure: 'retry' } })
         return
       }
@@ -72,13 +72,17 @@ function submit(
       base.updatedAt = savedFrame.updatedAt
       // Already queued saves still need this revision after navigation, but
       // their undo steps and notices must never enter a new visit.
-      if (session.disposed) return
+      // A late reply from before deletion no longer proves the draft is accessible.
+      if (session.disposed || useStore.getState().canvasNotFound) return
       receive(savedFrame)
       const entry = recordUpdate(id, { html: before }, { html: savedFrame.html }, reviewing)
-      if (entry) entry.version = savedFrame.updatedAt
+      if (entry) {
+        entry.version = savedFrame.updatedAt
+        if (reviewing) entry.recoveredHtml = true
+      }
       markSaved()
     } catch (err) {
-      if (htmlDrafts.getState()[id] !== change) return
+      if (htmlDrafts.getState()[id] !== change || useStore.getState().canvasNotFound) return
       const conflict = err instanceof ApiError && err.status === 409
       const frame = frameConflict(err)
       const remote =
@@ -125,6 +129,7 @@ export function saveHtmlDraft(id: string, draft: HtmlChange) {
     !base ||
     !draft.failure ||
     session.htmlDrafts.getState()[id] !== draft ||
+    state.canvasNotFound ||
     !canEditOpenCanvas(state) ||
     !state.canvas?.frames.some((frame) => frame.id === id) ||
     !frameHtmlReady(state, id) ||

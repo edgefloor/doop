@@ -6,7 +6,14 @@ import { editorSession } from '../editorSession'
 import { useStore } from '../store'
 import { savedByOthersSince } from '../theirSaves'
 import { isConflict, type Command, type Direction, type Entry } from './entries'
-import { applyExistence, applyLayerName, applyStack, applyUpdate, recreateReplacements } from './frameCommands'
+import {
+  applyExistence,
+  applyLayerName,
+  applyStack,
+  applyUpdate,
+  changedNotice,
+  recreateReplacements,
+} from './frameCommands'
 import { applyGuide, applyPageBackground, applyPages } from './pageCommands'
 
 /* A frame a guarded transfer would write over or delete in `direction`,
@@ -22,9 +29,6 @@ function childChanged(child: Entry, direction: Direction): boolean {
 function changedSince(e: Command<'transfer'>, direction: Direction): boolean {
   return e.entries.some((child) => childChanged(child, direction))
 }
-
-const changedNotice = (direction: Direction) =>
-  useStore.getState().pushNotice(t(direction === 'undo' ? 'actions.undoChanged' : 'actions.redoChanged'))
 
 /* A step whose prerequisite failed is not lost: `remaining` goes back on the
    stack it came from for another try, `applied` (what did land before the
@@ -199,8 +203,17 @@ export async function apply(e: Entry, direction: Direction, guarded = false): Pr
       return e
     case 'layer-name':
       return applyLayerName(e, direction)
-    case 'update':
-      return applyUpdate(e, direction, guarded)
+    case 'update': {
+      if (!e.recoveredHtml) return applyUpdate(e, direction, guarded)
+      // A failed read or write can leave this step as the only copy of the draft.
+      const session = editorSession()
+      try {
+        return await applyUpdate(e, direction, guarded)
+      } catch (cause) {
+        if (session.disposed) return null
+        throw new PrerequisiteFailed(e, null, new Error(t('inspector.saveFailed'), { cause }), session.canvasId)
+      }
+    }
     case 'create':
     case 'delete':
       return applyExistence(e, direction, guarded)

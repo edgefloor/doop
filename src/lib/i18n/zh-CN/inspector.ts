@@ -39,6 +39,7 @@ export const inspector: Catalog['inspector'] = {
   leaveCanvas: '离开此画布？',
   leaveDrafts: '未保存的 HTML 草稿将会丢失。请先查看或复制草稿。',
   leave: '离开画布',
+  canvasGone: '此画布已不可用。离开前，你仍可复制未保存的 HTML。',
   visitOnly: '离开画布或重新加载页面前，请复制草稿。',
   discardHtml: '丢弃草稿',
   discardHtmlHint: '代码编辑器将显示当前画框的内容。未保存的 HTML 将丢失。',

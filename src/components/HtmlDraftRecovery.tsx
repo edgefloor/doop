@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore as useDraftStore } from 'zustand'
 import { discardHtmlDraft, saveHtmlDraft } from '../hooks/use-frame-html-editor'
 import { editorSession, type HtmlChange } from '../lib/editorSession'
 import { useFrameSaves } from '../lib/frameSaves'
 import { useT } from '../lib/i18n'
+import { navigate } from '../lib/navigate'
 import { frameHtmlReady } from '../lib/pages'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { cn } from '../lib/utils'
@@ -12,6 +13,7 @@ import { ConfirmDialog } from './ui/alert-dialog'
 import { Button } from './ui/button'
 import { AlertIcon, CopyIcon, SyncIcon } from './ui/icons'
 import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
+import { AuthCard, AuthCardText, AuthScreen } from './ui/screen'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { Textarea } from './ui/textarea'
 
@@ -64,28 +66,88 @@ export function CanvasSaveStatus({ connected, readOnly }: { connected: boolean; 
   )
 }
 
-export function HtmlDraftRecovery({ frameId, onClose }: { frameId?: string; onClose: () => void }) {
+/* A 4404 ends the room, but the last canvas snapshot may still look editable.
+   Include pending edits too, even if a save has yet to report its failure. */
+export function MissingCanvas({ canvasId }: { canvasId: string }) {
+  const t = useT()
+  const count = useDraftStore(
+    editorSession().htmlDrafts,
+    (drafts) => Object.values(drafts).filter((draft) => draft.state === 'dirty').length,
+  )
+  const [open, setOpen] = useState(false)
+  const review = count === 1 ? t('inspector.reviewHtml') : t('inspector.reviewDrafts', { count })
+  return (
+    <AuthScreen>
+      <AuthCard title={t('canvas.notFoundTitle')} align="center">
+        <AuthCardText>{count ? t('inspector.canvasGone') : t('canvas.notFoundBody', { id: canvasId })}</AuthCardText>
+        {count > 0 && (
+          <Button
+            variant="primary"
+            aria-haspopup="dialog"
+            aria-label={review}
+            className="whitespace-normal phone:min-h-10"
+            onClick={() => setOpen(true)}
+          >
+            {review}
+          </Button>
+        )}
+        <Button
+          className="self-center phone:min-h-10"
+          variant={count ? 'bare' : 'default'}
+          onClick={() => navigate('/')}
+        >
+          {t('canvas.backToCanvases')}
+        </Button>
+      </AuthCard>
+      {open && <HtmlDraftRecovery copyOnly onClose={() => setOpen(false)} />}
+    </AuthScreen>
+  )
+}
+
+export function HtmlDraftRecovery({
+  frameId,
+  copyOnly = false,
+  onClose,
+}: {
+  frameId?: string
+  copyOnly?: boolean
+  onClose: () => void
+}) {
   const t = useT()
   const drafts = useDraftStore(editorSession().htmlDrafts)
+  const opener = useRef<HTMLElement | null>(null)
   const [id, setSelected] = useState(
     () =>
       frameId ??
-      Object.keys(drafts).find((id) => {
-        const draft = drafts[id]
-        return draft?.state === 'dirty' && draft.failure
+      Object.keys(drafts).find((key) => {
+        const draft = drafts[key]
+        return draft?.state === 'dirty' && (copyOnly || draft.failure)
       }),
   )
   const ids = Object.keys(drafts).filter((key) => {
     const draft = drafts[key]
-    return draft?.state === 'dirty' && (draft.failure || key === id)
+    return draft?.state === 'dirty' && (copyOnly || draft.failure || key === id)
   })
-  const draft = id && drafts[id]
-  if (!id || !draft || draft.state !== 'dirty') return null
+  const draft = id ? drafts[id] : undefined
+  // Only the mounted review can close its parent when its own save finishes.
+  // An earlier retry may still be running while a different review is open.
+  const resolved = draft?.state !== 'dirty'
+  useEffect(() => {
+    if (resolved) onClose()
+  }, [resolved, onClose])
+  if (!id || resolved) return null
   return (
-    <Modal onClose={onClose} size={draft.remote ? 'xl' : 'md'}>
+    <Modal
+      onClose={onClose}
+      size={!copyOnly && draft.remote ? 'xl' : 'md'}
+      onOpenAutoFocus={() => {
+        if (document.activeElement instanceof HTMLElement) opener.current = document.activeElement
+      }}
+      onCloseAutoFocus={() => opener.current?.focus({ preventScroll: true })}
+    >
       <ModalTitle className="truncate">{t('inspector.reviewHtml')}</ModalTitle>
       {ids.length > 1 ? (
-        <Select disabled={!draft.failure} value={id} onValueChange={setSelected}>
+        <Select disabled={!copyOnly && !draft.failure} value={id} onValueChange={setSelected}>
           <SelectTrigger className="mt-3 w-full" aria-label={t('inspector.frameName')}>
             <SelectValue />
           </SelectTrigger>
@@ -102,7 +164,7 @@ export function HtmlDraftRecovery({ frameId, onClose }: { frameId?: string; onCl
           <DraftName id={id} />
         </p>
       )}
-      <Review key={id} id={id} draft={draft} onClose={onClose} />
+      <Review key={id} id={id} draft={draft} copyOnly={copyOnly} />
     </Modal>
   )
 }
@@ -113,7 +175,7 @@ function DraftName({ id }: { id: string }) {
   return name || (draft?.state === 'dirty' && draft.name) || id
 }
 
-function Review({ id, draft, onClose }: { id: string; draft: HtmlChange; onClose: () => void }) {
+function Review({ id, draft, copyOnly }: { id: string; draft: HtmlChange; copyOnly: boolean }) {
   const t = useT()
   const session = editorSession()
   const canEdit = useStore(canEditOpenCanvas)
@@ -122,12 +184,14 @@ function Review({ id, draft, onClose }: { id: string; draft: HtmlChange; onClose
   const [confirm, setConfirm] = useState<'replace' | 'discard'>()
   const [changedAgain, setChangedAgain] = useState(false)
   const [copied, setCopied] = useState<'done' | 'failed'>()
-  const { remote } = draft
+  const remote = copyOnly ? undefined : draft.remote
   const saving = !draft.failure
-  const writable = canEdit && present
+  const writable = !copyOnly && canEdit && present
   // A rejoin may have brought only the active page. Request the reviewed
   // frame while the dialog is open, without moving the camera or selection.
-  useEffect(() => showFrames([id]), [id])
+  useEffect(() => {
+    if (!copyOnly) return showFrames([id])
+  }, [id, copyOnly])
   // The dialog now carries the failure. Its toast would cover the phone controls.
   useEffect(() => {
     if (draft.notice && useStore.getState().notice === draft.notice) useStore.setState({ notice: null })
@@ -136,8 +200,7 @@ function Review({ id, draft, onClose }: { id: string; draft: HtmlChange; onClose
   async function save() {
     await saveHtmlDraft(id, draft)
     const result = session.htmlDrafts.getState()[id]
-    if (result?.state === 'saved') onClose()
-    else if (remote && result?.remote) setChangedAgain(true)
+    if (remote && result?.state === 'dirty' && result.remote) setChangedAgain(true)
   }
   async function copy() {
     try {
@@ -148,6 +211,7 @@ function Review({ id, draft, onClose }: { id: string; draft: HtmlChange; onClose
     }
   }
   function description() {
+    if (copyOnly) return t('inspector.visitOnly')
     if (!present) return t('stage.compareMissing')
     if (!canEdit) return t('canvas.viewOnly')
     if (saving) return t('inspector.saving')
@@ -178,7 +242,12 @@ function Review({ id, draft, onClose }: { id: string; draft: HtmlChange; onClose
         <div className="grid min-w-0 gap-1.5">
           <div className="flex items-center justify-between gap-2 text-body font-medium">
             {t('inspector.yourDraft')}
-            <Button size="inline" variant="bare" className="phone:min-h-9" onClick={copy}>
+            <Button
+              size={copyOnly ? 'md' : 'inline'}
+              variant={copyOnly ? 'primary' : 'bare'}
+              className="phone:min-h-9"
+              onClick={copy}
+            >
               <CopyIcon size="rail" />
               {copied === 'done' ? t('common.copied') : t('common.copy')}
             </Button>
@@ -203,27 +272,31 @@ function Review({ id, draft, onClose }: { id: string; draft: HtmlChange; onClose
           {t('inspector.copyHtmlFailed')}
         </p>
       )}
-      <p className="mt-3 text-body text-ink-soft">{t('inspector.visitOnly')}</p>
-      <ModalActions>
-        <Button
-          variant="bare-danger"
-          className="phone:min-h-10"
-          disabled={saving}
-          onClick={() => setConfirm('discard')}
-        >
-          {t('inspector.discardHtml')}
-        </Button>
-        {writable && (
-          <Button
-            variant="primary"
-            className="phone:min-h-10"
-            disabled={saving || !ready}
-            onClick={() => (remote ? setConfirm('replace') : void save())}
-          >
-            {saving ? t('inspector.saving') : remote ? t('inspector.applyDraft') : t('common.retry')}
-          </Button>
-        )}
-      </ModalActions>
+      {!copyOnly && (
+        <>
+          <p className="mt-3 text-body text-ink-soft">{t('inspector.visitOnly')}</p>
+          <ModalActions>
+            <Button
+              variant="bare-danger"
+              className="phone:min-h-10"
+              disabled={saving}
+              onClick={() => setConfirm('discard')}
+            >
+              {t('inspector.discardHtml')}
+            </Button>
+            {writable && (
+              <Button
+                variant="primary"
+                className="phone:min-h-10"
+                disabled={saving || !ready}
+                onClick={() => (remote ? setConfirm('replace') : void save())}
+              >
+                {saving ? t('inspector.saving') : remote ? t('inspector.applyDraft') : t('common.retry')}
+              </Button>
+            )}
+          </ModalActions>
+        </>
+      )}
       {confirm && (
         <ConfirmDialog
           open
@@ -236,10 +309,7 @@ function Review({ id, draft, onClose }: { id: string; draft: HtmlChange; onClose
           destructive={confirm === 'discard'}
           onConfirm={() => {
             if (confirm === 'replace') void save()
-            else {
-              discardHtmlDraft(id, draft)
-              onClose()
-            }
+            else discardHtmlDraft(id, draft)
           }}
         />
       )}

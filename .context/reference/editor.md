@@ -302,9 +302,14 @@ page: [INDEX.md](INDEX.md).
   Retry uses the original revision. A refusal with identical saved HTML clears the draft without
   claiming an undo step. On conflict, editing stays local. Review shows the server's reply beside
   the draft. Applying replaces only that reviewed revision after confirmation, as one undo step.
-  A newer edit requires another review. The browser warns on unload and in-app `navigate` links
-  ask before leaving with dirty HTML. Drafts are held only for this visit.
-  Tests in `inspectorAutosave.test.tsx`, `inspectorPageLoading.test.tsx` and `inspectorRecovery.browser.test.ts`.
+  A newer edit requires another review. Undo and redo of a recovered draft check the current
+  source against the step and send that frame revision with the write. A peer change stops the step.
+  Closing a review leaves a pending retry running without dismissing another review. If the
+  canvas disappears, the not-found screen offers a read-only copy of each remaining draft.
+  Links, Back and Forward ask before leaving with dirty HTML. The browser warns on unload.
+  Drafts are held only for this visit.
+  Tests in `inspectorAutosave.test.tsx`, `inspectorPageLoading.test.tsx`, `navigate.test.ts` and
+  `inspectorRecovery.browser.test.ts`.
 - Rulers and guides (`src/components/Rulers.tsx`, math in `src/lib/rulers.ts`): ⇧R or the zoom menu
   toggles `<canvas>` rulers docked on the stage's top and left edges (the top bar and the floating
   chrome step in by `RULER_PX`) (remembered under

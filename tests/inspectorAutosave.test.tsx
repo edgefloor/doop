@@ -4,12 +4,13 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Frame } from '../shared/types'
 import { Inspector } from '../src/components/Inspector'
-import { CanvasSaveStatus } from '../src/components/HtmlDraftRecovery'
+import { CanvasSaveStatus, MissingCanvas } from '../src/components/HtmlDraftRecovery'
 import { saveHtmlDraft } from '../src/hooks/use-frame-html-editor'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { api, ApiError } from '../src/lib/api'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
 import { useFrameSaves } from '../src/lib/frameSaves'
+import { recordUpdate, redo, undo } from '../src/lib/history'
 import { useStore } from '../src/lib/store'
 
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
@@ -277,7 +278,7 @@ it('recognizes a retry whose reply was lost without claiming a second write or u
   expect(useFrameSaves.getState().pending).toEqual({})
 })
 
-it('keeps new typing local during a conflict and undoes only the reviewed change', async () => {
+async function applyReviewedDraft() {
   const remote = { ...a, html: 'Friday', updatedAt: 2 }
   vi.mocked(api.updateFrame).mockRejectedValueOnce(new ApiError(409, JSON.stringify({ frame: remote })))
   type('Autumn Saturday')
@@ -292,6 +293,10 @@ it('keeps new typing local during a conflict and undoes only the reviewed change
   vi.mocked(api.updateFrame).mockResolvedValueOnce({ ...a, html: 'Autumn Friday', updatedAt: 3 })
   await saveHtmlDraft('a', draft)
   expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Autumn Friday' }, 2)
+}
+
+it('undoes and redoes only the reviewed change, even before room echoes arrive', async () => {
+  await applyReviewedDraft()
   expect(editorSession().history.undo).toMatchObject([
     {
       frameId: 'a',
@@ -301,6 +306,109 @@ it('keeps new typing local during a conflict and undoes only the reviewed change
       discrete: true,
     },
   ])
+  vi.mocked(api.updateFrame)
+    .mockResolvedValueOnce({ ...a, html: 'Friday', updatedAt: 4 })
+    .mockResolvedValueOnce({ ...a, html: 'Autumn Friday', updatedAt: 5 })
+  await undo()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Friday' }, 3)
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: 'Friday', updatedAt: 4 })
+  await redo()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Autumn Friday' }, 4)
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: 'Autumn Friday', updatedAt: 5 })
+})
+
+for (const direction of ['undo', 'redo'] as const) {
+  const replay = direction === 'undo' ? undo : redo
+  const version = direction === 'undo' ? 3 : 4
+  const peer = { ...a, html: 'Thursday', updatedAt: version + 1 }
+
+  async function prepareReplay() {
+    await applyReviewedDraft()
+    if (direction === 'redo') {
+      vi.mocked(api.updateFrame).mockResolvedValueOnce({ ...a, html: 'Friday', updatedAt: version })
+      await undo()
+    }
+    vi.mocked(api.updateFrame).mockClear()
+  }
+
+  it(`keeps recovery ${direction} available after a network failure`, async () => {
+    await prepareReplay()
+    const source = direction === 'undo' ? 'Autumn Friday' : 'Friday'
+    const target = direction === 'undo' ? 'Friday' : 'Autumn Friday'
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(api.updateFrame)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ ...a, html: target, updatedAt: version + 1 })
+    await replay()
+    expect(log).toHaveBeenCalledWith(`${direction} failed`, expect.any(Error))
+    expect(useStore.getState().notice?.text).toContain('Please try again')
+    expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: source, updatedAt: version })
+    expect(editorSession().history[direction]).toHaveLength(1)
+    await replay()
+    expect(api.updateFrame).toHaveBeenCalledTimes(2)
+    expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: target }, version)
+    expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: target, updatedAt: version + 1 })
+  })
+
+  it(`refuses recovery ${direction} after a peer edit reaches the canvas`, async () => {
+    await prepareReplay()
+    useStore.getState().upsertFrame(peer)
+    await replay()
+    expect(api.updateFrame).not.toHaveBeenCalled()
+    expect(useStore.getState().canvas?.frames[0]).toMatchObject(peer)
+    expect(useStore.getState().notice?.text).toContain(`Can’t ${direction}`)
+    expect(editorSession().history).toMatchObject({ undo: [], redo: [] })
+  })
+
+  it(`pins recovery ${direction} to the checked source when a peer wins at the server`, async () => {
+    await prepareReplay()
+    vi.mocked(api.updateFrame).mockRestore()
+    const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ frame: peer }, { status: 409 }))
+    await replay()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body))).toMatchObject({
+      html: direction === 'undo' ? 'Friday' : 'Autumn Friday',
+      expectedUpdatedAt: version,
+    })
+    expect(useStore.getState().canvas?.frames[0]).toMatchObject(peer)
+    expect(useStore.getState().notice?.text).toContain(`Can’t ${direction}`)
+    expect(editorSession().history).toMatchObject({ undo: [], redo: [] })
+  })
+}
+
+it('can undo a recovered draft after a move leaves its HTML intact', async () => {
+  await applyReviewedDraft()
+  const moved = { ...a, html: 'Autumn Friday', updatedAt: 4, x: 90 }
+  useStore.getState().upsertFrame(moved)
+  vi.mocked(api.updateFrame).mockResolvedValueOnce({ ...moved, html: 'Friday', updatedAt: 5 })
+  await undo()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('a', { html: 'Friday' }, 4)
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject({ html: 'Friday', x: 90 })
+})
+
+it('leaves earlier edits available after refusing a recovered draft undo', async () => {
+  recordUpdate('b', { x: 0 }, { x: 10 }, true)
+  await applyReviewedDraft()
+  useStore.getState().upsertFrame({ ...a, html: 'Thursday', updatedAt: 4 })
+  await undo()
+  await undo()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('b', { x: 0 })
+  await redo()
+  expect(api.updateFrame).toHaveBeenLastCalledWith('b', { x: 10 })
+})
+
+it('keeps a room edit that overtakes the reply to a successful recovery undo', async () => {
+  await applyReviewedDraft()
+  const peer = { ...a, html: 'Thursday', updatedAt: 5 }
+  vi.mocked(api.updateFrame).mockImplementationOnce(async () => {
+    useStore.getState().upsertFrame(peer)
+    return { ...a, html: 'Friday', updatedAt: 4 }
+  })
+  await undo()
+  await redo()
+  expect(api.updateFrame).toHaveBeenCalledTimes(3)
+  expect(useStore.getState().canvas?.frames[0]).toMatchObject(peer)
+  expect(useStore.getState().notice?.text).toContain('Can’t redo')
 })
 
 it('does not clear a draft when a matching conflict reply trails a newer room edit', async () => {
@@ -355,4 +463,32 @@ it('offers the right draft after a panel close, including copy-only recovery aft
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('Try again')
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Copy')
   expect(api.updateFrame).toHaveBeenCalledTimes(2)
+})
+
+it('keeps pending and queued drafts copyable after a 4404, even if a save later reports success', async () => {
+  const slow = holdSave()
+  type('first draft')
+  await tick()
+  show(b)
+  type('second draft')
+  act(() => useStore.getState().setCanvasNotFound(true))
+  try {
+    show(null)
+    act(() => root.render(<MissingCanvas canvasId="c" />))
+    const button = container.querySelector<HTMLButtonElement>('[aria-label="Review unsaved drafts (2)"]')!
+    act(() => button.click())
+    const code = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!
+    expect(code.readOnly).toBe(true)
+    expect(code.value).toBe('first draft')
+    await act(async () => slow.resolve({ ...a, html: 'first draft', updatedAt: 2 }))
+    await tick(2000)
+    expect(code.isConnected).toBe(true)
+    expect(code.value).toBe('first draft')
+    expect(editorSession().htmlDrafts.getState().b).toMatchObject({ state: 'dirty', html: 'second draft' })
+    expect(api.updateFrame).toHaveBeenCalledTimes(1)
+    expect(editorSession().history.undo).toHaveLength(0)
+    expect(useFrameSaves.getState().pending).toEqual({})
+  } finally {
+    act(() => useStore.getState().setCanvasNotFound(false))
+  }
 })

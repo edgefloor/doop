@@ -41,6 +41,7 @@ export const inspector: Catalog['inspector'] = {
   leaveCanvas: 'Sair deste canvas?',
   leaveDrafts: 'Os rascunhos HTML não salvos serão perdidos. Fique para revisá-los ou copiá-los.',
   leave: 'Sair do canvas',
+  canvasGone: 'Este canvas não está mais disponível. Você ainda pode copiar o HTML não salvo antes de sair.',
   visitOnly: 'Copie seu rascunho antes de sair deste canvas ou recarregar a página.',
   discardHtml: 'Descartar rascunho',
   discardHtmlHint: 'O editor vai mostrar o código atual do frame. O HTML não salvo será perdido.',

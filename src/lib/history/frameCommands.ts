@@ -2,7 +2,10 @@ import { elementIdSelector } from '../../../shared/elementId'
 import type { StackWrite } from '../../../shared/frameStack'
 import { canvasPages } from '../../../shared/pages'
 import type { Frame } from '../../../shared/types'
-import { api } from '../api'
+import { api, ApiError } from '../api'
+import { actorHtmlCurrent, noteRoomHtml } from '../actorReads'
+import { frameHtmlReady } from '../pages'
+import { hasLocalEdit } from '../localEdits'
 import { remapFrameTargets } from '../../../shared/prototype'
 import { discardCopies, relinkCopies } from '../copiedFrames'
 import { t } from '../i18n'
@@ -184,6 +187,73 @@ export async function applyLayerName(e: Command<'layer-name'>, direction: Direct
   return e
 }
 
+function conflictFrame(error: unknown) {
+  return (error as { body?: { frame?: Frame } }).body?.frame
+}
+
+export const changedNotice = (direction: Direction) =>
+  useStore.getState().pushNotice(t(direction === 'undo' ? 'actions.undoChanged' : 'actions.redoChanged'))
+
+/* Replaying a recovered draft replaces the entire document. Wait for the
+   conditional write before showing it, just as when applying the draft. */
+async function applyRecoveredHtml(e: Command<'update'>, direction: Direction) {
+  const session = editorSession()
+  const state = useStore.getState()
+  const frame = state.canvas?.frames.find((f) => f.id === e.frameId)
+  const source = direction === 'redo' ? e.before : e.after
+  const target = direction === 'redo' ? e.after : e.before
+  if (
+    !frame ||
+    frame.html !== source.html ||
+    !Number.isSafeInteger(frame.updatedAt) ||
+    state.streams[e.frameId] ||
+    !frameHtmlReady(state, e.frameId) ||
+    !actorHtmlCurrent(frame)
+  ) {
+    changedNotice(direction)
+    return null
+  }
+
+  function receive(reply: Frame) {
+    const live = useStore.getState()
+    const current = live.canvas?.frames.find((f) => f.id === e.frameId)
+    if (
+      current &&
+      typeof reply.html === 'string' &&
+      reply.id === current.id &&
+      reply.canvasId === current.canvasId &&
+      current.updatedAt <= reply.updatedAt &&
+      current.html === source.html &&
+      !live.streams[e.frameId] &&
+      !hasLocalEdit(e.frameId)
+    ) {
+      noteRoomHtml(reply)
+      live.upsertFrame(reply)
+    }
+  }
+
+  try {
+    const saved = await api.updateFrame(e.frameId, target, frame.updatedAt)
+    if (session.disposed) return null
+    receive(saved)
+    target.html = saved.html
+    e.version = saved.updatedAt
+    return e
+  } catch (error) {
+    if (session.disposed) return null
+    if (!isConflict(error)) {
+      if (!(error instanceof ApiError) || error.status >= 500 || error.status === 429 || error.status === 408)
+        throw error
+      useStore.getState().pushNotice(t('inspector.saveFailed'))
+      return null
+    }
+    const remote = conflictFrame(error)
+    if (remote) receive(remote)
+    changedNotice(direction)
+    return null
+  }
+}
+
 export async function applyUpdate(e: Command<'update'>, direction: Direction, guarded: boolean) {
   const session = editorSession()
   const forward = direction === 'redo'
@@ -192,6 +262,7 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
        first, so the save is not refused and the page shows the result */
   if ('html' in patch) await loadFramePages([e.frameId])
   if (session.disposed) return null
+  if (e.recoveredHtml) return applyRecoveredHtml(e, direction)
   /* a frame that was straight has no rotation to go back to: JSON drops
        an undefined field, so the server is told 0 to clear the turn */
   if ('rotation' in patch && patch.rotation === undefined) patch.rotation = 0
@@ -224,7 +295,7 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
          conflict brings the server's frame; a newer one already here (the
          save that caused it) stays as it is. */
     const s = useStore.getState()
-    const remote = isConflict(err) ? ((err as { body?: { frame?: Frame } }).body?.frame ?? null) : null
+    const remote = isConflict(err) ? conflictFrame(err) : null
     const current = s.canvas?.frames.find((f) => f.id === e.frameId)
     const newer = (than: Frame | undefined) => !!current && !!than && current.updatedAt > than.updatedAt
     if (remote?.id === e.frameId) {
