@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { frameWorldPoint } from '../shared/frameRotation'
 import type { Canvas, Frame } from '../shared/types'
 
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
@@ -131,6 +132,17 @@ describe('editable vector paths', () => {
     })
     expect(patch.width).toBeGreaterThan(frame.width)
   })
+  it('keeps untouched points fixed when the rotated frame grows on two sides', () => {
+    const turned = { ...frame, rotation: -37 }
+    const patch = updatePathFrame(turned, source, moved(source, 0, { x: -40, y: -20 }))!
+    const svg = new DOMParser().parseFromString(patch.html!, 'text/html').querySelector('svg')!
+    const [x, y] = svg.getAttribute('viewBox')!.split(' ').map(Number)
+    const end = anchor(source, 1)
+    const before = frameWorldPoint(end, turned)
+    const after = frameWorldPoint({ x: end.x - x!, y: end.y - y! }, { ...turned, ...patch })
+    expect(after.x).toBeCloseTo(before.x)
+    expect(after.y).toBeCloseTo(before.y)
+  })
   it('keeps an unrotated standalone path filling its shell, so the shell grips still size it', () => {
     /* the drawing tool makes a standalone's root 100% of its shell and the
        shell's grips are the only ones it wears: an edit must leave it that
@@ -182,6 +194,12 @@ describe('editable vector paths', () => {
     expect(await savePathEdit(frame, source, source)).toBeNull()
     expect(api.updateFrame).not.toHaveBeenCalled()
     expect(useStore.getState().canvas!.frames[0]!.html).toBe(html)
+  })
+  it('refuses a queued path write if edit permission is withdrawn', async () => {
+    const pending = savePathEdit(frame, source, moved(source, 0, { x: 20 }))
+    useStore.setState((s) => ({ canvas: { ...s.canvas!, role: 'view' } }))
+    expect(await pending).toBeNull()
+    expect(api.updateFrame).not.toHaveBeenCalled()
   })
   it('does not save into a frame locked during editing', async () => {
     useStore.getState().patchFrameLocal(frame.id, { locked: true })
