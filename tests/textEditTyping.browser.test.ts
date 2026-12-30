@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
+import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
 import { editingFrame, frameBarrier, pagePerTest } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
@@ -81,6 +82,45 @@ describe.skipIf(!findBrowserPath())('typing into text opened by a double-click',
     await page.keyboard.type(text)
     return doc
   }
+
+  it.each(['color:transparent', '-webkit-text-fill-color:transparent'])(
+    'keeps a gradient span with %s visible during selection and restores its paint on Escape',
+    async (fill) => {
+      const html =
+        // Reproduce a system selection that retains the authored foreground.
+        // Linux Chromium otherwise supplies opaque white selected text.
+        '<style>::selection{background:#b3d6fd;color:currentColor}</style>' +
+        '<body style="margin:0;background:#f6f5f8"><h1 style="margin:40px;font:600 48px/1.13 Arial;color:#1d1d1f;letter-spacing:-.032em">' +
+        '48MP. <span style="background:linear-gradient(112deg,#344f7b 5%,#628ac2 85%);' +
+        `background-clip:text;-webkit-background-clip:text;${fill}">Times two.</span></h1></body>`
+      await page.evaluate((html) => window.canvasPageHarness.patchFrame('frame', { html }), html)
+      const doc = await doubleClickAndType('Card', 'Times two.', await textPoint('Card', 70, 65), '')
+      expect(await doc.evaluate(() => getSelection()?.toString())).toBe('48MP. Times two.')
+      // Sample inside the selected span, away from the bounds of the highlight.
+      // The selection range and computed styles alone cannot show whether glyphs were painted.
+      const box = await doc.$eval('h1 span', (span) => {
+        const { left, right, top, bottom } = span.getBoundingClientRect()
+        return { left, right, top, bottom }
+      })
+      const first = await textPoint('Card', box.left + 5, box.top + 10)
+      const last = await textPoint('Card', box.right - 5, box.bottom - 10)
+      const clip = { ...first, width: last.x - first.x, height: last.y - first.y }
+      const sample = async () =>
+        sharp(await page.screenshot({ clip }))
+          .removeAlpha()
+          .stats()
+      const selected = await sample()
+      expect(Math.max(...selected.channels.map((c) => c.stdev))).toBeGreaterThan(30)
+      await page.keyboard.press('Escape')
+      // Leaving edit mode can remount the iframe. Wait on the canvas instead of its old document.
+      await page.waitForSelector('[data-editing-outline]', { hidden: true })
+      await shown('Card', 'Times two.')
+      const restored = await sample()
+      expect(restored.channels[0]!.min).toBeLessThan(110)
+      expect(restored.channels[2]!.min).toBeGreaterThan(112)
+      expect(await page.evaluate(() => window.canvasPageHarness.frameHtml('frame'))).toBe(html)
+    },
+  )
 
   it.each(['Escape', 'click away'])('keeps an incoming edit when leaving untouched text by %s', async (exit) => {
     const saves: string[] = []

@@ -40,7 +40,11 @@ const EDIT_CSS =
   '[data-v-hover]{cursor:text}' +
   '[data-v-active]{cursor:text}' +
   '[data-v-hover] a[href],[data-v-hover] a[href] *,[data-v-active] a[href],[data-v-active] a[href] *{cursor:text}' +
-  '[data-v-active]:focus{outline:none!important}'
+  '[data-v-active]:focus{outline:none!important}' +
+  // A selection can cover a text-clipped background while retaining its
+  // transparent foreground. Paint only the selected glyphs, including spans.
+  '[data-v-active]::selection,[data-v-active] *::selection{' +
+  'background-color:Highlight!important;color:HighlightText!important;-webkit-text-fill-color:HighlightText!important}'
 
 function clearHover(): void {
   const h = document.querySelector('[data-v-hover]')
