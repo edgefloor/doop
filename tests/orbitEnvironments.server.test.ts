@@ -12,8 +12,9 @@ import { Client, startServer } from './harness.ts'
 import { workerConfig } from '../workers/orbit/config.ts'
 import { workerServer } from '../workers/orbit/http.ts'
 import { ExecutionManager } from '../workers/orbit/manager.ts'
+import type { OrbitActivity } from '../shared/types.ts'
 
-it('protects management and downloads with the signed-in owner and current canvas access', async () => {
+it('enforces workspace access and keeps an unverified managed edit reviewable after restart', async () => {
   const data = mkdtempSync(join(tmpdir(), 'tondo-worker-api-'))
   const config = workerConfig({ ORBIT_DATA: data, ORBIT_WORKER_TOKEN: randomBytes(32).toString('hex') })
   const commands: string[] = []
@@ -36,6 +37,7 @@ it('protects management and downloads with the signed-in owner and current canva
   const env = { DATABASE_URL: '', SMTP_HOST: '', TONDO_ORBIT_WORKERS: '[]' }
   let server = await startServer(env)
   let outcome: unknown
+  let frameId: string
   const secret = randomBytes(32).toString('hex')
   const cli = createManagedHarnessWorker({
     provider: 'codex-cloud',
@@ -57,6 +59,14 @@ it('protects management and downloads with the signed-in owner and current canva
         expect(tools).not.toContain('generate_image')
         const result = await client.callTool({ name: 'workspace_write', arguments: { path: 'proof.txt', text: 'ok' } })
         expect(result.isError).toBe(false)
+        const edit = await client.callTool({
+          name: 'set_frame_html',
+          arguments: {
+            frame_id: frameId,
+            html: '<!doctype html><html><body><main><h1>Edited by Orbit</h1><p>Replacement content for the draft frame.</p></main></body></html>',
+          },
+        })
+        expect(edit.isError, JSON.stringify(edit.content)).toBe(false)
         outcome = 'ok'
         return { success: true, text: 'Completed' }
       } catch (error) {
@@ -130,8 +140,12 @@ it('protects management and downloads with the signed-in owner and current canva
     expect((await bob.post(path, { all: true, action: 'delete' })).status).toBe(409)
     expect((await alice.post(path, { action: 'delete' })).status).toBe(200)
     expect(manager.exists(scope)).toBe(false)
-    const submitted = await alice.post('/api/canvases/' + canvas + '/cards', { title: 'Write proof.txt' })
-    expect(submitted.ok, await submitted.text()).toBe(true)
+    const original = '<!doctype html><html><body><h1>Original design</h1></body></html>'
+    const board = '/api/canvases/' + canvas
+    frameId = (await (await alice.post(board + '/frames', { name: 'Draft', html: original })).json()).id
+    const submitted = await alice.post(board + '/cards', { title: 'Edit Draft and write proof.txt' })
+    expect(submitted.ok).toBe(true)
+    const card = await submitted.json()
     await until(() => outcome)
     expect(outcome).toBe('ok')
     expect(commands).toEqual(['proof.txt'])
@@ -152,6 +166,37 @@ it('protects management and downloads with the signed-in owner and current canva
     expect(manager.status(user).history.every((e) => !e.attempt)).toBe(true)
     await until(() => manager.status(user).environments.every((e) => e.state === 'suspended'))
     expect(manager.status(user).environments.some((e) => e.team === '' && e.bytes === 7)).toBe(true)
+
+    // Exercise the real MCP actor, durable task and version history across a server restart.
+    const saved = await until(
+      async () =>
+        (
+          await server.sql(
+            `select orbit_activity, failed_at, failure_reason from tasks where id='${card.id}' and (ended_at is not null or failed_at is not null)`,
+          )
+        )[0],
+    )
+    // This runner exits without inspecting a screenshot. Its "Completed"
+    // cannot override verification, or erase the write that already landed.
+    expect(saved.failed_at).toBeTruthy()
+    expect(saved.failure_reason).toContain('could not verify')
+    const activity = saved.orbit_activity as OrbitActivity[]
+    const reviews = activity.filter((event) => event.kind === 'changes')
+    expect(reviews).toHaveLength(1)
+    const review = reviews[0]!.review!
+    expect(review.frames).toMatchObject([{ frameId, kind: 'changed', beforeId: expect.any(String) }])
+    const change = review.frames[0]!
+    await server.stop({ keepData: true })
+    server = await startServer(env, server.dataDir)
+    const restore = () =>
+      alice.post(`/api/frames/${frameId}/versions/${change.beforeId}/restore`, {
+        expectedUpdatedAt: change.updatedAt,
+        orbitReviewId: review.id,
+      })
+    const restored = await restore()
+    expect(restored.status).toBe(200)
+    expect((await restored.json()).frame.html).toBe(original)
+    expect((await restore()).status).toBe(409)
   } finally {
     cli.closeAllConnections()
     cli.close()
