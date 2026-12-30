@@ -1,3 +1,4 @@
+import { mountEnvironments } from './environmentRoutes.ts'
 import { scopeTargets } from '../../shared/cardScope.ts'
 import type express from 'express'
 import { z } from 'zod'
@@ -19,6 +20,7 @@ const instructionEdit = z.strictObject({
 })
 
 export function mountOrbitRoutes(app: express.Express) {
+  mountEnvironments(app)
   app.get('/api/canvases/:id/orbit-instructions', async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas) return

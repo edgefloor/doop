@@ -144,7 +144,7 @@ export const home = {
   send: 'Send',
 
   /* agent allowance */
-  meterGeminiCloud: 'Gemini CLI in the cloud',
+  meterManagedHarness: '{agent} in the cloud',
   meterClaudeLocal: 'Claude Code on your desktop',
   meterCliAgent: '{agent} on your desktop',
   meterChatgpt: 'Orbit on your ChatGPT',

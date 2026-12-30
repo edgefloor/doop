@@ -1,4 +1,4 @@
-import { geminiCloudWorkerFor } from '../geminiCloudRuns.ts'
+import { managedHarnessWorkerFor } from '../managedHarnessRuns.ts'
 import type express from 'express'
 import * as actions from '../actions.ts'
 import * as github from '../github.ts'
@@ -206,10 +206,10 @@ export function mountGithubRoutes(app: express.Express): void {
     if (!c) return
     // The pilot owns this user's routing. Reject before analysis, metering or
     // queueing instead of accepting cards that its canvas-only harness cannot run.
-    if (geminiCloudWorkerFor(req.user!.id)) {
+    if (managedHarnessWorkerFor(req.user!.id)) {
       return res.status(409).json({
         error:
-          'Repository imports are unavailable while the Gemini cloud pilot is selected. Ask your operator to disable the pilot, then select a provider that supports repository imports.',
+          'Repository imports are unavailable while a managed CLI is selected. Ask your operator to disable it, then select a provider that supports repository imports.',
       })
     }
     const conn = await github.getConnection(c.id, req.params.connId)

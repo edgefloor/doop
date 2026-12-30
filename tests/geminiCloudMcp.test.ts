@@ -5,7 +5,7 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import type { GeminiCloudJob } from '../shared/geminiCloud.ts'
+import type { ManagedHarnessJob } from '../shared/managedHarness.ts'
 
 const state = vi.hoisted(() => ({ allowed: true, banned: false }))
 vi.mock('../server/auth.ts', () => ({ isBanned: async () => state.banned }))
@@ -13,8 +13,8 @@ vi.mock('../server/access.ts', () => ({ canEditCanvas: (user: string) => user ==
 vi.mock('../server/store.ts', () => ({
   store: { getCanvas: (id: string) => ({ id }), load: async (id: string) => ({ id }) },
 }))
-import { handleGeminiCloudMcp } from '../server/geminiCloudMcp.ts'
-import { geminiCloudRuns } from '../server/geminiCloudRuns.ts'
+import { handleManagedHarnessMcp } from '../server/managedHarnessMcp.ts'
+import { managedHarnessRuns } from '../server/managedHarnessRuns.ts'
 
 const servers: Server[] = []
 afterEach(async () => {
@@ -44,7 +44,7 @@ describe('Gemini cloud dispatch and run-scoped MCP', () => {
     const app = express()
     app.use(express.json())
     app.all('/gemini-cloud/mcp/:id', (req, res, next) => {
-      handleGeminiCloudMcp(req, res).catch(next)
+      handleManagedHarnessMcp(req, res).catch(next)
     })
     const origin = await listen(app)
     let endpoint = ''
@@ -65,8 +65,8 @@ describe('Gemini cloud dispatch and run-scoped MCP', () => {
     worker.post('/runs', (req, res) => {
       void (async () => {
         expect(req.headers.authorization).toBe(`Bearer ${'w'.repeat(32)}`)
-        const job: GeminiCloudJob = req.body
-        expect(Object.keys(job).sort()).toEqual(['id', 'maxTurns', 'prompt', 'system', 'token'])
+        const job: ManagedHarnessJob = req.body
+        expect(Object.keys(job).sort()).toEqual(['id', 'maxTurns', 'prompt', 'provider', 'system', 'token'])
         endpoint = `${origin}/gemini-cloud/mcp/${job.id}`
         token = job.token
         const client = new Client({ name: 'gemini-test', version: '1' })
@@ -83,7 +83,7 @@ describe('Gemini cloud dispatch and run-scoped MCP', () => {
             'Run or tool unavailable',
           )
           await expect(
-            geminiCloudRuns.execute(job.id, job.token, 'screenshot_frame', {}, async () => false),
+            managedHarnessRuns.execute(job.id, job.token, 'screenshot_frame', {}, async () => false),
           ).rejects.toThrow('revoked')
           state.allowed = false
           expect(
@@ -108,9 +108,9 @@ describe('Gemini cloud dispatch and run-scoped MCP', () => {
       })
     })
     const workerUrl = await listen(worker)
-    const config = { url: workerUrl, token: 'w'.repeat(32) }
+    const config = { provider: 'gemini-cloud' as const, url: workerUrl, token: 'w'.repeat(32) }
     stubEnv('TONDO_GEMINI_CLOUD_WORKERS', JSON.stringify({ alice: config }))
-    const result = await geminiCloudRuns.start('alice', config, {
+    const result = await managedHarnessRuns.start('alice', config, {
       canvasId: 'canvas-a',
       prompt: 'Verify',
       system: 'Use tools',

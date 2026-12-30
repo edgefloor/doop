@@ -1,3 +1,4 @@
+import { runHarnessTask } from './resident/harness.ts'
 import { pendingRecovery, RecoveryError } from './orbit/recovery.ts'
 import { resolveOrbitContext, staleContext } from './orbit/context.ts'
 import { env } from './env.ts'
@@ -480,23 +481,34 @@ async function runQueuedTask(
       const skillsPrompt = canvas && requestedSkillsPrompt(canvas, { items, cards, comments }, role)
       const system = [{ text: systemFor(role, roster, !!target.runHarness), cache: true }]
       if (skillsPrompt) system.push({ text: skillsPrompt, cache: true })
+      // A CLI subscription never implies permission to use a paid image account.
       const granted = target.runHarness ? runTools.filter((tool) => tool.name !== 'generate_image') : runTools
       const execute = bindCanvasTools({ tools: granted, canvasId, actor, runState, allowed, canceled })
       if (target.runHarness) {
         const work = cards[0] ?? claimed[0]
         if (work && pendingRecovery.has(work)) throw new RecoveryError()
-        const result = await target.runHarness({
-          canvasId,
-          prompt: kickoff,
-          system: system.map((block) => block.text).join('\n\n'),
-          // Image generation uses a separate paid model account; the local CLI
-          // connection must never imply that the user's subscription covers it.
-          tools: granted,
-          maxTurns: HARNESS_MAX_TURNS,
-          isCanceled: canceled,
-          signal: abort.signal,
-          execute,
-        })
+        const result = await runHarnessTask(
+          target,
+          {
+            prompt: kickoff,
+            system: system.map((block) => block.text).join('\n\n'),
+            maxTurns: HARNESS_MAX_TURNS,
+          },
+          {
+            canvasId,
+            actor,
+            cards,
+            tasks,
+            claimed,
+            commentCount: comments.length,
+            runState,
+            allowed,
+            canceled,
+            abort,
+            execute,
+            runTools: granted,
+          },
+        )
         if (canceled()) return 'ran'
         finished = result.success
         crashed = !result.success && !result.limitReached

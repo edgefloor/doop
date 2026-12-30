@@ -1,0 +1,14 @@
+# Standalone worker for a dedicated Linux Docker engine with runsc.
+name: tondo-orbit
+services:
+  orbit-worker:
+    extends:
+      file: workers/orbit/service.yml
+      service: orbit-worker
+    environment:
+      ORBIT_WORKER_ID: ${ORBIT_WORKER_ID:?Set a unique worker ID}
+      ORBIT_TRUSTED_DOCKER: '0'
+    ports:
+      - '127.0.0.1:4402:4402'
+volumes:
+  orbit-data:

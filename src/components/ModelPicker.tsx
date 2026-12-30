@@ -9,6 +9,7 @@ import { useStore } from '../lib/store'
 import { useAgentRunners, useRunnerPick } from '../lib/runnerPick'
 import {
   harnessName,
+  isManagedProvider,
   resolveRunnerPick,
   runnerEfforts,
   type AgentRunner,
@@ -326,7 +327,7 @@ export function ConnectionPicker({
   }
 
   // Operator-managed pilots always run the cloud CLI and have no model picker.
-  if (runners?.default === 'gemini-cloud') return <span className="truncate text-caption text-ink-soft">{agent}</span>
+  if (isManagedProvider(runners?.default)) return <span className="truncate text-caption text-ink-soft">{agent}</span>
 
   function settings() {
     const from = /^\/c\/[A-Za-z0-9_-]+$/.test(location.pathname) ? `&from=${encodeURIComponent(location.pathname)}` : ''

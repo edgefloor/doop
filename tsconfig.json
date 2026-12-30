@@ -27,6 +27,7 @@
   "include": [
     "src",
     "server",
+    "workers/orbit",
     "shared",
     "tests",
     "addons/server",

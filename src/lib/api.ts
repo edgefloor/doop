@@ -323,7 +323,7 @@ export interface Allowance {
   connected: boolean
   /** connected a model account the Orbit itself can run on */
   byoModel: boolean
-  byoKind?: ModelAccountKind | LocalProvider | 'gemini-cloud'
+  byoKind?: ModelAccountKind | LocalProvider | import('../../shared/agentRunner.ts').ManagedProvider
   byoEmail?: string
   /** a custom provider's name, when that is the default */
   byoName?: string

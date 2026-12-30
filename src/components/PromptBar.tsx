@@ -31,6 +31,7 @@ import { useAgentRunners, useRunnerPick } from '../lib/runnerPick'
 import {
   resolveRunnerPick,
   harnessName,
+  isManagedProvider,
   RUNNER_NAMES,
   type AgentRunner,
   type RunnerPick,
@@ -245,7 +246,7 @@ function CanvasComposer({ canvasId, mobileChat }: PromptBarProps) {
   const frameName = useStore((s) => frameId && s.canvas?.frames.find((frame) => frame.id === frameId)?.name)
   const replyProvider = original ? (original.runner?.provider ?? runners?.default) : undefined
   const connection = reply ? runners?.runners.find((runner) => runner.provider === replyProvider) : picked?.runner
-  const missing = !!original?.runner && !!runners && !connection && runners.default !== 'gemini-cloud'
+  const missing = !!original?.runner && !!runners && !connection && !isManagedProvider(runners.default)
   const unavailable = !runners || failed || connection?.signedOut || missing
   const model = original?.runner?.model ?? connection?.model
   const modelName = connection?.models.find((option) => option.id === model)?.name ?? model
@@ -683,7 +684,7 @@ function CanvasComposer({ canvasId, mobileChat }: PromptBarProps) {
         )}
         <div className="mt-2 flex items-center justify-between gap-2 border-t border-line-soft pt-2">
           {/* Operator-managed installations have no picker to retry from. */}
-          {failed && (reply || runners?.default === 'gemini-cloud') ? (
+          {failed && (reply || isManagedProvider(runners?.default)) ? (
             <Button variant="link" size="sm" disabled={runnerState.retrying} onClick={runnerState.retry}>
               {t('agents.checkAgain')}
             </Button>

@@ -145,7 +145,7 @@ export const home: Catalog['home'] = {
   send: 'Enviar',
 
   /* agent allowance */
-  meterGeminiCloud: 'Gemini CLI na nuvem',
+  meterManagedHarness: '{agent} na nuvem',
   meterClaudeLocal: 'Claude Code no seu computador',
   meterCliAgent: '{agent} no seu computador',
   meterChatgpt: 'Orbit no seu ChatGPT',

@@ -3,7 +3,7 @@ import type { WorkspaceTools } from './workspace.ts'
 import { restartableRead } from './toolReads.ts'
 import { resolve } from 'node:path'
 import { env } from '../env.ts'
-import { hostThread } from '../orbit/hostAccess.ts'
+import { executionTarget, hostThread } from '../orbit/hostAccess.ts'
 import { trackActivity } from '../orbit/activity.ts'
 import { randomUUID } from 'node:crypto'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -66,6 +66,7 @@ export async function openRun(thread: Thread, task: OrbitTask) {
   const recovering = !!pendingResume?.automaticHost && row?.phase === 'host-recovering'
   if (pendingResume) pendingResume.automaticHost = false
   const hostRoot = hostThread(thread, recovering)
+  const target = user && hostRoot ? executionTarget(user) : undefined
   const scope = JSON.stringify([
     canvasId,
     store.getCanvas(canvasId)?.workspaceId,
@@ -80,7 +81,7 @@ export async function openRun(thread: Thread, task: OrbitTask) {
     root?.id,
     item?.id,
     item?.taskId,
-    hostRoot ? resolve(env.TONDO_ORBIT_HOST_DIR) : null,
+    target === 'host' ? resolve(env.TONDO_ORBIT_HOST_DIR) : (target ?? null),
   ])
   const saved = row?.raw ? restoreCheckpoint(row.raw, scope, state, row.phase) : undefined
   let current: ReturnType<typeof checkpoint>
@@ -149,6 +150,7 @@ export async function openRun(thread: Thread, task: OrbitTask) {
       seal,
     },
     async beforeModel(history: Transcript, turns: number, workspace?: WorkspaceTools) {
+      await workspace?.checkpoint()
       if (!db) return
       await Promise.all(
         [...state.mutatedFrames].map(async (id) => {
@@ -168,7 +170,15 @@ export async function openRun(thread: Thread, task: OrbitTask) {
       await write({
         orbitActivity: work.orbitActivity,
         orbitCheckpoint: JSON.stringify(current),
-        orbitPhase: workspace?.pendingProcesses ? 'process' : saved ? 'recovering' : hostRoot ? 'host' : 'ready',
+        orbitPhase: workspace?.pendingProcesses
+          ? 'process'
+          : saved
+            ? 'recovering'
+            : hostRoot
+              ? target === 'host'
+                ? 'host'
+                : 'managed'
+              : 'ready',
       })
       pendingRecovery.delete(work)
     },

@@ -181,7 +181,9 @@ async function driveSession(
             'You are Orbit in Tondo. These runtime and canvas instructions take precedence over the model defaults. ' +
             'Use only tools and skills supplied in this run. The model defaults confer no permissions. ' +
             (workspace
-              ? 'The workspace tools operate in this conversation’s directory on the Tondo host.'
+              ? workspace.isolated
+                ? 'Workspace tools run in a private Linux sandbox. Only /work persists. Network access is limited to loopback.'
+                : 'The workspace tools operate in this conversation’s directory on the Tondo host.'
               : 'This run has no host workspace or shell.'),
         },
       ]

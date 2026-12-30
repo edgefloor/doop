@@ -2,7 +2,7 @@ import { connectionOrganization, MembershipError, organizations } from '../tondo
 import { bindMcpClient } from '../mcpConnections.ts'
 import { env } from '../env.ts'
 import { handleLocalAgentMcp } from '../localAgent.ts'
-import { handleGeminiCloudMcp } from '../geminiCloudMcp.ts'
+import { handleManagedHarnessMcp } from '../managedHarnessMcp.ts'
 import type express from 'express'
 import { fromNodeHeaders } from 'better-auth/node'
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider'
@@ -11,8 +11,8 @@ import { consentClient, consentReference, MCP_SCOPES } from '../mcpOAuth.ts'
 import { handleMcpRequest } from '../mcp.ts'
 
 export function mountAgentMcpRoutes(app: express.Express): void {
-  app.all('/gemini-cloud/mcp/:id', (req, res, next) => {
-    handleGeminiCloudMcp(req, res).catch(next)
+  app.all(['/managed-harness/mcp/:id', '/gemini-cloud/mcp/:id'], (req, res, next) => {
+    handleManagedHarnessMcp(req, res).catch(next)
   })
   app.all('/local-agent/mcp/:id', (req, res, next) => {
     handleLocalAgentMcp(req, res).catch(next)

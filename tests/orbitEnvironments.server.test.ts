@@ -1,0 +1,141 @@
+import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { createManagedHarnessWorker } from '../server/managedHarnessWorker.ts'
+import { until } from './support/until.ts'
+import { once } from 'node:events'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import { Client, startServer } from './harness.ts'
+import { workerConfig } from '../workers/orbit/config.ts'
+import { workerServer } from '../workers/orbit/http.ts'
+import { ExecutionManager } from '../workers/orbit/manager.ts'
+
+it('protects management and downloads with the signed-in owner and current canvas access', async () => {
+  const data = mkdtempSync(join(tmpdir(), 'tondo-worker-api-'))
+  const config = workerConfig({ ORBIT_DATA: data, ORBIT_WORKER_TOKEN: randomBytes(32).toString('hex') })
+  const commands: string[] = []
+  const manager = new ExecutionManager(config, (archive) => ({
+    start: async () => {},
+    execute: async (op) => {
+      if (op.op === 'write') commands.push(op.path)
+      return { pending: false, value: {} }
+    },
+    save: async () => {
+      writeFileSync(archive, 'private')
+      return { bytes: 7, files: ['note.txt'] }
+    },
+    destroy: async () => {},
+  }))
+  const worker = workerServer(config, manager).listen(0, '127.0.0.1')
+  await once(worker, 'listening')
+  const address = worker.address()
+  const url = 'http://127.0.0.1:' + (typeof address === 'object' && address?.port)
+  const env = { DATABASE_URL: '', SMTP_HOST: '', TONDO_ORBIT_WORKERS: '[]' }
+  let server = await startServer(env)
+  let outcome: unknown
+  const secret = randomBytes(32).toString('hex')
+  const cli = createManagedHarnessWorker({
+    provider: 'codex-cloud',
+    token: secret,
+    origin: server.base,
+    runner: async (job, origin) => {
+      const client = new McpClient({ name: 'managed-cli-test', version: '1' })
+      try {
+        expect(job.provider).toBe('codex-cloud')
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL(origin + '/managed-harness/mcp/' + job.id), {
+            requestInit: { headers: { Authorization: 'Bearer ' + job.token } },
+          }),
+        )
+        const tools = (await client.listTools()).tools.map((t) => t.name)
+        expect(tools).toContain('workspace_write')
+        expect(tools).not.toContain('generate_image')
+        const result = await client.callTool({ name: 'workspace_write', arguments: { path: 'proof.txt', text: 'ok' } })
+        expect(result.isError).toBe(false)
+        outcome = 'ok'
+        return { success: true, text: 'Completed' }
+      } catch (error) {
+        outcome = error
+        return { success: false, text: 'Test failed' }
+      } finally {
+        await client.close()
+      }
+    },
+  }).app.listen(0, '127.0.0.1')
+  await once(cli, 'listening')
+  const cliAddress = cli.address()
+  const cliUrl = 'http://127.0.0.1:' + (typeof cliAddress === 'object' && cliAddress?.port)
+  try {
+    const alice = await new Client(server).signUp('workspace-alice@example.test', 'Alice')
+    const bob = await new Client(server).signUp('workspace-bob@example.test', 'Bob')
+    const user = (await (await alice.get('/api/me')).json()).id
+    const other = (await (await bob.get('/api/me')).json()).id
+    const canvas = (await (await alice.post('/api/canvases', { name: 'Private' })).json()).id
+    const scope = { user, team: '', canvas, thread: 'root' }
+    const lease = manager.open(scope, false)
+    await Promise.resolve()
+    await manager.close(lease.id, lease.token)
+    const moved = manager.open({ ...scope, team: 'old-team' }, false)
+    await Promise.resolve()
+    await manager.close(moved.id, moved.token)
+    await server.stop({ keepData: true })
+    server = await startServer(
+      {
+        ...env,
+        TONDO_MANAGED_HARNESSES: JSON.stringify({ [user]: { provider: 'codex-cloud', url: cliUrl, token: secret } }),
+        TONDO_ORBIT_WORKERS: JSON.stringify([{ id: config.name, token: config.token, users: [user, other], url }]),
+      },
+      server.dataDir,
+    )
+    const route = '/api/orbit/environments'
+    const path = route + '/default/' + lease.id
+    expect((await new Client(server).get(route)).status).toBe(401)
+    const view = await (await alice.get(route)).json()
+    expect(JSON.stringify(view)).not.toContain(config.token)
+    expect(view.workers[0].status.environments).toMatchObject([{ id: lease.id, files: ['note.txt'] }])
+    expect(view.workers[0].status.history.every((e: { environment: string }) => e.environment === lease.id)).toBe(true)
+    const quotaPath = route + '/default/' + user + '/quota'
+    const limits = { quota: { concurrency: 2, workspaces: 3 } }
+    expect((await alice.put(quotaPath, limits)).status).toBe(403)
+    const admin = await new Client(server).signUp('worker-admin@example.test', 'Admin')
+    await server.sql(`update "user" set role = 'admin' where email = 'worker-admin@example.test'`)
+    expect((await admin.put(quotaPath, limits)).status).toBe(200)
+    expect((await admin.put(route + '/default/outsider/quota', limits)).status).toBe(403)
+    const account = route + '/default/' + other
+    expect((await admin.post(route + '/default/outsider', { all: true, action: 'block' })).status).toBe(403)
+    expect((await admin.post(account, { all: true, action: 'block' })).status).toBe(200)
+    expect(() => manager.open({ ...scope, user: other }, false)).toThrow('disabled')
+    expect((await admin.post(account, { all: true, action: 'allow' })).status).toBe(200)
+    const overview = await (await admin.get(route + '?all=1')).json()
+    expect(overview.workers[0].status.quotas).toEqual([{ user, ...limits.quota }])
+    expect(overview.workers[0].status.environments[0].files).toEqual([])
+    expect((await admin.get(path + '/download')).status).toBe(403)
+    expect((await admin.put(quotaPath, { quota: null })).status).toBe(200)
+    expect(await (await alice.get(path + '/download')).text()).toBe('private')
+    expect((await alice.get(route + '/default/' + moved.id + '/download')).status).toBe(403)
+    expect((await (await bob.get(route + '?all=1')).json()).workers[0].status.environments).toEqual([])
+    expect((await bob.get(path + '/download')).status).toBe(403)
+    expect((await bob.post(path, { all: true, action: 'block' })).status).toBe(403)
+    expect((await bob.post(path, { all: true, action: 'delete' })).status).toBe(409)
+    expect((await alice.post(path, { action: 'delete' })).status).toBe(200)
+    expect(manager.exists(scope)).toBe(false)
+    const submitted = await alice.post('/api/canvases/' + canvas + '/cards', { title: 'Write proof.txt' })
+    expect(submitted.ok, await submitted.text()).toBe(true)
+    await until(() => outcome)
+    expect(outcome).toBe('ok')
+    expect(commands).toEqual(['proof.txt'])
+    await until(() => manager.status(user).environments.every((e) => e.state === 'suspended'))
+    expect(manager.status(user).environments.some((e) => e.team === '' && e.bytes === 7)).toBe(true)
+  } finally {
+    cli.closeAllConnections()
+    cli.close()
+    worker.closeAllConnections()
+    worker.close()
+    await manager.shutdown()
+    rmSync(data, { recursive: true, force: true })
+    await server.stop()
+  }
+}, 120000)

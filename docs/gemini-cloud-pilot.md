@@ -49,7 +49,7 @@ Tondo resident queue -> assigned user's worker POST /runs -> official Gemini CLI
 Build from the repository root:
 
 ```sh
-docker build -f workers/gemini/Dockerfile -t tondo-gemini-pilot .
+docker build -f workers/harness/Dockerfile -t tondo-gemini-pilot .
 ```
 
 The image pins `@google/gemini-cli` to `0.61.0` and runs as the unprivileged `node` user. Create a

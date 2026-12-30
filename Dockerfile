@@ -58,6 +58,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/server ./server
+COPY --chmod=0644 --from=build /app/workers/orbit/runtime.ts ./workers/orbit/runtime.ts
+RUN chmod 0755 ./workers ./workers/orbit
 COPY --from=build /app/shared ./shared
 COPY generated ./generated
 

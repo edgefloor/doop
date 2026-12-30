@@ -1,0 +1,26 @@
+# Shared by the dedicated Linux VM and the single-engine test overlay.
+services:
+  orbit-worker:
+    build:
+      context: ../..
+      dockerfile: workers/orbit/Dockerfile
+      target: worker
+    environment:
+      ORBIT_WORKER_TOKEN: ${ORBIT_WORKER_TOKEN:?Set a private worker token}
+      ORBIT_BIND: 0.0.0.0
+      ORBIT_SLOTS: ${ORBIT_SLOTS:-2}
+      ORBIT_PER_USER: ${ORBIT_PER_USER:-1}
+      ORBIT_STORAGE_MB: ${ORBIT_STORAGE_MB:-256}
+      ORBIT_MEMORY_MB: ${ORBIT_MEMORY_MB:-2048}
+      ORBIT_CPUS: ${ORBIT_CPUS:-1}
+      ORBIT_RETENTION_DAYS: ${ORBIT_RETENTION_DAYS:-30}
+      ORBIT_USER_WORKSPACES: ${ORBIT_USER_WORKSPACES:-20}
+      ORBIT_WORKSPACES: ${ORBIT_WORKSPACES:-200}
+      ORBIT_MAX_MINUTES: ${ORBIT_MAX_MINUTES:-30}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - orbit-data:/var/lib/orbit
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    stop_grace_period: 30s

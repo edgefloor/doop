@@ -1,3 +1,4 @@
+import { parseWorkers } from './orbit/workers.ts'
 import { optionalEnv } from './optionalEnv.ts'
 import { origin } from './envOrigin.ts'
 import { bool, cleanEnv, EnvMissingError, makeExactValidator, port, str } from 'envalid'
@@ -28,7 +29,7 @@ import { FALLBACK_LOCALE, LOCALES } from '../shared/locales.ts'
  * `.env.example` is the human-facing documentation; tests/env.test.ts checks
  * that every key declared here is listed there.
  *
- * The Gemini cloud worker (server/geminiCloudWorkerMain.ts) is a separate
+ * The managed CLI worker (server/managedHarnessWorkerMain.ts) is a separate
  * process with its own three variables and does not load this schema.
  */
 
@@ -185,6 +186,7 @@ const schema = {
 
   /* ------------------------------------------------ resident agents */
   TONDO_ORBIT_ENABLED: bool({ default: true }),
+  TONDO_ORBIT_WORKERS: makeExactValidator(parseWorkers)({ default: [] }),
   TONDO_ORBIT_HOST_USER_ID: str({ default: undefined }),
   TONDO_ORBIT_HOST_DIR: str({ default: 'data/orbit-workspaces' }),
   TONDO_ORBIT_CODE_MODE: bool({ default: false }),
@@ -246,6 +248,7 @@ const schema = {
   TONDO_AGENT_MISTRAL_MODEL: str({ default: DEFAULT_MISTRAL_MODEL }),
   /* JSON; parsed and shape-checked where it is used so a parse error never
      echoes the worker secrets it contains */
+  TONDO_MANAGED_HARNESSES: str({ default: undefined }),
   TONDO_GEMINI_CLOUD_WORKERS: str({ default: undefined }),
   CHATGPT_CONNECT_DISABLED: bool({ default: false }),
   CHATGPT_OAUTH_ISSUER: origin({ default: 'https://auth.openai.com' }),
@@ -466,6 +469,10 @@ function parse() {
     schema,
     { reporter },
   )
+  if (hosted && parsed.TONDO_ORBIT_WORKERS.some((w) => w.runtime !== 'runsc'))
+    throw new Error('Hosted Orbit workers require runsc')
+  if (parsed.TONDO_ORBIT_WORKERS.some((w) => w.users.includes(parsed.TONDO_ORBIT_HOST_USER_ID ?? '')))
+    throw new Error('Assign each Orbit user to either a worker or the trusted host')
   /* the stall line names what is in flight before the process is ended: a log threshold
      above the exit threshold would be a line nobody gets to read first */
   if (parsed.STALL_LOG_MS > 0 && parsed.STALL_EXIT_MS > 0 && parsed.STALL_LOG_MS > parsed.STALL_EXIT_MS)

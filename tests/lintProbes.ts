@@ -231,8 +231,8 @@ export const PROCESS_ENV_PROBES: LintProbe[] = [
   ['server/db/nested/reads.ts', ENV_READS, ENV_READ_REPORTS],
   /* the three files that may */
   ['server/env.ts', ENV_READS, []],
-  ['server/geminiCloudWorker.ts', ENV_READS, []],
-  ['server/geminiCloudWorkerMain.ts', ENV_READS, []],
+  ['server/managedHarnessWorker.ts', ENV_READS, []],
+  ['server/managedHarnessWorkerMain.ts', ENV_READS, []],
   /* only those three, by path */
   ['server/nested/env.ts', ENV_READS, ENV_READ_REPORTS],
   /* and only the server's TypeScript */

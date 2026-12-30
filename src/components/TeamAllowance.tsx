@@ -8,7 +8,7 @@ import { Button } from './ui/button'
 import { Pressable } from './ui/pressable'
 import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
 import { ACCOUNT_KIND_LABELS } from '../../shared/modelMenu'
-import { RUNNER_NAMES, type RunnerProvider } from '../../shared/agentRunner'
+import { MANAGED_NAMES, isManagedProvider, RUNNER_NAMES, type RunnerProvider } from '../../shared/agentRunner'
 import { isCustomProviderKind } from '../../shared/customProvider'
 import { isLocalProvider } from '../../shared/localAgent'
 import { t as translate, useT, type Translate } from '../lib/i18n'
@@ -42,7 +42,7 @@ export function isResidentLimit(err: unknown): boolean {
  *  the picked connection's name, which a custom provider's line needs. */
 function byoText(allowance: Allowance, t: Translate, provider: RunnerProvider | undefined, name?: string): string {
   const kind = provider ?? allowance.byoKind
-  if (kind === 'gemini-cloud') return t('home.meterGeminiCloud')
+  if (isManagedProvider(kind)) return t('home.meterManagedHarness', { agent: MANAGED_NAMES[kind] })
   if (kind === 'claude-local') return t('home.meterClaudeLocal')
   if (isLocalProvider(kind)) return t('home.meterCliAgent', { agent: RUNNER_NAMES[kind] })
   if (kind === 'chatgpt' || !kind) return t('home.meterChatgpt')

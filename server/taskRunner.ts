@@ -1,7 +1,7 @@
 import { orbitAvailable } from './orbitRuntime.ts'
 import { localProviderOn, readConnections, usableAccount, type Connections } from './agentDefaults.ts'
 import { NO_CLI_AGENTS } from './cliAgentPreferences.ts'
-import { geminiCloudRuns, geminiCloudWorkerFor } from './geminiCloudRuns.ts'
+import { managedHarnessRuns, managedHarnessWorkerFor } from './managedHarnessRuns.ts'
 import { localAgentRuns, type LocalHarnessRequest } from './localAgentRuns.ts'
 import {
   CLI_AGENT_NAMES,
@@ -13,12 +13,12 @@ import {
   type CliAgentProvider,
   type LocalAgentResult,
 } from '../shared/localAgent.ts'
-import type { RunnerPick } from '../shared/agentRunner.ts'
+import { MANAGED_NAMES, type ManagedProvider, type RunnerPick } from '../shared/agentRunner.ts'
 import { orbitModel, type AgentModel } from './agentModel.ts'
 
 /** A harness owns the entire session, including generation and tool sequencing. */
 export interface AgentHarness {
-  provider: 'claude-local' | CliAgentProvider | 'gemini-cloud'
+  provider: 'claude-local' | CliAgentProvider | ManagedProvider
   label: string
   userId: string
   vision?: boolean
@@ -33,13 +33,13 @@ export async function pickRunner(payerId?: string, pick?: RunnerPick): Promise<T
   // The cloud pilot may take unassigned work, never a disabled Orbit task.
   if (pick && !localAgentKindOf(pick.provider) && !orbitAvailable()) return null
   if (!payerId) return pick && localAgentKindOf(pick.provider) ? null : orbitModel(null)
-  const worker = geminiCloudWorkerFor(payerId)
+  const worker = managedHarnessWorkerFor(payerId)
   if (worker) {
     return {
-      provider: 'gemini-cloud',
-      label: 'Gemini CLI (cloud pilot)',
+      provider: worker.provider,
+      label: MANAGED_NAMES[worker.provider] + ' (managed)',
       userId: payerId,
-      runHarness: (req) => geminiCloudRuns.start(payerId, worker, req),
+      runHarness: (req) => managedHarnessRuns.start(payerId, worker, req),
     }
   }
   const connections = await readConnections(payerId).catch((err): Connections => {

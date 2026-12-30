@@ -1241,10 +1241,15 @@ export async function settleInterruptedWork(now = Date.now()) {
       .where(and(open, isNull(table.failedAt), eq(table.orbitPhase, 'host-recovering')))
     const owner = env.TONDO_HOSTED ? undefined : env.TONDO_ORBIT_HOST_USER_ID
     const author = table === t.tasks ? t.tasks.queuedByUserId : t.feedback.fromUserId
-    for (const phase of ['ready', 'host'] as const) {
+    const managed = env.TONDO_ORBIT_WORKERS.flatMap((w) => w.users)
+    for (const phase of ['ready', 'host', 'managed'] as const) {
       if (phase === 'host' && !owner) continue
-      const ready = and(eligible, eq(table.orbitPhase, phase), phase === 'host' ? eq(author, owner!) : undefined)
-      const orbitPhase = phase === 'host' ? 'host-recovering' : 'recovering'
+      const ready = and(
+        eligible,
+        eq(table.orbitPhase, phase),
+        phase === 'host' ? eq(author, owner!) : phase === 'managed' ? inArray(author, managed) : undefined,
+      )
+      const orbitPhase = phase !== 'ready' ? 'host-recovering' : 'recovering'
       const rows =
         table === t.tasks
           ? await db
@@ -1271,9 +1276,9 @@ export async function settleInterruptedWork(now = Date.now()) {
       .update(table)
       .set({
         failedAt: now,
-        failureReason: 'Host access paused on restart. Retry as the operator to resume with your files.',
+        failureReason: 'Workspace access paused on restart. Restore the original execution settings before retrying.',
       })
-      .where(and(eligible, eq(table.orbitPhase, 'host')))
+      .where(and(eligible, inArray(table.orbitPhase, ['host', 'managed'])))
   }
   await pause(t.tasks, and(isNull(t.tasks.endedAt), isNotNull(t.tasks.queuedBy)))
   await pause(

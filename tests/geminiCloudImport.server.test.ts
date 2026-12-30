@@ -39,7 +39,7 @@ it('rejects pilot repository imports before connection lookup or queue side effe
     const response = await alice.post(`/api/canvases/${canvasId}/github/not-looked-up/import`, body)
     expect(response.status).toBe(409)
     expect((await response.json()).error).toContain(
-      'Repository imports are unavailable while the Gemini cloud pilot is selected',
+      'Repository imports are unavailable while a managed CLI is selected',
     )
   }
   expect(await (await alice.get(`/api/canvases/${canvasId}`)).json()).toEqual(before)

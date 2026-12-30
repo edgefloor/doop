@@ -1,0 +1,20 @@
+# Optional worker for a dedicated Docker engine. Keep its socket off the
+# application and all guest containers. Build the guest image first.
+services:
+  tondo:
+    environment:
+      TONDO_ORBIT_WORKERS: >-
+        [{"id":"default","url":"http://orbit-worker:4402","token":"${ORBIT_WORKER_TOKEN:?Set a private worker token}","users":${ORBIT_USERS:?Supply a JSON array of Tondo account IDs},"runtime":"${ORBIT_RUNTIME:-runsc}"}]
+    networks: [default, orbit-control]
+  orbit-worker:
+    extends:
+      file: workers/orbit/service.yml
+      service: orbit-worker
+    environment:
+      ORBIT_TRUSTED_DOCKER: ${ORBIT_TRUSTED_DOCKER:-0}
+    networks: [orbit-control]
+volumes:
+  orbit-data:
+networks:
+  orbit-control:
+    internal: true

@@ -107,11 +107,21 @@ export interface AgentRunner {
   efforts?: RunnerOption[]
 }
 
+export const MANAGED_NAMES = {
+  'gemini-cloud': 'Gemini CLI',
+  'codex-cloud': 'Codex',
+  'claude-cloud': 'Claude Code',
+} as const
+export type ManagedProvider = keyof typeof MANAGED_NAMES
+export function isManagedProvider(value: unknown): value is ManagedProvider {
+  return typeof value === 'string' && Object.hasOwn(MANAGED_NAMES, value)
+}
+
 export interface AgentRunners {
   runners: AgentRunner[]
   /** what work without a pick runs on: the Settings default. Absent when the
    *  person has no connection of their own (the server tier runs it). */
-  default?: RunnerProvider | 'gemini-cloud'
+  default?: RunnerProvider | ManagedProvider
 }
 
 /** Model-specific choices take precedence over a connection's default dial. */
@@ -127,7 +137,7 @@ export function resolveRunnerPick(
   runners: AgentRunners | null,
   stored: RunnerPick | null,
 ): { runner: AgentRunner; pick: RunnerPick } | undefined {
-  if (!runners || runners.default === 'gemini-cloud' || runners.runners.length === 0) return undefined
+  if (!runners || isManagedProvider(runners.default) || runners.runners.length === 0) return undefined
   const runner =
     (stored && runners.runners.find((r) => r.provider === stored.provider)) ??
     runners.runners.find((r) => r.provider === runners.default) ??
@@ -147,7 +157,7 @@ export function resolveRunnerPick(
 
 /** Which external agent owns this session, if any. */
 export function harnessName(provider: AgentRunners['default']): string | undefined {
-  if (provider === 'gemini-cloud') return 'Gemini CLI'
+  if (isManagedProvider(provider)) return MANAGED_NAMES[provider]
   if (provider === 'claude-local') return 'Claude Code'
   return isLocalProvider(provider) ? RUNNER_NAMES[provider] : undefined
 }

@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { createGeminiCloudWorker, runGeminiCli, geminiWorkerSettings } from '../server/geminiCloudWorker.ts'
-import { geminiCloudWorkerFor } from '../server/geminiCloudRuns.ts'
-import { httpOrigin, type GeminiCloudJob } from '../shared/geminiCloud.ts'
+import { createManagedHarnessWorker, runManagedCli, geminiWorkerSettings } from '../server/managedHarnessWorker.ts'
+import { managedHarnessWorkerFor } from '../server/managedHarnessRuns.ts'
+import { httpOrigin, type ManagedHarnessJob } from '../shared/managedHarness.ts'
 
-const job: GeminiCloudJob = {
+const job: ManagedHarnessJob = {
   id: '1b088126-e936-4339-8c2a-e0593b629865',
   token: 'a'.repeat(64),
   prompt: 'Make a card',
@@ -40,7 +40,7 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
-async function listen(app: ReturnType<typeof createGeminiCloudWorker>['app']) {
+async function listen(app: ReturnType<typeof createManagedHarnessWorker>['app']) {
   const server = await new Promise<Server>((resolve) => {
     const server = app.listen(0, '127.0.0.1', () => resolve(server))
   })
@@ -58,7 +58,7 @@ describe('Gemini cloud worker', () => {
         finish = resolve
       })
     })
-    const worker = createGeminiCloudWorker({ token: secret, origin: 'https://tondo.example', runner })
+    const worker = createManagedHarnessWorker({ token: secret, origin: 'https://tondo.example', runner })
     const origin = await listen(worker.app)
     const post = (body: unknown, token = secret) =>
       fetch(`${origin}/runs`, {
@@ -79,7 +79,7 @@ describe('Gemini cloud worker', () => {
   it('cancels the agent when the dispatcher connection disappears', async () => {
     const started = deferred()
     const cancelled = deferred()
-    const worker = createGeminiCloudWorker({
+    const worker = createManagedHarnessWorker({
       token: secret,
       origin: 'https://tondo.example',
       runner: async (_job, _origin, signal) => {
@@ -133,7 +133,7 @@ describe('Gemini cloud worker', () => {
     )
     stubEnv('GEMINI_WORKER_TOKEN', secret)
     stubEnv('GEMINI_API_KEY', 'must-not-reach-child')
-    const result = await runGeminiCli(job, 'https://tondo.example', new AbortController().signal, {
+    const result = await runManagedCli(job, 'https://tondo.example', new AbortController().signal, {
       executable: process.execPath,
       args: [script],
     })
@@ -151,7 +151,7 @@ describe('Gemini cloud worker', () => {
       directories.push(directory)
       const script = join(directory, 'cli.cjs')
       await writeFile(script, code)
-      const result = await runGeminiCli(job, 'https://tondo.example', new AbortController().signal, {
+      const result = await runManagedCli(job, 'https://tondo.example', new AbortController().signal, {
         executable: process.execPath,
         args: [script],
       })
@@ -170,7 +170,7 @@ describe('Gemini cloud worker', () => {
       `require('node:fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000);`,
     )
     const controller = new AbortController()
-    const run = runGeminiCli(job, 'https://tondo.example', controller.signal, {
+    const run = runManagedCli(job, 'https://tondo.example', controller.signal, {
       executable: process.execPath,
       args: [script],
     })
@@ -186,8 +186,8 @@ describe('Gemini cloud worker', () => {
 
   it('rejects shared workers and hides configuration secrets in errors', () => {
     stubEnv('TONDO_GEMINI_CLOUD_WORKERS', JSON.stringify({ alice: { url: 'https://worker.example', token: secret } }))
-    expect(geminiCloudWorkerFor('bob')).toBeUndefined()
-    expect(geminiCloudWorkerFor('alice')?.url).toBe('https://worker.example')
+    expect(managedHarnessWorkerFor('bob')).toBeUndefined()
+    expect(managedHarnessWorkerFor('alice')?.url).toBe('https://worker.example')
     stubEnv(
       'TONDO_GEMINI_CLOUD_WORKERS',
       JSON.stringify({
@@ -195,6 +195,57 @@ describe('Gemini cloud worker', () => {
         bob: { url: 'https://worker.example', token: secret },
       }),
     )
-    expect(() => geminiCloudWorkerFor('alice')).toThrow('Invalid TONDO_GEMINI_CLOUD_WORKERS configuration')
+    expect(() => managedHarnessWorkerFor('alice')).toThrow('Invalid TONDO_GEMINI_CLOUD_WORKERS configuration')
   })
 })
+
+it.each(['claude-cloud', 'codex-cloud'] as const)(
+  'locks %s to the assigned provider and scopes secrets to its MCP connection',
+  async (provider) => {
+    const runner = vi.fn(async () => ({ success: true, text: 'ok' }))
+    const worker = createManagedHarnessWorker({ provider, token: secret, origin: 'https://tondo.example', runner })
+    const url = await listen(worker.app)
+    const post = (body: object) =>
+      fetch(url + '/v1/runs', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    expect((await post(job)).status).toBe(400)
+    expect((await post({ ...job, provider: 'gemini-cloud' })).status).toBe(400)
+    expect((await post({ ...job, provider })).status).toBe(200)
+    expect(runner).toHaveBeenCalledOnce()
+    const directory = await mkdtemp(join(tmpdir(), 'harness-test-'))
+    directories.push(directory)
+    const script = join(directory, 'fixture.cjs')
+    await writeFile(
+      script,
+      `
+    const assert = require('node:assert/strict')
+    const fs = require('node:fs')
+    const args = process.argv.slice(2)
+    assert(!process.env.HARNESS_TOKEN && !process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY)
+    if (args[0] === 'exec') {
+      assert(args.includes('shell_tool') && args.includes('--ignore-user-config') && args.includes('read-only'))
+      assert(args.includes('gpt-6.3-astra') && args.includes('model_reasoning_effort="high"'))
+      assert(process.env.TONDO_RUN_TOKEN === 'a'.repeat(64))
+      console.log(JSON.stringify({type:'item.completed', item:{type:'agent_message',text:process.cwd()}}))
+      console.log(JSON.stringify({type:'turn.completed'}))
+    } else {
+      assert(args.includes('--strict-mcp-config') && args[args.indexOf('--tools')+1] === '')
+      const config = JSON.parse(fs.readFileSync(args[args.indexOf('--mcp-config')+1]))
+      assert.deepEqual(Object.keys(config.mcpServers), ['tondo'])
+      assert(config.mcpServers.tondo.headers.Authorization === 'Bearer ' + 'a'.repeat(64))
+      console.log(JSON.stringify({type:'result',is_error:false,result:process.cwd()}))
+    }
+  `,
+    )
+    stubEnv('HARNESS_TOKEN', secret)
+    const answer = await runManagedCli({ ...job, provider }, 'https://tondo.example', new AbortController().signal, {
+      executable: process.execPath,
+      args: [script],
+    })
+    expect(answer.success).toBe(true)
+    await expect(access(answer.text)).rejects.toThrow()
+  },
+)

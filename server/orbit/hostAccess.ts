@@ -7,20 +7,36 @@ import { env } from '../env.ts'
 // interactive submissions in this process carry the authenticated sender.
 // A restart can also continue an already authorized private checkpoint.
 // The caller must validate its exact scope before exposing any host tool.
-const grants = new WeakSet<AgentTask | TaskFeedback>()
+const grants = new WeakMap<AgentTask | TaskFeedback, string>()
+
+export function workerFor(user: string) {
+  return env.TONDO_ORBIT_WORKERS.find((w) => w.users.includes(user))
+}
+export function executionTarget(user: string) {
+  const worker = workerFor(user)
+  if (worker) return JSON.stringify(['worker', worker.id, worker.url, worker.runtime])
+  if (!env.TONDO_HOSTED && user === env.TONDO_ORBIT_HOST_USER_ID) return 'host'
+}
 
 export function markInteractive(item: AgentTask | TaskFeedback, sender: string | undefined) {
   grants.delete(item)
   const pending = pendingRecovery.get(item)
   if (pending) pending.automaticHost = false
-  if (sender && !env.TONDO_HOSTED && sender === env.TONDO_ORBIT_HOST_USER_ID) grants.add(item)
+  const target = sender && executionTarget(sender)
+  if (target) grants.set(item, JSON.stringify([sender, target]))
 }
 
 export function hostThread(thread: Thread, recovering = false) {
-  if (env.TONDO_HOSTED || !thread.requesterId || env.TONDO_ORBIT_HOST_USER_ID !== thread.requesterId) return
+  const target = thread.requesterId && executionTarget(thread.requesterId)
+  if (!target) return
   const resolved = resolveThread(thread)
   // Session history can resume a trimmed card. A host grant requires the original card.
-  if (!resolved?.task || resolved.task.kind || (!recovering && !grants.has(resolved.item ?? resolved.task))) return
+  if (
+    !resolved?.task ||
+    resolved.task.kind ||
+    (!recovering && grants.get(resolved.item ?? resolved.task) !== JSON.stringify([thread.requesterId, target]))
+  )
+    return
   return resolved.task.id
 }
 

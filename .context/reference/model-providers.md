@@ -234,8 +234,8 @@ page: [INDEX.md](INDEX.md).
   `acp.rs` and `cli_agents.rs` (an ignored one drives a real OpenCode), `localAgentRuns.fast.test.ts`,
   `localAgentRouting.test.ts`, `localAgentPreferences.test.ts`, `agentRunners.test.ts`,
   `cliAgentPreferences.fast.test.ts`, `cliAgents.test.ts`, `cliAgentRow.test.tsx`.
-- Experimental Gemini cloud pilot: `server/geminiCloudRuns.ts` dispatches resident harness tasks
-  to per-user workers; `server/geminiCloudMcp.ts` exposes run-scoped canvas tools. The standalone
-  worker runs official Gemini CLI headlessly, with Google credentials retained in its own volume.
-  `workers/gemini/Dockerfile` builds the worker. Setup and limitations: `docs/gemini-cloud-pilot.md`.
-  `TONDO_GEMINI_CLOUD_WORKERS` enables operator-managed routing and BYO metering; unset by default.
+- Managed CLI sessions: `server/managedHarnessRuns.ts` dispatches resident harness tasks
+  to per-user workers; `server/managedHarnessMcp.ts` exposes run-scoped canvas tools. The standalone
+  worker runs Codex, Claude Code or Gemini CLI, with credentials retained in a per-user volume.
+  `workers/harness/Dockerfile` builds the worker. Setup and limitations: `docs/self-hosting.md`.
+  `TONDO_MANAGED_HARNESSES` enables operator-managed routing and BYO metering; unset by default.

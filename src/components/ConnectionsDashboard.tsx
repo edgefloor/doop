@@ -1,3 +1,4 @@
+import { OrbitEnvironments } from './OrbitEnvironments'
 import { useState } from 'react'
 import { useUrlParam } from '../hooks/use-url-param'
 import { canvasReturnPath } from '../lib/connectionPaths'
@@ -44,6 +45,7 @@ export function ConnectionsDashboard() {
       <TabsContent className="min-w-0" value="orbit">
         <p className="mt-5 max-w-[65ch] text-copy text-pretty text-ink-soft">{t('connections.orbitDescription')}</p>
         <ModelAccountPanel />
+        <OrbitEnvironments />
       </TabsContent>
       <TabsContent className="min-w-0" value="keys">
         <AgentKeys key={hosted?.org.id} />

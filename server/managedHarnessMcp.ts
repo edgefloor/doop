@@ -2,23 +2,23 @@ import type { Request, Response } from 'express'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type ContentBlock } from '@modelcontextprotocol/sdk/types.js'
-import { geminiCloudRuns, geminiCloudWorkerFor } from './geminiCloudRuns.ts'
+import { managedHarnessRuns } from './managedHarnessRuns.ts'
 import { store } from './store.ts'
 import { canEditCanvas } from './access.ts'
 import { isBanned } from './auth.ts'
 
-/** Run-scoped capability; Google credentials never reach Tondo's web server. */
-export async function handleGeminiCloudMcp(req: Request<{ id: string }>, res: Response) {
-  const id = req.params.id ?? ''
+/** Run-scoped capability; Provider credentials never reach Tondo's web server. */
+export async function handleManagedHarnessMcp(req: Request, res: Response) {
+  const id = typeof req.params.id === 'string' ? req.params.id : ''
   const token = req.headers.authorization?.replace(/^Bearer /, '') ?? ''
-  const run = geminiCloudRuns.authorized(id, token)
+  const run = managedHarnessRuns.authorized(id, token)
   const canExecute = async () => {
-    if (!run || !geminiCloudWorkerFor(run.userId)) return false
+    if (!run || !managedHarnessRuns.authorized(id, token)) return false
     const canvas = await store.load(run.request.canvasId)
     return !!canvas && (await canEditCanvas(run.userId, canvas)) && !(await isBanned(run.userId))
   }
   if (!run || !(await canExecute())) {
-    res.status(403).json({ error: 'Gemini cloud run unavailable' })
+    res.status(403).json({ error: 'Managed run unavailable' })
     return
   }
   if (req.method !== 'POST') {
@@ -34,7 +34,7 @@ export async function handleGeminiCloudMcp(req: Request<{ id: string }>, res: Re
     })),
   }))
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-    const result = await geminiCloudRuns.execute(id, token, params.name, params.arguments ?? {}, canExecute)
+    const result = await managedHarnessRuns.execute(id, token, params.name, params.arguments ?? {}, canExecute)
     const content: ContentBlock[] = []
     if (typeof result.content === 'string') content.push({ type: 'text', text: result.content })
     else

@@ -1,3 +1,5 @@
+import { MANAGED_NAMES, isManagedProvider } from '../../shared/agentRunner'
+import { OrbitEnvironments } from '../components/OrbitEnvironments'
 import { useUrlParam } from '../hooks/use-url-param'
 import { navigate } from '../lib/navigate'
 import { useT, type PlainMessageKey } from '../lib/i18n'
@@ -76,8 +78,8 @@ export function Settings() {
      line only counts free tasks, or names the operator's pilot */
   const meter = allowance
     ? allowance.byoModel
-      ? allowance.byoKind === 'gemini-cloud'
-        ? t('settings.meterGeminiCloud')
+      ? isManagedProvider(allowance.byoKind)
+        ? t('settings.meterManagedHarness', { agent: MANAGED_NAMES[allowance.byoKind] })
         : null
       : allowance.limit <= 0
         ? t('settings.meterNoFreeTasks')
@@ -215,6 +217,7 @@ export function Settings() {
                 </div>
               )}
               <ModelAccountPanel onChange={refresh} />
+              <OrbitEnvironments />
               <ImageModelCard />
               <ImageDescriptionsCard />
               <CustomAgents />

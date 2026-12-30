@@ -45,6 +45,7 @@ export function mountTondoPublic(app: express.Express) {
       '/relay',
       '/ingest',
       '/gemini-cloud',
+      '/managed-harness',
       '/local-agent',
     ],
     (_req, res) => res.sendStatus(404),

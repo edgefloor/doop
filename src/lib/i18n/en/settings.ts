@@ -25,7 +25,7 @@ export const settings = {
   appearanceBlurb: 'How Tondo looks in this browser: light or dark, and how the canvas editor lays out its panels.',
 
   freeTasksLeftLabel: 'Free Orbit tasks left',
-  meterGeminiCloud: 'Gemini cloud pilot selected — connection managed by your operator.',
+  meterManagedHarness: 'Your operator manages the {agent} connection.',
   meterNoFreeTasks: 'No free tasks on this server — connect an account to use Orbit.',
   meterUsedUp: 'Your free tasks are used up.',
   meterLeft: { one: '{left} of {count} free task left.', other: '{left} of {count} free tasks left.' },

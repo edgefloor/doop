@@ -24,7 +24,7 @@ export const settings: Catalog['settings'] = {
   appearanceTitle: 'Оформление',
   appearanceBlurb: 'Тема Tondo и расположение панелей редактора в этом браузере.',
   freeTasksLeftLabel: 'Остаток бесплатных задач Orbit',
-  meterGeminiCloud: 'Выбрана пробная версия Gemini в облаке. Подключением управляет оператор.',
+  meterManagedHarness: 'Подключением {agent} управляет оператор.',
   meterNoFreeTasks: 'На сервере нет бесплатных задач. Подключите аккаунт для Orbit.',
   meterUsedUp: 'Бесплатные задачи закончились.',
   meterLeft: {

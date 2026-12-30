@@ -18,6 +18,81 @@ Install the Node version in [`.node-version`](../.node-version) and the Bun vers
 
 The web server listens on port 4400 by default. Forward the whole origin, including WebSocket upgrades and OAuth discovery routes. Use a persistent `DATABASE_URL` for Postgres or persist the local data directory for PGlite. See the [configuration template](../.env.example) for storage, SMTP, sign-in and model options.
 
+## Managed Orbit workspaces
+
+Start on a test engine. The [worker overlay](../docker-compose.orbit-worker.yml) gives the worker control of Docker. Use a dedicated machine or VM and engine for untrusted workloads. The web app, provider CLIs and disposable guests must never receive the Docker socket. See [Docker daemon security](https://docs.docker.com/engine/security/) and the [gVisor security model](https://gvisor.dev/docs/architecture_guide/security/).
+
+1. On the dedicated Linux VM, install Docker Engine with Compose and [register gVisor as `runsc`](https://gvisor.dev/docs/user_guide/install/). From the repository root, verify the target engine before attaching a real account.
+
+   ```sh
+   workers/orbit/verify.sh
+   ```
+
+   The script builds both images under temporary tags, runs the controller with a temporary store and removes its tags on exit. It checks guest isolation, storage enforcement, browser capture, private file restore, revocation and cleanup. It requires no application database, installed Node.js or provider account. A successful run prints `Orbit smoke passed runsc`. Check host CPU, memory, swap and PID limit support with `docker info` before rollout.
+
+   For a trusted Docker Desktop test only, build the guest as shown below and run `ORBIT_TRUSTED_DOCKER=1 node workers/orbit/smoke.ts` with Node 26. This uses ordinary Docker with `runc`. Repeat the default preflight on the Linux deployment engine before onboarding users.
+
+   ```sh
+   docker build -f workers/orbit/Dockerfile --target guest -t tondo-orbit-guest:1 .
+   ```
+
+2. Obtain the exact Tondo account ID from `user.id` in the signed-in response to `/api/auth/get-session`. Remove that account's direct host grant. Keep worker configuration in a private environment file outside version control. Generate each token independently with `openssl rand -hex 32`. For the single-engine Compose test, set these values alongside the existing deployment variables.
+
+   ```dotenv
+   ORBIT_USERS='["account-id"]'
+   ORBIT_WORKER_TOKEN=<random-hex>
+   ```
+
+   Only for trusted Docker Desktop testing, also set `ORBIT_TRUSTED_DOCKER=1` and `ORBIT_RUNTIME=runc`. Both sides must agree. Keep the existing Compose project name and database settings.
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker-compose.orbit-worker.yml config --quiet
+   docker compose -f docker-compose.yml -f docker-compose.orbit-worker.yml up -d --build
+   ```
+
+3. For a separate worker VM, skip the single-engine overlay. On the VM, store `ORBIT_WORKER_ID=worker-1` and a new `ORBIT_WORKER_TOKEN` in a private, mode 0600 environment file. After the preflight, build the release guest and start the [standalone controller](../docker-compose.orbit-vm.yml).
+
+   ```sh
+   docker build -f workers/orbit/Dockerfile --target guest -t tondo-orbit-guest:1 .
+   docker compose --env-file /etc/tondo/orbit.env -f docker-compose.orbit-vm.yml up -d --build
+   docker compose --env-file /etc/tondo/orbit.env -f docker-compose.orbit-vm.yml logs --tail=20 orbit-worker
+   ```
+
+   Check for `Orbit worker ready worker-1 runsc`. The controller binds to localhost on port 4402 and stores its files in the Compose volume `orbit-data`. Route a private HTTPS origin on the VM to that port, allowing only the Tondo server. Support requests up to 48 MiB and timeouts of at least 105 seconds. Keep authorization headers and request bodies out of logs. Run one controller per engine label and data directory. Configure the web app with the base Compose file alone and the following mapping. Each worker needs a unique ID, origin, token and set of accounts.
+
+   ```dotenv
+   TONDO_ORBIT_WORKERS='[{"id":"worker-1","url":"https://worker.internal","token":"<random-hex>","users":["account-id"],"runtime":"runsc"}]'
+   ```
+
+4. On a disposable canvas, have the assigned user run a shell command, save a file and inspect a local HTML file. Ask for the file in a reply. Check status and download in Settings → Orbit. Verify a second account cannot see the first account's files. Stop an active workspace, test revocation and restore, and verify deletion. Check the [execution and recovery boundaries](architecture/orbit-sandboxes.md) before rollout.
+
+For the first migration, keep the current server available for rollback. Pause intake, drain jobs and take a consistent backup of the application database, uploads, private configuration, credentials and any host workspace directories. Restore to a private staging origin with outbound jobs disabled and verify an existing canvas and its assets before enabling the test account. Avoid running two job consumers against the same production state. Switch traffic only after staging checks pass and any final writes are synchronized.
+
+To roll back, stop new work, drain or stop active leases, back up worker data and Tondo together, remove the mapping or overlay, then restart Tondo. Preserve the worker volume. Existing direct-host directories remain separate. Changing the backend will pause recovery of affected tasks.
+
+## Managed CLI accounts
+
+Native Orbit can use a managed workspace with its existing model connection. A separate CLI worker is optional. For a self-hosted CLI, build one provider per image using `workers/harness/Dockerfile`. Give each person a dedicated container, unique token, private home volume and their own official CLI sign-in. Keep these credential-bearing containers separate from the workspace worker and guests.
+
+```sh
+docker build -f workers/harness/Dockerfile --build-arg HARNESS_PROVIDER=codex-cloud -t tondo-codex:1 .
+docker volume create tondo-codex-alice
+docker run --rm -it --mount source=tondo-codex-alice,target=/home/node tondo-codex:1 codex login --device-auth
+docker run -d --name tondo-codex-alice --init --restart unless-stopped \
+  --env-file /secure/tondo-codex-alice.env --mount source=tondo-codex-alice,target=/home/node \
+  --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m --cap-drop ALL \
+  --security-opt no-new-privileges --memory 2g --cpus 2 --pids-limit 128 \
+  -p 127.0.0.1:4401:4401 tondo-codex:1
+```
+
+The example binds to host loopback for a same-host dispatcher or private HTTPS proxy. Set `HARNESS_TOKEN` to a new random secret and `TONDO_ORIGIN` to the reachable Tondo HTTPS origin in the private worker env file. The worker needs access to its provider and Tondo. Configure the app with its own assignment.
+
+```dotenv
+TONDO_MANAGED_HARNESSES='{"account-id":{"provider":"codex-cloud","url":"https://cli-alice.internal","token":"<different-random-hex>"}}'
+```
+
+The image and mapping must agree. Codex uses GPT-6.3 Astra High. The other build values are `claude-cloud` and `gemini-cloud`. Use the corresponding CLI for sign-in. Existing [Gemini pilot](gemini-cloud-pilot.md) installations can keep their old variable until switching the whole mapping. Set only one mapping. Assigned accounts use the selected CLI for resident work. Each worker takes one job at a time. Busy, failed and interrupted CLI jobs need manual retry. Check completed edits first. Desktop connections keep their own tools. Stop a CLI container and remove its assignment to withdraw CLI access. Workspace suspension only revokes the separate execution service.
+
 ## Direct host tools for Orbit
 
 This optional mode is for a trusted operator on a self-hosted installation. It gives native Orbit shell commands, persistent files, image inspection and a live local Chromium tab. Commands have the filesystem and network access of the Tondo OS account, including reachable LAN services. A site, package or file can influence the model. The selected model provider can receive file contents, command results and screenshots. Use this only where you trust the operator and accept that access. The working directory provides no isolation.

@@ -1,5 +1,7 @@
+import { instructionAccess } from '../access.ts'
 import { basename } from 'node:path'
-import { stat } from 'node:fs/promises'
+import { workerFor, executionTarget } from '../orbit/hostAccess.ts'
+import { RemoteWorkspace, type WorkspaceBackend } from '../orbit/remoteWorkspace.ts'
 import { RecoveryError } from '../orbit/recovery.ts'
 import sharp from 'sharp'
 import { z } from 'zod'
@@ -49,29 +51,45 @@ type WorkspaceCall = (
 ) => Promise<Reply['content']>
 export type WorkspaceTools = ReturnType<typeof workspaceTools>
 
-export function workspaceTools(task: OrbitTask, user: string, root: string) {
+type WorkspaceTask = Pick<
+  OrbitTask,
+  'canvasId' | 'actor' | 'runState' | 'abort' | 'runTools' | 'allowed' | 'canceled' | 'execute'
+>
+
+export function workspaceTools(task: WorkspaceTask, user: string, root: string) {
   const { canvasId, actor, runState } = task
   const getCanvas = () => store.getCanvas(canvasId)
   const workspaceId = getCanvas()?.workspaceId
-  const workspace = HostWorkspace.forThread(
-    env.TONDO_ORBIT_HOST_DIR,
-    [user, workspaceId ?? '', canvasId, root],
-    findBrowserPath(),
-  )
+  const target = executionTarget(user)
+  const worker = workerFor(user)
+  if (!target) throw new RecoveryError()
   const tools: Anthropic.Tool[] = []
   const calls = new Map<string, WorkspaceCall>()
   const access = async (signal: AbortSignal) => {
     signal.throwIfAborted()
     if (
-      env.TONDO_HOSTED ||
-      env.TONDO_ORBIT_HOST_USER_ID !== user ||
+      executionTarget(user) !== target ||
       !(await task.allowed()) ||
       task.canceled() ||
       getCanvas()?.workspaceId !== workspaceId
     )
-      throw new Error('Host workspace access ended')
+      throw new Error('Workspace access ended')
+    if (worker) {
+      const current = await instructionAccess(user, canvasId)
+      if (!current?.editProject || (current.workspaceId ?? '') !== (workspaceId ?? ''))
+        throw new Error('Workspace access ended')
+    }
     signal.throwIfAborted()
   }
+  const workspace: WorkspaceBackend = worker
+    ? new RemoteWorkspace(
+        worker,
+        { user, team: workspaceId ?? '', canvas: canvasId, thread: root },
+        task.abort,
+        () => access(task.abort.signal),
+        () => narrateAgent(canvasId, actor, 'Waiting for workspace capacity…'),
+      )
+    : HostWorkspace.forThread(env.TONDO_ORBIT_HOST_DIR, [user, workspaceId ?? '', canvasId, root], findBrowserPath())
   function tool<S extends z.ZodObject>(
     name: string,
     description: string,
@@ -83,7 +101,10 @@ export function workspaceTools(task: OrbitTask, user: string, root: string) {
   }
   tool(
     'workspace_exec',
-    'Run a shell command directly on the operator’s server with its filesystem and network access. The working directory persists across replies. Processes end with the run. Node require can load puppeteer-core and sharp. Use workspace_process for long commands. Returns combined output, exitCode, signal and a log path. Only poll an ID while running is true.',
+    (workspace.isolated
+      ? 'Run a shell command in a private Linux container with only loopback networking. Persist files under /work.'
+      : 'Run a shell command directly on the operator’s server with its filesystem and network access.') +
+      ' The working directory persists across replies. Processes end with the run. Node require can load puppeteer-core and sharp. Use workspace_process for long commands. Returns combined output, exitCode, signal and a log path. Only poll an ID while running is true.',
     z.object({
       command: z.string().min(1).max(64000),
       wait_ms,
@@ -135,7 +156,9 @@ export function workspaceTools(task: OrbitTask, user: string, root: string) {
     })
     tool(
       'workspace_browser',
-      'Use a live Chromium tab. Open a workspace HTML path or HTTP(S) URL including LAN and localhost. Omit both to stay on the page. Optionally evaluate a JavaScript expression in the page. Returns the result and viewport screenshot. Canvas changes still need screenshot_frame.',
+      'Use a live Chromium tab. Open a workspace HTML path or ' +
+        (workspace.isolated ? 'a loopback URL.' : 'an HTTP(S) URL including LAN and localhost.') +
+        ' Omit both to stay on the page. Optionally evaluate a JavaScript expression in the page. Returns the result and viewport screenshot. Canvas changes still need screenshot_frame.',
       browserOptions,
       async (input, signal) => {
         if (input.path && input.url) throw new Error('Choose a path or a URL')
@@ -230,10 +253,11 @@ export function workspaceTools(task: OrbitTask, user: string, root: string) {
   }
   return {
     tools,
+    isolated: workspace.isolated,
+    checkpoint: () => workspace.checkpoint?.(),
     async checkExisting() {
-      const dir = await stat(workspace.directory).catch(() => undefined)
-      if (!dir?.isDirectory())
-        throw new RecoveryError('The Orbit workspace is unavailable. Restore its directory before retrying.')
+      if (!(await workspace.exists()))
+        throw new RecoveryError('The Orbit workspace is unavailable. Restore its files before retrying.')
     },
     get active() {
       return workspace.active

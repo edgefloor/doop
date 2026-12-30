@@ -1,7 +1,7 @@
 import { orbitAvailable } from './orbitRuntime.ts'
 import { env } from './env.ts'
 import { readConnections, usableAccount, type Connections } from './agentDefaults.ts'
-import { geminiCloudWorkerFor } from './geminiCloudRuns.ts'
+import { managedHarnessWorkerFor } from './managedHarnessRuns.ts'
 import { desc, eq, sql } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import { residentUsage } from './db/schema.ts'
@@ -37,7 +37,7 @@ export interface Allowance {
   /** the user connected a model account the Orbit can run on */
   byoModel: boolean
   /** which kind, for the UI copy */
-  byoKind?: AccountKind | LocalProvider | 'gemini-cloud'
+  byoKind?: AccountKind | LocalProvider | import('../shared/agentRunner.ts').ManagedProvider
   /** the default account's email, so the UI can name what is connected */
   byoEmail?: string
   /** a custom provider's name, which no label table knows */
@@ -82,7 +82,7 @@ async function usedCount(userId: string): Promise<number> {
 }
 
 export async function getAllowance(userId: string): Promise<Allowance> {
-  const geminiCloud = !!geminiCloudWorkerFor(userId)
+  const managedHarness = managedHarnessWorkerFor(userId)
   const [connected, used, connections] = await Promise.all([
     hasOwnAgent(userId),
     usedCount(userId),
@@ -94,7 +94,7 @@ export async function getAllowance(userId: string): Promise<Allowance> {
   ])
   /* any connection that is on carries the agent, so the free tier stops
      counting; the meter names the default, which is what unpicked work runs on */
-  const own = geminiCloud || connections.default !== undefined
+  const own = !!managedHarness || connections.default !== undefined
   const defaultAccount = usableAccount(connections, connections.default)
   const email = defaultAccount?.email
   const customName = defaultAccount?.custom?.name
@@ -103,13 +103,13 @@ export async function getAllowance(userId: string): Promise<Allowance> {
     limit: RESIDENT_TASK_LIMIT,
     connected,
     byoModel: own,
-    ...(geminiCloud
-      ? { byoKind: 'gemini-cloud' as const }
+    ...(managedHarness
+      ? { byoKind: managedHarness.provider }
       : connections.default
         ? { byoKind: connections.default }
         : {}),
-    ...(!geminiCloud && email ? { byoEmail: email } : {}),
-    ...(!geminiCloud && customName ? { byoName: customName } : {}),
+    ...(!managedHarness && email ? { byoEmail: email } : {}),
+    ...(!managedHarness && customName ? { byoName: customName } : {}),
     onOwnAccount: own,
   }
 }

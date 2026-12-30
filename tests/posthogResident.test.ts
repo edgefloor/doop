@@ -69,16 +69,33 @@ async function toolsOffered(canvasId: string, userId: string): Promise<string[]>
     decisions: new Map(),
     proposals: new Map(),
   })
-  let offered: string[] | undefined
+  const turns: string[][] = []
   const run = vi.fn(async (req: AgentTurnRequest) => {
-    offered = (req.tools ?? []).map((tool) => tool.name)
-    throw new Error('stop after the first turn')
+    turns.push((req.tools ?? []).map((tool) => tool.name))
+    // PostHog is deferred. Ask for the same definitions with and without
+    // a connection, then check what the model can actually call.
+    if (turns.length === 1)
+      return {
+        stop_reason: 'tool_use',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'posthog',
+            name: 'discover_tools',
+            input: { names: ['get_page_insights', 'list_posthog_pages'] },
+          },
+        ],
+      }
+    throw new Error('stop after discovery')
   })
   /* the server's key pays: no userId on the model */
   mocks.pickRunner.mockResolvedValue({ provider: 'anthropic', label: 'Free tier', run })
   resident.onFeedback(canvasId)
-  await vi.waitFor(() => expect(offered).toBeDefined())
-  return offered!
+  await vi.waitFor(() => expect(turns).toHaveLength(2))
+  expect(turns[0]).toContain('discover_tools')
+  expect(turns[0]).not.toContain('get_page_insights')
+  expect(turns[0]).not.toContain('list_posthog_pages')
+  return turns[1]!
 }
 
 beforeEach(() => {

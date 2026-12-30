@@ -7,12 +7,13 @@ import { Hosted } from '../src/lib/tondo'
 import type { McpConnectionInfo } from '../src/lib/api'
 
 const api = vi.hoisted(() => ({
+  req: vi.fn(),
   listMcpConnections: vi.fn(),
   disconnectMcpClient: vi.fn(),
   listAgentKeys: vi.fn(),
   createAgentKey: vi.fn(),
 }))
-vi.mock('../src/lib/api', () => ({ api, errorMessage: (_: unknown, fallback: string) => fallback }))
+vi.mock('../src/lib/api', () => ({ api, req: api.req, errorMessage: (_: unknown, fallback: string) => fallback }))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 vi.mock('../src/components/ModelAccount', () => ({ ModelAccountPanel: () => 'Provider settings' }))
 vi.mock('../src/components/ConnectModal', () => ({ ConnectModal: () => 'Client picker' }))
@@ -36,6 +37,7 @@ let container: HTMLDivElement
 let root: Root
 beforeEach(() => {
   vi.resetAllMocks()
+  api.req.mockResolvedValue({ admin: false, workers: [] })
   api.listMcpConnections.mockResolvedValue([])
   api.listAgentKeys.mockResolvedValue([])
   container = document.createElement('div')
@@ -161,4 +163,51 @@ it('offers a retry instead of an empty state when either list is unavailable', a
   expect(container.textContent).not.toContain('No keys yet')
   await click('Try again')
   expect(container.textContent).toContain('No keys yet')
+})
+
+it('manages account limits and revocation before the first workspace is created', async () => {
+  const overview = {
+    admin: true,
+    workers: [
+      {
+        id: 'linux',
+        status: {
+          slots: 2,
+          cpus: 1,
+          memoryMB: 2048,
+          storageMB: 256,
+          retentionDays: 30,
+          perUser: 1,
+          perUserWorkspaces: 20,
+          runtime: 'runsc',
+          image: 'test',
+          capacity: { cpus: 4, freeMemory: 1048576, freeDisk: 1073741824, maxWorkspaces: 50 },
+          assignedUsers: ['alice'],
+          blockedUsers: [],
+          history: [],
+          environments: [],
+        },
+      },
+    ],
+  }
+  api.req.mockResolvedValue(overview)
+  await render('?section=orbit')
+  expect(container.textContent).not.toContain('Account limits')
+  await click('Manage all')
+  expect(api.req).toHaveBeenCalledWith('/api/orbit/environments?all=1', expect.anything())
+  expect(container.textContent).toContain('Account limits')
+  const runs = container.querySelector<HTMLInputElement>('input[name=runs]')!
+  expect(runs.max).toBe('2')
+  runs.value = '2'
+  await click('Save', runs.form!)
+  expect(api.req).toHaveBeenCalledWith('/api/orbit/environments/linux/alice/quota', {
+    method: 'PUT',
+    body: JSON.stringify({ quota: { concurrency: 2, workspaces: 20 } }),
+  })
+  await click('Disable user')
+  await click('Disable user', document.querySelector('[role="alertdialog"]')!)
+  expect(api.req).toHaveBeenCalledWith('/api/orbit/environments/linux/alice', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'block', all: true }),
+  })
 })

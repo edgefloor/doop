@@ -142,7 +142,7 @@ export const home: Catalog['home'] = {
   send: '发送',
 
   /* agent allowance */
-  meterGeminiCloud: '云端 Gemini CLI',
+  meterManagedHarness: '云端 {agent}',
   meterClaudeLocal: '本机 Claude Code',
   meterCliAgent: '本机 {agent}',
   meterChatgpt: 'Orbit 正在使用你的 ChatGPT',

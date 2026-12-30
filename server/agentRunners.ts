@@ -7,7 +7,7 @@ import { orbitAvailable } from './orbitRuntime.ts'
  * off, through `accountsView`.
  */
 import { AGENT_MODELS, effortFor } from './openaiAgent.ts'
-import { geminiCloudWorkerFor } from './geminiCloudRuns.ts'
+import { managedHarnessWorkerFor } from './managedHarnessRuns.ts'
 import { localAgentRuns } from './localAgentRuns.ts'
 import { readConnections } from './agentDefaults.ts'
 import {
@@ -162,7 +162,7 @@ export async function listRunners(userId: string): Promise<AgentRunners> {
       ...(efforts ? { efforts } : {}),
     })
   }
-  const fallback = geminiCloudWorkerFor(userId) ? ('gemini-cloud' as const) : connections.default
+  const fallback = managedHarnessWorkerFor(userId)?.provider ?? connections.default
   return { runners, ...(fallback ? { default: fallback } : {}) }
 }
 

@@ -121,7 +121,7 @@ export const home: Catalog['home'] = {
   draftsMore: 'Больше вариантов',
   draftsCustomAria: 'Своё число вариантов',
   send: 'Отправить',
-  meterGeminiCloud: 'Gemini CLI в облаке',
+  meterManagedHarness: '{agent} в облаке',
   meterClaudeLocal: 'Claude Code на вашем компьютере',
   meterCliAgent: '{agent} на вашем компьютере',
   meterChatgpt: 'Orbit через ваш ChatGPT',

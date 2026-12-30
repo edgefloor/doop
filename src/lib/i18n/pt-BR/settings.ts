@@ -27,7 +27,7 @@ export const settings: Catalog['settings'] = {
     'Como o Tondo aparece neste navegador: claro ou escuro e como o editor do canvas organiza seus painéis.',
 
   freeTasksLeftLabel: 'Tarefas gratuitas restantes do Orbit',
-  meterGeminiCloud: 'Piloto do Gemini na nuvem selecionado — conexão gerenciada pelo seu operador.',
+  meterManagedHarness: 'Seu operador gerencia a conexão com {agent}.',
   meterNoFreeTasks: 'Este servidor não oferece tarefas gratuitas — conecte uma conta para usar o Orbit.',
   meterUsedUp: 'Suas tarefas gratuitas acabaram.',
   meterLeft: {
