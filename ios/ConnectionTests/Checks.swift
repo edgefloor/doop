@@ -41,7 +41,7 @@ private final class LoopbackTrust: NSObject, URLSessionDelegate {
 @MainActor
 final class AgentLiveActivities {
     static let shared = AgentLiveActivities()
-    func observe(canvas: CanvasDocument?, tasks: [CanvasTask], client: TondoClient) {}
+    func observe(canvas: CanvasDocument?, tasks: [CanvasTask], feedback: [TaskFeedback], client: TondoClient) {}
     func endCanvas(id: String, client: TondoClient) async {}
 }
 
@@ -51,6 +51,7 @@ struct ConnectionChecks {
         let client = TondoClient(port: Int(CommandLine.arguments[1])!)
         defer { client.session.invalidateAndCancel() }
         try await checkAgentQueue(client)
+        try await checkOrbit(client)
         let large = CanvasModel(id: "large", client: client)
         large.error = "Keep this unrelated save error"
         large.start()
@@ -130,6 +131,8 @@ struct ConnectionChecks {
             sends += 1
             precondition(path == "/api/canvases/studio/cards" && method == "POST")
             precondition(body?["title"] as? String == "Design a poster")
+            precondition(body?["requestId"] is String)
+            if sends == 2 { precondition((body?["context"] as? [String: String])?["viewingPageId"] == "studio:page1") }
             precondition(body?["scope"] == nil && body?["agents"] as? [String] == ["ux"])
             precondition((body?["runner"] as? [String: String])?["provider"] == "local")
             if sends == 1 { return Data() } // older servers don't always return a receipt
@@ -146,6 +149,141 @@ struct ConnectionChecks {
             preconditionFailure("An offline request must fail")
         } catch let error as URLError { precondition(error.code == .notConnectedToInternet) }
         print("Agent queue checks passed (specialist, model, missing receipt, canvas echo, offline).")
+    }
+
+    @MainActor private static func checkOrbit(_ client: TondoClient) async throws {
+        defer { client.dataHandler = nil }
+        let model = CanvasModel(id: "orbit", client: client, userID: "me")
+        let frame: [String: Any] = ["id": "art", "canvasId": "orbit", "pageId": "second",
+                                    "name": "Art", "x": 1, "y": 2, "width": 200, "height": 100]
+        let board: [String: Any] = ["id": "orbit", "name": "Test", "role": "edit", "workspaceId": "one",
+                                    "pages": [["id": "first", "name": "A"], ["id": "second", "name": "B"]], "frames": [frame]]
+        let card: [String: Any] = ["id": "root", "agentName": "Orbit", "status": "Prompt", "queuedBy": "Author",
+                                   "startedAt": 1, "queuedByUserId": "me", "frameIds": ["art", "art"]]
+        let active = card.merging(["orbitAttempt": "run1"]) { _, new in new }
+        let completed = card.merging(["endedAt": 2, "reply": "Done"]) { _, new in new }
+        let item: [String: Any] = ["id": "follow", "taskId": "root", "canvasId": "orbit", "from": "Author",
+                                   "fromUserId": "me", "at": 3, "text": "Question", "claimedBy": "Orbit"]
+        var live = item
+        live["orbitAttempt"] = "run2"
+        live["orbitActivity"] = [
+            ["seq": 1, "kind": "status", "text": "Old", "previous": true],
+            ["seq": 2, "kind": "status", "text": "Drawing", "frameId": "art"],
+            ["seq": 3, "kind": "commentary", "text": "Partial"],
+            ["seq": 4, "kind": "changes", "text": "", "review": ["id": "r", "at": 5,
+                "frames": [["frameId": "art", "kind": "created", "updatedAt": 6, "interrupted": true]]]],
+            ["seq": 5, "kind": "future", "text": "New event"]
+        ] as [[String: Any]]
+        func join(_ task: [String: Any], _ replies: [[String: Any]]) throws {
+            try apply(["type": "init", "canvas": board, "tasks": [task], "feedback": replies,
+                       "streams": ["art": ["name": "Orbit", "color": "blue"]]], to: model)
+        }
+        try join(active, [])
+        precondition(model.turns.first?.attempt == "run1" && model.turns.first?.relatedIDs == ["art"])
+        model.beginReply(model.turns[0])
+        model.editReply("  Keep this  ")
+        let first = model.draftReply!.requestID
+        var sends = 0
+        client.dataHandler = { path, method, body in
+            sends += 1
+            precondition(path == "/api/canvases/orbit/orbit/run1/steer" && method == "POST")
+            precondition(body?["requestId"] as? String == first && body?["text"] as? String == "Keep this")
+            precondition(body?.count == 2)
+            throw URLError(.timedOut)
+        }
+        await model.sendReply()
+        await model.sendReply()
+        precondition(model.draftReply?.requestID == first && sends == 2)
+        model.editReply("Draft")
+        precondition(model.draftReply?.requestID != first)
+        try join(completed, [live])
+        await model.sendReply()
+        precondition(sends == 2 && model.draftReply?.text == "Draft" && !model.draftAvailable)
+        precondition(model.replacementTurn?.canReply == true)
+        model.retargetDraft()
+        precondition(model.draftAvailable && model.draftReply?.attempt == nil && model.draftReply?.text == "Draft")
+        client.dataHandler = { path, _, body in
+            precondition(path == "/api/tasks/root/feedback" && body?["text"] as? String == "Draft")
+            return try JSONSerialization.data(withJSONObject: item)
+        }
+        await model.sendReply()
+        precondition(model.draftReply == nil && model.feedback.count == 1)
+        let reply = model.turns[0]
+        precondition(reply.attempt == "run2" && !reply.canStop && reply.steps.count == 5 && reply.relatedIDs.isEmpty)
+        precondition(reply.steps[3].review?.frames.first?.frameId == "art")
+        let state = AgentActivityState.summarize(canvasName: "Test", tasks: model.tasks, feedback: model.feedback)
+        precondition(state?.status == "Drawing" && state?.steps == [] && state?.isActive == true)
+        precondition(model.workingAgents.first?.status == "Drawing")
+        precondition(model.streams["art"] != nil && model.goToWork(of: model.workingAgents[0]))
+        precondition(model.activePageID == "second" && model.selectedID == "art" && model.flyToFrameID == "art")
+        precondition(!model.visitFrame("gone"))
+        model.beginReply(reply)
+        model.editReply("Direction")
+        try apply(["type": "role", "role": "comment"], to: model)
+        precondition(!model.canPrompt && !model.draftAvailable && !model.canEdit)
+        try apply(["type": "role", "role": "edit"], to: model)
+        let requestID = model.draftReply!.requestID
+        client.dataHandler = { path, _, body in
+            precondition(path == "/api/canvases/orbit/orbit/run2/steer" && body?["requestId"] as? String == requestID)
+            var echoed = live
+            echoed["guidance"] = [["id": requestID, "text": "Direction"]]
+            echoed["orbitActivity"] = [["seq": 3, "kind": "commentary", "text": "Replaced"]]
+            try apply(["type": "feedback", "feedback": echoed], to: model)
+            throw URLError(.timedOut)
+        }
+        await model.sendReply()
+        precondition(model.draftReply == nil && model.agentError == nil && model.turns[0].steps.count == 1)
+        let failed = item.merging(["failedAt": 4]) { _, new in new }
+        try apply(["type": "feedback", "feedback": failed], to: model)
+        precondition(model.turns[0].canRetry && !model.turns[0].canReply)
+        client.dataHandler = { path, _, _ in
+            precondition(path == "/api/feedback/follow/retry")
+            try apply(["type": "feedback", "feedback": live], to: model)
+            return try JSONSerialization.data(withJSONObject: item)
+        }
+        await model.changeRun(model.turns[0])
+        precondition(model.turns[0].attempt == "run2")
+        var other = live
+        other["fromUserId"] = "other"
+        try join(completed, [other])
+        precondition(model.turns[0].attempt == nil && !model.turns[0].canRetry)
+        try join(active, [])
+        precondition(model.feedback.isEmpty && model.turns[0].canStop)
+        let confirmation = model.turns[0]
+        var replacement = active
+        replacement["orbitAttempt"] = "run3"
+        try apply(["type": "task", "task": replacement], to: model)
+        client.dataHandler = { _, _, _ in preconditionFailure("An old Stop must never target a replacement attempt") }
+        await model.changeRun(confirmation)
+        var progress = active
+        progress["orbitActivity"] = [["seq": 10, "kind": "status", "text": "Still working"]]
+        try apply(["type": "task", "task": progress], to: model)
+        let stopped = card.merging(["failedAt": 7]) { _, new in new }
+        client.dataHandler = { path, _, _ in
+            precondition(path == "/api/canvases/orbit/cards/root/stop")
+            return try JSONSerialization.data(withJSONObject: stopped)
+        }
+        await model.changeRun(confirmation)
+        precondition(model.turns[0].canRetry)
+        client.dataHandler = { path, _, body in
+            precondition(path == "/api/canvases/orbit/cards/root/retry" && body?["requestId"] is String)
+            try join(completed, [])
+            return try JSONSerialization.data(withJSONObject: active)
+        }
+        await model.changeRun(model.turns[0])
+        precondition(model.turns[0].ended && model.turns[0].answer == "Done")
+        try join(active, [])
+        model.beginReply(model.turns[0])
+        model.editReply("Do not forward")
+        try join(replacement, [])
+        precondition(!model.draftAvailable && model.replacementTurn?.attempt == "run3")
+        model.retargetDraft()
+        precondition(model.draftReply?.attempt == "run3" && model.draftReply?.text == "Do not forward")
+        var moved = board
+        moved["workspaceId"] = "other"
+        try apply(["type": "init", "canvas": moved, "tasks": [replacement]], to: model)
+        precondition(model.draftReply == nil && model.streams.isEmpty)
+        print("Orbit checks passed (activity, frame links, reply ownership, guidance, drafts, roles, stop, retry and socket races).")
     }
 
     @MainActor private static func checkSaveVersions(_ client: TondoClient) async throws {

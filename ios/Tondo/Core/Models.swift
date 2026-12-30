@@ -20,6 +20,8 @@ public struct CanvasSummary: Codable, Identifiable, Hashable {
 }
 
 public struct CanvasDocument: Codable, Identifiable {
+    public var role: String?
+    public var workspaceId: String?
     public var id: String
     public var name: String
     public var ownerId: String?
@@ -102,7 +104,10 @@ public struct DesignFrame: Codable, Identifiable, Equatable, Sendable {
 /// What a prompt is about: the frame the person had selected when they asked, and
 /// the element inside it when one was picked. The agent edits that in place.
 /// Mirrors `CardScope` in `shared/types.ts`.
-public struct CardScope: Codable, Equatable {
+public struct CardScope: Codable, Hashable {
+    public struct Target: Codable, Hashable { public var frameId: String }
+    public var additionalTargets: [Target]?
+    public var frameUpdatedAt: Int64?
     public var frameId: String
     /// Element selector inside the frame; absent means the whole frame.
     public var selector: String?
@@ -116,6 +121,7 @@ public struct CardScope: Codable, Equatable {
     public var body: [String: Any] {
         var body: [String: Any] = ["frameId": frameId]
         if let selector { body["selector"] = selector }
+        if let frameUpdatedAt { body["frameUpdatedAt"] = frameUpdatedAt }
         return body
     }
 }
@@ -315,6 +321,8 @@ public enum AgentAssignment: Hashable {
 
 /// The exact request body accepted by `POST /api/canvases/:id/cards`.
 public struct CardQueueRequest {
+    public let requestID = UUID().uuidString
+    public var viewingPageID: String?
     public var title: String
     public var scope: CardScope?
     public var assignment: AgentAssignment
@@ -328,7 +336,8 @@ public struct CardQueueRequest {
     }
 
     public var body: [String: Any] {
-        var body: [String: Any] = ["title": title]
+        var body: [String: Any] = ["title": title, "requestId": requestID]
+        if scope == nil, let viewingPageID { body["context"] = ["viewingPageId": viewingPageID] }
         if let scope { body["scope"] = scope.body }
         if let agentIDs = assignment.agentIDs { body["agents"] = agentIDs }
         if let runner { body["runner"] = runner.body }
@@ -347,8 +356,78 @@ public struct CanvasTask: Codable, Identifiable, Hashable {
     public var failedAt: Double?
     public var failureReason: String?
     public var queuedBy: String?
+    public var queuedByUserId: String?
+    public var claimedAt: Double?
+    public var kind: String?
+    public var agentKey: String?
+    public var frameIds: [String]?
+    public var scope: CardScope?
+    public var orbitAttempt: String?
+    public var orbitActivity: [OrbitStep]?
+    public var guidance: [OrbitGuidance]?
+    public var reply: String?
+    public var ranOn: String?
     public var pipeline: [String]?
     public var stage: Int?
+}
+
+/// A room update replaces this window, including edits to an existing sequence.
+public struct OrbitStep: Codable, Hashable, Identifiable {
+    public var id: Int { seq }
+    public let seq: Int
+    public let kind: String
+    public let text: String
+    public let frameId: String?
+    public let previous: Bool?
+    public let review: Review?
+
+    public struct Review: Codable, Hashable {
+        public struct Change: Codable, Hashable {
+            public let frameId: String
+            public let kind: String
+            public let interrupted: Bool?
+        }
+        public let frames: [Change]
+        public let truncated: Bool?
+    }
+}
+
+public struct OrbitGuidance: Codable, Hashable, Identifiable {
+    public let id: String
+    public let text: String
+}
+
+public struct TaskFeedback: Codable, Hashable, Identifiable {
+    public let id: String
+    public let taskId: String
+    public let canvasId: String
+    public let from: String
+    public let fromUserId: String?
+    public let text: String
+    public let at: Double
+    public let claimedBy: String?
+    public let claimedByResident: Bool?
+    public let deliveredAt: Double?
+    public let completedAt: Double?
+    public let failedAt: Double?
+    public let failureReason: String?
+    public let orbitAttempt: String?
+    public let orbitActivity: [OrbitStep]?
+    public let guidance: [OrbitGuidance]?
+    public let reply: String?
+    public let ranOn: String?
+}
+
+/// The room uses the same key for the join snapshot and each subsequent reply.
+public enum RoomFeedback: Decodable {
+    case snapshot([TaskFeedback])
+    case update(TaskFeedback)
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let items = try? value.decode([TaskFeedback].self) { self = .snapshot(items) }
+        else { self = .update(try value.decode(TaskFeedback.self)) }
+    }
 }
 
 public struct CanvasComment: Codable, Identifiable {
@@ -486,6 +565,9 @@ public struct CanvasEvent: Decodable {
     public var frameId: String?
     public var name: String?
     public var pages: [CanvasPage]?
+    public var role: String?
+    public var feedback: RoomFeedback?
+    public var streams: [String: CanvasActor]?
     public var task: CanvasTask?
     public var tasks: [CanvasTask]?
     public var comment: CanvasComment?

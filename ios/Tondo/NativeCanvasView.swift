@@ -186,8 +186,7 @@ struct NativeCanvasView: View {
                     // With a side rail they sit beside the canvas name instead.
                     if sideRailWidth == 0, !compactDraft, let agent = model.workingAgents.first {
                         Button {
-                            if model.workingAgents.count > 1 { sheet = .tasks }
-                            else { model.goToWork(of: agent) }
+                            if model.workingAgents.count > 1 || !model.goToWork(of: agent) { sheet = .tasks }
                         } label: {
                             WorkingAgentLabel(agent: agent, others: model.workingAgents.count - 1)
                                 .padding(.horizontal, 14).frame(minHeight: 44).modifier(FloatingGlass())
@@ -225,7 +224,7 @@ struct NativeCanvasView: View {
                                 // At most 420 pt wide, and as narrow as its status: the spacer takes
                                 // the rest of the cap, so the glass never stretches past the words.
                                 HStack(spacing: 0) {
-                                    Button { model.goToWork(of: agent) } label: {
+                                    Button { if model.workingAgents.count > 1 || !model.goToWork(of: agent) { sheet = .tasks } } label: {
                                         WorkingAgentLabel(agent: agent, others: model.workingAgents.count - 1)
                                             .padding(.leading, 18).padding(.trailing, 20).frame(height: 40)
                                             .modifier(ComposerGlass(cornerRadius: 20))
@@ -252,6 +251,17 @@ struct NativeCanvasView: View {
             BlitzCanvasPaper().ignoresSafeArea().allowsHitTesting(false)
         }
         .background(CanvasBackSwipeGuard())
+        .accessibilityAction(.escape) {
+            if sheet != nil { sheet = nil }
+            else if showContextPicker || modelPickerOpen || peoplePickerOpen {
+                closeContextPicker()
+                modelPickerOpen = false
+                peoplePickerOpen = false
+            } else if promptFocused || composing {
+                promptFocused = false
+                composing = false
+            } else { dismiss() }
+        }
         .navigationTitle("")
         .toolbar(usesFloatingHeader ? .hidden : .automatic, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -302,6 +312,9 @@ struct NativeCanvasView: View {
             copiedSelection = false
         }
         .onChange(of: model.promptScope?.key) { _ in copiedSelection = false }
+        .onChange(of: sheet?.id) { panel in
+            if panel != nil { promptFocused = false }
+        }
         .onChange(of: model.deleted) { deleted in if deleted { dismiss() } }
         .onChange(of: verticalSize == .compact && promptFocused && showContextPicker) { needsRoom in
             // A typed @ needs the same room as opening Mention from the button.
@@ -330,7 +343,7 @@ struct NativeCanvasView: View {
     }
 
     private var canSend: Bool {
-        !sending && model.connected && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && model.canPrompt && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var hasComposerContext: Bool {
@@ -1036,6 +1049,7 @@ struct NativeCanvasView: View {
         guard !value.isEmpty else { return }
         sending = true
         let scope = promptScope?.scope
+        let page = model.activePageID
         let assignment = agentAssignment
         let title = PromptContextReference.taskTitle(value, references: contextReferences)
         Task {
@@ -1045,6 +1059,11 @@ struct NativeCanvasView: View {
             if storedPick != nil && runners == nil {
                 model.error = "Couldn’t load your models, so the task wasn’t sent. Try again."
                 sending = false
+                return
+            }
+            guard model.canPrompt, page == model.activePageID, scope == promptScope?.scope else {
+                sending = false
+                model.error = "The canvas or selection changed. Review your draft and send again."
                 return
             }
             let runner = resolved?.pick
@@ -1356,7 +1375,7 @@ private struct WorkingAgentLabel: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(agent.name): \(agent.status)\(others > 0 ? ", and \(others) more" : "")")
-        .accessibilityHint("Goes to the frame it is working on, once it has one")
+        .accessibilityHint("Shows the working frame or opens agent tasks")
     }
 }
 
@@ -1475,22 +1494,174 @@ private struct FrameInspector: View {
 
 private struct TasksPanel: View {
     @ObservedObject var model: CanvasModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeCanvasPanel) private var closePanel
+    @FocusState private var writing: Bool
+    @State private var stopping: AgentTurn?
+
     var body: some View {
         PanelNavigation("Agent tasks") {
             List {
-                if model.tasks.isEmpty { Text("Ask your agent to design something. Tasks appear here as the team works.").foregroundStyle(.secondary) }
-                ForEach(model.tasks.sorted { $0.startedAt > $1.startedAt }) { task in
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: task.failedAt != nil ? "exclamationmark.circle" : task.endedAt != nil ? "checkmark.circle" : "sparkles").foregroundStyle(task.failedAt != nil ? .orange : .primary)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(task.status).font(.body)
-                            Text(task.agentName.isEmpty ? "Waiting for an agent" : task.agentName).font(.caption).foregroundStyle(.secondary)
-                            if let reason = task.failureReason { Text(reason).font(.caption).foregroundStyle(.orange) }
+                if model.tasks.isEmpty {
+                    Text("Ask your agent to design something. Tasks appear here as the team works.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.turns) { turn in
+                    VStack(alignment: .leading, spacing: 10) {
+                        if turn.feedback != nil {
+                            Label(turn.task.status, systemImage: "arrowshape.turn.up.left")
+                                .font(.caption).lineLimit(2).foregroundStyle(.secondary)
                         }
-                    }.padding(.vertical, 8)
+                        Text(turn.prompt).font(.body.weight(.medium)).textSelection(.enabled)
+                        HStack(spacing: 6) {
+                            Image(systemName: turn.failed ? "exclamationmark.circle" : turn.ended ? "checkmark.circle" : "sparkles")
+                            Text([turn.author, turn.agent, turn.phase].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                            Spacer()
+                            Text(Date(timeIntervalSince1970: turn.date / 1000), style: .relative)
+                        }.font(.caption).foregroundStyle(.secondary)
+                        transcript(turn)
+                        if model.canPrompt {
+                            HStack(spacing: 16) {
+                                if turn.attempt != nil || turn.canReply {
+                                    Button(turn.attempt == nil ? "Reply" : "Steer") {
+                                        model.beginReply(turn)
+                                        writing = true
+                                    }.disabled(model.draftReply != nil)
+                                }
+                                if turn.canRetry {
+                                    Button("Retry") { Task { await model.changeRun(turn) } }
+                                } else if turn.canStop {
+                                    Button("Stop", role: .destructive) { stopping = turn }.tint(.red)
+                                }
+                            }.font(.subheadline.weight(.semibold))
+                                .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                                .disabled(model.agentBusy)
+                        }
+                    }.padding(.vertical, 6)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if model.draftReply != nil || model.agentError != nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let error = model.agentError {
+                            HStack {
+                                Text(error).font(.footnote).foregroundStyle(.orange)
+                                Spacer()
+                                Button { model.agentError = nil } label: { Image(systemName: "xmark.circle") }
+                                    .accessibilityLabel("Dismiss error")
+                            }
+                        }
+                        if let draft = model.draftReply { editor(draft) }
+                    }.padding().background(.regularMaterial)
+                }
+            }
+            .confirmationDialog("Stop this task?", isPresented: Binding(
+                get: { stopping != nil }, set: { if !$0 { stopping = nil } }
+            ), titleVisibility: .visible, presenting: stopping) { target in
+                Button("Stop task", role: .destructive) { Task { await model.changeRun(target) } }
+            } message: { target in Text(target.prompt) }
         }
+    }
+
+    @ViewBuilder private func transcript(_ turn: AgentTurn) -> some View {
+        let earlier = turn.steps.filter { $0.previous == true }
+        if !earlier.isEmpty {
+            DisclosureGroup("Earlier activity") { steps(earlier) }.font(.subheadline)
+        }
+        ForEach(turn.guidance) { message in
+            Label(message.text, systemImage: "arrow.turn.down.right").font(.subheadline).textSelection(.enabled)
+        }
+        let current = turn.steps.filter { $0.previous != true }
+        if current.count > 2 {
+            DisclosureGroup("Show \(current.count - 2) more steps") { steps(Array(current.dropLast(2))) }
+                .font(.subheadline)
+        }
+        steps(Array(current.suffix(2)))
+        if let reason = turn.failure, turn.failed { Text(reason).foregroundStyle(.orange).font(.subheadline) }
+        if let answer = turn.answer, turn.ended || turn.failed {
+            if turn.failed {
+                DisclosureGroup("Saved response") { Text(answer).textSelection(.enabled) }
+            } else {
+                Text(answer).textSelection(.enabled)
+                if let runner = turn.ranOn { Text(runner).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        let linked = Set(current.suffix(2).compactMap(\.frameId))
+        ForEach(turn.relatedIDs.filter { !linked.contains($0) }, id: \.self) { id in
+            frameLink(id)
+        }
+    }
+
+    private func steps(_ items: [OrbitStep]) -> some View {
+        ForEach(items) { step in
+            VStack(alignment: .leading, spacing: 4) {
+                if !step.text.isEmpty {
+                    Text(step.text).font(.subheadline).foregroundStyle(step.kind == "commentary" ? Color.primary : .secondary)
+                        .textSelection(.enabled)
+                }
+                if let id = step.frameId { frameLink(id) }
+                if let review = step.review {
+                    ForEach(review.frames, id: \.frameId) { change in
+                        frameLink(change.frameId, detail: change.interrupted == true ? "Interrupted" :
+                                    change.kind == "created" ? "Created" : "Changed")
+                    }
+                    if review.truncated == true { Text("Some changes aren’t listed.").font(.caption) }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private func frameLink(_ id: String, detail: String? = nil) -> some View {
+        if let canvas = model.canvas, let frame = canvas.frames.first(where: { $0.id == id && $0.canvasId == canvas.id }),
+           let page = model.pages.first(where: { $0.id == canvas.pageID(for: frame) }) {
+            Button {
+                writing = false
+                guard model.visitFrame(id) else { return }
+                if let closePanel { closePanel() } else { dismiss() }
+            } label: {
+                HStack {
+                    Image(systemName: "viewfinder")
+                    VStack(alignment: .leading) {
+                        Text(frame.name.isEmpty ? "Untitled frame" : frame.name).lineLimit(2)
+                        Text([detail, page.name].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "arrow.up.right").font(.caption)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(StudioPressStyle()).font(.subheadline)
+                .accessibilityHint("Show frame on canvas")
+        }
+    }
+
+    private func editor(_ draft: AgentDraftReply) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(draft.prompt).font(.caption).lineLimit(1)
+                Spacer()
+                Button("Cancel") { model.cancelReply() }.font(.subheadline)
+            }
+            if !model.draftAvailable {
+                Text(model.connected ? "This run is no longer available. You can still copy your draft." : "Waiting to reconnect…")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if let next = model.replacementTurn {
+                    Button(next.attempt == nil ? "Use draft as reply" : "Use draft for current run") { model.retargetDraft() }
+                        .font(.subheadline.weight(.medium))
+                }
+            }
+            HStack(alignment: .bottom) {
+                TextField(draft.attempt == nil ? "Reply…" : "Guide this run…",
+                          text: Binding(get: { model.draftReply?.text ?? "" }, set: model.editReply), axis: .vertical)
+                    .focused($writing).lineLimit(1...4).textFieldStyle(.roundedBorder)
+                    .onAppear { writing = true }
+                Button(draft.attempt == nil ? "Reply" : "Steer") { Task { await model.sendReply() } }
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    .tint(ComposerColors.action).foregroundStyle(Color(uiColor: .systemBackground))
+                    .disabled(!model.draftAvailable || draft.trimmed.isEmpty || draft.trimmed.utf16.count > 4000)
+            }
+            if draft.trimmed.utf16.count > 4000 { Text("Shorten your message to 4,000 characters.").font(.caption) }
+        }.disabled(model.agentBusy)
     }
 }
 

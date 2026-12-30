@@ -362,6 +362,7 @@ let libraryPaper = Color(uiColor: UIColor { traits in
 })
 
 private struct LibraryView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var app: AppModel
     @Binding var settings: Bool
     @State private var query = ""
@@ -445,11 +446,12 @@ private struct LibraryView: View {
             .background(libraryPaper.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await app.reload() }
-            .task {
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
                 await app.reload()
                 #if DEBUG
                 // -openCanvas <id> jumps straight to a canvas (simulator automation).
-                if !openedLaunchCanvas, path.isEmpty, let id = UserDefaults.standard.string(forKey: "openCanvas"), let canvas = app.canvases.first(where: { $0.id == id }) {
+                if !Task.isCancelled, !openedLaunchCanvas, path.isEmpty, let id = UserDefaults.standard.string(forKey: "openCanvas"), let canvas = app.canvases.first(where: { $0.id == id }) {
                     openedLaunchCanvas = true
                     pushCanvas(canvas)
                 }
@@ -459,7 +461,7 @@ private struct LibraryView: View {
             // `.id` gives each canvas its own view: replacing the open canvas (a Live Activity tap)
             // would otherwise reuse the destination and keep the old canvas's `@StateObject` model.
             .navigationDestination(for: CanvasDestination.self) { canvas in
-                NativeCanvasView(id: canvas.id, name: canvas.name, client: app.client, currentUser: app.user).id(canvas.id)
+                NativeCanvasView(id: canvas.id, name: canvas.name, client: app.client, currentUser: app.user).id(canvas.id).id(app.user?.id)
                     .analyticsScreen("Canvas", properties: ["canvas_id": canvas.id])
             }
             .alert("New canvas", isPresented: $creating) {

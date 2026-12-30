@@ -177,18 +177,19 @@ final class AppModel: ObservableObject {
 
     func reload() async {
         let client = self.client
-        let openBefore = await AgentLiveActivities.shared.openActivityIDs(client: client)
+        let account = user?.id
+        let openBefore = AgentLiveActivities.shared.openActivities(client: client)
         do {
             async let library: [CanvasSummary] = client.get("/api/canvases")
             async let spaces: WorkspaceList = client.get("/api/workspaces")
             let (items, groups) = try await (library, spaces)
-            guard self.client === client else { return }
+            guard !Task.isCancelled, self.client === client, account == user?.id else { return }
             canvases = items.sorted { $0.updatedAt > $1.updatedAt }
             workspaces = groups.workspaces
             error = nil
             await AgentLiveActivities.shared.reconcile(canvases: items, openBefore: openBefore, client: client)
         } catch {
-            guard self.client === client else { return }
+            guard !Task.isCancelled, self.client === client, account == user?.id else { return }
             if (error as? APIError)?.status == 401 { user = nil; canvases = []; workspaces = []; Analytics.shared.reset() }
             self.error = error.localizedDescription
         }

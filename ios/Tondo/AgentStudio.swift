@@ -529,7 +529,7 @@ struct WorkingAgentsView: View {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
-        let openBefore = AgentLiveActivities.shared.openActivityIDs(client: client)
+        let openBefore = AgentLiveActivities.shared.openActivities(client: client)
         do {
             let result: [CanvasSummary] = try await client.get("/api/canvases")
             guard !Task.isCancelled else { return }

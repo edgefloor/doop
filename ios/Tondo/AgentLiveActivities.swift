@@ -4,7 +4,7 @@ import UIKit
 @MainActor
 final class AgentLiveActivities {
     static let shared = AgentLiveActivities()
-    private struct Update { let canvasID: String; let state: AgentActivityState; let client: TondoClient }
+    private struct Update { let canvasID: String; let state: AgentActivityState?; let client: TondoClient }
     private var pending: [String: Update] = [:]
     private var workers: [String: Task<Void, Never>] = [:]
     private var tokenObservers: [String: Task<Void, Never>] = [:]
@@ -15,14 +15,15 @@ final class AgentLiveActivities {
     private var startTokens: [String: String] = [:]
     private var registeredStartTokens: [String: String] = [:]
 
-    func observe(canvas: CanvasDocument?, tasks: [CanvasTask], client: TondoClient) {
-        guard let canvas, let state = AgentActivityState.summarize(canvasName: canvas.name, tasks: tasks) else { return }
+    func observe(canvas: CanvasDocument?, tasks: [CanvasTask], feedback: [TaskFeedback], client: TondoClient) {
+        guard let canvas else { return }
+        let state = AgentActivityState.summarize(canvasName: canvas.name, tasks: tasks, feedback: feedback)
         let key = client.server.origin.absoluteString + "/" + canvas.id
         pending[key] = Update(canvasID: canvas.id, state: state, client: client)
         guard workers[key] == nil else { return }
         workers[key] = Task {
-            while let update = pending.removeValue(forKey: key) { await apply(update, key: key) }
-            workers[key] = nil
+            while !Task.isCancelled, let update = pending.removeValue(forKey: key) { await apply(update, key: key) }
+            if !Task.isCancelled { workers[key] = nil }
         }
     }
 
@@ -33,16 +34,24 @@ final class AgentLiveActivities {
             $0.attributes.canvasID == update.canvasID && $0.attributes.serverOrigin == origin
                 && ($0.activityState == .active || $0.activityState == .stale)
         }
-        let content = ActivityContent(state: update.state, staleDate: Date().addingTimeInterval(120))
+        // An authoritative empty join clears an activity left by a missed end.
+        guard let state = update.state else {
+            if let activity {
+                tokenObservers.removeValue(forKey: activity.id)?.cancel()
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+            return
+        }
+        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(120))
         if activity == nil {
-            guard update.state.isActive, dismissed[key] != update.state.startedAt,
+            guard state.isActive, dismissed[key] != state.startedAt,
                   ActivityAuthorizationInfo().areActivitiesEnabled, UIApplication.shared.applicationState == .active else { return }
             if pushSupport[origin] == nil {
                 struct Config: Decodable { let enabled: Bool }
                 let config: Config? = try? await update.client.get("/api/live-activities/config")
                 pushSupport[origin] = config?.enabled ?? false
             }
-            guard !Task.isCancelled, UIApplication.shared.applicationState == .active else { return }
+            guard !Task.isCancelled, pending[key] == nil, UIApplication.shared.applicationState == .active else { return }
             let attributes = AgentActivityAttributes(canvasID: update.canvasID, serverOrigin: origin)
             do {
                 activity = try Activity.request(attributes: attributes, content: content, pushType: pushSupport[origin] == true ? .token : nil)
@@ -52,7 +61,7 @@ final class AgentLiveActivities {
             }
         }
         guard let activity, !Task.isCancelled else { return }
-        if update.state.isActive {
+        if state.isActive {
             await activity.update(content)
             observeToken(activity, client: update.client)
             if stateObservers[activity.id] == nil {
@@ -212,10 +221,11 @@ final class AgentLiveActivities {
     /// task lists takes this first and hands it to `reconcile`, so an activity that
     /// opens while the request is in flight (a task that began after the server
     /// built its answer) is not mistaken for one the server reported idle.
-    func openActivityIDs(client: TondoClient) -> Set<String> {
-        guard #available(iOS 16.2, *) else { return [] }
+    func openActivities(client: TondoClient) -> [String: AgentActivityState] {
+        guard #available(iOS 16.2, *) else { return [:] }
         let origin = client.server.origin.absoluteString
-        return Set(Activity<AgentActivityAttributes>.activities.filter { $0.attributes.serverOrigin == origin }.map(\.id))
+        return Dictionary(uniqueKeysWithValues: Activity<AgentActivityAttributes>.activities
+            .filter { $0.attributes.serverOrigin == origin }.map { ($0.id, $0.content.state) })
     }
 
     /// Fresh task lists for the user's canvases: close any activity whose canvas has
@@ -228,14 +238,14 @@ final class AgentLiveActivities {
     /// whose content changed since the snapshot received a fresh push and is left
     /// to the server. Server-side cleanup runs detached so a slow request never
     /// holds up the refresh.
-    func reconcile(canvases: [CanvasSummary], openBefore: Set<String>, client: TondoClient) async {
+    func reconcile(canvases: [CanvasSummary], openBefore: [String: AgentActivityState], client: TondoClient) async {
         guard #available(iOS 16.2, *) else { return }
         // An older server omits activeTasks; that must not read as "everything idle".
         guard !canvases.isEmpty, canvases.allSatisfy({ $0.activeTasks != nil }) else { return }
         let origin = client.server.origin.absoluteString
         let idle = Set(canvases.filter { $0.activeTasks?.isEmpty ?? false }.map(\.id))
         let stale = Activity<AgentActivityAttributes>.activities
-            .filter { openBefore.contains($0.id) }
+            .filter { openBefore[$0.id] == $0.content.state }
             .filter { $0.attributes.serverOrigin == origin && idle.contains($0.attributes.canvasID) }
             .filter { $0.activityState == .active || $0.activityState == .stale }
             .map { (activity: $0, seen: $0.content.state) }
@@ -248,7 +258,7 @@ final class AgentLiveActivities {
             state.status = "Finished"
             state.activeCount = 0
             let key = origin + "/" + activity.attributes.canvasID
-            workers.removeValue(forKey: key)?.cancel(); pending[key] = nil
+            guard workers[key] == nil, pending[key] == nil else { continue }
             tokenObservers.removeValue(forKey: activity.id)?.cancel()
             await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(60)))
             ended.append(activity.id)

@@ -19,6 +19,80 @@ extension TondoClient {
     }
 }
 
+/// A reply belongs to a card but has its own author, attempt, activity and outcome.
+struct AgentTurn: Identifiable, Equatable {
+    struct ID: Hashable {
+        let task: String
+        let feedback: String?
+    }
+    let task: CanvasTask
+    let feedback: TaskFeedback?
+    let userID: String?
+    var id: ID { ID(task: task.id, feedback: feedback?.id) }
+    var prompt: String { feedback?.text ?? task.status }
+    var author: String? { feedback?.from ?? task.queuedBy }
+    var agent: String { feedback == nil ? task.agentName : feedback?.claimedBy ?? "" }
+    var date: Double { feedback?.at ?? task.startedAt }
+    var ended: Bool { feedback == nil ? task.endedAt != nil : feedback?.completedAt != nil }
+    var failed: Bool { feedback == nil ? task.failedAt != nil : feedback?.failedAt != nil }
+    var failure: String? { feedback == nil ? task.failureReason : feedback?.failureReason }
+    var answer: String? { feedback == nil ? task.reply : feedback?.reply }
+    var ranOn: String? { feedback == nil ? task.ranOn : feedback?.ranOn }
+    var steps: [OrbitStep] { (feedback == nil ? task.orbitActivity : feedback?.orbitActivity) ?? [] }
+    var guidance: [OrbitGuidance] { (feedback == nil ? task.guidance : feedback?.guidance) ?? [] }
+    var phase: String {
+        if failed { return "Failed" }
+        if ended { return "Finished" }
+        if let feedback, feedback.claimedByResident == false, feedback.deliveredAt != nil { return "Delivered" }
+        return agent.isEmpty ? "Queued" : "Working"
+    }
+
+    private var chat: Bool { task.queuedBy?.isEmpty == false && task.kind == nil }
+    private var mine: Bool {
+        userID != nil && userID == (feedback == nil ? task.queuedByUserId : feedback?.fromUserId)
+    }
+    private var canContinue: Bool {
+        chat && mine && task.queuedByUserId == userID && task.endedAt != nil && task.failedAt == nil
+    }
+    var canReply: Bool { canContinue && ended && !failed }
+    var attempt: String? {
+        guard chat, mine, !ended, !failed else { return nil }
+        return feedback == nil ? task.orbitAttempt : feedback?.orbitAttempt
+    }
+    var canStop: Bool { feedback == nil && task.queuedBy?.isEmpty == false && !ended && !failed }
+    var canRetry: Bool {
+        failed && (feedback == nil ? task.queuedBy?.isEmpty == false && !ended : canContinue)
+    }
+    // Commentary and frame events may arrive during a Stop confirmation.
+    // A replacement attempt on the same card must never inherit that tap.
+    func sameRun(as other: AgentTurn) -> Bool {
+        id == other.id && task.claimedAt == other.task.claimedAt && task.stage == other.task.stage &&
+            task.orbitAttempt == other.task.orbitAttempt && task.failedAt == other.task.failedAt &&
+            feedback?.failedAt == other.feedback?.failedAt && feedback?.orbitAttempt == other.feedback?.orbitAttempt
+    }
+
+    var relatedIDs: [String] {
+        guard feedback == nil else { return [] }
+        var ids = Array((task.frameIds ?? []).reversed())
+        if let scope = task.scope {
+            ids.append(scope.frameId)
+            ids += scope.additionalTargets?.map(\.frameId) ?? []
+        }
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }
+    }
+}
+
+struct AgentDraftReply {
+    let turnID: AgentTurn.ID
+    let workspaceID: String?
+    let prompt: String
+    let attempt: String?
+    var text = ""
+    var requestID = UUID().uuidString
+    var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
 @MainActor
 final class CanvasModel: ObservableObject {
     let id: String
@@ -35,6 +109,12 @@ final class CanvasModel: ObservableObject {
     @Published var tasks: [CanvasTask] = [] {
         didSet { scheduleStartingExpiry() }
     }
+    private let userID: String?
+    private var roomSnapshot = UUID()
+    @Published private(set) var feedback: [TaskFeedback] = []
+    @Published private(set) var draftReply: AgentDraftReply?
+    @Published private(set) var agentBusy = false
+    @Published var agentError: String?
     @Published var comments: [CanvasComment] = []
     @Published var presences: [CanvasPresence] = []
     /// Frames an agent is streaming a design into right now, by frame id.
@@ -211,6 +291,7 @@ final class CanvasModel: ObservableObject {
 
     init(id: String, client: TondoClient, userID: String? = nil) {
         self.id = id
+        self.userID = userID
         self.client = client
         let key = userID.map { "canvasViews:\(client.server.origin.absoluteString):\($0):\(id)" }
         let saved = key.flatMap { UserDefaults.standard.data(forKey: $0) }
@@ -254,7 +335,8 @@ final class CanvasModel: ObservableObject {
     }
     /// The agents at work on the canvas, for the pills at its top.
     var workingAgents: [WorkingAgent] {
-        WorkingAgents.list(presences: presences, tasks: tasks, now: Date().timeIntervalSince1970 * 1000)
+        let work = tasks + AgentActivityState.replyTasks(feedback)
+        return WorkingAgents.list(presences: presences, tasks: work, now: Date().timeIntervalSince1970 * 1000)
     }
     /// Redraw the pills when the waiting card they show stops counting as starting, and
     /// again for the next one.
@@ -280,6 +362,13 @@ final class CanvasModel: ObservableObject {
         if let id = presences.first(where: { $0.clientId == agent.id })?.activeFrameId, frames.contains(id) {
             return id
         }
+        if agent.id.hasPrefix("task:") {
+            let itemID = String(agent.id.dropFirst("task:".count))
+            let activity = tasks.first { $0.id == itemID }?.orbitActivity ?? feedback.first { $0.id == itemID }?.orbitActivity
+            if let id = activity?.last(where: { $0.previous != true && $0.frameId.map(frames.contains) == true })?.frameId {
+                return id
+            }
+        }
         return streams.filter { $0.value.name == agent.name && frames.contains($0.key) }
             .max { $0.value.since < $1.value.since }?.key
     }
@@ -288,6 +377,13 @@ final class CanvasModel: ObservableObject {
     /// the agent has no frame yet (a card nobody has picked up).
     @discardableResult func goToWork(of agent: WorkingAgent) -> Bool {
         guard let id = workingFrame(of: agent) else { return false }
+        return visitFrame(id)
+    }
+
+    @discardableResult func visitFrame(_ id: String) -> Bool {
+        guard let canvas, let frame = canvas.frames.first(where: { $0.id == id && $0.canvasId == self.id }),
+              pages.contains(where: { $0.id == canvas.pageID(for: frame) }) else { return false }
+        flyToCommentID = nil
         // Selecting reveals the frame's page, the default one for a frame with no page.
         select(id)
         commentDraft = nil
@@ -303,7 +399,7 @@ final class CanvasModel: ObservableObject {
     }
     static let editingDisabledKey = "editingDisabled"
     private var editingDisabledObserver: AnyCancellable?
-    var canEdit: Bool { connected && pendingEdits == 0 && !undoing && !editingDisabled }
+    var canEdit: Bool { canPrompt && pendingEdits == 0 && !undoing && !editingDisabled }
     /// Why an edit is refused right now: read-only mode, else a missing connection or an edit in flight.
     var editRefusal: CanvasEditError { editingDisabled ? .editingDisabled : .busy }
     var canUndo: Bool { canEdit && !undoStack.isEmpty }
@@ -478,16 +574,25 @@ final class CanvasModel: ObservableObject {
     func apply(_ event: CanvasEvent) {
         switch event.type {
         case "init":
+            guard let document = event.canvas, document.id == id else { return }
             viewTask?.cancel()
             previewError = nil
             pendingPageOrder = nil
             paged = event.frameViews.map { $0.version == 1 && ["composed", "fallback"].contains($0.mode) } ?? false
-            canvas = event.canvas
+            roomSnapshot = UUID()
+            if canvas?.workspaceId != document.workspaceId {
+                draftReply = nil
+                agentError = nil
+            }
+            canvas = document
             tasks = event.tasks ?? []
+            if case let .snapshot(items) = event.feedback {
+                feedback = items.filter { $0.canvasId == id }
+            } else { feedback = [] }
             comments = event.comments ?? []
             presences = event.presences ?? []
             // A stream that ended while we were away sent its end to nobody.
-            streams = [:]
+            streams = (event.streams ?? [:]).mapValues { FrameStream(name: $0.name, color: $0.color) }
             connected = true
             connecting = false
             connectionError = nil
@@ -521,6 +626,12 @@ final class CanvasModel: ObservableObject {
         case "canvas:deleted":
             deleted = true; stop()
             Task { await AgentLiveActivities.shared.endCanvas(id: id, client: client) }
+        case "role":
+            canvas?.role = event.role ?? "view"
+        case "feedback":
+            if case let .update(item) = event.feedback, item.canvasId == id {
+                upsert(item, into: &feedback)
+            }
         case "task": if let task = event.task { upsert(task, into: &tasks) }
         case "comment": if let comment = event.comment { upsert(comment, into: &comments) }
         case "presence:join": if let person = event.presence { upsert(person, into: &presences) }
@@ -554,8 +665,14 @@ final class CanvasModel: ObservableObject {
             }
         default: break
         }
-        if ["init", "task", "canvas:renamed"].contains(event.type) {
-            AgentLiveActivities.shared.observe(canvas: canvas, tasks: tasks, client: client)
+        if ["init", "task", "feedback", "canvas:renamed"].contains(event.type) {
+            // A confirmed direction can arrive even if its POST response was lost.
+            if let draft = draftReply, draft.attempt != nil,
+               turn(draft.turnID)?.guidance.contains(where: { $0.id == draft.requestID && $0.text == draft.trimmed }) == true {
+                draftReply = nil
+                agentError = nil
+            }
+            updateActivity()
         }
     }
 
@@ -683,23 +800,164 @@ final class CanvasModel: ObservableObject {
     }
 
 
+    // Keep an in-progress reply independent of the canvas prompt and of the
+    // sheet's lifetime. This model belongs to one server, account and canvas.
+    var canPrompt: Bool { connected && canvas?.id == id && (canvas?.role ?? "edit") == "edit" }
+    var turns: [AgentTurn] {
+        let replies = Dictionary(grouping: feedback, by: \.taskId)
+        return tasks.flatMap { task -> [AgentTurn] in
+            var result = [AgentTurn(task: task, feedback: nil, userID: userID)]
+            if task.queuedBy != nil, task.kind == nil {
+                for item in replies[task.id] ?? [] {
+                    result.append(AgentTurn(task: task, feedback: item, userID: userID))
+                }
+            }
+            return result
+        }.sorted { $0.date > $1.date }
+    }
+
+    private func turn(_ key: AgentTurn.ID) -> AgentTurn? {
+        guard let task = tasks.first(where: { $0.id == key.task }) else { return nil }
+        let item = feedback.first { $0.id == key.feedback && $0.taskId == key.task }
+        guard key.feedback == nil || item != nil else { return nil }
+        return AgentTurn(task: task, feedback: item, userID: userID)
+    }
+
+    func beginReply(_ target: AgentTurn) {
+        guard canPrompt, !agentBusy, draftReply == nil, let current = turn(target.id),
+              target.attempt == current.attempt, current.canReply || current.attempt != nil else { return }
+        agentError = nil
+        draftReply = AgentDraftReply(turnID: current.id, workspaceID: canvas?.workspaceId,
+                                     prompt: current.prompt, attempt: current.attempt)
+    }
+
+    func editReply(_ text: String) {
+        guard !agentBusy, var draft = draftReply else { return }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines) != draft.trimmed {
+            draft.requestID = UUID().uuidString
+        }
+        draft.text = text
+        draftReply = draft
+        agentError = nil
+    }
+
+    func cancelReply() {
+        guard !agentBusy else { return }
+        draftReply = nil
+        agentError = nil
+    }
+
+    var draftAvailable: Bool {
+        guard let draft = draftReply, canPrompt, draft.workspaceID == canvas?.workspaceId,
+              let current = turn(draft.turnID) else { return false }
+        if let attempt = draft.attempt { return current.attempt == attempt }
+        return current.canReply
+    }
+
+    /// The user must explicitly choose a new destination when an attempt ends.
+    var replacementTurn: AgentTurn? {
+        guard let draft = draftReply, canPrompt, !draftAvailable, draft.workspaceID == canvas?.workspaceId,
+              let current = turn(draft.turnID), current.canReply || current.attempt != nil else { return nil }
+        return current
+    }
+
+    func retargetDraft() {
+        guard !agentBusy, let next = replacementTurn, let text = draftReply?.text else { return }
+        cancelReply()
+        beginReply(next)
+        editReply(text)
+    }
+
+    func sendReply() async {
+        guard !agentBusy, draftAvailable, let draft = draftReply, !draft.trimmed.isEmpty,
+              draft.trimmed.utf16.count <= 4000 else { return }
+        agentBusy = true
+        agentError = nil
+        defer { agentBusy = false }
+        let snapshot = roomSnapshot
+        do {
+            if let attempt = draft.attempt {
+                _ = try await client.data("/api/canvases/\(id)/orbit/\(attempt)/steer", method: "POST",
+                                          body: ["requestId": draft.requestID, "text": draft.trimmed])
+            } else {
+                let data = try await client.data("/api/tasks/\(draft.turnID.task)/feedback", method: "POST",
+                                                 body: ["text": draft.trimmed])
+                if snapshot == roomSnapshot, canPrompt, let item = try? JSONDecoder().decode(TaskFeedback.self, from: data),
+                   item.canvasId == id, item.taskId == draft.turnID.task, item.fromUserId == userID,
+                   !feedback.contains(where: { $0.id == item.id }) {
+                    feedback.append(item)
+                    updateActivity()
+                }
+            }
+            if draftReply?.requestID == draft.requestID { draftReply = nil }
+        } catch {
+            guard draftReply?.requestID == draft.requestID else { return }
+            agentError = (error as? APIError)?.status == 409 ? "This run can’t accept guidance. Your draft is saved here." : error.localizedDescription
+        }
+    }
+
+    func changeRun(_ requested: AgentTurn) async {
+        guard canPrompt, !agentBusy, let target = turn(requested.id), requested.sameRun(as: target),
+              (target.canStop && requested.canStop) || (target.canRetry && requested.canRetry) else { return }
+        agentBusy = true
+        agentError = nil
+        defer { agentBusy = false }
+        let snapshot = roomSnapshot
+        do {
+            let path: String
+            var body: [String: Any]?
+            if let item = target.feedback {
+                path = "/api/feedback/\(item.id)/retry"
+            } else {
+                path = "/api/canvases/\(id)/cards/\(target.task.id)/" + (target.canStop ? "stop" : "retry")
+                if target.canRetry { body = ["requestId": UUID().uuidString] }
+            }
+            let data = try await client.data(path, method: "POST", body: body)
+            // A socket echo (including completion) or a fresh join wins over HTTP.
+            guard snapshot == roomSnapshot, canPrompt, turn(target.id) == target else { return }
+            if let item = target.feedback {
+                let result = try JSONDecoder().decode(TaskFeedback.self, from: data)
+                guard result.id == item.id, result.taskId == target.task.id, result.canvasId == id else { return }
+                upsert(result, into: &feedback)
+            } else {
+                let result = try JSONDecoder().decode(CanvasTask.self, from: data)
+                guard result.id == target.task.id, result.queuedBy != nil else { return }
+                upsert(result, into: &tasks)
+            }
+            updateActivity()
+        } catch {
+            guard snapshot == roomSnapshot, turn(target.id) == target else { return }
+            agentError = error.localizedDescription
+        }
+    }
+
+    private func updateActivity() {
+        AgentLiveActivities.shared.observe(canvas: canvas, tasks: tasks, feedback: feedback, client: client)
+    }
+
     /// The selection as the next prompt's scope: the picked element when it still
     /// matches the frame's HTML, else the selected frame, else nothing.
     var promptScope: PromptScope? {
         guard let frame = selected else { return nil }
         if let element = selectedElement, element.frameID == frame.id, element.htmlHash == frame.html.hashValue {
-            return PromptScope(scope: CardScope(frameId: frame.id, selector: element.selector), label: element.label, frameName: frame.name)
+            var scope = CardScope(frameId: frame.id, selector: element.selector)
+            scope.frameUpdatedAt = frame.updatedAt
+            return PromptScope(scope: scope, label: element.label, frameName: frame.name)
         }
         return PromptScope(scope: CardScope(frameId: frame.id), label: frame.name, frameName: frame.name)
     }
 
     func queue(_ prompt: String, scope: CardScope? = nil, assignment: AgentAssignment = .automatic, runner: RunnerPick? = nil) async throws {
-        let request = CardQueueRequest(title: prompt, scope: scope, assignment: assignment, runner: runner)
+        let snapshot = roomSnapshot
+        var request = CardQueueRequest(title: prompt, scope: scope, assignment: assignment, runner: runner)
+        request.viewingPageID = activePageID
         let card = try await client.queueCard(request, in: id)
+        guard snapshot == roomSnapshot else { return }
         // The answer is the queued card: show it at once, before the room's `task` echo.
         // The room's `task` may already be here, and further along (claimed, finished): keep it.
         if let card, !tasks.contains(where: { $0.id == card.id }) {
             tasks.append(card)
+            updateActivity()
         }
     }
 

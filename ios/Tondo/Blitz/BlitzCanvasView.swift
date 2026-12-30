@@ -69,7 +69,13 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     var dockHeight: CGFloat = 52 {
         didSet { if oldValue != dockHeight { setNeedsLayout() } }
     }
-    private var automaticFit: (zoom: CGFloat, offset: CGPoint, area: CGRect)?
+    private struct PageFit {
+        let zoom: CGFloat
+        let offset: CGPoint
+        let area: CGRect
+        let renderZoom: CGFloat
+    }
+    private var automaticFit: PageFit?
     private var displayedPageID: String?
     private var fitCommand = 0
     private var drag: (id: String, origin: CGPoint, proposedOrigin: CGPoint)?
@@ -191,19 +197,22 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         // Never set `frame` on the transformed world layer: CA would derive a new
         // position from the transformed bounding box and undo the camera.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         world.bounds = CGRect(origin: .zero, size: bounds.size)
         world.position = .zero
         chrome.frame = bounds
+        CATransaction.commit()
         if !fitted, model.canvas != nil, displayedPageID == model.activePageID, !bounds.isEmpty {
             fitOrLand(model.pageFrames)
             rerenderVisible()
         } else if let last = automaticFit, last.area != unobscuredViewport,
-                  isAtPageFit, drag == nil, cameraAnimation == nil,
+                  isAtPageFit, drag == nil, !gestureActive || cameraAnimation?.refitting == true,
                   unobscuredViewport.height >= 120, !model.pageFrames.isEmpty {
             // Track the keyboard and rotation only while still at Fit. A
             // gesture or a saved camera always takes priority.
-            fit(model.pageFrames)
-            scheduleRelayout()
+            fit(model.pageFrames, resizing: true)
+            if cameraAnimation == nil { scheduleRelayout() }
         }
         applyTransform()
     }
@@ -220,6 +229,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
         }
         // The finger of a double-tap-and-drag zooms; it never also pans.
         if gesture is UIPanGestureRecognizer, oneFingerZoom != nil { return false }
+        if gesture is UIPinchGestureRecognizer, drag != nil || oneFingerZoom != nil { return false }
         // A finger landing stops a camera animation where it is, as in Maps.
         if gesture is UIPanGestureRecognizer || gesture is UIPinchGestureRecognizer || gesture is DoubleTapDragGesture {
             stopCameraAnimation()
@@ -507,12 +517,15 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: - Viewport
 
-    /// Screen density for the current zoom, in screen pixels per CSS pixel. Base
-    /// bitmaps cap this; tiles use it as is.
-    private var lod: CGFloat { zoom * UIScreen.main.scale }
+    /// Render pixels per CSS pixel. A temporary vertical fit can display
+    /// the existing raster smaller than its native size.
+    private var lod: CGFloat {
+        let renderZoom = isAtPageFit ? automaticFit?.renderZoom ?? zoom : zoom
+        return renderZoom * UIScreen.main.scale
+    }
 
     private var isAtPageFit: Bool {
-        automaticFit?.zoom == zoom && automaticFit?.offset == offset
+        cameraAnimation?.refitting == true || (automaticFit?.zoom == zoom && automaticFit?.offset == offset)
     }
 
     private func applyTransform() {
@@ -622,27 +635,39 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     private func toScreen(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x * zoom + offset.x, y: point.y * zoom + offset.y) }
     private func toWorld(_ point: CGPoint) -> CGPoint { CGPoint(x: (point.x - offset.x) / zoom, y: (point.y - offset.y) / zoom) }
 
-    private func fit(_ frames: [DesignFrame]) {
+    private func fit(_ frames: [DesignFrame], resizing: Bool = false) {
         guard bounds.width > 0 else { return }
+        let previous = resizing ? automaticFit : nil
+        stopCameraAnimation()
         fitted = true
         guard !frames.isEmpty else { zoom = 1; offset = CGPoint(x: 40, y: 80); applyTransform(); return }
         let minX = frames.map(\.x).min()!, minY = frames.map(\.y).min()!
         let maxX = frames.map { $0.x + $0.width }.max()!, maxY = frames.map { $0.y + $0.height }.max()!
         let viewport = unobscuredViewport
         let available = viewport.size
-        zoom = max(Self.minZoom, min(1, available.width / CGFloat(maxX - minX), available.height / CGFloat(maxY - minY)))
-        offset = CGPoint(x: viewport.midX - CGFloat(maxX + minX) * zoom / 2,
-                         y: viewport.midY - CGFloat(maxY + minY) * zoom / 2)
-        restOnPixels()
-        automaticFit = (zoom, offset, viewport)
+        let target = max(Self.minZoom, min(1, available.width / CGFloat(maxX - minX), available.height / CGFloat(maxY - minY)))
+        let center = CGPoint(x: viewport.midX, y: viewport.midY)
+        let origin = pixelAligned(CGPoint(x: center.x - CGFloat(maxX + minX) * target / 2,
+                                          y: center.y - CGFloat(maxY + minY) * target / 2))
+        // The composer and keyboard change the camera, not the design. Reuse
+        // the full-size fit's raster and pixel grid: repainting at a smaller
+        // Blitz scale can reflow text and snap borders inside the artwork.
+        let verticalResize = previous?.area.width == viewport.width
+        let renderZoom = verticalResize ? max(previous?.renderZoom ?? target, target) : target
+        automaticFit = PageFit(zoom: target, offset: origin, area: viewport, renderZoom: renderZoom)
+        if verticalResize, zoom != target || offset != origin {
+            animateCamera(zoom: target, offset: origin, pivot: center, refitting: true)
+            return
+        }
+        zoom = target
+        offset = origin
         applyTransform()
     }
 
-    /// Rest the camera offset on whole device pixels; with each frame layer snapped
-    /// at the same density, bitmaps are never resampled by a fraction of a pixel.
-    private func restOnPixels() {
+    /// Rest the camera offset on whole device pixels to avoid subpixel blur.
+    private func pixelAligned(_ point: CGPoint) -> CGPoint {
         let s = UIScreen.main.scale
-        offset = CGPoint(x: (offset.x * s).rounded() / s, y: (offset.y * s).rounded() / s)
+        return CGPoint(x: (point.x * s).rounded() / s, y: (point.y * s).rounded() / s)
     }
 
     /// Fit between the safe-area header and the measured Orbit composer.
@@ -658,8 +683,8 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     private func scheduleRelayout() {
         relayout?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.restOnPixels()
+            guard let self, !self.gestureActive else { return }
+            self.offset = self.pixelAligned(self.offset)
             self.applyTransform()
             self.rerenderVisible()
         }
@@ -941,8 +966,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
             if !fitted, let saved = model.savedCamera, saved.fitsPage != true {
                 fitted = true
                 zoom = max(Self.minZoom, min(Self.maxZoom, saved.zoom))
-                offset = saved.offset(in: bounds.size)
-                restOnPixels()
+                offset = pixelAligned(saved.offset(in: bounds.size))
                 applyTransform()
             } else {
                 fit(current)
@@ -951,7 +975,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
         }
         fitted = true
         (zoom, offset) = camera(fitting: CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height))
-        restOnPixels()
+        offset = pixelAligned(offset)
         applyTransform()
         DispatchQueue.main.async { [weak self] in
             if self?.model.flyToFrameID == id { self?.model.flyToFrameID = nil }
@@ -993,15 +1017,25 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
         let to: (zoom: CGFloat, offset: CGPoint)
         /// The screen point whose world point moves in a straight line (the finger, or the viewport's centre).
         let pivot: CGPoint
+        let refitting: Bool
         let start: CFTimeInterval
         static let duration: CFTimeInterval = 0.3
     }
 
     /// Glide to a camera: zoom moves geometrically and the world point under `pivot`
     /// linearly, so a zoom about the finger keeps that point under it all the way.
-    private func animateCamera(zoom newZoom: CGFloat, offset newOffset: CGPoint, pivot: CGPoint) {
+    private func animateCamera(zoom newZoom: CGFloat, offset newOffset: CGPoint, pivot: CGPoint, refitting: Bool = false) {
         stopCameraAnimation()
-        cameraAnimation = CameraAnimation(from: (zoom, offset), to: (newZoom, newOffset), pivot: pivot, start: CACurrentMediaTime())
+        relayout?.cancel()
+        if UIAccessibility.isReduceMotionEnabled {
+            zoom = newZoom
+            offset = pixelAligned(newOffset)
+            applyTransform()
+            scheduleRelayout()
+            return
+        }
+        cameraAnimation = CameraAnimation(from: (zoom, offset), to: (newZoom, newOffset), pivot: pivot,
+                                          refitting: refitting, start: CACurrentMediaTime())
         gestureActive = true
         let link = CADisplayLink(target: self, selector: #selector(cameraTick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -1012,6 +1046,13 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     @objc private func cameraTick(_ link: CADisplayLink) {
         guard let animation = cameraAnimation else { stopCameraAnimation(); return }
         let t = min(1, (CACurrentMediaTime() - animation.start) / CameraAnimation.duration)
+        if t >= 1 || UIAccessibility.isReduceMotionEnabled {
+            // Land exactly on the fit, so the next resize still recognises it.
+            (zoom, offset) = animation.to
+            stopCameraAnimation()
+            applyTransform()
+            return
+        }
         let eased = 1 - pow(1 - t, 3)
         let p = animation.pivot
         let w0 = CGPoint(x: (p.x - animation.from.offset.x) / animation.from.zoom, y: (p.y - animation.from.offset.y) / animation.from.zoom)
@@ -1020,7 +1061,6 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
         let w = CGPoint(x: w0.x + (w1.x - w0.x) * eased, y: w0.y + (w1.y - w0.y) * eased)
         offset = CGPoint(x: p.x - w.x * zoom, y: p.y - w.y * zoom)
         applyTransform()
-        if t >= 1 { stopCameraAnimation() }
     }
 
     /// Stop where the camera is now, and render it at its new density.
@@ -1111,7 +1151,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
             gesture.scale = 1
             offset = CGPoint(x: center.x - pinchAnchor.x * zoom, y: center.y - pinchAnchor.y * zoom)
             applyTransform()
-        case .ended, .cancelled:
+        case .ended, .cancelled, .failed:
             gestureActive = false
             #if DEBUG
             monitor.end()

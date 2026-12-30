@@ -47,9 +47,10 @@ public enum WorkingAgents {
         let unfinished = tasks.filter { $0.endedAt == nil && $0.failedAt == nil }.sorted { $0.startedAt < $1.startedAt }
         for task in unfinished where !task.agentName.isEmpty {
             guard !result.contains(where: { $0.name == task.agentName }) else { continue }
+            let step = task.orbitActivity?.last { $0.previous != true && $0.kind == "status" && !$0.text.isEmpty }
             result.append(WorkingAgent(id: "task:" + task.id, name: task.agentName,
                                        color: presences.first { $0.name == task.agentName }?.color ?? roles["tondo"]!.color,
-                                       status: task.status))
+                                       status: step?.text ?? task.status))
         }
         if result.isEmpty, let waiting = unfinished.last(where: { $0.agentName.isEmpty && now - $0.startedAt < startingWindowMS }) {
             let role = waitingRole(waiting)
