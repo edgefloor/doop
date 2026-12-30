@@ -15,7 +15,10 @@ import { isAgentsTask } from '../../shared/agentIdentity.ts'
 import { DEFAULT_ROLE_ID, normalizePipeline, roleName } from '../../shared/agents.ts'
 import { parseRunnerPick, runnerKey } from '../../shared/agentRunner.ts'
 import { broadcast, stored, emitEvent, kickResident, edit, logActivity, resolveActor } from './effects.ts'
-import { tasksNow, enqueueCards, onTasks } from './taskLog.ts'
+import { db } from '../db/index.ts'
+import * as persist from '../db/persist.ts'
+import { mustSave } from '../notSaved.ts'
+import { tasksNow, enqueueCards, onTasks, onWork, changeWork, claimedWork } from './taskLog.ts'
 import { pipelineOf, canvasRoster, stageAgent } from './routing.ts'
 
 /* ------------------------------------------------------------------ */
@@ -109,15 +112,13 @@ function planRetry(card: AgentTask): CardPlan {
     : { action: 'existing', card }
 }
 
-function startCardNow(canvasId: string, plan: CardPlan, from: string) {
+async function startCardNow(canvasId: string, plan: CardPlan, from: string) {
   const { card } = plan
   if (plan.action === 'existing') return card
   if (plan.action === 'retry') return retryCardNow(canvasId, card.id, from)
   const clean = card.status
   const pipeline = pipelineOf(card)
-  enqueueCards(canvasId, [card])
-  stored.saveTask(canvasId, card)
-  broadcast(canvasId, { type: 'task', task: card })
+  await queueCards(canvasId, [card])
   logActivity(
     canvasId,
     resolveActor({ name: from, kind: 'user' }),
@@ -126,6 +127,15 @@ function startCardNow(canvasId: string, plan: CardPlan, from: string) {
   /* the resident agents pick queued cards up instantly (no-op without a key) */
   kickResident(canvasId)
   return card
+}
+
+async function queueCards(canvasId: string, cards: AgentTask[]) {
+  if (db) await mustSave('db.insertCards', persist.insertCards(canvasId, cards))
+  enqueueCards(canvasId, cards)
+  for (const card of cards) {
+    if (!db) stored.saveTask(canvasId, card)
+    broadcast(canvasId, { type: 'task', task: card })
+  }
 }
 
 /** Publish a board card already committed by a durable integration job. */
@@ -183,7 +193,12 @@ function planRepoCardsNow(
   return wanted
 }
 
-function addRepoCardsNow(canvasId: string, input: RepoImportInput, from: string, fromUserId: string): AgentTask[] {
+async function addRepoCardsNow(
+  canvasId: string,
+  input: RepoImportInput,
+  from: string,
+  fromUserId: string,
+): Promise<AgentTask[]> {
   const wanted = planRepoCardsNow(canvasId, input)
   if (!wanted.length) return []
   const actor = resolveActor({ name: from, kind: 'user' })
@@ -205,11 +220,9 @@ function addRepoCardsNow(canvasId: string, input: RepoImportInput, from: string,
       kind: w.kind,
       payload: w.payload,
     }
-    stored.saveTask(canvasId, card)
-    broadcast(canvasId, { type: 'task', task: card })
     cards.push(card)
   })
-  enqueueCards(canvasId, cards)
+  await queueCards(canvasId, cards)
   if (cards.length) {
     const sketches = cards.filter((c) => c.kind === 'sketch').length
     const what = [
@@ -263,12 +276,12 @@ function outsideCardOfNow(
  * more from the queue, design systems first (each one grounds the screens of
  * its repo). Oldest first otherwise.
  */
-function takeOutsideRepoCardsNow(
+async function takeOutsideRepoCardsNow(
   canvasId: string,
   agent: Actor,
   userId: string | undefined,
   limit: number,
-): AgentTask[] {
+): Promise<AgentTask[]> {
   if (!userId) return []
   const list = tasksNow(canvasId)
   const held = list
@@ -286,16 +299,7 @@ function takeOutsideRepoCardsNow(
   const waiting = waitingOutsideCardsNow(canvasId, userId).sort(
     (a, b) => Number(b.kind === 'design-system') - Number(a.kind === 'design-system') || a.startedAt - b.startedAt,
   )
-  const claimed = waiting.slice(0, Math.max(0, limit - held.length))
-  for (const c of claimed) {
-    edit(c).agentName = agent.name
-    if (agent.agentKey) c.agentKey = agent.agentKey
-    else delete c.agentKey
-    c.color = colorFor(agent.name)
-    c.claimedAt = Date.now()
-    stored.saveTask(canvasId, c)
-    broadcast(canvasId, { type: 'task', task: c })
-  }
+  const claimed = await claimCards(canvasId, waiting.slice(0, Math.max(0, limit - held.length)), agent)
   if (claimed.length)
     logActivity(canvasId, agent, `took ${claimed.length} repo import card${claimed.length === 1 ? '' : 's'}`)
   return [...held, ...claimed]
@@ -304,14 +308,15 @@ function takeOutsideRepoCardsNow(
 /** `userId` connected a Orbit plan and imported again: the cards they
  *  queued that still wait for their own agent go to the Orbit instead.
  *  Cards an agent already holds, and other people's, stay. Returns how many moved. */
-function handRepoCardsToTondoNow(canvasId: string, connectionId: string, userId: string): number {
+async function handRepoCardsToTondoNow(canvasId: string, connectionId: string, userId: string): Promise<number> {
   const moved = waitingOutsideCardsNow(canvasId, userId).filter((c) => c.payload?.connectionId === connectionId)
-  for (const c of moved) {
-    const { outside: _outside, ...payload } = c.payload!
-    edit(c).payload = payload
-    stored.saveTask(canvasId, c)
-    broadcast(canvasId, { type: 'task', task: c })
-  }
+  await changeWork(
+    canvasId,
+    moved.map((card) => {
+      const { outside: _outside, ...payload } = card.payload!
+      return { card, patch: { payload } }
+    }),
+  )
   if (moved.length) kickResident(canvasId)
   return moved.length
 }
@@ -320,13 +325,13 @@ function handRepoCardsToTondoNow(canvasId: string, connectionId: string, userId:
  *  stage is invisible here — that is what keeps a pipeline in order. */
 /** `runner` (a `runnerKey`) narrows the claim to cards sent to one
  *  connection; unset takes them all. */
-function takeQueuedCardsForNow(
+async function takeQueuedCardsForNow(
   canvasId: string,
   agentName: string,
   payer?: string,
   runner?: string,
   cardId?: string,
-): AgentTask[] {
+): Promise<AgentTask[]> {
   const roster = canvasRoster(canvasId)
   const pending = tasksNow(canvasId).filter(
     (t) =>
@@ -340,19 +345,28 @@ function takeQueuedCardsForNow(
       (payer === undefined || (t.queuedByUserId ?? '') === payer) &&
       (runner === undefined || runnerKey(t.runner) === runner),
   )
-  for (const c of pending) {
-    edit(c).agentName = agentName
-    c.color = colorFor(agentName)
-    c.claimedAt = Date.now()
-    stored.saveTask(canvasId, c)
-    broadcast(canvasId, { type: 'task', task: c })
+  return claimCards(canvasId, pending, { name: agentName })
+}
+
+async function claimCards(canvasId: string, pending: AgentTask[], agent: Pick<Actor, 'name' | 'agentKey'>) {
+  if (!pending.length) return []
+  const claim = { agentName: agent.name, agentKey: agent.agentKey, color: colorFor(agent.name), claimedAt: Date.now() }
+  if (db) {
+    const rows = await mustSave('db.claimCards', persist.claimCards(canvasId, pending, claim))
+    pending = claimedWork(tasksNow(canvasId), pending, rows)
+  }
+  for (const card of pending) {
+    Object.assign(edit(card), claim)
+    if (!agent.agentKey) delete card.agentKey
+    if (!db) stored.saveTask(canvasId, card)
+    broadcast(canvasId, { type: 'task', task: card })
   }
   return pending
 }
 
 /** An agent finished its stage: hand the card to the next agent in the
  *  pipeline, or complete it if that was the last one. */
-function advanceCardNow(canvasId: string, cardId: string, by: Actor): AgentTask | undefined {
+async function advanceCardNow(canvasId: string, cardId: string, by: Actor): Promise<AgentTask | undefined> {
   const card = tasksNow(canvasId).find((t) => t.id === cardId && t.queuedBy)
   /* a card stopped while its run went on stays stopped */
   if (!card || card.endedAt || card.failedAt) return card
@@ -360,28 +374,23 @@ function advanceCardNow(canvasId: string, cardId: string, by: Actor): AgentTask 
   const next = (card.stage ?? 0) + 1
   if (next >= pipeline.length) return completeCardNow(canvasId, cardId)
 
-  edit(card).stage = next
-  card.agentName = ''
-  delete card.claimedAt
-  delete card.failedAt
-  delete card.failureReason
-  stored.saveTask(canvasId, card)
-  broadcast(canvasId, { type: 'task', task: card })
+  await changeWork(canvasId, [
+    {
+      card,
+      patch: { stage: next, agentName: '', claimedAt: undefined, failedAt: undefined, failureReason: undefined },
+    },
+  ])
   logActivity(canvasId, by, `handed “${card.status}” to ${roleName(pipeline[next], canvasRoster(canvasId))}`)
   kickResident(canvasId)
   return card
 }
 
-function completeCardNow(canvasId: string, cardId: string): AgentTask | undefined {
+async function completeCardNow(canvasId: string, cardId: string): Promise<AgentTask | undefined> {
   const card = tasksNow(canvasId).find((t) => t.id === cardId && t.queuedBy)
   if (!card || card.endedAt) return card
-  edit(card).endedAt = Date.now()
-  // A clarification may have no touched frames. Keep the original page for
-  // replies, dropping the one-task references and the duplicate scope.
-  if (card.context?.viewingPageId) card.context = { viewingPageId: card.context.viewingPageId }
-  else delete card.context
-  stored.saveTask(canvasId, card)
-  broadcast(canvasId, { type: 'task', task: card })
+  // Keep the original page for replies, dropping one-task references and scope.
+  const context = card.context?.viewingPageId ? { viewingPageId: card.context.viewingPageId } : undefined
+  await changeWork(canvasId, [{ card, patch: { endedAt: Date.now(), context } }])
   emitEvent(canvasId, { type: 'task.completed', task: card })
   return card
 }
@@ -389,13 +398,10 @@ function completeCardNow(canvasId: string, cardId: string): AgentTask | undefine
 /** An unsuccessful card stays paused until a human explicitly retries it.
  *  Failing it again before that retry changes nothing — the first reason
  *  stands, and the failure is announced once. */
-function failCardNow(canvasId: string, cardId: string, reason: string): AgentTask | undefined {
+async function failCardNow(canvasId: string, cardId: string, reason: string): Promise<AgentTask | undefined> {
   const card = tasksNow(canvasId).find((t) => t.id === cardId && t.queuedBy)
   if (!card || card.endedAt || card.failedAt) return card
-  edit(card).failedAt = Date.now()
-  card.failureReason = reason
-  stored.saveTask(canvasId, card)
-  broadcast(canvasId, { type: 'task', task: card })
+  await changeWork(canvasId, [{ card, patch: { failedAt: Date.now(), failureReason: reason } }])
   emitEvent(canvasId, { type: 'task.failed', task: card, reason })
   /* a run whose every card is now failed lets go of its model call at once */
   kickResident(canvasId, 'onCardStopped')
@@ -404,25 +410,30 @@ function failCardNow(canvasId: string, cardId: string, reason: string): AgentTas
 
 /** A person stops a card, waiting or mid-run. It pauses like any failed card,
  *  so Retry starts it over. */
-function stopCardNow(canvasId: string, cardId: string, by: string): AgentTask | undefined {
+async function stopCardNow(canvasId: string, cardId: string, by: string): Promise<AgentTask | undefined> {
   const card = tasksNow(canvasId).find((t) => t.id === cardId && t.queuedBy)
   if (!card || card.endedAt || card.failedAt) return card
-  failCardNow(canvasId, cardId, `Stopped by ${by}.`)
+  await failCardNow(canvasId, cardId, `Stopped by ${by}.`)
   logActivity(canvasId, resolveActor({ name: by, kind: 'user' }), `stopped a card: “${card.status}”`)
   return card
 }
 
-function retryCardNow(canvasId: string, cardId: string, by: string): AgentTask | undefined {
+async function retryCardNow(canvasId: string, cardId: string, by: string): Promise<AgentTask | undefined> {
   const card = tasksNow(canvasId).find((t) => t.id === cardId && t.queuedBy)
   if (!card || card.endedAt) return card
   if (!card.failedAt) return card
-  edit(card).agentName = ''
-  delete card.agentKey
-  delete card.claimedAt
-  delete card.failedAt
-  delete card.failureReason
-  stored.saveTask(canvasId, card)
-  broadcast(canvasId, { type: 'task', task: card })
+  await changeWork(canvasId, [
+    {
+      card,
+      patch: {
+        agentName: '',
+        agentKey: undefined,
+        claimedAt: undefined,
+        failedAt: undefined,
+        failureReason: undefined,
+      },
+    },
+  ])
   logActivity(canvasId, resolveActor({ name: by, kind: 'user' }), `retried a card: “${card.status}”`)
   kickResident(canvasId)
   return card
@@ -437,18 +448,20 @@ function planSubmissionNow(canvasId: string, from: string, input: CardSubmission
   return planQueuedCardNow(canvasId, title, from, agents, attachments, userId, scope, runner, context)
 }
 
-export const planSubmission = onTasks(planSubmissionNow)
+export const planSubmission = onWork(async (...args: Parameters<typeof planSubmissionNow>) =>
+  planSubmissionNow(...args),
+)
 
-/** Recheck and start synchronously. A concurrent send or Retry may have won while
+/** Recheck and start in canvas order. A concurrent send or Retry may have won while
  *  the allowance was being checked. Only retry the specific failure we saw. */
-export const startSubmission = onTasks(
-  (
+export const startSubmission = onWork(
+  async (
     canvasId: string,
     from: string,
     input: CardSubmission,
     approved: Exclude<CardPlan, { action: 'existing' }>,
     sender?: string,
-  ): CardPlan | undefined => {
+  ): Promise<CardPlan | undefined> => {
     const current = planSubmissionNow(canvasId, from, input)
     if (!current || current.action === 'existing') return current
     if (
@@ -457,26 +470,26 @@ export const startSubmission = onTasks(
     )
       return { action: 'existing', card: approved.card }
     if (approved.action === 'queue' && current.action === 'retry') return { action: 'existing', card: current.card }
+    await startCardNow(canvasId, current, from)
     markInteractive(current.card, sender)
-    startCardNow(canvasId, current, from)
     return current
   },
 )
 
-export const addQueuedCard = onTasks((...args: Parameters<typeof planQueuedCardNow>) => {
+export const addQueuedCard = onWork(async (...args: Parameters<typeof planQueuedCardNow>) => {
   const plan = planQueuedCardNow(...args)
   return plan && startCardNow(args[0], plan, args[2])
 })
 export const publishQueuedCard = onTasks(publishQueuedCardNow)
 export const planRepoCards = onTasks(planRepoCardsNow)
-export const addRepoCards = onTasks(addRepoCardsNow)
+export const addRepoCards = onWork(addRepoCardsNow)
 export const waitingOutsideCards = onTasks(waitingOutsideCardsNow)
 export const outsideCardOf = onTasks(outsideCardOfNow)
-export const takeOutsideRepoCards = onTasks(takeOutsideRepoCardsNow)
-export const handRepoCardsToTondo = onTasks(handRepoCardsToTondoNow)
-export const takeQueuedCardsFor = onTasks(takeQueuedCardsForNow)
-export const advanceCard = onTasks(advanceCardNow)
-export const completeCard = onTasks(completeCardNow)
-export const failCard = onTasks(failCardNow)
-export const stopCard = onTasks(stopCardNow)
-export const retryCard = onTasks(retryCardNow)
+export const takeOutsideRepoCards = onWork(takeOutsideRepoCardsNow)
+export const handRepoCardsToTondo = onWork(handRepoCardsToTondoNow)
+export const takeQueuedCardsFor = onWork(takeQueuedCardsForNow)
+export const advanceCard = onWork(advanceCardNow)
+export const completeCard = onWork(completeCardNow)
+export const failCard = onWork(failCardNow)
+export const stopCard = onWork(stopCardNow)
+export const retryCard = onWork(retryCardNow)

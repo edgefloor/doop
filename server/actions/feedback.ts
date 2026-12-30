@@ -7,7 +7,10 @@ import { runnerKey, type RunnerPick } from '../../shared/agentRunner.ts'
 import type { Actor, TaskFeedback } from '../../shared/types.ts'
 import { broadcast, stored, kickResident, edit, logActivity, resolveActor } from './effects.ts'
 import { captureDecision } from './memory.ts'
-import { tasksNow, feedbackNow, onTasks, prependFeedback } from './taskLog.ts'
+import { db } from '../db/index.ts'
+import * as persist from '../db/persist.ts'
+import { mustSave } from '../notSaved.ts'
+import { tasksNow, feedbackNow, onTasks, prependFeedback, onWork, changeWork, claimedWork } from './taskLog.ts'
 import { canvasRoster, addressee } from './routing.ts'
 
 /** Feedback runs on what the task it answers ran on, so a reply to a card
@@ -32,13 +35,13 @@ export function feedbackFor(
   return f.agentKey === agentKeyOf(agent) || !awaitingOwner(f, now)
 }
 
-function addTaskFeedbackNow(
+async function addTaskFeedbackNow(
   canvasId: string,
   taskId: string,
   from: string,
   text: string,
   fromUserId?: string,
-): TaskFeedback | undefined {
+): Promise<TaskFeedback | undefined> {
   const clean = text.trim()
   if (!clean) return undefined
   const task = tasksNow(canvasId).find((t) => t.id === taskId)
@@ -59,9 +62,10 @@ function addTaskFeedbackNow(
     text: clean,
     at: Date.now(),
   }
+  if (db) await mustSave('db.insertFeedback', persist.insertFeedback(fb))
   markInteractive(fb, fromUserId)
   prependFeedback(canvasId, fb)
-  stored.saveFeedback(fb)
+  if (!db) stored.saveFeedback(fb)
   broadcast(canvasId, { type: 'feedback', feedback: fb })
   /* resident Tondo agent picks feedback up instantly (no-op without an API
      key). Dynamic import: resident depends on this module. Feedback on an
@@ -101,6 +105,7 @@ function openFeedbackForNow(
   return feedbackNow(canvasId).filter(
     (f) =>
       !f.deliveredAt &&
+      !f.completedAt &&
       !f.failedAt &&
       feedbackFor(f, agent, roster, now) &&
       (payer === undefined || (f.fromUserId ?? '') === payer) &&
@@ -117,7 +122,7 @@ function takeFeedbackForNow(
   agent: Pick<Actor, 'name' | 'agentKey'>,
   payer?: string,
   runner?: string,
-): TaskFeedback[] {
+): Promise<TaskFeedback[]> {
   return claimFeedback(canvasId, agent, false, payer, runner)
 }
 
@@ -129,28 +134,32 @@ function takeResidentFeedbackForNow(
   payer?: string,
   runner?: string,
   feedbackId?: string,
-): TaskFeedback[] {
+): Promise<TaskFeedback[]> {
   return claimFeedback(canvasId, { name: agentName }, true, payer, runner, feedbackId)
 }
 
 /** `runner` (a `runnerKey`) narrows the claim to one connection, since a run
  *  calls one model. */
-function claimFeedback(
+async function claimFeedback(
   canvasId: string,
   agent: Pick<Actor, 'name' | 'agentKey'>,
   resident: boolean,
   payer?: string,
   runner?: string,
   feedbackId?: string,
-): TaskFeedback[] {
-  const pending = openFeedbackForNow(canvasId, agent, payer, runner).filter(
+): Promise<TaskFeedback[]> {
+  let pending = openFeedbackForNow(canvasId, agent, payer, runner).filter(
     (f) => feedbackId === undefined || f.id === feedbackId,
   )
+  if (!pending.length) return []
+  const claim = { deliveredAt: Date.now(), claimedBy: agent.name, claimedByResident: resident }
+  if (db) {
+    const rows = await mustSave('db.claimFeedback', persist.claimFeedback(canvasId, pending, claim))
+    pending = claimedWork(feedbackNow(canvasId), pending, rows)
+  }
   for (const f of pending) {
-    edit(f).deliveredAt = Date.now()
-    f.claimedBy = agent.name
-    f.claimedByResident = resident
-    stored.saveFeedback(f)
+    Object.assign(edit(f), claim)
+    if (!db) stored.saveFeedback(f)
     broadcast(canvasId, { type: 'feedback', feedback: f }) // clients flip the entry to "picked up"
   }
   return pending
@@ -161,24 +170,25 @@ function feedbackOn(canvasId: string, feedbackId: string): TaskFeedback | undefi
   return feedbackNow(canvasId).find((f) => f.id === feedbackId)
 }
 
-function failTaskFeedbackNow(canvasId: string, feedbackId: string, reason: string): TaskFeedback | undefined {
+async function failTaskFeedbackNow(
+  canvasId: string,
+  feedbackId: string,
+  reason: string,
+): Promise<TaskFeedback | undefined> {
   const feedback = feedbackOn(canvasId, feedbackId)
   if (!feedback) return undefined
-  edit(feedback).failedAt = Date.now()
-  feedback.failureReason = reason
-  stored.saveFeedback(feedback)
-  broadcast(canvasId, { type: 'feedback', feedback })
+  if (feedback.completedAt || feedback.failedAt) return feedback
+  await changeWork(canvasId, [{ feedback, patch: { failedAt: Date.now(), failureReason: reason } }])
   return feedback
 }
 
-function completeTaskFeedbackNow(canvasId: string, feedbackId: string): TaskFeedback | undefined {
+async function completeTaskFeedbackNow(canvasId: string, feedbackId: string): Promise<TaskFeedback | undefined> {
   const feedback = feedbackOn(canvasId, feedbackId)
   if (!feedback) return undefined
-  edit(feedback).completedAt = Date.now()
-  delete feedback.failedAt
-  delete feedback.failureReason
-  stored.saveFeedback(feedback)
-  broadcast(canvasId, { type: 'feedback', feedback })
+  if (feedback.completedAt) return feedback
+  await changeWork(canvasId, [
+    { feedback, patch: { completedAt: Date.now(), failedAt: undefined, failureReason: undefined } },
+  ])
   /* addressed feedback is a settled design decision — capture it into Memory */
   captureDecision(canvasId, {
     text: feedback.text,
@@ -189,33 +199,38 @@ function completeTaskFeedbackNow(canvasId: string, feedbackId: string): TaskFeed
   return feedback
 }
 
-function retryTaskFeedbackNow(
+async function retryTaskFeedbackNow(
   canvasId: string,
   feedbackId: string,
   by: string,
   sender?: string,
-): TaskFeedback | undefined {
+): Promise<TaskFeedback | undefined> {
   const feedback = feedbackOn(canvasId, feedbackId)
   if (!feedback) return undefined
   if (!feedback.failedAt) return feedback
+  await changeWork(canvasId, [
+    {
+      feedback,
+      patch: {
+        deliveredAt: undefined,
+        claimedBy: undefined,
+        claimedByResident: undefined,
+        completedAt: undefined,
+        failedAt: undefined,
+        failureReason: undefined,
+      },
+    },
+  ])
   markInteractive(feedback, sender)
-  edit(feedback)
-  delete feedback.deliveredAt
-  delete feedback.claimedBy
-  delete feedback.completedAt
-  delete feedback.failedAt
-  delete feedback.failureReason
-  stored.saveFeedback(feedback)
-  broadcast(canvasId, { type: 'feedback', feedback })
   logActivity(canvasId, resolveActor({ name: by, kind: 'user' }), 'retried agent feedback')
   kickResident(canvasId)
   return feedback
 }
 
-export const addTaskFeedback = onTasks(addTaskFeedbackNow)
+export const addTaskFeedback = onWork(addTaskFeedbackNow)
 export const openFeedbackFor = onTasks(openFeedbackForNow)
-export const takeFeedbackFor = onTasks(takeFeedbackForNow)
-export const takeResidentFeedbackFor = onTasks(takeResidentFeedbackForNow)
-export const failTaskFeedback = onTasks(failTaskFeedbackNow)
-export const completeTaskFeedback = onTasks(completeTaskFeedbackNow)
-export const retryTaskFeedback = onTasks(retryTaskFeedbackNow)
+export const takeFeedbackFor = onWork(takeFeedbackForNow)
+export const takeResidentFeedbackFor = onWork(takeResidentFeedbackForNow)
+export const failTaskFeedback = onWork(failTaskFeedbackNow)
+export const completeTaskFeedback = onWork(completeTaskFeedbackNow)
+export const retryTaskFeedback = onWork(retryTaskFeedbackNow)

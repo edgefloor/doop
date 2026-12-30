@@ -877,8 +877,8 @@ function repoCardFields(kind: string | null, payload: string | null): Pick<Agent
   }
 }
 
-export function saveTask(canvasId: string, task: AgentTask) {
-  const row = {
+function taskRow(canvasId: string, task: AgentTask) {
+  return {
     id: task.id,
     canvasId,
     agentName: task.agentName,
@@ -907,6 +907,10 @@ export function saveTask(canvasId: string, task: AgentTask) {
     reply: task.reply ?? null,
     ranOn: task.ranOn ?? null,
   }
+}
+
+export function saveTask(canvasId: string, task: AgentTask) {
+  const row = taskRow(canvasId, task)
   const write = () =>
     db
       .insert(t.tasks)
@@ -943,8 +947,8 @@ export function saveTask(canvasId: string, task: AgentTask) {
   queueRowWrite(t.tasks, task.id, canvasId, write)
 }
 
-export function saveFeedback(fb: TaskFeedback) {
-  const row = {
+function feedbackRow(fb: TaskFeedback) {
+  return {
     id: fb.id,
     taskId: fb.taskId,
     canvasId: fb.canvasId,
@@ -965,6 +969,10 @@ export function saveFeedback(fb: TaskFeedback) {
     reply: fb.reply ?? null,
     ranOn: fb.ranOn ?? null,
   }
+}
+
+export function saveFeedback(fb: TaskFeedback) {
+  const row = feedbackRow(fb)
   const write = () =>
     db
       .insert(t.feedback)
@@ -988,6 +996,209 @@ export function saveFeedback(fb: TaskFeedback) {
         },
       })
   queueRowWrite(t.feedback, fb.id, fb.canvasId, write)
+}
+
+/** New work is insert-only. Even an id collision must never replace somebody else's work. */
+export async function insertCards(canvasId: string, cards: AgentTask[]) {
+  await db.insert(t.tasks).values(cards.map((card) => taskRow(canvasId, card)))
+}
+
+export async function insertFeedback(item: TaskFeedback) {
+  await db.insert(t.feedback).values(feedbackRow(item))
+}
+
+/** Frame edits run synchronously. A late save of a jump target must never undo a claim,
+ *  reply, stop or completion. */
+export function saveCardFrames(canvasId: string, card: AgentTask) {
+  const frameIds = card.frameIds?.join(',') ?? null
+  queueRowWrite(t.tasks, card.id, canvasId, () =>
+    db
+      .update(t.tasks)
+      .set({ frameIds })
+      .where(and(eq(t.tasks.canvasId, canvasId), eq(t.tasks.id, card.id))),
+  )
+}
+
+function sameCard(canvasId: string, card: AgentTask, failingWith?: string) {
+  const c = t.tasks
+  return and(
+    eq(c.canvasId, canvasId),
+    eq(c.id, card.id),
+    isNotNull(c.queuedBy),
+    isNull(c.endedAt),
+    eq(c.agentName, card.agentName),
+    sql`${c.stage} is not distinct from ${card.stage ?? null}`,
+    sql`${c.claimedAt} is not distinct from ${card.claimedAt ?? null}`,
+    // Slack and Linear cancel the card in their session transaction before
+    // publishing the same failure through failCard.
+    or(
+      sql`${c.failedAt} is not distinct from ${card.failedAt ?? null}`,
+      failingWith ? eq(c.failureReason, failingWith) : undefined,
+    ),
+    sql`${c.payload} is not distinct from ${card.payload ? JSON.stringify(card.payload) : null}`,
+  )
+}
+
+function sameFeedback(canvasId: string, item: TaskFeedback) {
+  const f = t.feedback
+  return and(
+    eq(f.canvasId, canvasId),
+    eq(f.id, item.id),
+    isNull(f.completedAt),
+    sql`${f.deliveredAt} is not distinct from ${item.deliveredAt ?? null}`,
+    sql`${f.failedAt} is not distinct from ${item.failedAt ?? null}`,
+  )
+}
+
+/** A conditional UPDATE is the arbiter, even if another server has the same
+ *  waiting work in memory. Only the returned rows belong to this caller. */
+export async function claimCards(
+  canvasId: string,
+  cards: AgentTask[],
+  claim: Pick<AgentTask, 'agentName' | 'agentKey' | 'color'> & { claimedAt: number },
+) {
+  if (!cards.length) return { won: new Set<string>(), changed: [] }
+  const c = t.tasks
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .update(c)
+      .set({ ...claim, agentKey: claim.agentKey ?? null })
+      .where(
+        and(
+          eq(c.agentName, ''),
+          isNull(c.claimedAt),
+          isNull(c.failedAt),
+          or(...cards.map((card) => sameCard(canvasId, card))),
+        ),
+      )
+      .returning({ id: c.id })
+    const won = new Set(rows.map((row) => row.id))
+    const missed = cards.filter((item) => !won.has(item.id)).map((item) => item.id)
+    const changed = missed.length
+      ? await tx
+          .select(taskColumns)
+          .from(c)
+          .where(and(eq(c.canvasId, canvasId), inArray(c.id, missed)))
+      : []
+    return { won, changed: changed.map(taskFromRow) }
+  })
+}
+
+export async function claimFeedback(
+  canvasId: string,
+  items: TaskFeedback[],
+  claim: Required<Pick<TaskFeedback, 'deliveredAt' | 'claimedBy' | 'claimedByResident'>>,
+) {
+  const f = t.feedback
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .update(f)
+      .set(claim)
+      .where(
+        and(
+          eq(f.canvasId, canvasId),
+          inArray(
+            f.id,
+            items.map((item) => item.id),
+          ),
+          isNull(f.deliveredAt),
+          isNull(f.failedAt),
+          isNull(f.completedAt),
+        ),
+      )
+      .returning({ id: f.id })
+    const won = new Set(rows.map((row) => row.id))
+    const missed = items.filter((item) => !won.has(item.id)).map((item) => item.id)
+    const changed = missed.length
+      ? await tx
+          .select(feedbackColumns)
+          .from(f)
+          .where(and(eq(f.canvasId, canvasId), inArray(f.id, missed)))
+      : []
+    return { won, changed: changed.map(feedbackFromRow) }
+  })
+}
+
+type CardChange = Partial<
+  Pick<
+    AgentTask,
+    | 'stage'
+    | 'agentName'
+    | 'agentKey'
+    | 'claimedAt'
+    | 'payload'
+    | 'failedAt'
+    | 'failureReason'
+    | 'endedAt'
+    | 'context'
+    | 'reply'
+    | 'ranOn'
+  >
+>
+type FeedbackChange = Partial<
+  Pick<
+    TaskFeedback,
+    'deliveredAt' | 'claimedBy' | 'claimedByResident' | 'failedAt' | 'failureReason' | 'completedAt' | 'reply' | 'ranOn'
+  >
+>
+export type WorkChange = { card: AgentTask; patch: CardChange } | { feedback: TaskFeedback; patch: FeedbackChange }
+
+/** Write only lifecycle fields. An active run can still be writing frame ids, guidance
+ *  and checkpoints. Never revive work a different attempt has already settled. */
+export async function updateWork(canvasId: string, changes: WorkChange[]) {
+  await db.transaction(async (tx) => {
+    for (const change of changes) {
+      if ('card' in change) {
+        const { card, patch } = change
+        const row = taskRow(canvasId, { ...card, ...patch })
+        const [saved] = await tx
+          .update(t.tasks)
+          .set({
+            stage: row.stage,
+            agentName: row.agentName,
+            agentKey: row.agentKey,
+            claimedAt: row.claimedAt,
+            payload: row.payload,
+            failedAt: patch.failedAt ? sql`coalesce(${t.tasks.failedAt}, ${patch.failedAt})` : row.failedAt,
+            failureReason: row.failureReason,
+            endedAt: row.endedAt,
+            orbitContext: row.orbitContext,
+            orbitActivity: row.orbitActivity,
+            ...('reply' in patch && { reply: row.reply, ranOn: row.ranOn }),
+            ...((row.endedAt || row.stage !== (card.stage ?? null) || (row.failedAt && !pendingRecovery.has(card))) && {
+              orbitCheckpoint: null,
+              orbitPhase: null,
+            }),
+          })
+          .where(sameCard(canvasId, card, patch.failedAt ? patch.failureReason : undefined))
+          .returning({ failedAt: t.tasks.failedAt })
+        if (!saved) throw new Error('Card changed before it could be saved')
+        if (patch.failedAt && saved.failedAt) change.patch = { ...patch, failedAt: saved.failedAt }
+      } else {
+        const { feedback, patch } = change
+        const row = feedbackRow({ ...feedback, ...patch })
+        const [saved] = await tx
+          .update(t.feedback)
+          .set({
+            deliveredAt: row.deliveredAt,
+            claimedBy: row.claimedBy,
+            claimedByResident: row.claimedByResident,
+            failedAt: row.failedAt,
+            failureReason: row.failureReason,
+            completedAt: row.completedAt,
+            orbitActivity: row.orbitActivity,
+            ...('reply' in patch && { reply: row.reply, ranOn: row.ranOn }),
+            ...((row.completedAt || (row.failedAt && !pendingRecovery.has(feedback))) && {
+              orbitCheckpoint: null,
+              orbitPhase: null,
+            }),
+          })
+          .where(sameFeedback(canvasId, feedback))
+          .returning({ id: t.feedback.id })
+        if (!saved) throw new Error('Feedback changed before it could be saved')
+      }
+    }
+  })
 }
 
 /* Agent tasks and their feedback are read per canvas when it opens or is asked about (server/actions/taskLog.ts), never
@@ -1213,7 +1424,12 @@ export async function canvasesWithWaitingFeedback(canvasIds: readonly string[]):
     .selectDistinct({ canvasId: t.feedback.canvasId })
     .from(t.feedback)
     .where(
-      and(isNull(t.feedback.deliveredAt), isNull(t.feedback.failedAt), inArray(t.feedback.canvasId, [...canvasIds])),
+      and(
+        isNull(t.feedback.deliveredAt),
+        isNull(t.feedback.failedAt),
+        isNull(t.feedback.completedAt),
+        inArray(t.feedback.canvasId, [...canvasIds]),
+      ),
     )
   return new Set(rows.map((row) => row.canvasId))
 }

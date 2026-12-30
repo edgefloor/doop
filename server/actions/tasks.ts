@@ -5,7 +5,10 @@ import { isJobWorker } from '../../shared/agents.ts'
 import { afterCommit } from '../journal.ts'
 import type { Actor, AgentTask, Frame } from '../../shared/types.ts'
 import { agentTouch, broadcast, stored, edit, logActivity, resolveActor } from './effects.ts'
-import { tasksNow, feedbackNow, onTasks, prependTask } from './taskLog.ts'
+import { db } from '../db/index.ts'
+import * as persist from '../db/persist.ts'
+import { NotSaved } from '../notSaved.ts'
+import { tasksNow, feedbackNow, onTasks, prependTask, onWork, changeWork } from './taskLog.ts'
 
 /* A silent MCP agent may still be thinking. Only a timeout can leave a
    resumable status, and only while its task is still in the canvas log. */
@@ -172,7 +175,7 @@ const MAX_REPLY_CHARS = 4000
 /** Keep a run's closing words on the cards and feedback it worked on, with the
  *  label of the model it ran on: the agent's answer in the Agents tab's chat.
  *  A later stage of a pipeline card replaces its earlier stage's answer. */
-function recordWorkReplyNow(
+async function recordWorkReplyNow(
   canvasId: string,
   work: { cardIds: string[]; feedbackIds: string[] },
   text: string,
@@ -181,18 +184,15 @@ function recordWorkReplyNow(
   const clean = text.trim()
   if (!clean) return
   const reply = clean.length > MAX_REPLY_CHARS ? `${clean.slice(0, MAX_REPLY_CHARS - 1)}…` : clean
-  for (const task of tasksNow(canvasId)) {
-    if (!work.cardIds.includes(task.id)) continue
-    Object.assign(edit(task), { reply, ranOn })
-    stored.saveTask(canvasId, task)
-    broadcast(canvasId, { type: 'task', task })
-  }
-  for (const feedback of feedbackNow(canvasId)) {
-    if (!work.feedbackIds.includes(feedback.id)) continue
-    Object.assign(edit(feedback), { reply, ranOn })
-    stored.saveFeedback(feedback)
-    broadcast(canvasId, { type: 'feedback', feedback })
-  }
+  const patch = { reply, ranOn }
+  await changeWork(canvasId, [
+    ...tasksNow(canvasId)
+      .filter((card) => work.cardIds.includes(card.id) && !card.endedAt && !card.failedAt)
+      .map((card) => ({ card, patch })),
+    ...feedbackNow(canvasId)
+      .filter((feedback) => work.feedbackIds.includes(feedback.id) && !feedback.completedAt && !feedback.failedAt)
+      .map((feedback) => ({ feedback, patch })),
+  ])
 }
 
 /** True if the agent has an explicitly announced (non-auto) task open. */
@@ -253,7 +253,8 @@ export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork) {
 
 function noteFrame(canvasId: string, task: AgentTask, frameId: string) {
   task.frameIds = [...(task.frameIds ?? []).filter((id) => id !== frameId), frameId].slice(-TASK_FRAMES_CAP)
-  stored.saveTask(canvasId, task)
+  if (db && task.queuedBy) afterCommit(() => persist.saveCardFrames(canvasId, task))
+  else stored.saveTask(canvasId, task)
   broadcast(canvasId, { type: 'task', task })
 }
 
@@ -268,17 +269,17 @@ export function endAutoTask(canvasId: string, actor: Actor) {
 
 /** Close an agent's open tasks, e.g. when its presence expires. Only that
  *  agent's: another one sharing its name keeps working. */
-function endAgentTasksNow(canvasId: string, agent: Pick<Actor, 'name' | 'agentKey'>, lastSeen?: number) {
+async function endAgentTasksNow(canvasId: string, agent: Pick<Actor, 'name' | 'agentKey'>, lastSeen?: number) {
   const agentName = agent.name
+  const interrupted: AgentTask[] = []
   for (const t of tasksNow(canvasId)) {
     if (isAgentsTask(t, agent) && !t.endedAt) {
-      if (t.queuedBy && t.failedAt) continue
-      edit(t)
       if (t.queuedBy) {
-        /* Interrupted cards pause for a human decision; never auto-retry. */
-        t.failedAt = Date.now()
-        t.failureReason = `${agentName} disconnected before finishing. Retry when you are ready.`
-      } else if (isJobWorker(t.agentName)) {
+        if (!t.failedAt) interrupted.push(t)
+        continue
+      }
+      edit(t)
+      if (isJobWorker(t.agentName)) {
         /* a job that went silent past the presence window has stalled */
         failJob(t, Date.now(), 'a stalled job')
       } else {
@@ -290,6 +291,21 @@ function endAgentTasksNow(canvasId: string, agent: Pick<Actor, 'name' | 'agentKe
       broadcast(canvasId, { type: 'task', task: t })
     }
   }
+  if (interrupted.length) {
+    const patch = {
+      failedAt: Date.now(),
+      failureReason: `${agentName} disconnected before finishing. Retry when you are ready.`,
+    }
+    try {
+      await changeWork(
+        canvasId,
+        interrupted.map((card) => ({ card, patch })),
+      )
+    } catch (error) {
+      // Presence expiry has no waiting caller. mustSave already reported a refused write.
+      if (!(error instanceof NotSaved)) throw error
+    }
+  }
 }
 
 export const setAgentStatus = onTasks(setAgentStatusNow)
@@ -297,6 +313,6 @@ export const startProgressTask = onTasks(startProgressTaskNow)
 export const advanceProgressTask = onTasks(advanceProgressTaskNow)
 export const finishProgressTask = onTasks(finishProgressTaskNow)
 
-export const recordWorkReply = onTasks(recordWorkReplyNow)
+export const recordWorkReply = onWork(recordWorkReplyNow)
 export const hasAnnouncedTask = onTasks(hasAnnouncedTaskNow)
-export const endAgentTasks = onTasks(endAgentTasksNow)
+export const endAgentTasks = onWork(endAgentTasksNow)

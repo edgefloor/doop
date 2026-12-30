@@ -1,4 +1,6 @@
 import { managedHarnessWorkerFor } from '../managedHarnessRuns.ts'
+import { NotSaved } from '../notSaved.ts'
+import { reportError } from '../errorReports.ts'
 import type express from 'express'
 import * as actions from '../actions.ts'
 import * as github from '../github.ts'
@@ -244,10 +246,18 @@ export function mountGithubRoutes(app: express.Express): void {
         if (gate.ok) {
           /* a plan connected since an import queued for their own agent: the
              cards still waiting go to the Orbit now */
-          const handedOver = await actions.handRepoCardsToTondo(c.id, conn.id, req.user!.id)
-          if (!planned) await allowance.refundResidentTask(gate, req.user!.id)
-          const cards = planned ? await actions.addRepoCards(c.id, input, req.user!.name, req.user!.id) : []
-          return { cards: cards.map((card) => card.id), handedOver }
+          try {
+            const handedOver = await actions.handRepoCardsToTondo(c.id, conn.id, req.user!.id)
+            if (!planned) await allowance.refundResidentTask(gate, req.user!.id)
+            const cards = planned ? await actions.addRepoCards(c.id, input, req.user!.name, req.user!.id) : []
+            return { cards: cards.map((card) => card.id), handedOver }
+          } catch (error) {
+            if (error instanceof NotSaved)
+              await allowance
+                .refundResidentTask(gate, req.user!.id)
+                .catch((cause: unknown) => reportError(cause, { where: 'github.refund' }))
+            throw error
+          }
         }
         /* no Orbit plan, but an agent of their own over MCP (Claude Code,
            Codex…): the cards wait for it, the server reads the repo for it */
@@ -273,6 +283,7 @@ export function mountGithubRoutes(app: express.Express): void {
         ...(outcome.handedOver ? { handedOver: outcome.handedOver } : {}),
       })
     } catch (e) {
+      if (e instanceof NotSaved) throw e
       res.status(400).json({ error: e instanceof Error ? e.message : 'import failed' })
     }
   })

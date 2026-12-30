@@ -24,7 +24,7 @@ function pendingWorkAgentsNow(canvasId: string): string[] {
   for (const f of [...feedbackNow(canvasId)].reverse()) {
     /* feedback still waiting for the outside agent whose work it is about is
        no resident's yet: addTaskFeedback wakes them when the wait is over */
-    if (!f.deliveredAt && !f.failedAt && !awaitingOwner(f, now))
+    if (!f.deliveredAt && !f.completedAt && !f.failedAt && !awaitingOwner(f, now))
       add(addressee(f.targetAgent, roster) ?? DEFAULT_ROLE_NAME)
   }
   for (const c of [...loadedComments(canvasId)].reverse()) {
@@ -127,7 +127,7 @@ function oldestWork(
   }
   const now = Date.now()
   for (const f of feedbackNow(canvasId)) {
-    if (!f.deliveredAt && !f.failedAt && feedbackFor(f, { name: agentName }, roster, now)) {
+    if (!f.deliveredAt && !f.completedAt && !f.failedAt && feedbackFor(f, { name: agentName }, roster, now)) {
       consider('feedback', f.id, f.at, f.fromUserId, feedbackRunner(f))
     }
   }

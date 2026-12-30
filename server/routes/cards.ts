@@ -1,5 +1,7 @@
 import { parseOrbitContext } from '../../shared/orbitContext.ts'
 import { resolveOrbitContext, staleContext } from '../orbit/context.ts'
+import { NotSaved } from '../notSaved.ts'
+import { reportError } from '../errorReports.ts'
 import type express from 'express'
 import * as actions from '../actions.ts'
 import * as persist from '../db/persist.ts'
@@ -49,6 +51,20 @@ async function submit(req: express.Request, res: express.Response, canvasId: str
   }
 }
 
+/** A refused write didn't buy any work. Preserve the original 503 even if
+ *  the database is also unavailable for the compensating refund. */
+async function metered<T>(gate: allowance.Allowance & { ok: boolean }, userId: string, write: Promise<T>): Promise<T> {
+  try {
+    return await write
+  } catch (error) {
+    if (error instanceof NotSaved)
+      await allowance
+        .refundResidentTask(gate, userId)
+        .catch((cause: unknown) => reportError(cause, { where: 'cards.refund' }))
+    throw error
+  }
+}
+
 async function runSubmission(canvasId: string, name: string, id: string, input: actions.CardSubmission) {
   if ('context' in input && input.context) {
     const resolved = await resolveOrbitContext(canvasId, id, input.context, name)
@@ -65,7 +81,7 @@ async function runSubmission(canvasId: string, name: string, id: string, input: 
     plan = await actions.planSubmission(canvasId, name, input)
     return plan?.action === 'existing' ? plan : { error: 'resident_limit', used: gate.used, limit: gate.limit }
   }
-  plan = await actions.startSubmission(canvasId, name, input, plan, id)
+  plan = await metered(gate, id, actions.startSubmission(canvasId, name, input, plan, id))
   if (!plan || plan.action === 'existing') await allowance.refundResidentTask(gate, id)
   return plan
 }
@@ -141,8 +157,15 @@ export function mountCardRoutes(app: express.Express): void {
     if (!gate.ok) {
       return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
     }
-    const fb = await actions.addTaskFeedback(canvasId, req.params.id, req.user!.name, text, req.user!.id)
-    if (!fb) return res.status(404).json({ error: 'task not found or empty text' })
+    const fb = await metered(
+      gate,
+      req.user!.id,
+      actions.addTaskFeedback(canvasId, req.params.id, req.user!.name, text, req.user!.id),
+    )
+    if (!fb) {
+      await allowance.refundResidentTask(gate, req.user!.id)
+      return res.status(404).json({ error: 'task not found or empty text' })
+    }
     res.json(fb)
   })
 
@@ -156,6 +179,12 @@ export function mountCardRoutes(app: express.Express): void {
     if (!gate.ok) {
       return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
     }
-    res.json(await actions.retryTaskFeedback(canvasId, req.params.id, req.user!.name, req.user!.id))
+    res.json(
+      await metered(
+        gate,
+        req.user!.id,
+        actions.retryTaskFeedback(canvasId, req.params.id, req.user!.name, req.user!.id),
+      ),
+    )
   })
 }

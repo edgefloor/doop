@@ -1,8 +1,12 @@
-import { recordUndo } from '../journal.ts'
+import { detached, recordUndo, transaction } from '../journal.ts'
 import { store } from '../store.ts'
 import * as persist from '../db/persist.ts'
 import type { AgentTask, TaskFeedback } from '../../shared/types.ts'
-import { prepend, dropKey } from './effects.ts'
+import { db } from '../db/index.ts'
+import { tasks as taskTable } from '../db/schema.ts'
+import { inRowOrder } from '../db/writes/rowQueue.ts'
+import { mustSave } from '../notSaved.ts'
+import { broadcast, edit, stored, prepend, dropKey } from './effects.ts'
 
 /** Canvases with an unfinished task, in the table or in memory: what a Live Activity follows. */
 export async function canvasesWithOpenTasks(): Promise<Set<string>> {
@@ -20,11 +24,9 @@ export async function canvasesWithOpenTasks(): Promise<Set<string>> {
 
 const taskLog = new Map<string, AgentTask[]>() // canvasId -> tasks (newest first)
 
-/* A canvas's tasks and feedback are in memory while it is open: read when something first opens
-   it (`loadTasks`, through store.loadContent) or first asks for them, changed there and written
-   through, and dropped once it has been left alone (`evictTasks`). Changing an open canvas's never
-   waits on the database. The public actions load them first through
-   onTasks. Synchronous helpers inside the action modules assume they are loaded. */
+/* Actions load a canvas's logs through onTasks before using the synchronous helpers.
+   Card and feedback changes wait for storage before publication. Active runs hold the
+   objects until their canvas goes idle and evictTasks drops its logs. */
 
 /** canvases whose tasks and feedback are in memory -> when something last asked for them */
 const tasksUsed = new Map<string, number>()
@@ -84,7 +86,11 @@ export function evictTasks(idle: (canvasId: string, usedAt: number) => boolean) 
     if (open && !idle(canvasId, usedAt)) continue
     if (open && persist.taskWritesPending(canvasId)) {
       const lost = persist.lostTaskWrites(canvasId)
-      for (const task of tasksNow(canvasId)) if (lost.tasks.includes(task.id)) persist.saveTask(canvasId, task)
+      for (const task of tasksNow(canvasId))
+        if (lost.tasks.includes(task.id)) {
+          if (task.queuedBy) persist.saveCardFrames(canvasId, task)
+          else persist.saveTask(canvasId, task)
+        }
       for (const feedback of feedbackNow(canvasId))
         if (lost.feedback.includes(feedback.id)) persist.saveFeedback(feedback)
       continue
@@ -211,11 +217,59 @@ export function trimTaskLog(list: AgentTask[]): AgentTask[] {
 
 /** `run` once the canvas's tasks and feedback are in memory, the canvas opened first when it is
  *  not (a job or a timer that names a canvas left idle: store.open). */
-export function onTasks<A extends unknown[], R>(run: (canvasId: string, ...args: A) => R) {
+export function onTasks<A extends unknown[], R>(run: (canvasId: string, ...args: A) => R | Promise<R>) {
   return async (canvasId: string, ...args: A): Promise<R> => {
     if (!store.canvasIfLoaded(canvasId)) await store.open(canvasId)
     await loadTasks(canvasId)
     return run(canvasId, ...args)
+  }
+}
+
+/** Serialize planning through publication on one canvas. Register only after loading
+ *  (readTasks itself waits for pending writes). A durable change commits independently
+ *  of the surrounding HTTP/tool journal, which cannot roll back a stored row. */
+export function onWork<A extends unknown[], R>(run: (canvasId: string, ...args: A) => Promise<R>) {
+  return onTasks((canvasId, ...args: A) => {
+    if (!db) return run(canvasId, ...args)
+    return inRowOrder(taskTable, `work:${canvasId}`, canvasId, () =>
+      detached(() => transaction(() => run(canvasId, ...args))),
+    )
+  })
+}
+
+/** Another process can take a row after the canvas opens. Refresh just the
+ *  stale entries so they don't keep winning the next-work scan and starving
+ *  the rest of the queue. Only the winner publishes a claim. */
+export function claimedWork<T extends { id: string }>(
+  log: T[],
+  pending: T[],
+  { won, changed }: { won: Set<string>; changed: T[] },
+): T[] {
+  return pending.filter((item) => {
+    if (won.has(item.id)) return true
+    const index = log.indexOf(item)
+    const current = changed.find((row) => row.id === item.id)
+    if (index !== -1) log.splice(index, 1, ...(current ? [current] : []))
+    return false
+  })
+}
+
+/** Only patch the fields this operation owns. Keep the very same object for the
+ *  active run, its host grant and its recovery state. */
+export async function changeWork(canvasId: string, changes: persist.WorkChange[]) {
+  if (!changes.length) return
+  if (db) await mustSave('db.updateWork', persist.updateWork(canvasId, changes))
+  for (const change of changes) {
+    const item = edit('card' in change ? change.card : change.feedback)
+    Object.assign(item, change.patch)
+    for (const [key, value] of Object.entries(change.patch)) if (value === undefined) Reflect.deleteProperty(item, key)
+    if ('card' in change) {
+      if (!db) stored.saveTask(canvasId, change.card)
+      broadcast(canvasId, { type: 'task', task: change.card })
+    } else {
+      if (!db) stored.saveFeedback(change.feedback)
+      broadcast(canvasId, { type: 'feedback', feedback: change.feedback })
+    }
   }
 }
 
