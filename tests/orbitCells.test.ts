@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
-import { runAgent, type Turn, type Call, type History } from '../packages/orbit/index.ts'
+import { CellHostError, runAgent, type Turn, type Call, type History } from '../packages/orbit/index.ts'
+import * as host from '../packages/orbit/src/codexHost.ts'
 
 const tool = (name: string) => ({ name, input_schema: { type: 'object' as const } })
 const call = (id: string, name: string, input: unknown = {}): Call => ({ type: 'tool_use', id, name, input })
@@ -282,6 +283,59 @@ it('runs the pinned Codex V8 host, delivers notify under exec and shares store a
   expect(write).toHaveBeenCalledOnce()
   expect(run.stop).toBe('complete')
 })
+
+it.for(['close', 'disconnect'])(
+  'handles a Codex lease %s after the execution result',
+  async (end, { onTestFinished }) => {
+    // Force the result stream to finish before the lease delivers its callbacks.
+    const connect = host.connectHost
+    const spy = vi.spyOn(host, 'connectHost').mockImplementationOnce(async (signal, invoke, notify, closed) => {
+      const lost = new AbortController()
+      const queued: (() => void)[] = []
+      let release!: () => void
+      const returned = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const session = await connect(
+        AbortSignal.any([signal, lost.signal]),
+        invoke,
+        (notice) => queued.push(() => notify(notice)),
+        (id) => {
+          void returned.then(() => {
+            if (end === 'disconnect') return lost.abort()
+            for (const deliver of queued) deliver()
+            closed(id)
+          })
+        },
+      )
+      const execute = session.client.execute
+      session.client.execute = async function* (request, options) {
+        try {
+          yield* execute(request, options)
+        } finally {
+          setImmediate(release)
+        }
+      }
+      return session
+    })
+    onTestFinished(() => spy.mockRestore())
+    const run = runAgent({
+      prompt: 'go',
+      codeMode: { runtime: 'codex', tools: [], execute: vi.fn() },
+      async model({ turn: n, messages }) {
+        if (n === 1) return exec('notify("first"); notify("second"); text(1)')
+        expect(messages.at(-1)?.content).toMatchObject([
+          { tool_use_id: 'a', content: expect.stringMatching(/Output:\n1$/) },
+          { tool_use_id: 'a', content: 'first' },
+          { tool_use_id: 'a', content: 'second' },
+        ])
+        return answer
+      },
+    })
+    if (end === 'disconnect') await expect(run).rejects.toBeInstanceOf(CellHostError)
+    else expect((await run).stop).toBe('complete')
+  },
+)
 
 it.each(['quickjs', 'codex'] as const)('keeps a completed background write across steering in %s', async (runtime) => {
   let interrupt = new AbortController()

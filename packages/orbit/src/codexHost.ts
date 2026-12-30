@@ -13,7 +13,7 @@ function binary() {
   const os = { linux: 'unknown-linux-musl', darwin: 'apple-darwin', win32: 'pc-windows-msvc' }[platform as string]
   const cpu = { x64: 'x86_64', arm64: 'aarch64' }[arch as string]
   if (!os || !cpu) throw Error('Unsupported Codex Code Mode platform')
-  const require = createRequire(createRequire(import.meta.url).resolve('@openai/codex/package.json'))
+  const require = createRequire(import.meta.resolve('@openai/codex/package.json'))
   const pkg = require.resolve('@openai/codex-' + platform + '-' + arch + '/package.json')
   return join(
     dirname(pkg),
@@ -28,6 +28,7 @@ export async function connectHost(
   signal: AbortSignal,
   invoke: (call: ToolCall, signal: AbortSignal) => Promise<unknown>,
   notify: (notice: Notification) => void,
+  cellClosed: (executionId: string) => void,
 ) {
   signal.throwIfAborted()
   const child = spawn(binary(), ['--listen', 'grpc+stdio://'], {
@@ -73,8 +74,11 @@ export async function connectHost(
         if (next.done) break
         const { event } = next.value
         if (event.case === 'notification') {
+          // As in Codex's grpc_session, delivery is local. The host's optional
+          // acknowledgement RPC only validates IDs and can stall the lease.
           notify(event.value)
-          await client.acknowledgeNotification({ sessionId, notificationId: event.value.notificationId }, options)
+        } else if (event.case === 'cellClosed') {
+          cellClosed(event.value.executionId)
         } else if (event.case === 'toolCallCancelled') {
           const id = event.value.invocationId
           const running = calls.get(id)

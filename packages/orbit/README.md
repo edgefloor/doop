@@ -112,6 +112,8 @@ Replace `model` with a callback that sends `messages` and `tools` to your provid
 
 ## Codex Code Mode
 
+Use Node.js 26.15.1, the version tested with the native host. On Node.js 24.24.0, an HTTP/2 stream can report `ERR_STREAM_PREMATURE_CLOSE` while collecting a yielded cell with `wait`.
+
 For `runAgent` or `runSession` with a Responses adapter, install the optional peer `@openai/codex@0.180.0` including the package for your platform. Set `codeMode.runtime` to `'codex'`. The adapter must map `code_mode` to raw `exec` input and preserve additional `custom_tool_call_output` items with the original call ID. The V8 host runs over private stdio and needs no provider credentials. It supplies its own execution limits. Use a run deadline and enforce permissions in your dispatcher.
 
 Scripts discover tools through `ALL_TOOLS`, call `await tools.name(args)` and print with `text(value)`. `notify(value)` sends additional output. Steering can yield an observation while the cell continues. The V8 session store lasts for one run. A restart loses live cells in both runtimes. Checkpoints retain their identifiers so the next run can report the interruption without replaying the source.

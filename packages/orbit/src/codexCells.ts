@@ -1,6 +1,6 @@
 import { discover } from '@punch-bot/codemode/discovery'
 import { randomUUID } from 'node:crypto'
-import { addAbortListener } from 'node:events'
+import { addAbortListener, once } from 'node:events'
 import { connectHost } from './codexHost.ts'
 import { ToolKind, type ToolCall, type ExecutionOutcome } from './generated/codex.code_mode.v1_pb.js'
 import type { ToolGate } from './batch.ts'
@@ -11,6 +11,7 @@ import { CellHostError, cellOptions, type CellResult } from './cells.ts'
 type Session = Awaited<ReturnType<typeof connectHost>>
 type Execution<T> = {
   callId: string
+  closed: AbortController
   cellId?: string
   scope?: ReturnType<ScopedCodeMode<T>['begin']>
   notices: string[]
@@ -49,6 +50,7 @@ export function codexCells<T>(
     if (!run) throw Error('No dispatcher')
     const job = gate.run(!!mode.parallelRead?.(name), async () => {
       current.throwIfAborted()
+      exec.closed.signal.throwIfAborted()
       const reason = exec.interrupted()
       if (reason) throw Error(reason)
       const input = tool.inputJson ? JSON.parse(Buffer.from(tool.inputJson).toString()) : {}
@@ -129,20 +131,34 @@ export function codexCells<T>(
     const id = entry?.[0] ?? randomUUID()
     const exec: Execution<T> = entry?.[1] ?? {
       callId: call.id,
+      closed: new AbortController(),
       scope: 'begin' in mode ? mode.begin() : undefined,
       notices: [],
       pending: new Set(),
       interrupted,
     }
     executions.set(id, exec)
-    session ??= connectHost(signal, invoke, (n) => {
-      const origin = executions.get(n.executionId)
-      if (origin && n.text.trim()) notify(origin.callId, n.text)
-    })
+    session ??= connectHost(
+      signal,
+      invoke,
+      (n) => {
+        const origin = executions.get(n.executionId)
+        if (origin && n.text.trim()) notify(origin.callId, n.text)
+      },
+      (id) => executions.get(id)?.closed.abort(),
+    )
     const started = performance.now()
     let result: ExecutionOutcome
     try {
-      result = await observe(await session, call, exec, id, args, preempt)
+      const host = await session
+      result = await observe(host, call, exec, id, args, preempt)
+      // The outcome and session events travel on separate streams. CellClosed
+      // follows the last notification on the lease, even if the outcome won.
+      if (result.outcome.case !== 'yielded' && !exec.closed.signal.aborted) {
+        await once(exec.closed.signal, 'abort', {
+          signal: AbortSignal.any([host.options.signal, AbortSignal.timeout(60_000)]),
+        })
+      }
     } catch (cause) {
       throw new CellHostError('Codex Code Mode session interrupted. Inspect pending effects before retrying.', {
         cause,
