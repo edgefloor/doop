@@ -177,6 +177,7 @@ export const panels: Catalog['panels'] = {
   chatRetryContext: '所选内容或参考资料已失效。请使用当前选择发起新请求。',
   chatLabel: '与 Agent 对话',
   chatQueued: '正在等待 Agent…',
+  chatReconnecting: '正在重新连接画布…',
   chatWorking: '正在处理…',
   chatDelivered: '反馈已送达。',
   chatDone: '已完成。',

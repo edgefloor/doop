@@ -7,6 +7,7 @@ import { canvasPages, framePageId } from '../../shared/pages'
 import { agentActivity, isActiveAgent } from '../lib/agentActivity'
 import type { StageInsets } from '../lib/viewFit'
 import type { Paper } from '../lib/paper'
+import { AgentTime } from './AgentTime'
 import { DotMatrix } from './ui/dot-matrix'
 import { AgentIcon } from './AgentIcon'
 import { OrbitMark } from './OrbitMark'
@@ -77,6 +78,7 @@ export function WorkingNow() {
           )}
           <b className="max-w-[45%] flex-none truncate font-medium text-ink">{agentDisplayName(p.name)}</b>
           <span className="truncate">{p.status}</span>
+          {p.kind === 'agent' && <AgentTime agent={p} />}
           {p.kind === 'agent' && <DotMatrix />}
         </div>
       ))}

@@ -180,6 +180,7 @@ export const panels: Catalog['panels'] = {
   chatRetryContext: 'Uma seleção ou referência está desatualizada. Inicie um novo pedido com a seleção atual.',
   chatLabel: 'Conversa com os agentes',
   chatQueued: 'Aguardando um agente…',
+  chatReconnecting: 'Reconectando ao canvas…',
   chatWorking: 'Trabalhando nisso…',
   chatDelivered: 'Feedback entregue.',
   chatDone: 'Pronto.',

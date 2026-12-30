@@ -17,6 +17,7 @@ declare global {
       /** a component as the room's `component` message would set it */
       setComponent: (component: WireComponentDef) => void
       /** the agents' tasks as the room's init would carry them */
+      setConnected: (connected: boolean) => void
       setTasks: (tasks: AgentTask[]) => void
       join: (presence: Presence) => void
       leave: (clientId: string) => void

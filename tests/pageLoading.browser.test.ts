@@ -121,12 +121,27 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
   it('announces an unchanged selection and viewport after the room accepts a reconnect', async () => {
     await open('?frame=home', ['first'])
     await page.waitForFunction(() => window.loadingState().selectedId === 'home')
+    await page.evaluate(() =>
+      window.room.deliver({
+        type: 'presence:join',
+        presence: {
+          name: 'Doop',
+          clientId: 'agent:Doop',
+          kind: 'agent',
+          color: '#765',
+          status: 'Editing',
+          activeFrameId: 'home',
+        },
+      }),
+    )
+    await page.waitForSelector('[data-agent-cursor]')
     await page.evaluate(() => {
       window.room.sent.length = 0
       window.room.drop()
     })
     await page.waitForFunction(() => window.room.sent.some((m) => m.type === 'join'))
     expect(await page.evaluate(() => window.loadingState().connected)).toBe(false)
+    expect(await page.$('[data-agent-cursor]')).toBeNull()
     await page.evaluate(() => {
       window.room.sent.length = 0
     })

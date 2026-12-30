@@ -186,6 +186,7 @@ export const panels: Catalog['panels'] = {
   chatRetryContext: 'Выделение или пример устарели. Создайте новый запрос с текущим выделением.',
   chatLabel: 'Чат с агентами',
   chatQueued: 'Ждём агента…',
+  chatReconnecting: 'Восстанавливаем соединение с холстом…',
   chatWorking: 'В работе…',
   chatDelivered: 'Отзыв доставлен.',
   chatDone: 'Готово.',

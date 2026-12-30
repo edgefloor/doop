@@ -180,6 +180,7 @@ export const panels = {
   chatRetryContext: 'A selection or reference is out of date. Start a new prompt with the current selection.',
   chatLabel: 'Chat with the agents',
   chatQueued: 'Waiting for an agent…',
+  chatReconnecting: 'Reconnecting to the canvas…',
   chatWorking: 'Working on it…',
   chatDelivered: 'Feedback delivered.',
   chatDone: 'Done.',

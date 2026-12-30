@@ -22,7 +22,10 @@ const card: AgentTask = {
 }
 
 async function seed(page: Page, tasks: AgentTask[]) {
-  await page.evaluate((tasks) => window.canvasPageHarness.setTasks(tasks), tasks)
+  await page.evaluate((tasks) => {
+    window.canvasPageHarness.setTasks(tasks)
+    window.canvasPageHarness.setConnected(true)
+  }, tasks)
   await page.waitForSelector(chat, { visible: true })
 }
 
@@ -232,6 +235,12 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
     const content = () => page.$eval(chat, (el) => (el as HTMLElement).innerText)
     await expect.poll(content).toContain('4 KB')
     expect(await content()).toContain('Refining typography across the series')
+    await page.waitForSelector('[data-agent-time]', { visible: true })
+    await page.evaluate(() => window.canvasPageHarness.setConnected(false))
+    await expect.poll(content).toContain('Reconnecting to the canvas')
+    expect(await page.$('[data-agent-time]')).toBeNull()
+    await page.evaluate(() => window.canvasPageHarness.setConnected(true))
+    await expect.poll(content).toContain('Writing a script…')
     expect(await content()).toContain('Reading “Ticket”')
     expect(await content()).toContain('Checking “Poster”')
     expect(await page.$$('[data-empty-page-activity], [data-pending-frame], [data-agent-cursor]')).toHaveLength(0)

@@ -800,7 +800,21 @@ export const useStore = create<State>((set, get) => ({
           : {}),
       }
     }),
-  setConnected: (connected) => set({ connected }),
+  // Stale positions and status must disappear as soon as the room drops.
+  // Keep the follow choice until init reconciles it, and keep stream IDs so
+  // reconnect can reread documents whose final chunks we missed.
+  setConnected: (connected) =>
+    set((s) =>
+      connected
+        ? { connected }
+        : {
+            connected,
+            presences: {},
+            cursors: {},
+            peerViewports: {},
+            followedAgent: s.followedAgent && (s.presences[s.followedAgent.clientId] ?? s.followedAgent),
+          },
+    ),
   setCanvasNotFound: (canvasNotFound) => set({ canvasNotFound }),
   setSignInRequired: (signInRequired) => set({ signInRequired }),
   setUpdateReady: (updateReady) => set({ updateReady }),

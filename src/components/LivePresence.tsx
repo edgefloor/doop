@@ -4,6 +4,7 @@ import type { Presence } from '../../shared/types'
 import { BarPill } from './TopBar'
 import { isActiveAgent } from '../lib/agentActivity'
 import { PeerAvatars, PresenceFace } from './PeerAvatars'
+import { AgentTime } from './AgentTime'
 import { DotMatrix } from './ui/dot-matrix'
 import { Pressable } from './ui/pressable'
 import { useT } from '../lib/i18n'
@@ -76,6 +77,9 @@ export function LivePresence({
             className="ml-2 max-w-[340px] min-w-0 animate-[status-in_0.35s_ease] truncate leading-4 @max-[155px]/presence:sr-only motion-reduce:animate-none"
           >
             <b className="font-medium text-ink">{peerDisplayName(speaking)}</b> {speaking.status}
+          </span>
+          <span className="ml-2 empty:hidden @max-[240px]/presence:hidden">
+            <AgentTime agent={speaking} />
           </span>
         </>
       ) : (

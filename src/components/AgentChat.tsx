@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentTask } from '../../shared/types'
 import { taskAgentKey } from '../../shared/agentIdentity'
@@ -18,12 +18,13 @@ import { Pressable } from './ui/pressable'
 import { Disclosure } from './ui/collapsible'
 import { AlertIcon, ArrowRightIcon, ClockIcon, FrameIcon, MessageSquareIcon } from './ui/icons'
 import { OrbitChanges } from './OrbitChanges'
+import { Elapsed } from './AgentTime'
 import { AgentIcon } from './AgentIcon'
 import { DotMatrix } from './ui/dot-matrix'
 import { Tooltip } from './ui/tooltip'
 import { Markdown } from './Markdown'
 import { CardAction, visitTaskFrame } from './TaskActions'
-import { chatFailureId, chatTurns, elapsedTime, type ChatTurn } from '../lib/agentChat'
+import { chatFailureId, chatTurns, type ChatTurn } from '../lib/agentChat'
 
 /** How close to the bottom still counts as reading the latest answer. */
 const STICK_PX = 48
@@ -127,15 +128,6 @@ interface ExchangeProps {
 }
 
 type FrameNames = ReadonlyMap<string, string>
-
-function Elapsed({ start }: { start: number }) {
-  const [time, setTime] = useState(() => elapsedTime(start))
-  useEffect(() => {
-    const timer = window.setInterval(() => setTime(elapsedTime(start)), 1000)
-    return () => window.clearInterval(timer)
-  }, [start])
-  return time
-}
 
 function WorkingStatus({ turn }: { turn: ChatTurn }) {
   const t = useT()
@@ -304,6 +296,7 @@ function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { 
 
 function AgentAnswer({ turn, promptId, disabled, userId }: ExchangeProps & { promptId: string }) {
   const t = useT()
+  const connected = useStore((s) => s.connected)
   if (turn.state === 'delivered') return <p>{t('panels.chatDelivered')}</p>
   if (turn.state === 'done') return turn.reply ? <Markdown source={turn.reply} /> : <p>{t('panels.chatDone')}</p>
 
@@ -321,6 +314,8 @@ function AgentAnswer({ turn, promptId, disabled, userId }: ExchangeProps & { pro
               <AlertIcon size="rail" className="mt-0.5 shrink-0 text-accent-ink" />
               <span className="wrap-anywhere">{turn.failureReason || t('panels.activityTaskUnfinished')}</span>
             </>
+          ) : !connected ? (
+            <span>{t('panels.chatReconnecting')}</span>
           ) : turn.state === 'working' ? (
             <>
               <DotMatrix />

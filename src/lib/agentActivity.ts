@@ -73,3 +73,13 @@ export function agentActivity({ tasks }: Pick<State, 'tasks'>) {
   }
   return summary
 }
+
+// Use the original claim time across status changes and reconnects. A
+// feedback item's agentKey identifies its author, not the current worker.
+export function activeSince(s: Pick<State, 'tasks' | 'feedback'>, key: string) {
+  return (
+    agentActivity(s).activeCards.get(key)?.claimedAt ??
+    s.feedback.find((item) => item.claimedByResident && item.claimedBy === key && !item.completedAt && !item.failedAt)
+      ?.deliveredAt
+  )
+}
