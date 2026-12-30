@@ -6,6 +6,8 @@ lists every file in this folder.
 
 ## Active
 
+- [orbit-and-canvas.md](orbit-and-canvas.md) - Make Orbit runs observable, recoverable and reviewable across the
+  editor and iOS, stabilize canvas rendering and prepare the managed worker for everyday use. In progress.
 - [white-label.md](white-label.md) - Sell access to Tondo through Whop. Include Orbit as the built-in agent,
   teach with Codex, support other tools and expand from one seat to owner-paid teams. Proposed.
 - [database-first.md](database-first.md) - Store a change before answering it and read it from Postgres: billing,
