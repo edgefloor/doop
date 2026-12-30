@@ -466,11 +466,31 @@ export interface Presence {
   agentKey?: string
 }
 
+/** One direct frame write or a contiguous series of writes by the same attempt.
+ * Only HTML and size have a restorable frame version. Never send documents in chat. */
+export interface OrbitFrameChange {
+  frameId: string
+  kind: 'created' | 'changed'
+  updatedAt: number
+  /** Absent until a design write. Null if its original state had no history. */
+  beforeId?: string | null
+  /** A different writer moved the revision between two of this attempt's edits. */
+  interrupted?: true
+}
+
+export interface OrbitReview {
+  id: string
+  at: number
+  frames: OrbitFrameChange[]
+  truncated?: true
+}
+
 export interface OrbitActivity {
   /** Only operations on a verified frame in this canvas can link to it. */
   frameId?: string
   seq: number
-  kind: 'status' | 'commentary'
+  kind: 'status' | 'commentary' | 'changes'
+  review?: OrbitReview
   previous?: true
   text: string
 }

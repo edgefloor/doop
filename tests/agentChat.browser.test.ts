@@ -314,6 +314,81 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
     await page.waitForSelector('button[aria-label^="Agents · 2 working"]')
   })
 
+  it('compares one Orbit edit and never adopts a collaborator’s revision for restore', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1400, height: 900 })
+    const ticket = { ...frames[1]!, updatedAt: 30, html: '<b>New fare</b>' }
+    await openCanvasPage(page, [frames[0]!, ticket, frames[2]!])
+    const restores = await page.evaluateHandle((frame) => {
+      const fetch = window.fetch
+      const writes: unknown[] = []
+      const base = '/api/frames/Ticket/versions/before'
+      window.fetch = async (input, init) => {
+        if (String(input) === base)
+          return Response.json({
+            id: 'before',
+            frameId: frame.id,
+            savedBy: 'Mira',
+            savedAt: 5,
+            width: 300,
+            height: 200,
+            html: '<b>Old fare</b>',
+          })
+        if (String(input) === base + '/restore') {
+          writes.push(JSON.parse(String(init?.body)))
+          return Response.json({ frame: { ...frame, updatedAt: 40, html: '<b>Peer edit</b>' } }, { status: 409 })
+        }
+        return fetch(input, init)
+      }
+      return writes
+    }, ticket)
+    await seed(page, [
+      {
+        ...card,
+        agentName: 'Doop',
+        endedAt: 40,
+        scope: { frameId: 'Schedule' },
+        orbitActivity: [
+          {
+            seq: 1,
+            kind: 'changes',
+            text: '',
+            review: {
+              id: 'attempt',
+              at: 10,
+              frames: [
+                { frameId: 'Poster', kind: 'created', updatedAt: 20 },
+                { frameId: 'Ticket', kind: 'changed', beforeId: 'before', updatedAt: 30 },
+              ],
+            },
+          },
+        ],
+      },
+    ])
+    const changes = chat + ' section[aria-label="Frame changes"]'
+    const text = await page.$eval(changes, (el) => el.textContent)
+    expect(text).toContain('CreatedPoster')
+    expect(text).toContain('ChangedTicket')
+    expect(text).not.toContain('Schedule')
+    expect(await page.$eval(chat + ' [aria-label="Related frames"]', (el) => el.textContent)).toBe(
+      'Related framesSchedule',
+    )
+    expect(await page.$$(changes + ' [aria-label^="Compare"]')).toHaveLength(1)
+    await page.click(changes + ' [aria-label^="Compare"]')
+    const before = '[role="dialog"] iframe[title="Before this attempt"]'
+    const current = '[role="dialog"] iframe[title="Current"]'
+    await page.waitForSelector(before)
+    expect(await page.$eval(before, (el) => el.getAttribute('srcdoc'))).toContain('Old fare')
+    expect(await page.$eval(current, (el) => el.getAttribute('srcdoc'))).toContain('New fare')
+    const restore = '::-p-aria(Restore…[role="button"])'
+    await page.locator(restore).click()
+    await page.locator('::-p-aria(Restore this version[role="button"])').click()
+    await expect.poll(() => restores.jsonValue()).toMatchObject([{ expectedUpdatedAt: 30, orbitReviewId: 'attempt' }])
+    await expect.poll(() => page.$eval(current, (el) => el.getAttribute('srcdoc'))).toContain('Peer edit')
+    await page.waitForSelector('[role="alertdialog"]', { hidden: true })
+    await expect.poll(() => page.$eval(restore, (el) => el.matches(':disabled'))).toBe(true)
+  })
+
   it('keeps announcements separate and links surviving frames once, most recent first', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 1400, height: 800 })

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { MAX_ORBIT_REFERENCES } from '../../shared/orbitContext'
-import type { Frame, FrameVersion, FrameVersionInfo } from '../../shared/types'
+import type { Frame, FrameVersion, FrameVersionInfo, OrbitFrameChange } from '../../shared/types'
 import { api, ApiError, errorMessage } from '../lib/api'
 import { beginMutation } from '../lib/editorMutation'
 import { useComposedFrame } from '../lib/frameCompose'
@@ -13,6 +13,7 @@ import { frameHtmlReady } from '../lib/pages'
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { canEditSelection, useStore } from '../lib/store'
 import { noteTheirSave } from '../lib/theirSaves'
+import { loadFramePages } from '../lib/ws'
 import { timeAgo } from '../lib/time'
 import { FrameHistoryPreview, type HistoryView } from './FrameHistoryPreview'
 import { AgentIcon } from './AgentIcon'
@@ -24,9 +25,16 @@ import { Kbd } from './ui/kbd'
 import { Modal, ModalTitle } from './ui/modal'
 import { Pressable } from './ui/pressable'
 
+interface HistoryProps {
+  frame: Pick<Frame, 'id'>
+  onClose: () => void
+  /** Pin both ends of a chat restore. A later Current can be compared but never adopted as the target. */
+  review?: { id: string; change: OrbitFrameChange }
+}
+
 /** Only the selected revision needs its document. Keep the list and the live design
  *  in place while stepping through older directions, including after a failed read. */
-export function FrameHistoryModal({ frame, onClose }: { frame: Frame; onClose: () => void }) {
+export function FrameHistoryModal({ frame, onClose, review }: HistoryProps) {
   const live = useStore((s) => s.canvas?.frames.find((f) => f.id === frame.id))
   const t = useT()
   if (!live)
@@ -35,16 +43,16 @@ export function FrameHistoryModal({ frame, onClose }: { frame: Frame; onClose: (
         <ModalTitle>{t('panels.protoScreenGone')}</ModalTitle>
       </Modal>
     )
-  return <History key={live.id} frame={live} onClose={onClose} />
+  return <History key={live.id} frame={live} onClose={onClose} review={review} />
 }
 
-function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
+function History({ frame, onClose, review }: HistoryProps & { frame: Frame }) {
   const t = useT()
   const [versions, setVersions] = useState<FrameVersionInfo[] | null>(null)
   const [listAttempt, setListAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
   const [selected, setSelected] = useState(0)
-  const [mode, setMode] = useState<HistoryView>('single')
+  const [mode, setMode] = useState<HistoryView>(review ? 'compare' : 'single')
   const [reviewedAt, setReviewedAt] = useState(frame.updatedAt)
   const [error, setError] = useState<string>()
   const [confirmAt, setConfirmAt] = useState<number>()
@@ -56,14 +64,28 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
   const reply = useReplyDraft(frame.canvasId)
   const ready = useStore((s) => !s.streams[frame.id] && frameHtmlReady(s, frame.id))
   const saving = useFrameSaves((s) => !!s.pending[frame.id])
-  const picked = versions?.[selected - 1]
-  const label = picked ? 'v' + ((versions?.length ?? 0) - selected + 1) : t('panels.historyCurrent')
-  const { loaded, retry } = useVersion(frame.id, picked?.id)
+  const pinned = review?.change
+  const outdated = pinned && (pinned.interrupted || pinned.updatedAt !== frame.updatedAt)
+  const [conflict, setConflict] = useState(false)
+  const selectedVersion = versions?.[selected - 1]
+  const { loaded, retry } = useVersion(frame.id, pinned ? (pinned.beforeId ?? undefined) : selectedVersion?.id)
+  const picked = pinned ? loaded : selectedVersion
+  const label = pinned
+    ? t('panels.orbitBefore')
+    : picked
+      ? 'v' + ((versions?.length ?? 0) - selected + 1)
+      : t('panels.historyCurrent')
   const current = useComposedFrame(ready ? frame.html : '')
-  const canRestore = canEdit && !frame.locked && !saving && ready && !!loaded
+  const canRestore = !outdated && !conflict && canEdit && !frame.locked && !saving && ready && !!loaded
 
   useEffect(() => {
     let alive = true
+    if (pinned) {
+      loadFramePages([frame.id]).catch(() => alive && setFailed(true))
+      return () => {
+        alive = false
+      }
+    }
     api
       .frameVersions(frame.id)
       .then((list) => alive && setVersions(list))
@@ -71,7 +93,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
     return () => {
       alive = false
     }
-  }, [frame.id, listAttempt])
+  }, [frame.id, listAttempt, pinned])
 
   function reference() {
     if (!picked || !loaded || !canEdit) return
@@ -92,6 +114,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
 
   function changed() {
     setMode('compare')
+    if (pinned) return setConflict(true)
     setReviewedAt(useStore.getState().canvas?.frames.find((f) => f.id === frame.id)?.updatedAt ?? frame.updatedAt)
     setError(t('panels.historyChanged'))
   }
@@ -111,6 +134,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
       live.streams[frame.id] ||
       !frameHtmlReady(live, frame.id) ||
       useFrameSaves.getState().pending[frame.id] ||
+      (pinned && confirmAt !== pinned.updatedAt) ||
       confirmAt !== target.updatedAt
     )
       return changed()
@@ -118,7 +142,9 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
     setBusy(true)
     setError(undefined)
     try {
-      const { frame: after, replaced } = await mutation.track(api.restoreFrameVersion(frame.id, picked.id, confirmAt))
+      const { frame: after, replaced } = await mutation.track(
+        api.restoreFrameVersion(frame.id, picked.id, confirmAt, review?.id),
+      )
       if (!mutation.current()) return
       const state = useStore.getState()
       const latest = state.canvas?.frames.find((f) => f.id === frame.id)
@@ -202,19 +228,21 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
         {t('panels.historyTitle', { name: frame.name })}
       </ModalTitle>
       <div className="flex min-h-0 flex-1 flex-col gap-3 sm:flex-row sm:gap-4">
-        <Versions
-          frame={frame}
-          versions={versions ?? []}
-          selected={selected}
-          disabled={busy}
-          select={(index) => {
-            setError(undefined)
-            setReviewedAt(frame.updatedAt)
-            setSelected(index)
-          }}
-        />
+        {!pinned && (
+          <Versions
+            frame={frame}
+            versions={versions ?? []}
+            selected={selected}
+            disabled={busy}
+            select={(index) => {
+              setError(undefined)
+              setReviewedAt(frame.updatedAt)
+              setSelected(index)
+            }}
+          />
+        )}
         <FrameHistoryPreview
-          title={picked ? label : undefined}
+          title={pinned || picked ? label : undefined}
           selected={loaded}
           current={ready ? { html: current.html, width: frame.width, height: frame.height } : undefined}
           mode={mode}
@@ -222,6 +250,11 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
           retry={retry}
         />
       </div>
+      {(outdated || conflict) && (
+        <p role="status" className="text-body text-ink-soft">
+          {t('panels.orbitConflict')}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-body text-accent-ink">
           {error}
@@ -241,7 +274,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
             </Button>
           </>
         )}
-        {!failed && !versions && t('common.loading')}
+        {!pinned && !failed && !versions && t('common.loading')}
         {versions && versions.length > 0 && (
           <span className="flex items-center gap-1.5 max-sm:hidden">
             <Kbd>↑</Kbd>
@@ -267,7 +300,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
               </span>
             )}
             <div className="ml-auto flex flex-wrap justify-end gap-2">
-              {!frame.demo && !reply && (
+              {!pinned && !frame.demo && !reply && (
                 <Button className="phone:h-10 max-sm:px-2" disabled={!loaded || busy || sending} onClick={reference}>
                   <SparkIcon size="rail" className="max-sm:hidden" />
                   {t('panels.historyReference')}
@@ -279,7 +312,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
                 disabled={!canRestore || busy}
                 onClick={() => {
                   if (reviewedAt !== frame.updatedAt) return changed()
-                  setConfirmAt(frame.updatedAt)
+                  setConfirmAt(pinned?.updatedAt ?? frame.updatedAt)
                 }}
               >
                 {busy ? t('panels.memoryRestoring') : t('panels.historyRestore')}
@@ -293,7 +326,7 @@ function History({ frame, onClose }: { frame: Frame; onClose: () => void }) {
         onOpenChange={(open) => {
           if (!open) setConfirmAt(undefined)
         }}
-        title={t('panels.historyConfirm', { version: label })}
+        title={pinned ? t('panels.orbitRestore') : t('panels.historyConfirm', { version: label })}
         description={
           picked && (
             <>

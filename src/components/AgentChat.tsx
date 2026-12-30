@@ -17,6 +17,7 @@ import { Button } from './ui/button'
 import { Pressable } from './ui/pressable'
 import { Disclosure } from './ui/collapsible'
 import { AlertIcon, ArrowRightIcon, ClockIcon, FrameIcon, MessageSquareIcon } from './ui/icons'
+import { OrbitChanges } from './OrbitChanges'
 import { AgentIcon } from './AgentIcon'
 import { DotMatrix } from './ui/dot-matrix'
 import { Tooltip } from './ui/tooltip'
@@ -227,6 +228,7 @@ function RunActivity({ turn, frameNames }: { turn: ChatTurn; frameNames: FrameNa
 
 function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { frameNames: FrameNames }) {
   const promptId = useId()
+  const reviews = turn.state === 'done' || turn.state === 'failed' ? turn.reviews : undefined
   const timestamp = turn.state === 'delivered' ? turn.claimedAt : turn.finishedAt
   const time = timestamp ? (
     timeAgo(timestamp)
@@ -278,7 +280,10 @@ function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { 
         ))}
         <RunActivity turn={turn} frameNames={frameNames} />
         <AgentAnswer turn={turn} promptId={promptId} disabled={disabled} userId={userId} />
-        {turn.card && <RelatedFrames card={turn.card} frameNames={frameNames} />}
+        {reviews?.map((review) => (
+          <OrbitChanges key={review.id} review={review} frameNames={frameNames} />
+        ))}
+        {turn.card && <RelatedFrames card={turn.card} frameNames={frameNames} reviews={reviews} />}
         {userId && (turn.canReply || turn.orbitAttempt) && (
           <Button
             variant="bare"
@@ -353,14 +358,23 @@ function AgentAnswer({ turn, promptId, disabled, userId }: ExchangeProps & { pro
 
 /** Frame history spans retries and pipeline stages. Give destinations, never
  * a claim that the latest attempt made or verified a particular change. */
-function RelatedFrames({ card, frameNames }: { card: AgentTask; frameNames: FrameNames }) {
+function RelatedFrames({
+  card,
+  frameNames,
+  reviews,
+}: {
+  card: AgentTask
+  frameNames: FrameNames
+  reviews?: ChatTurn['reviews']
+}) {
   const [expanded, setExpanded] = useState(false)
   const t = useT()
   const ids = useMemo(() => {
     const touched = [...(card.frameIds ?? [])].reverse()
     const targets = card.scope ? scopeTargets(card.scope).map((target) => target.frameId) : []
-    return [...new Set([...touched, ...targets])]
-  }, [card])
+    const listed = new Set(reviews?.flatMap((review) => review.frames.map((f) => f.frameId)))
+    return [...new Set([...touched, ...targets])].filter((id) => !listed.has(id))
+  }, [card, reviews])
   const live = useStore((s) => isWorkingTask(card) && taskFrameId(card, s))
   const frames = ids.filter((id) => frameNames.has(id))
   if (live && !frames.includes(live)) frames.unshift(live)
@@ -385,6 +399,7 @@ function RelatedFrames({ card, frameNames }: { card: AgentTask; frameNames: Fram
   }
   return (
     <div role="group" aria-label={t('panels.chatRelatedFrames')} className="mt-1 rounded-control bg-sub p-0.5">
+      <h4 className="px-2 pt-1.5 text-label font-medium">{t('panels.chatRelatedFrames')}</h4>
       {frames.slice(0, 2).map(link)}
       {frames.length > 2 && (
         <Disclosure

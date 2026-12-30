@@ -15,6 +15,8 @@ import { ActorUnavailableError, RETRY_AFTER_S, editThroughActor, recoverProperty
 import { FRAME_CHANGED, runCanvasWrite } from '../canvasWrites.ts'
 import { carriesHtml, frameMeta, loadedHtmlLength } from '../frameHtml.ts'
 import { receivedDocument } from '../framePatch.ts'
+import { pendingVersionWrites } from '../db/writes/versionQueue.ts'
+import { reviewAllowsRestore } from '../orbit/frameChanges.ts'
 import { versionAsShown } from '../frameRestore.ts'
 import { SEND_WHOLE, htmlEdit } from '../../shared/compactSave.ts'
 import { userActor, requireCanvas, requireFrame, versionCheck } from '../middleware/canvasAccess.ts'
@@ -218,6 +220,7 @@ export function mountFrameHistoryRoutes(app: express.Express): void {
   app.get('/api/frames/:id/versions/:versionId', async (req, res) => {
     const frame = await requireFrame(req, res, req.params.id, 'view')
     if (!frame) return
+    await pendingVersionWrites((id) => id === frame.id)
     const version = await persist.getFrameVersion(req.params.id, req.params.versionId)
     if (!version) return res.status(404).json({ error: 'version not found' })
     res.json({ ...version, html: await versionAsShown(frame, version.html) })
@@ -226,6 +229,17 @@ export function mountFrameHistoryRoutes(app: express.Express): void {
   app.post('/api/frames/:id/versions/:versionId/restore', async (req, res) => {
     const current = await requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
     if (!current) return
+    const reviewId: unknown = req.body?.orbitReviewId
+    if (reviewId !== undefined) {
+      if (typeof reviewId !== 'string' || req.body?.expectedUpdatedAt === undefined)
+        return res.status(400).json({ error: 'An Orbit review requires its recorded revision.' })
+      const [cards, feedback] = await Promise.all([actions.tasks(current.canvasId), actions.feedback(current.canvasId)])
+      if (
+        actions.isFrameMidStream(current.id) ||
+        ![...cards, ...feedback].some((work) => reviewAllowsRestore(work, reviewId, current, req.params.versionId))
+      )
+        return res.status(409).json({ error: 'This change can no longer be restored from Orbit.' })
+    }
     const actor = userActor(req)
     const restored = await runCanvasWrite(current.canvasId, {
       type: 'restore-version',

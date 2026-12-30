@@ -77,6 +77,11 @@ describe('frame version history', () => {
     const restore = (expectedUpdatedAt: number) =>
       client.post(`${path}/versions/${prior!.id}/restore`, { expectedUpdatedAt })
     expect((await restore(seen.updatedAt)).status).toBe(409)
+    const endpoint = `${path}/versions/${prior!.id}/restore`
+    expect((await client.post(endpoint, { orbitReviewId: 'missing' })).status).toBe(400)
+    expect(
+      (await client.post(endpoint, { orbitReviewId: 'missing', expectedUpdatedAt: latest.updatedAt })).status,
+    ).toBe(409)
     const result = await restore(latest.updatedAt)
     expect(result.status).toBe(200)
     expect(await result.json()).toMatchObject({ frame: { html: DOC_A }, replaced: { html: DOC_C } })

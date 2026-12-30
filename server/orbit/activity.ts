@@ -1,3 +1,4 @@
+import { trackFrameChanges } from './frameChanges.ts'
 import type { Actor, AgentTask, OrbitActivity, TaskFeedback } from '../../shared/types.ts'
 
 // The actor object belongs to a single resident run. Other runs can use the
@@ -12,16 +13,41 @@ export function recordStatus(actor: Actor, status: string, frameId?: string) {
 // duplicates or requiring an independent client cursor.
 export function trackActivity(actor: Actor, work: AgentTask | TaskFeedback, publish: () => void) {
   let seq = work.orbitActivity?.at(-1)?.seq ?? 0
-  const archive = () => {
-    if (work.orbitActivity) work.orbitActivity = work.orbitActivity.map((e) => ({ ...e, previous: true }))
+  // Steering archives prior narration within the same attempt. Only a
+  // new attempt archives its changes.
+  const archive = (starting = false) => {
+    if (work.orbitActivity)
+      work.orbitActivity = work.orbitActivity.map((e) => (!starting && e.review ? e : { ...e, previous: true }))
   }
-  archive()
+  archive(true)
   let timer: ReturnType<typeof setTimeout> | undefined
   let closed = false
   const post = () => {
     timer = undefined
     if (!closed) publish()
   }
+  const update = (events: OrbitActivity[]) => {
+    // Keep at most three attempts independently of the rolling text window.
+    let reviews = 0
+    let chars = 0
+    let lines = 0
+    work.orbitActivity = events
+      .reverse()
+      .filter((e) => {
+        if (e.review) return ++reviews <= 3
+        chars += e.text.length
+        return ++lines <= 20 && chars <= 6000
+      })
+      .reverse()
+    timer ??= setTimeout(post, 180)
+  }
+  const stopTracking = trackFrameChanges(actor, (review) => {
+    const events = work.orbitActivity?.slice() ?? []
+    const index = events.findIndex((e) => e.review?.id === review.id)
+    if (index >= 0) events[index] = { ...events[index]!, review }
+    else events.push({ seq: ++seq, kind: 'changes', text: '', review })
+    update(events)
+  })
   const record = (kind: OrbitActivity['kind'], raw: string, replace?: number, frameId?: string) => {
     // PostgreSQL JSON rejects NUL and unpaired surrogates, including
     // emoji split at the length limit.
@@ -38,16 +64,12 @@ export function trackActivity(actor: Actor, work: AgentTask | TaskFeedback, publ
     if (index >= 0) events[index] = { seq: replace!, kind, text }
     else if (last?.text === text && last.kind === kind && !last.previous && last.frameId === frameId) return last.seq
     else events.push({ seq: ++seq, kind, text, ...(frameId && { frameId }) })
-    let chars = events.reduce((sum, e) => sum + e.text.length, 0)
-    while (events.length > 20 || chars > 6000) chars -= events.shift()!.text.length
-    work.orbitActivity = events
-    // Coalesce token bursts. A synchronous join always sees the latest text.
-    timer ??= setTimeout(post, 180)
+    update(events)
     return index >= 0 ? replace : seq
   }
   listeners.set(actor, (text, frameId) => record('status', text, undefined, frameId))
   return {
-    archive,
+    archive: () => archive(),
     turn(signal: AbortSignal) {
       const ids = new Map<string, number>()
       return (id: string, text: string) => {
@@ -58,6 +80,7 @@ export function trackActivity(actor: Actor, work: AgentTask | TaskFeedback, publ
     },
     close() {
       closed = true
+      stopTracking()
       listeners.delete(actor)
       clearTimeout(timer)
     },

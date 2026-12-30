@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid'
+import { needsStartingVersion, recordFrameChange } from '../orbit/frameChanges.ts'
 import { store } from '../store.ts'
 import { agentKeyOf } from '../../shared/agentIdentity.ts'
 import type { FrameMap } from '../../shared/frameMap.ts'
@@ -46,6 +47,8 @@ interface Burst {
   lastAt: number
   /** when this frame last filed a version (since boot), if it has */
   filedAt?: number
+  /** Set only on the write that filed this version. */
+  versionId?: string
 }
 
 const bursts = new Map<string, Burst>() // frameId -> the burst open on it
@@ -84,6 +87,29 @@ export function noteHtmlChange(prior: PriorState, actor: Actor, change: HtmlChan
   const changeSet = planHtmlChange(prior, actor, change)
   changeSet.publish()
   if (changeSet.version) stored.saveFrameVersion(changeSet.version, prior.map, prior.standing)
+  // Component propagation and stream settling are not direct design edits.
+  if (change !== 'continue') {
+    const frame = store.getFrame(prior.id)
+    if (frame) recordFrameChange(actor, frame, { updatedAt: prior.updatedAt, beforeId: changeSet.version?.id ?? null })
+  }
+}
+
+/** Property writes already filed their version before adopting the frame.
+ * Size alone also needs a starting design, without changing who wrote the HTML. */
+export function noteFrameUpdate(
+  frame: Frame,
+  prior: PriorState,
+  actor: Actor,
+  change: 'property' | 'resize' | 'metadata' | 'unchanged',
+) {
+  let beforeId: string | null | undefined
+  if (change === 'property') beforeId = bursts.get(frame.id)?.versionId ?? null
+  if (change === 'resize' && needsStartingVersion(actor, frame.id)) {
+    const { version } = planHtmlChange(prior, actor, 'replace')
+    if (version) stored.saveFrameVersion(version, prior.map, prior.standing)
+    beforeId = version?.id ?? null
+  }
+  recordFrameChange(actor, frame, { updatedAt: prior.updatedAt, beforeId, unchanged: change === 'unchanged' })
 }
 
 /** A durable writer files the version on its own transaction. Only advance
@@ -101,17 +127,19 @@ export function planHtmlChange(prior: PriorState, actor: Actor, change: HtmlChan
     change === 'tweak' &&
     actor.kind === 'agent' &&
     (open?.filedAt === undefined || now - open.filedAt >= AGENT_VERSION_MS)
-  const joins = sameBurst && !agentStep
+  const joins = sameBurst && !agentStep && (change === 'continue' || !needsStartingVersion(actor, prior.id))
   const files = !joins && !!prior.html
-  const publish = () => setKey(bursts, prior.id, { actor, lastAt: now, filedAt: files ? now : open?.filedAt })
-  if (!files) return { publish, version: undefined }
+  const versionId = files ? nanoid(10) : undefined
+  const publish = () =>
+    setKey(bursts, prior.id, { actor, lastAt: now, filedAt: files ? now : open?.filedAt, versionId })
+  if (!versionId) return { publish, version: undefined }
   /* the open burst wrote this state; without one (first write since boot)
      the frame's own stamp is the best attribution there is, even though a
      move or rename since may have refreshed it */
   return {
     publish,
     version: {
-      id: nanoid(10),
+      id: versionId,
       frameId: prior.id,
       canvasId: prior.canvasId,
       html: prior.html,
@@ -138,6 +166,7 @@ export function agentWroteFrame(frameId: string, withinMs?: number): boolean {
 
 export function startFrameHistory(frame: Frame, actor: Actor) {
   setKey(bursts, frame.id, { actor, lastAt: frame.createdAt })
+  recordFrameChange(actor, frame)
 }
 
 export function forgetFrameHistory(frameId: string) {

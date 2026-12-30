@@ -1231,13 +1231,13 @@ export const api = {
   frameVersion: (frameId: string, versionId: string, signal?: AbortSignal) =>
     req<FrameVersion>(`/api/frames/${frameId}/versions/${versionId}`, { signal }),
   /* `replaced` is the complete state the server swapped out — the undo copy */
-  restoreFrameVersion: (frameId: string, versionId: string, expectedUpdatedAt: number) =>
+  restoreFrameVersion: (frameId: string, versionId: string, expectedUpdatedAt: number, orbitReviewId?: string) =>
     sendWhileBusy(() =>
       req<{ frame: Frame; replaced: Pick<Frame, 'html' | 'width' | 'height'> }>(
         `/api/frames/${frameId}/versions/${versionId}/restore`,
         {
           method: 'POST',
-          body: JSON.stringify({ actor: actor(), expectedUpdatedAt }),
+          body: JSON.stringify({ actor: actor(), expectedUpdatedAt, orbitReviewId }),
         },
       ),
     ),

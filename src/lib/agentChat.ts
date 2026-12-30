@@ -2,7 +2,7 @@ import { isChatCard } from './agentActivity'
 import { taskAgentKey } from '../../shared/agentIdentity'
 import { DEFAULT_ROLE_NAME } from '../../shared/agents'
 import { harnessName, type RunnerPick } from '../../shared/agentRunner'
-import type { AgentTask, TaskFeedback } from '../../shared/types'
+import type { AgentTask, OrbitReview, TaskFeedback } from '../../shared/types'
 
 /** One exchange in the chat: what a person asked and how the agent answered. */
 export interface ChatTurn {
@@ -19,6 +19,7 @@ export interface ChatTurn {
   orbitAttempt?: string
   guidance?: AgentTask['guidance']
   activity?: AgentTask['orbitActivity']
+  reviews?: (OrbitReview & { previous?: true })[]
   at: number
   /** who asked, and whether it was this account */
   from: string
@@ -49,6 +50,15 @@ function outcome(finishedAt: number | undefined, work: AgentTask | TaskFeedback)
   if (work.failedAt) return { finishedAt: work.failedAt, failureReason: work.failureReason, savedReply: work.reply }
   if (finishedAt) return { finishedAt, reply: work.reply, ranOn: work.ranOn }
   return {}
+}
+
+function attemptHistory(work: AgentTask | TaskFeedback) {
+  if (!work.orbitActivity) return {}
+  const activity = work.orbitActivity.filter((entry) => entry.kind !== 'changes')
+  const reviews = work.orbitActivity.flatMap((entry) =>
+    entry.review ? [{ ...entry.review, previous: entry.previous }] : [],
+  )
+  return { activity, reviews }
 }
 
 function feedbackState(fb: TaskFeedback): ChatTurn['state'] {
@@ -82,7 +92,7 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       taskText: task.status,
       canReply,
       ...(mine && task.orbitAttempt && !task.failedAt && !task.endedAt && { orbitAttempt: task.orbitAttempt }),
-      ...(task.orbitActivity && { activity: task.orbitActivity }),
+      ...attemptHistory(task),
       ...(task.guidance && { guidance: task.guidance }),
       at: task.startedAt,
       from: task.queuedBy ?? '',
@@ -108,7 +118,7 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       canRetry: card.canReply && mine && !!fb.failedAt,
       canReply: card.canReply && mine && !!fb.completedAt && !fb.failedAt,
       ...(mine && fb.orbitAttempt && !fb.failedAt && !fb.completedAt && { orbitAttempt: fb.orbitAttempt }),
-      ...(fb.orbitActivity && { activity: fb.orbitActivity }),
+      ...attemptHistory(fb),
       ...(fb.guidance && { guidance: fb.guidance }),
       at: fb.at,
       from: fb.from,

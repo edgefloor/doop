@@ -1,3 +1,4 @@
+import { recordFrameChange } from '../orbit/frameChanges.ts'
 import { frameStatusesOf } from '../workspaces.ts'
 import type { FrameMap } from '../../shared/frameMap.ts'
 import type { PreparedHtml } from '../../shared/framePipeline.ts'
@@ -26,7 +27,14 @@ import { WORKER_THRESHOLD } from '../frameThread.ts'
 import { keepFrameMap } from '../frameMaps.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
 import { broadcast, emitEvent, logActivity, resolveActor, touch } from './effects.ts'
-import { priorState, planHtmlChange, noteHtmlChange, startFrameHistory, forgetFrameHistory } from './versions.ts'
+import {
+  priorState,
+  planHtmlChange,
+  noteHtmlChange,
+  noteFrameUpdate,
+  startFrameHistory,
+  forgetFrameHistory,
+} from './versions.ts'
 import { recordFrameWork, type FrameWork } from './tasks.ts'
 import {
   memoryStreams,
@@ -192,6 +200,9 @@ export const updateFrame = atomic(function updateFrame(
   const prevName = before.name
   const prevHidden = !!before.hidden
   const prevLocked = !!before.locked
+  const metadataChanged =
+    actor.kind === 'agent' &&
+    Object.entries(patch).some(([key, value]) => key !== 'html' && value !== before[key as keyof Frame])
   const prior = { ...priorState(before), html: prevHtml }
   const frame = store.updateFrame(frameId, patch, actor.name, opts.adopted ? { adopted: opts.adopted } : {})
   if (!frame) return undefined
@@ -206,6 +217,16 @@ export const updateFrame = atomic(function updateFrame(
   if (htmlChanged && !opts.adopted?.stored) {
     if (opts.adopted?.property) planHtmlChange(prior, actor, 'replace').publish()
     else noteHtmlChange(prior, actor, smallTweak && !opts.replace ? 'tweak' : 'replace')
+  }
+  if (actor.kind === 'agent') {
+    if (htmlChanged && opts.adopted?.property) {
+      // Actor-owned property history uses a separate durable request ID.
+      if (opts.adopted.stored) noteFrameUpdate(frame, prior, actor, 'property')
+      else recordFrameChange(actor, frame, { updatedAt: prior.updatedAt, beforeId: null })
+    } else if (!htmlChanged) {
+      const resized = prior.width !== frame.width || prior.height !== frame.height
+      noteFrameUpdate(frame, prior, actor, resized ? 'resize' : metadataChanged ? 'metadata' : 'unchanged')
+    }
   }
   let work: FrameWork | undefined
   if (htmlChanged && actor.kind === 'agent') {
@@ -295,6 +316,7 @@ export const setFrameStatus = atomic(function setFrameStatus(
   const before = frameStatusOf(current.approval, statuses)
   if (!adopted && before.id === status.id && !isReopened(current.approval)) return current
   const actor = agent ?? resolveActor({ name: user.name, kind: 'user' })
+  const updatedAt = current.updatedAt
   const approval = adopted
     ? (adopted.approval ?? null)
     : statusRecord(status, statuses, {
@@ -309,6 +331,7 @@ export const setFrameStatus = atomic(function setFrameStatus(
     actor.name,
     adopted ? { adopted: { updatedAt: adopted.updatedAt } } : {},
   )!
+  if (agent) recordFrameChange(agent, frame, { updatedAt })
   broadcast(frame.canvasId, { type: 'frame:updated', frame: frameForViewers(frame), actor })
   logActivity(
     frame.canvasId,
