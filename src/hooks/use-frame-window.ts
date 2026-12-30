@@ -83,6 +83,7 @@ function frameWindow(
   thread: string | undefined,
   recovering: boolean,
   streams: readonly string[],
+  previous: FrameWindow,
   moving?: FrameWindow,
 ): FrameWindow {
   const result: FrameWindow = new Map()
@@ -119,10 +120,18 @@ function frameWindow(
   const crowded = pageFrames > MAX_LIVE
   const streaming = new Set(streams)
   const ordered = viewportOrder([...visible.values()], viewport, size.width, size.height)
-  // Prefer a work-in-progress document over a static neighbour. At overview
-  // zoom even a frame with no images can cost an entire iframe and backing
-  // surface to display a few dozen pixels. Never drop a visible design.
-  if (streaming.size) ordered.sort((a, b) => Number(streaming.has(b)) - Number(streaming.has(a)))
+  // A small pan or a newly created neighbour can change the centre ranking.
+  // Keep a live document while its centre is still in view. Streams, picks
+  // and the resource limits retain priority over this preference.
+  function priority(id: string) {
+    if (streaming.has(id)) return 2
+    if (previous.get(id) !== 'live') return 0
+    const f = visible.get(id)!
+    const x = viewport.x + (f.x + f.width / 2) * viewport.zoom
+    const y = viewport.y + (f.y + f.height / 2) * viewport.zoom
+    return x >= 0 && x <= size.width && y >= 0 && y <= size.height ? 1 : 0
+  }
+  ordered.sort((a, b) => priority(b) - priority(a))
   const previews: Frame[] = []
   for (const id of ordered) {
     const f = visible.get(id)!
@@ -162,6 +171,9 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
   // Cursor point updates must not replan the entire page.
   const streams = useStore(useShallow((s) => (mobile ? Object.keys(s.streams) : [])))
   const [shown, setShown] = useState(EMPTY)
+  // The moving window can briefly be empty or all previews. Remember the
+  // last settled allocation so a return pan restores the same live slots.
+  const settled = useRef(EMPTY)
   const settling = useRef(0)
   const refresh = useEffectEvent((width: number, height: number) => {
     const next = frameWindow(
@@ -173,8 +185,10 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
       thread,
       recovering,
       streams,
+      settled.current,
       mobile && settling.current ? shown : undefined,
     )
+    if (mobile && !settling.current && next.size) settled.current = next
     if (shown.size !== next.size || [...next].some(([id, mode]) => shown.get(id) !== mode)) setShown(next)
   })
   useEffect(() => {

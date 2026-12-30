@@ -94,7 +94,7 @@ it('drops invalidated tiles immediately and their covers as soon as they detach'
   expect(cache.get('cover', scope)).toBeUndefined()
 })
 
-it('can replace a full-budget tile without retiring another visible slot', () => {
+it('retains a full-budget tile through cancellation and only permits one overlapping decode', () => {
   const cache = new StagePreviewCache()
   const removed: string[] = []
   const tile = Object.assign(image(2048), {
@@ -109,7 +109,25 @@ it('can replace a full-budget tile without retiring another visible slot', () =>
   expect(removed).toEqual([])
   const release = cache.reserve(2048 ** 2, 20, tile)
   expect(release).toBeDefined()
-  expect(removed).toEqual(['tile', 'src'])
+  expect(removed).toEqual([])
+  expect(cache.reserve(2048 ** 2, 20, tile)).toBeUndefined()
   release!()
+  expect(cache.get('tile', undefined, tile.parentNode as HTMLElement)).toBe(tile)
+  Object.assign(tile, { parentNode: null })
   expect(cache.reserve(2048 ** 2, 2 * 1024 * 1024)).toBeDefined()
+})
+
+it('only reuses detached pixels of the same frame and page as a temporary cover', () => {
+  const cache = new StagePreviewCache()
+  const scope = {}
+  const key = '/i/a.jpg?preview=stage&edge=128&v='
+  const last = image(128)
+  cache.put(key + '1', image(128), 100, scope)
+  cache.put(key + '2', last, 100, scope)
+  expect(cache.fallback('a', scope)).toBe(last)
+  expect(cache.fallback('a', {})).toBeUndefined()
+  expect(cache.fallback('b', scope)).toBeUndefined()
+  expect(cache.get(key + '3', scope)).toBeUndefined()
+  Object.assign(last, { parentNode: {} })
+  expect(cache.fallback('a', scope)).not.toBe(last)
 })

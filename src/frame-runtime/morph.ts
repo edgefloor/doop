@@ -1,9 +1,10 @@
+import { TONDO_ATTR } from '../../shared/tondoAttrs'
 import { prepareImages } from './imageQueue'
 import { markDesignHeadNode, isScriptMadeStyle } from './designHead'
 import { syncCropVisibility } from './cropVisibility'
 import { syncPathVisibility } from './paths'
 import { replayScript } from './replay'
-import { holdStill, releaseStill, vSheet } from './sheets'
+import { vSheet } from './sheets'
 import { clearReview } from './repeatStyle'
 import { rebaseStyleEdits } from './styles'
 
@@ -36,6 +37,47 @@ function isOpaque(el: Element): boolean {
   return n === 'STYLE' || n === 'TEXTAREA' || n === 'IFRAME' || el.namespaceURI !== 'http://www.w3.org/1999/xhtml'
 }
 
+// Inserting or removing a sibling must not reload the images, scripts and
+// nested documents after it. Look for the next unchanged node. Executed
+// scripts carry a runtime marker, so compare their source separately.
+function sameSibling(a: Node, b: Node) {
+  if (a.isEqualNode(b)) return true
+  if (!(a instanceof Element && b instanceof Element) || a.localName !== b.localName) return false
+  if (a.id && a.id === b.id) return true
+  const id = a.getAttribute(TONDO_ATTR.id)
+  if (id && id === b.getAttribute(TONDO_ATTR.id)) return true
+  return a.localName === 'script' && a.getAttribute('src') === b.getAttribute('src') && a.textContent === b.textContent
+}
+
+// Match in document order without moving live nodes. A hole in the result
+// means an insertion. Bound the total lookahead for a complete rewrite.
+function alignChildren(own: ChildNode[], next: NodeListOf<ChildNode>) {
+  if (!own.length) return own
+  const matched: ChildNode[] = []
+  let index = 0
+  let budget = own.length + next.length
+  for (let i = 0; i < next.length && index < own.length; i++) {
+    const current = own[index]!
+    const target = next[i]!
+    const shifted = own.length - index !== next.length - i || current.nodeName !== target.nodeName
+    if (shifted && !sameSibling(current, target)) {
+      for (let step = 1; budget > 0 && (index + step < own.length || i + step < next.length); step++, budget--) {
+        if (next[i + step] && sameSibling(current, next[i + step]!)) {
+          i += step
+          break
+        }
+        if (own[index + step] && sameSibling(own[index + step]!, target)) {
+          for (const end = index + step; index < end; index++) own[index]!.remove()
+          break
+        }
+      }
+    }
+    matched[i] = own[index++]!
+  }
+  for (; index < own.length; index++) own[index]!.remove()
+  return matched
+}
+
 function morphChildren(from: Node, to: Node, queued: boolean): void {
   const head = from === document.head
   /* a script-made style the new HTML also holds (a copy saved before saves
@@ -50,10 +92,11 @@ function morphChildren(from: Node, to: Node, queued: boolean): void {
      styles stand aside and stay where they are */
   const own = head ? [...from.childNodes].filter((n) => !isScriptMadeStyle(n)) : [...from.childNodes]
   const tc = to.childNodes
+  const matched = alignChildren(own, tc)
   let last: Node | null = null
   for (let i = 0; i < tc.length; i++) {
     const t = tc[i]!
-    let f: Node | undefined = own[i]
+    let f: Node | undefined = matched[i]
     if (!f) {
       f = document.importNode(t, true)
       /* after the last matched node: ahead of the script-made styles, so the
@@ -83,7 +126,6 @@ function morphChildren(from: Node, to: Node, queued: boolean): void {
     if (head) markDesignHeadNode(f)
     last = f
   }
-  for (let i = tc.length; i < own.length; i++) from.removeChild(own[i]!)
 }
 
 /* A classic head script normally runs before the parser reaches the body.
@@ -168,12 +210,15 @@ function activateScripts(): void {
 }
 
 export function render(html: string, bounded = false) {
-  holdStill()
-  try {
-    clearReview()
-    morph(html, bounded)
-  } finally {
-    releaseStill()
+  // Toggling a universal transition rule on every post invalidates even
+  // untouched SVG filters in WebKit. Settle only transitions created by this
+  // edit, before the editor measures it. Keep authored animations running.
+  const running = new Set(document.getAnimations())
+  clearReview()
+  morph(html, bounded)
+  for (const animation of document.getAnimations()) {
+    if (animation instanceof CSSTransition && !running.has(animation) && animation.playbackRate !== 0)
+      animation.finish()
   }
 }
 

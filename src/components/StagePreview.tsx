@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { stageEdges, stageScale, type StageEdge } from '../../shared/stagePreview'
+import { componentsUsedBy } from '../../shared/frameCompose'
 import type { Frame } from '../../shared/types'
 import { renderedFrame } from '../lib/frameDelivery'
 import { requestFrame } from '../lib/frameBridge'
@@ -29,12 +30,11 @@ export function useStagePreviewCache() {
   const page = useStore((s) => s.activePageId)
   const tokens = useStore((s) => s.canvas?.tokens)
   const themes = useStore((s) => s.canvas?.tokenThemes)
-  const components = useStore((s) => s.canvas?.components)
   // Only the identity changes. Older attached images keep their share of
   // the same budget until the new style has actually replaced them.
   const [pool] = useState(() => new StagePreviewCache())
   // oxlint-disable-next-line react-hooks/exhaustive-deps
-  const scope = useMemo(() => ({ pool }), [pool, canvas, page, tokens, themes, components])
+  const scope = useMemo(() => ({ pool }), [pool, canvas, page, tokens, themes])
   useLayoutEffect(() => pool.setScope(scope), [pool, scope])
   return scope
 }
@@ -44,6 +44,7 @@ type PreviewScope = ReturnType<typeof useStagePreviewCache>
 function loadPreview(
   host: HTMLElement,
   url: string,
+  versions: string,
   cache: PreviewScope,
   edge: StageEdge,
   width: number,
@@ -126,7 +127,7 @@ function loadPreview(
       release = undefined
       const previous = host.firstElementChild
       host.replaceChildren(img)
-      if (!cache.pool.put(url, img, blob.size, cache)) {
+      if (!cache.pool.put(url + versions, img, blob.size, cache)) {
         img.remove()
         if (previous) host.append(previous)
         throw new Error('Unexpected preview dimensions')
@@ -202,6 +203,15 @@ export function StagePreview({
 }) {
   const host = usePreviewImage(previewRef)
   const streaming = useStore((s) => !!s.streams[frame.id])
+  // Component edits arrive individually, including edits on other pages.
+  // Do not cancel every in-flight render on each library update. Include
+  // nested components, conservatively using all until the source arrives.
+  const components = useStore((s) => s.canvas?.components)
+  const versions = useMemo(() => {
+    if (!components?.length) return ''
+    const used = frame.html ? componentsUsedBy(frame.html, components) : components
+    return used.map((def) => '#' + def.id + ':' + def.rev).join('')
+  }, [components, frame.html])
   // A tap can promote a preview before its source HTML arrives. Leave
   // the existing image in place until the live surface can mount.
   const url =
@@ -211,16 +221,21 @@ export function StagePreview({
   const { width, height, id, updatedAt, rendered } = frame
   useLayoutEffect(() => {
     const el = host.current
-    if (!url || !el || !edge) return
-    const cached = cache.pool.get(url, cache, el)
+    if (!el) return
+    const cached = url && cache.pool.get(url + versions, cache, el)
+    if (!cached && !el.firstChild) {
+      const previous = cache.pool.fallback(id, cache)
+      if (previous) el.append(previous)
+    }
+    if (!url || !edge) return
     const revision = { id, updatedAt, rendered }
-    if (!cached) return loadPreview(el, url, cache, edge, width, height, revision)
+    if (!cached) return loadPreview(el, url, versions, cache, edge, width, height, revision)
     if (cached.parentNode !== el) {
       el.replaceChildren(cached)
       cache.pool.changed()
     }
     renderedFrame(revision, cached)
-  }, [url, cache, edge, width, height, host, id, updatedAt, rendered])
+  }, [url, versions, cache, edge, width, height, host, id, updatedAt, rendered])
   return (
     <>
       <span ref={host} className="peer absolute inset-0" />

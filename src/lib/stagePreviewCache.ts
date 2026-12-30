@@ -36,6 +36,16 @@ export class StagePreviewCache {
     return entry.image
   }
 
+  // When a frame returns at another zoom or revision, use its last pixels
+  // until the exact image arrives. Never count this as a delivery.
+  fallback(frameId: string, scope: object) {
+    let image: HTMLImageElement | undefined
+    for (const [key, entry] of this.entries) {
+      if (entry.scope === scope && !entry.image.parentNode && key.startsWith(`/i/${frameId}.jpg?`)) image = entry.image
+    }
+    return image
+  }
+
   // The planner knows dimensions, but compressed size varies with the
   // artwork. Only other attached tiles constrain the next JPEG long term.
   encodedRoom(replacing: Element | null) {
@@ -56,19 +66,14 @@ export class StagePreviewCache {
       if (this.fits(pixels, bytes)) break
       if (!entry.image.parentNode) this.remove(key, entry)
     }
-    // A single square tile can consume the whole allowance. Only retire
-    // this slot's own obsolete image when its replacement is in hand and
-    // the two physically cannot coexist. Never evict another slot's cover.
-    if (!this.fits(pixels, bytes) && replacing) {
-      for (const [key, entry] of this.entries) {
-        if (entry.image !== replacing || !this.fits(pixels - entry.pixels, bytes - entry.bytes)) continue
-        entry.image.remove()
-        entry.image.removeAttribute('src')
-        this.remove(key, entry)
-        break
-      }
+    // At capacity allow one replacement decode to overlap its own tile.
+    // Charge both until decode finishes so another swap waits. A cancelled
+    // or failed decode leaves the visible image intact.
+    if (!this.fits(pixels, bytes)) {
+      if (!replacing || !this.fits(0, 0)) return
+      const old = [...this.entries.values()].find((entry) => entry.image === replacing)
+      if (!old || !this.fits(pixels - old.pixels, bytes - old.bytes)) return
     }
-    if (!this.fits(pixels, bytes)) return
     this.pixels += pixels
     this.bytes += bytes
     return () => {

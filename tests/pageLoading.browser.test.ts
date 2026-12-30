@@ -709,6 +709,96 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(await page.$$('iframe')).toHaveLength(1)
   })
 
+  it('keeps the mounted phone document when a small pan changes which visible frame is closest', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
+    const first = { ...home, width: 1080, height: 1350 }
+    const second = { ...first, id: 'next', name: 'next', x: 1200 }
+    await open('', ['first'], [first, second])
+    await page.waitForSelector('iframe')
+    const live = await page.$('iframe')
+    for (const x of [36, -10]) {
+      await page.evaluate((x) => window.setTestCamera({ x, y: 310, zoom: 0.16 }), x)
+      await new Promise((resolve) => setTimeout(resolve, 180))
+      expect(await page.evaluate((node) => node === document.querySelector('iframe'), live)).toBe(true)
+    }
+    expect(await page.$$('[data-frame-preview]')).toHaveLength(1)
+    const title = await page.$eval('iframe', (iframe) => iframe.title)
+    await page.evaluate(() => window.setTestCamera({ x: 800, y: 310, zoom: 0.16 }))
+    await page.waitForSelector('iframe', { hidden: true })
+    await page.evaluate(() => window.setTestCamera({ x: -10, y: 310, zoom: 0.16 }))
+    await page.waitForSelector('iframe')
+    expect(await page.$eval('iframe', (iframe) => iframe.title)).toBe(title)
+  })
+
+  it('keeps a phone preview across pan, component changes and a full-budget replacement decode', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
+    const site = { ...home, width: 2400, height: 2400, html: '<div data-tondo-instance="used">A</div>' }
+    const tile = await sharp({ create: { width: 2048, height: 2048, channels: 3, background: '#abc' } })
+      .jpeg()
+      .toBuffer()
+    let requests = 0
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      if (new URL(request.url()).pathname !== '/i/home.jpg') return request.continue()
+      requests++
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: tile })
+    })
+    await open('', ['first'], [site])
+    const selector = '[data-frame-preview="home"] img'
+    await page.waitForSelector(selector)
+    const shown = () => page.$eval(selector, (el) => (el as HTMLImageElement).src)
+    const first = await shown()
+    const before = requests
+    const component = (id: string) =>
+      page.evaluate((id) => {
+        window.room.deliver({
+          type: 'component',
+          id,
+          component: {
+            id,
+            name: id,
+            template: '<div/>',
+            description: '',
+            css: '',
+            rawCss: '',
+            head: [],
+            props: [],
+            slots: [],
+            rev: 1,
+            mainFrameId: null,
+            createdAt: 0,
+            updatedAt: 1,
+            updatedBy: 'Orbit',
+          },
+          actor: { name: 'Orbit', kind: 'agent', color: '#765' },
+        })
+      }, id)
+    await component('other')
+    await new Promise((resolve) => setTimeout(resolve, 220))
+    expect(requests).toBe(before)
+    await page.evaluate(() => {
+      const decode = HTMLImageElement.prototype.decode
+      HTMLImageElement.prototype.decode = async function () {
+        await decode.call(this)
+        document.body.dataset.decoding = 'yes'
+        await new Promise((resolve) => window.addEventListener('finish-decode', resolve, { once: true }))
+      }
+    })
+    await component('used')
+    await page.waitForSelector('body[data-decoding]')
+    expect(await shown()).toBe(first)
+    await page.evaluate(() => window.setTestCamera({ x: 900, y: 0, zoom: 0.3 }))
+    await page.waitForSelector(selector, { hidden: true })
+    await page.evaluate(() => {
+      window.setTestCamera({ x: 0, y: 0, zoom: 0.3 })
+      delete document.body.dataset.decoding
+    })
+    await page.waitForSelector('body[data-decoding]')
+    expect(await shown()).toBe(first)
+    await page.evaluate(() => window.dispatchEvent(new Event('finish-decode')))
+    await expect.poll(shown).not.toBe(first)
+  })
+
   it('keeps the previous preview during a stream and until the final revision decodes', async () => {
     await page.setViewport({ width: 390, height: 844, hasTouch: true })
     const site = { ...home, width: 1440, height: 6000 }

@@ -53,6 +53,61 @@ describe.skipIf(!findBrowserPath())('frame runtime body attributes', () => {
   const inspectBody = async () =>
     (await ask<Message>({ type: 'tondo:inspect', selector: 'body' }, 'tondo:inspect-result')).info
 
+  it('keeps loaded artwork and running scripts through sibling insertions and deletions', async () => {
+    const child = page.frames().find((frame) => frame !== page.mainFrame())!
+    const artwork = '<section><svg><rect width="8" height="8"/></svg><img src="/photo.jpg"></section>'
+    const script = '<script>window.starts = (window.starts || 0) + 1</script>'
+    await render(artwork + script)
+    const image = await child.$('img')
+    const vector = await child.$('rect')
+    for (const prefix of ['\n<section>New</section>', '<header>Other</header>', '']) {
+      await render(prefix + artwork + script)
+      expect(
+        await child.evaluate(
+          (img, rect) => [
+            img === document.querySelector('img'),
+            rect === document.querySelector('rect'),
+            Reflect.get(window, 'starts'),
+            document.querySelector('section')?.textContent,
+          ],
+          image,
+          vector,
+        ),
+      ).toEqual([true, true, 1, prefix.includes('New') ? 'New' : ''])
+    }
+  })
+
+  it('settles new transitions without restarting existing motion or replacing sheets', async () => {
+    const child = page.frames().find((frame) => frame !== page.mainFrame())!
+    const design = (width: number) =>
+      `<style>div { transition: width 30s !important }</style><div style="width:${width}px"></div><aside></aside>`
+    await render(design(100))
+    await child.evaluate(() => {
+      const el = document.querySelector('aside')!
+      el.style.transition = 'opacity 30s'
+      void el.offsetWidth
+      el.style.opacity = '0'
+      void el.offsetWidth
+      const descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'adoptedStyleSheets')!
+      Object.defineProperty(document, 'adoptedStyleSheets', {
+        get: descriptor.get,
+        set(value) {
+          Reflect.set(window, 'replaced', true)
+          descriptor.set!.call(document, value)
+        },
+      })
+    })
+    await render(design(180).replace('<aside>', '<aside style="transition: opacity 30s; opacity: 0;">'))
+    expect(
+      await child.evaluate(() => [
+        document.querySelector('div')!.offsetWidth,
+        document.querySelector('div')!.getAnimations().length,
+        document.querySelector('aside')!.getAnimations().length,
+        !!Reflect.get(window, 'replaced'),
+      ]),
+    ).toEqual([180, 0, 1, false])
+  })
+
   const gesture = (phase: 'begin' | 'commit' | 'cancel') =>
     ask({ type: 'tondo:style-gesture', selector: 'body', phase }, 'tondo:style-gesture-result')
   const style = (styles: Record<string, string>) =>
