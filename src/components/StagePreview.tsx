@@ -1,8 +1,10 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
-import type { StageEdge } from '../../shared/stagePreview'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { stageEdges, stageScale, type StageEdge } from '../../shared/stagePreview'
 import type { Frame } from '../../shared/types'
 import { requestFrame } from '../lib/frameBridge'
 import { StagePreviewCache } from '../lib/stagePreviewCache'
+import { useT } from '../lib/i18n'
+import { Button } from './ui/button'
 import { useStore } from '../lib/store'
 
 // Match the server's thumbnail slots. Limit simultaneous requests and
@@ -27,27 +29,45 @@ export function useStagePreviewCache() {
   const tokens = useStore((s) => s.canvas?.tokens)
   const themes = useStore((s) => s.canvas?.tokenThemes)
   const components = useStore((s) => s.canvas?.components)
-  // These are invalidation keys. The cache itself holds no canvas or style data.
+  // Only the identity changes. Older attached images keep their share of
+  // the same budget until the new style has actually replaced them.
+  const [pool] = useState(() => new StagePreviewCache())
   // oxlint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => new StagePreviewCache(), [canvas, page, tokens, themes, components])
+  const scope = useMemo(() => ({ pool }), [pool, canvas, page, tokens, themes, components])
+  useLayoutEffect(() => pool.setScope(scope), [pool, scope])
+  return scope
 }
 
-function loadPreview(host: HTMLElement, url: string, cache: StagePreviewCache) {
+type PreviewScope = ReturnType<typeof useStagePreviewCache>
+
+function loadPreview(
+  host: HTMLElement,
+  url: string,
+  cache: PreviewScope,
+  edge: StageEdge,
+  width: number,
+  height: number,
+) {
+  let stopWaiting: (() => void) | undefined
   let cancelled = false
   let retried = false
   let loading: AbortController | undefined
   function enqueue() {
+    if (cancelled) return
+    stopWaiting = undefined
     waiting.add(start)
     pump()
   }
   async function start() {
     const controller = new AbortController()
+    const { signal } = controller
     loading = controller
     const deadline = window.setTimeout(() => controller.abort(), 20_000)
     let objectUrl: string | undefined
+    let release: (() => void) | undefined
     try {
-      const response = await fetch(url, { signal: controller.signal })
-      if (cancelled) return
+      const response = await fetch(url, { signal })
+      signal.throwIfAborted()
       // Guests can exhaust the server's render budget on one page. Give
       // the slot back while waiting for the server's next window.
       if (response.status === 429) {
@@ -57,17 +77,58 @@ function loadPreview(host: HTMLElement, url: string, cache: StagePreviewCache) {
       }
       if (!response.ok) throw new Error('Preview unavailable')
       const blob = await response.blob()
-      if (cancelled) return
+      signal.throwIfAborted()
+      const scale = stageScale({ width, height }, edge)
+      const pixels = Math.ceil(width * scale - 1e-6) * Math.ceil(height * scale - 1e-6)
+      release = cache.pool.reserve(pixels, blob.size, host.firstElementChild)
+      if (!release) {
+        // A detailed photo can exhaust the encoded allowance even when its
+        // area fits. Try a smaller JPEG instead of decoding over budget.
+        const room = cache.pool.encodedRoom(host.firstElementChild)
+        if (blob.size > room && edge > 16) {
+          const density = scale * Math.min(0.5, Math.sqrt(room / blob.size))
+          const [smaller] = stageEdges([{ width, height }], density)
+          if (smaller && smaller < edge) {
+            url = url.replace('edge=' + edge, 'edge=' + smaller)
+            edge = smaller
+            timer = window.setTimeout(enqueue, 0)
+            return
+          }
+        }
+        stopWaiting = cache.pool.whenAvailable(pixels, blob.size, enqueue, host.firstElementChild)
+        return
+      }
       objectUrl = URL.createObjectURL(blob)
       const img = new Image()
       img.draggable = false
       img.alt = ''
       img.className = 'size-full'
       img.src = objectUrl
-      await img.decode()
-      if (cancelled) return
-      cache.put(url, img, blob.size)
+      // Aborting fetch alone cannot interrupt decode. Drop the source too
+      // and free the queue slot even if the decoder never answers.
+      await Promise.race([
+        img.decode(),
+        new Promise<never>((_, reject) =>
+          signal.addEventListener(
+            'abort',
+            () => {
+              img.removeAttribute('src')
+              reject(signal.reason)
+            },
+            { once: true },
+          ),
+        ),
+      ])
+      signal.throwIfAborted()
+      release()
+      release = undefined
+      const previous = host.firstElementChild
       host.replaceChildren(img)
+      if (!cache.pool.put(url, img, blob.size, cache)) {
+        img.remove()
+        if (previous) host.append(previous)
+        throw new Error('Unexpected preview dimensions')
+      }
     } catch {
       if (!cancelled && !retried) {
         retried = true
@@ -75,6 +136,7 @@ function loadPreview(host: HTMLElement, url: string, cache: StagePreviewCache) {
       }
     } finally {
       clearTimeout(deadline)
+      release?.()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
       loading = undefined
       active--
@@ -87,8 +149,39 @@ function loadPreview(host: HTMLElement, url: string, cache: StagePreviewCache) {
     cancelled = true
     clearTimeout(timer)
     waiting.delete(start)
+    stopWaiting?.()
     loading?.abort()
   }
+}
+
+export interface PreviewSlot {
+  imageRef: React.RefObject<HTMLImageElement | null>
+  retry: () => void
+  pool: StagePreviewCache
+}
+
+// Promotion, demotion and retry all move the same decoded image during
+// React's layout phase. Never leave a detached stage or an unclaimed image
+// reachable through the slot after that commit.
+function usePreviewImage({ imageRef, pool }: PreviewSlot) {
+  const host = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const el = host.current
+    if (!el) return
+    if (imageRef.current) el.replaceChildren(imageRef.current)
+    imageRef.current = null
+    return () => {
+      const image = el.firstElementChild
+      if (!(image instanceof HTMLImageElement)) return
+      imageRef.current = image
+      el.replaceChildren()
+      queueMicrotask(() => {
+        if (imageRef.current === image) imageRef.current = null
+      })
+      pool.changed()
+    }
+  }, [imageRef, pool])
+  return host
 }
 
 /** Keep an existing preview during a stream. Only the settled revision
@@ -101,19 +194,10 @@ export function StagePreview({
 }: {
   frame: Frame
   edge?: StageEdge
-  cache: StagePreviewCache
-  previewRef: React.RefObject<HTMLImageElement | null>
+  cache: PreviewScope
+  previewRef: PreviewSlot
 }) {
-  const host = useRef<HTMLSpanElement>(null)
-  // A cached image must never retain the detached stage through its parent.
-  useLayoutEffect(() => {
-    const el = host.current
-    return () => {
-      const image = el?.firstElementChild
-      previewRef.current = image instanceof HTMLImageElement ? image : null
-      el?.replaceChildren()
-    }
-  }, [previewRef])
+  const host = usePreviewImage(previewRef)
   const streaming = useStore((s) => !!s.streams[frame.id])
   // A tap can promote a preview before its source HTML arrives. Leave
   // the existing image in place until the live surface can mount.
@@ -121,13 +205,17 @@ export function StagePreview({
     streaming || !edge
       ? null
       : `/i/${frame.id}.jpg?preview=stage&edge=${edge}&v=${frame.updatedAt}&r=${frame.rendered ?? 0}`
+  const { width, height } = frame
   useLayoutEffect(() => {
     const el = host.current
-    if (!url || !el) return
-    const cached = cache.get(url)
-    if (cached) el.replaceChildren(cached)
-    else return loadPreview(el, url, cache)
-  }, [url, cache])
+    if (!url || !el || !edge) return
+    const cached = cache.pool.get(url, cache, el)
+    if (!cached) return loadPreview(el, url, cache, edge, width, height)
+    if (cached.parentNode !== el) {
+      el.replaceChildren(cached)
+      cache.pool.changed()
+    }
+  }, [url, cache, edge, width, height, host])
   return (
     <>
       <span ref={host} className="peer absolute inset-0" />
@@ -141,48 +229,73 @@ export function StagePreview({
   )
 }
 
-// The bootstrap and even the HTML acknowledgement can precede the first
-// painted document. Keep the same pixels over it while its assets settle.
+function RetryPreview({ retry }: { retry: () => void }) {
+  const t = useT()
+  return (
+    <Button
+      size="sm"
+      className="absolute top-1/2 left-1/2 z-10 -translate-1/2 [transform:scale(calc(1/var(--zoom,1)))]"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        retry()
+      }}
+    >
+      {t('stage.retry')}
+    </Button>
+  )
+}
+
+// Keep the preview over a failed or unresponsive runtime. A retry boots a
+// fresh iframe, while picking a layer or editing always exposes live pixels.
 export function PreviewCover({
   frameId,
   previewRef,
-  ready,
+  documentId,
 }: {
   frameId: string
-  previewRef: React.RefObject<HTMLImageElement | null>
-  ready: boolean
+  previewRef: PreviewSlot
+  documentId?: number
 }) {
-  const host = useRef<HTMLSpanElement>(null)
+  const host = usePreviewImage(previewRef)
+  const picked = useStore((s) => s.selectedElement?.frameId === frameId)
+  const streaming = useStore((s) => !!s.streams[frameId])
+  const [failed, setFailed] = useState<{ documentId?: number }>()
+  if (failed && (picked || streaming || failed.documentId !== documentId)) setFailed(undefined)
   useLayoutEffect(() => {
     const el = host.current
-    const image = previewRef.current
-    previewRef.current = null
-    if (!el || !image) return
-    el.replaceChildren(image)
-    // Also release the cover if the bootstrap never acknowledges its HTML.
-    const deadline = window.setTimeout(() => el.replaceChildren(), 3500)
-    return () => {
-      clearTimeout(deadline)
+    if (!el?.firstChild) return
+    if (picked) {
       el.replaceChildren()
+      previewRef.pool.changed()
+      return
     }
-  }, [previewRef])
-  useLayoutEffect(() => {
-    const el = host.current
-    if (!ready || !el?.firstChild) return
+    if (streaming) return
+    if (documentId === undefined) {
+      const boot = window.setTimeout(() => setFailed({}), 10_000)
+      return () => clearTimeout(boot)
+    }
     let cancelled = false
-    void requestFrame(frameId, 'tondo:preview-ready', {}, 1200).then(() => {
-      if (!cancelled) el.replaceChildren()
+    void requestFrame(frameId, 'tondo:preview-ready', { documentId }, 11_000).then((reply) => {
+      if (cancelled) return
+      if (reply?.status === 'ready' && reply.documentId === documentId) {
+        el.replaceChildren()
+        previewRef.pool.changed()
+      } else setFailed({ documentId })
     })
     return () => {
       cancelled = true
     }
-  }, [frameId, ready])
+  }, [frameId, documentId, picked, previewRef, streaming, host])
   return (
-    <span
-      ref={host}
-      data-preview-cover=""
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0 empty:hidden"
-    />
+    <>
+      <span
+        ref={host}
+        data-preview-cover=""
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 empty:hidden"
+      />
+      {failed && <RetryPreview retry={previewRef.retry} />}
+    </>
   )
 }

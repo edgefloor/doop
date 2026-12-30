@@ -1,5 +1,5 @@
 import { useAssetTickets } from '../../lib/tondoAssets'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { withFontFaces } from '../../../shared/fonts'
 import type { Frame } from '../../../shared/types'
 import { withWebFontLinks } from '../../../shared/webFonts'
@@ -60,7 +60,15 @@ export function useFrameDocument({
   // A posted document is not ready for hit testing until the iframe has
   // acknowledged it. Inline edits already live there and set this on save.
   const htmlRequest = useRef(0)
-  const [runtimeDocument, setRuntimeDocument] = useState<{ html: string; request: number } | null>(null)
+  // Invalidate a pending reveal immediately, even before the throttle posts
+  // a new document. A shared style change can keep the source identical.
+  const target = useMemo(() => ({ source: frame.html, composed }), [frame.html, composed])
+  const [runtimeDocument, setRuntimeDocument] = useState<{
+    html: string
+    request: number
+    target?: typeof target
+    documentId?: number
+  } | null>(null)
   /* the markup the document last showed, superseded posts included */
   const [shownHtml, setShownHtml] = useState<string | null>(null)
   // The next batch can arrive before Chrome has even started these iframes.
@@ -153,7 +161,13 @@ export function useFrameDocument({
       if (request !== htmlRequest.current) return
       /* the runtime shows it whether or not this effect is still current */
       noteFrameDocument(frame.id, html)
-      if (!cancelled) setRuntimeDocument({ html, request })
+      if (!cancelled)
+        setRuntimeDocument({
+          html,
+          request,
+          target,
+          documentId: typeof reply.reqId === 'number' ? reply.reqId : undefined,
+        })
       const point = reply.point
       if (
         cancelled ||
@@ -181,7 +195,7 @@ export function useFrameDocument({
     return () => {
       cancelled = true
     }
-  }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost, mobile])
+  }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost, mobile, target])
 
   // The same HTML can be posted twice. A hit test must wait for the latest acknowledgement.
   const isDocumentCurrent = useCallback(
@@ -189,5 +203,6 @@ export function useFrameDocument({
     [runtimeDocument],
   )
 
-  return { ...runtime, html, composed, shownHtml, runtimeDocument, isDocumentCurrent }
+  const previewId = runtimeDocument?.target === target ? runtimeDocument.documentId : undefined
+  return { ...runtime, html, composed, shownHtml, runtimeDocument, isDocumentCurrent, previewId }
 }

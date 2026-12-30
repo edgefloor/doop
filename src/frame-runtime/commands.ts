@@ -42,7 +42,7 @@ import {
 } from './hit'
 import { setCropEditing } from './cropVisibility'
 import { imageCropTarget, replaceImage } from './images'
-import { imagesLoading } from './imageQueue'
+import { recordSheetError, waitForPreview } from './previewReady'
 import { handoff } from './handoff'
 import { inspect, rootFill } from './inspect'
 import { repeatStyle } from './repeatStyle'
@@ -75,6 +75,7 @@ function notifyFrameUpdated(): void {
 
 export function installFrameUpdates(): void {
   document.fonts.addEventListener('loadingdone', notifyFrameUpdated)
+  document.addEventListener('error', recordSheetError, true)
   /* A linked sheet can declare unused faces without loading any font files.
      Capture its non-bubbling load event, including links added by later renders. */
   document.addEventListener(
@@ -231,19 +232,15 @@ type EditorReply = Parameters<typeof postToEditor>[0]
 
 // Only a transition from a preview needs this wait. Leave the HTML
 // acknowledgement, hit testing and the image queue independent of it.
-function previewReady({ reqId }: EditorMessageOf<'tondo:preview-ready'>) {
-  const started = performance.now()
-  let settled = false
-  function sample() {
-    const loading = imagesLoading() || document.fonts.status === 'loading'
-    if ((settled && !loading) || performance.now() - started > 1000) {
-      answer('tondo:preview-ready-result', reqId, {})
-      return
-    }
-    settled = !loading
-    requestAnimationFrame(sample)
-  }
-  requestAnimationFrame(sample)
+let renderedId: ReqId | undefined
+let stopPreview: (() => void) | undefined
+function previewReady({ reqId, documentId }: EditorMessageOf<'tondo:preview-ready'>) {
+  if (documentId === undefined || documentId !== renderedId) return
+  stopPreview?.()
+  stopPreview = waitForPreview((status) => {
+    stopPreview = undefined
+    answer('tondo:preview-ready-result', reqId, { documentId, status })
+  })
 }
 
 /* A frame-updated message only means the DOM changed. Wait for two
@@ -398,6 +395,9 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
       if (d.reqId) answer('tondo:html-result', d.reqId, { outdated: true })
       return
     }
+    stopPreview?.()
+    stopPreview = undefined
+    renderedId = d.reqId
     const point = render(d.html, d.boundedImages === true, d.trackChanges === true)
     notifyFrameUpdated()
     protoHtmlChanged()

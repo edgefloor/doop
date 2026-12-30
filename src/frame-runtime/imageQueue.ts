@@ -5,7 +5,15 @@ import { clearTimeout, setTimeout } from './timers'
 // waiting list on a morph, letting unchanged images finish in place.
 type Source = { src: string | null; srcset: string | null; picture: (string | null)[] }
 const waiting = new Map<HTMLImageElement, Source>()
-let active = 0
+const active = new Map<HTMLImageElement, number>()
+
+// A slot may be released before its decode finishes. Keep the outcome
+// separate from scheduling so neither a deadline nor a rejection is ready.
+type Decode = { status: 'pending' | 'decoded' | 'failed' }
+const decodes = new WeakMap<HTMLImageElement, Decode>()
+export function imageDecode(img: HTMLImageElement) {
+  return decodes.get(img)?.status
+}
 
 function sources(img: HTMLImageElement) {
   return img.parentElement?.tagName === 'PICTURE' ? [...img.parentElement.querySelectorAll(':scope > source')] : []
@@ -34,24 +42,33 @@ function applySource(img: HTMLImageElement, source?: Source) {
 
 function pump() {
   for (const [img, source] of waiting) {
-    if (active >= 2) return
+    if (active.size >= 2) return
     waiting.delete(img)
     if (!img.isConnected || img.hasAttribute('src') || img.hasAttribute('srcset')) continue
     applySource(img, source)
     // Do not force an author-lazy image to decode outside the viewport.
     if (img.loading === 'lazy') continue
-    active++
-    let finished = false
+    const decode: Decode = { status: 'pending' }
+    decodes.set(img, decode)
     const release = () => {
-      if (finished) return
-      finished = true
+      if (active.get(img) !== deadline) return
       clearTimeout(deadline)
-      active--
+      active.delete(img)
       pump()
     }
     // A stalled remote host must not hold the rest of the design forever.
     const deadline = setTimeout(release, 8000)
-    void img.decode().then(release, release)
+    active.set(img, deadline)
+    void img.decode().then(
+      () => {
+        decode.status = 'decoded'
+        release()
+      },
+      () => {
+        decode.status = 'failed'
+        release()
+      },
+    )
   }
 }
 
@@ -75,9 +92,18 @@ export function prepareImages(doc: Document, bounded: boolean) {
         source.picture.every((value, i) => value === current.picture[i])
       )
         return
+      decodes.delete(img)
       applySource(img)
       if (source.src !== null || source.srcset !== null || source.picture.some(Boolean)) waiting.set(img, source)
     })
+    // An obsolete decode can hang even after the browser dropped its
+    // source. Give the slot to the current document immediately.
+    for (const [img, deadline] of active) {
+      if (img.isConnected && decodes.has(img)) continue
+      if (!img.isConnected) applySource(img)
+      clearTimeout(deadline)
+      active.delete(img)
+    }
     pump()
   }
 }
@@ -98,5 +124,5 @@ export function imagesQueued() {
 }
 
 export function imagesLoading() {
-  return active > 0 || imagesQueued()
+  return active.size > 0 || imagesQueued()
 }

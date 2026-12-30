@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useState, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { stageEdges, type StageEdge } from '../../shared/stagePreview'
 import type { Frame } from '../../shared/types'
@@ -83,6 +83,7 @@ function frameWindow(
   thread: string | undefined,
   recovering: boolean,
   streams: readonly string[],
+  moving?: FrameWindow,
 ): FrameWindow {
   const result: FrameWindow = new Map()
   if (!size.width || !size.height) return result
@@ -129,6 +130,10 @@ function frameWindow(
     const edge = Math.max(f.width, f.height) * viewport.zoom
     const overview = crowded && viewport.zoom < 0.5 && edge < 200 && !streaming.has(id)
     if (
+      // A fling can sweep through many documents before any one boots.
+      // Keep existing live frames within budget, and promote new ones once
+      // the camera rests. A selection, comment or stream need not wait.
+      (moving && moving.get(id) !== 'live' && !streaming.has(id)) ||
       recovering ||
       overview ||
       live >= MAX_LIVE ||
@@ -157,6 +162,7 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
   // Cursor point updates must not replan the entire page.
   const streams = useStore(useShallow((s) => (mobile ? Object.keys(s.streams) : [])))
   const [shown, setShown] = useState(EMPTY)
+  const settling = useRef(0)
   const refresh = useEffectEvent((width: number, height: number) => {
     const next = frameWindow(
       frames,
@@ -167,6 +173,7 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
       thread,
       recovering,
       streams,
+      mobile && settling.current ? shown : undefined,
     )
     if (shown.size !== next.size || [...next].some(([id, mode]) => shown.get(id) !== mode)) setShown(next)
   })
@@ -184,6 +191,15 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
     resize.observe(el)
     let raf = 0
     const off = useCamera.subscribe(() => {
+      if (mobile) {
+        window.clearTimeout(settling.current)
+        // Shorter than the preview fetch debounce, so a quick camera
+        // change never requests a JPEG for a soon-to-be-live document.
+        settling.current = window.setTimeout(() => {
+          settling.current = 0
+          refresh(width, height)
+        }, 75)
+      }
       if (raf) return
       raf = requestAnimationFrame(() => {
         raf = 0
@@ -192,13 +208,14 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
     })
     return () => {
       off()
+      window.clearTimeout(settling.current)
+      settling.current = 0
       cancelAnimationFrame(raf)
       resize.disconnect()
     }
-  }, [enabled, stage])
+  }, [enabled, stage, mobile])
   useLayoutEffect(() => {
     const el = stage.current
-    // oxlint-disable-next-line react/set-state-in-effect -- a room update can move a frame under a stationary camera
     if (enabled && el) refresh(el.clientWidth, el.clientHeight)
   }, [enabled, stage, frames, mobile, selected, thread, recovering, streams])
   return enabled ? shown : null

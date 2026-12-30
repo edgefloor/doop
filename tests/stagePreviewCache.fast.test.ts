@@ -28,3 +28,88 @@ it('bounds the number of tiny previews too', () => {
   expect(cache.get('0')).toBeUndefined()
   expect(cache.get('1')).toBe(tiny)
 })
+
+it('charges attached covers and in-flight decodes to the same budget as detached images', () => {
+  const cache = new StagePreviewCache()
+  const cover = Object.assign(image(1400), { parentNode: {} })
+  const oldScope = {}
+  const newScope = {}
+  cache.put('cover', cover, 700_000, oldScope)
+  cache.put('detached', image(1400), 700_000, oldScope)
+  const release = cache.reserve(1400 ** 2, 700_000)
+  expect(release).toBeDefined()
+  expect(cache.get('detached', oldScope)).toBeUndefined()
+  expect(cache.reserve(600 ** 2, 1)).toBeUndefined()
+  expect(cache.reserve(1, 700_000)).toBeUndefined()
+  expect(cache.get('cover', oldScope)).toBeUndefined()
+  release!()
+  expect(cache.put('new', image(1400), 700_000, newScope)).toBe(true)
+  Object.assign(cover, { parentNode: null })
+  expect(cache.get('cover', newScope)).toBeUndefined()
+  expect(cache.get('cover', oldScope)).toBe(cover)
+  expect(cache.reserve(2048 ** 2, 1)).toBeDefined()
+  expect(cache.get('cover', oldScope)).toBeUndefined()
+})
+
+it('rejects oversized decodes without displacing a reusable preview', () => {
+  const cache = new StagePreviewCache()
+  const tile = image(16)
+  cache.put('tile', tile, 100)
+  expect(cache.reserve(2048 ** 2 + 1, 1)).toBeUndefined()
+  expect(cache.reserve(1, 2 * 1024 * 1024 + 1)).toBeUndefined()
+  expect(cache.get('tile')).toBe(tile)
+})
+
+it('resumes a blocked decode only after the cover is released, respecting cancelled work', async () => {
+  const cache = new StagePreviewCache()
+  const cover = Object.assign(image(2048), { parentNode: {} })
+  cache.put('cover', cover, 100)
+  const resumed: string[] = []
+  cache.whenAvailable(1024, 20, () => resumed.push('visible'))
+  const cancel = cache.whenAvailable(1024, 20, () => resumed.push('obsolete'))
+  cache.changed()
+  await Promise.resolve()
+  expect(resumed).toEqual([])
+  cancel()
+  Object.assign(cover, { parentNode: null })
+  cache.changed()
+  await Promise.resolve()
+  expect(resumed).toEqual(['visible'])
+  expect(cache.reserve(1024, 20)).toBeDefined()
+})
+
+it('drops invalidated tiles immediately and their covers as soon as they detach', async () => {
+  const cache = new StagePreviewCache()
+  const scope = {}
+  const cover = Object.assign(image(128), { parentNode: {} })
+  cache.put('tile', image(256), 100, scope)
+  cache.put('cover', cover, 100, scope)
+  cache.setScope({})
+  await Promise.resolve()
+  expect(cache.get('tile', scope)).toBeUndefined()
+  expect(cache.reserve(2048 ** 2, 1)).toBeUndefined()
+  Object.assign(cover, { parentNode: null })
+  cache.changed()
+  await Promise.resolve()
+  expect(cache.get('cover', scope)).toBeUndefined()
+})
+
+it('can replace a full-budget tile without retiring another visible slot', () => {
+  const cache = new StagePreviewCache()
+  const removed: string[] = []
+  const tile = Object.assign(image(2048), {
+    parentNode: {},
+    remove: () => removed.push('tile'),
+    removeAttribute: (name: string) => removed.push(name),
+  })
+  cache.put('tile', tile, 1024 * 1024)
+  expect(cache.encodedRoom(null)).toBe(1024 * 1024)
+  expect(cache.encodedRoom(tile)).toBe(2 * 1024 * 1024)
+  expect(cache.reserve(2048 ** 2, 20, image(16))).toBeUndefined()
+  expect(removed).toEqual([])
+  const release = cache.reserve(2048 ** 2, 20, tile)
+  expect(release).toBeDefined()
+  expect(removed).toEqual(['tile', 'src'])
+  release!()
+  expect(cache.reserve(2048 ** 2, 2 * 1024 * 1024)).toBeDefined()
+})

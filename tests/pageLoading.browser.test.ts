@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
@@ -354,6 +355,240 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(await page.$$('iframe')).toHaveLength(1)
   })
 
+  it('keeps the original cover through a slow image, a remote replacement and its background and font', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true })
+    const site = { ...home, width: 1440, height: 6000, html: `<img src="${fixtureUrl('old.jpg')}">` }
+    const jpeg = await sharp({ create: { width: 128, height: 512, channels: 3, background: '#da5' } })
+      .jpeg()
+      .toBuffer()
+    const font = await readFile(new URL('./fixtures/fonts/nunito-sans-bold-italic.woff2', import.meta.url))
+    function gate() {
+      let resolve!: () => void
+      const promise = new Promise<void>((done) => {
+        resolve = done
+      })
+      return { promise, resolve }
+    }
+    const old = gate()
+    const background = gate()
+    const face = gate()
+    const seen = new Set<string>()
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const file = new URL(request.url()).pathname.split('/').pop()!
+      seen.add(file)
+      if (file === 'old.jpg') await old.promise
+      else if (file === 'new.jpg') await background.promise
+      else if (file === 'slow.woff2') {
+        await face.promise
+        return request.respond({
+          status: 200,
+          contentType: 'font/woff2',
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          body: font,
+        })
+      } else if (file !== 'home.jpg') return request.continue()
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: jpeg })
+    })
+    await open('', ['first'], [site])
+    const image = '[data-frame-preview="home"] img'
+    const cover = '[data-preview-cover] img'
+    await page.waitForSelector(image)
+    const original = await page.$eval(image, (el) => (el as HTMLImageElement).src)
+    await page.tap(image)
+    try {
+      await expect.poll(() => seen.has('old.jpg')).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 1400))
+      expect(await page.$eval(cover, (el) => (el as HTMLImageElement).src)).toBe(original)
+      await page.evaluate(
+        (frame) =>
+          window.room.deliver({
+            type: 'frame:updated',
+            frame,
+            actor: { name: 'Designer', kind: 'agent', color: '#765' },
+          }),
+        {
+          ...site,
+          updatedAt: 1,
+          html: `<style>@font-face{font-family:Slow;src:url("${fixtureUrl('slow.woff2')}")}body{font-family:Slow;background:linear-gradient(transparent, transparent),url("${fixtureUrl('new.jpg')}")}</style><body>Replacement</body>`,
+        },
+      )
+      await expect.poll(() => seen.has('new.jpg') && seen.has('slow.woff2')).toBe(true)
+      old.resolve()
+      await new Promise((resolve) => setTimeout(resolve, 2300))
+      expect(await page.$eval(cover, (el) => (el as HTMLImageElement).src)).toBe(original)
+      face.resolve()
+      const live = page.frames().find((frame) => frame !== page.mainFrame())!
+      await live.waitForFunction(() => document.fonts.status === 'loaded')
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      expect(await page.$$(cover)).toHaveLength(1)
+    } finally {
+      old.resolve()
+      background.resolve()
+      face.resolve()
+    }
+    await page.waitForSelector(cover, { hidden: true, timeout: 3000 })
+    expect(await page.$$('iframe')).toHaveLength(1)
+  })
+
+  it('keeps a failed promotion recoverable and retries with the same preview', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true })
+    const site = { ...home, width: 1440, height: 6000, html: `<img src="${fixtureUrl('broken.jpg')}">` }
+    const jpeg = await sharp({ create: { width: 128, height: 512, channels: 3, background: '#da5' } })
+      .jpeg()
+      .toBuffer()
+    let broken = true
+    let requests = 0
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const url = new URL(request.url())
+      if (url.pathname === '/i/home.jpg') requests++
+      else if (url.href === fixtureUrl('broken.jpg')) {
+        if (broken) return request.respond({ status: 404 })
+      } else return request.continue()
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: jpeg })
+    })
+    await open('', ['first'], [site])
+    const image = '[data-frame-preview="home"] img'
+    const cover = '[data-preview-cover] img'
+    await page.waitForSelector(image)
+    const original = await page.$eval(image, (el) => (el as HTMLImageElement).src)
+    await page.tap(image)
+    const retry = '[data-frame-surface] button'
+    await page.waitForSelector(retry, { timeout: 3000 })
+    expect(await page.$eval(cover, (el) => (el as HTMLImageElement).src)).toBe(original)
+    broken = false
+    await page.tap(retry)
+    await page.waitForSelector(cover, { hidden: true, timeout: 3000 })
+    await page.waitForSelector(retry, { hidden: true })
+    expect(requests).toBe(1)
+    expect(await page.$$('iframe')).toHaveLength(1)
+  })
+
+  it('keeps a timed-out cover, ignores a missing reply after reselection and recovers on a new revision', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true })
+    const frames = [home, { ...home, id: 'other', name: 'other', x: 1600 }].map((frame) => ({
+      ...frame,
+      width: 1440,
+      height: 6000,
+    }))
+    frames[0]!.html = '<img src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=">'
+    const tile = await sharp({ create: { width: 128, height: 512, channels: 3, background: '#da5' } })
+      .jpeg()
+      .toBuffer()
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      if (!new URL(request.url()).pathname.startsWith('/i/')) return request.continue()
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: tile })
+    })
+    await page.evaluateOnNewDocument(() => {
+      // Only shorten the two preview deadlines. Stall the runtime's image
+      // decode even though the browser already has the data URL's bytes.
+      const browser: Window = window
+      const schedule = browser.setTimeout
+      browser.setTimeout = (fn, delay, ...args) =>
+        schedule(fn, delay === (window === top ? 11_000 : 10_000) ? (window === top ? 1500 : 500) : delay, ...args)
+      if (window !== top) {
+        HTMLImageElement.prototype.decode = () => new Promise(() => {})
+        return
+      }
+      window.addEventListener(
+        'message',
+        (event) => {
+          if (event.data?.type !== 'tondo:preview-ready-result') return
+          const title = Array.from(document.querySelectorAll('iframe')).find(
+            (el) => el.contentWindow === event.source,
+          )?.title
+          if (title === 'home') document.body.dataset.homeStatus = event.data.status
+          if (title === 'other' && !document.body.dataset.dropped) {
+            document.body.dataset.dropped = 'yes'
+            event.stopImmediatePropagation()
+          }
+        },
+        true,
+      )
+    })
+    await open('', ['first'], frames)
+    const homeImage = '[data-frame-preview="home"] img'
+    const otherImage = '[data-frame-preview="other"] img'
+    const cover = '[data-preview-cover] img'
+    const retry = '[data-frame-surface] button'
+    await page.waitForSelector(homeImage)
+    await page.waitForSelector(otherImage)
+    const original = await page.$eval(otherImage, (img) => (img as HTMLImageElement).src)
+    await page.tap(homeImage)
+    await page.waitForSelector('body[data-home-status="timeout"]', { timeout: 3000 })
+    await page.waitForSelector(retry)
+    expect(await page.$$(cover)).toHaveLength(1)
+    await page.tap(otherImage)
+    await page.waitForSelector('body[data-dropped="yes"]')
+    await page.waitForSelector(retry, { timeout: 3000 })
+    expect(await page.$eval(cover, (img) => (img as HTMLImageElement).src)).toBe(original)
+    expect(await page.$$('iframe')).toHaveLength(1)
+    await page.evaluate(
+      (frame) =>
+        window.room.deliver({
+          type: 'frame:updated',
+          frame,
+          actor: { name: 'Designer', kind: 'agent', color: '#765' },
+        }),
+      { ...frames[1]!, updatedAt: 4, html: '<h1>Recovered</h1>' },
+    )
+    await page.waitForSelector(cover, { hidden: true, timeout: 3000 })
+    expect(await page.$$(retry)).toHaveLength(0)
+  })
+
+  it('cancels all three stale decodes before loading the new preview revisions', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true })
+    const frames = [0, 1, 2].map((i) => ({
+      ...frame('slow' + i, 'first', '<h1>Before</h1>'),
+      width: 1440,
+      height: 6000,
+      x: i * 1500,
+    }))
+    const tile = await sharp({ create: { width: 128, height: 512, channels: 3, background: '#da5' } })
+      .jpeg()
+      .toBuffer()
+    const requests: string[] = []
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const url = new URL(request.url())
+      if (!url.pathname.startsWith('/i/')) return request.continue()
+      requests.push(url.searchParams.get('v')!)
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: tile })
+    })
+    await joinRoom('')
+    await page.evaluate(() => {
+      const decode = HTMLImageElement.prototype.decode
+      const stalled: HTMLImageElement[] = []
+      HTMLImageElement.prototype.decode = function () {
+        if (!this.src.startsWith('blob:') || stalled.length === 3) return decode.call(this)
+        stalled.push(this)
+        const watch = new MutationObserver(() => {
+          if (stalled.every((img) => !img.hasAttribute('src'))) document.body.dataset.cancelled = 'yes'
+        })
+        watch.observe(this, { attributes: true, attributeFilter: ['src'] })
+        document.body.dataset.stalled = String(stalled.length)
+        return new Promise(() => {})
+      }
+    })
+    await deliverCanvas(['first'], frames)
+    await page.waitForSelector('body[data-stalled="3"]', { timeout: 3500 })
+    await page.evaluate((frames) => {
+      for (const frame of frames)
+        window.room.deliver({
+          type: 'frame:updated',
+          frame: { ...frame, updatedAt: 1, html: '<h1>After</h1>' },
+          actor: { name: 'Designer', kind: 'agent', color: '#765' },
+        })
+    }, frames)
+    await page.waitForSelector('body[data-cancelled="yes"]', { timeout: 2000 })
+    await page.waitForFunction(() => document.querySelectorAll('[data-frame-preview] img').length === 3, {
+      timeout: 3500,
+    })
+    expect(requests).toEqual(['0', '0', '0', '1', '1', '1'])
+  })
+
   it('discards obsolete mobile previews when rapidly crossing a 100-frame page', async () => {
     await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
     const frames = Array.from({ length: 100 }, (_, i) => ({
@@ -373,12 +608,24 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     })
     await open('', ['first'], frames)
     const overview = { x: 10, y: 120, zoom: 0.1 }
-    await page.evaluate(async (vp) => {
+    const mounted = await page.evaluate(async (vp) => {
+      let count = 0
+      const watch = new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node instanceof Element && (node.matches('iframe') || node.querySelector('iframe'))) count++
+          }
+        }
+      })
+      watch.observe(document.body, { childList: true, subtree: true })
       for (let i = 0; i < 12; i++) {
         window.setTestCamera(i % 2 ? vp : { x: -i * 180, y: -i * 275, zoom: 1 })
         await new Promise(requestAnimationFrame)
       }
+      watch.disconnect()
+      return count
     }, overview)
+    expect(mounted).toBe(0)
     await page.waitForFunction(() => document.querySelectorAll('[data-frame-preview] img').length === 100)
     expect(await page.$$('iframe')).toHaveLength(0)
     await page.tap('[data-frame-preview="tile99"]')

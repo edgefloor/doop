@@ -101,6 +101,24 @@ describe.skipIf(!findBrowserPath())('frame runtime body attributes', () => {
     expect(await child.$eval('source', (el) => el.getAttribute('srcset'))).toBe('/3.webp')
   })
 
+  it('releases removed and replaced image slots without awaiting the obsolete decodes', async () => {
+    const child = page.frames().find((frame) => frame !== page.mainFrame())!
+    await child.evaluate(() => {
+      const decode = HTMLImageElement.prototype.decode
+      HTMLImageElement.prototype.decode = function () {
+        return this.src.startsWith('data:') ? decode.call(this) : new Promise(() => {})
+      }
+    })
+    const show = (html: string) => ask({ type: 'tondo:html', html, boundedImages: true }, 'tondo:html-result')
+    await show('<img src="/a.jpg"><img src="/b.jpg">')
+    const latest = await show('<img src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=">')
+    const reply = await ask<Message & { status: string; documentId: string }>(
+      { type: 'tondo:preview-ready', documentId: latest.reqId },
+      'tondo:preview-ready-result',
+    )
+    expect(reply).toMatchObject({ status: 'ready', documentId: latest.reqId })
+  })
+
   it('leaves ordinary padding before a logical override when a different shorthand contains tokens', async () => {
     await render(`<body style="--space: 4px; gap: var(--space); padding: 8px; padding-inline-start: 40px">Box</body>`)
     const padding = async () => (await inspectBody())?.padding

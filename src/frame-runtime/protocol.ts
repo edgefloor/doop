@@ -35,6 +35,7 @@ import type { DrawingHit, HitInfo, HoverHit } from './hit'
 import type { ImageCropQuery, ImageCropTarget } from './images'
 import type { PathInfo, PathQuery } from './paths'
 import type { StyleSample } from '../lib/repeatStyle'
+import type { PreviewStatus } from './previewReady'
 import type { Rect, Size } from './types'
 
 /** a message with nothing besides its type */
@@ -166,7 +167,7 @@ export interface FrameRequests {
   /** the live document with what an image export needs captured in; null when it could not be read */
   'tondo:snapshot': { send: NoFields; reply: { html: string | null } }
   /** initial live paint behind a mobile stage preview */
-  'tondo:preview-ready': { send: NoFields; reply: NoFields }
+  'tondo:preview-ready': { send: { documentId: ReqId }; reply: { documentId: ReqId; status: PreviewStatus } }
   /** two current animation frames after the editor stopped moving the camera */
   'tondo:zoom-ready': { send: { since: number; timeout: number }; reply: NoFields }
   /** the prototype player's switch; answered once it has taken */

@@ -13,6 +13,7 @@ import { framePress } from './frame/framePress'
 import { FrameOverlays, SELECTION_CHROME_Z } from './frame/FrameOverlays'
 import { FrameSurface } from './frame/FrameSurface'
 import { FrameSizeBadge, FrameTitle } from './frame/FrameTitle'
+import type { PreviewSlot } from './StagePreview'
 import { FirstEdit } from './FirstEdit'
 import { FrameComments } from './frame/FrameComments'
 import { useFrameComments } from './frame/useFrameComments'
@@ -37,7 +38,7 @@ export const FrameView = memo(function FrameView({
   onFollowLink,
 }: {
   frame: Frame
-  previewRef?: React.RefObject<HTMLImageElement | null>
+  previewRef?: PreviewSlot
   firstEdit?: boolean
   mobile?: boolean
   /** its place in the page's paint order (the Stage's z-index), front highest */

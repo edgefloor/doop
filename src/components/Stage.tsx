@@ -1578,9 +1578,17 @@ const StageFrame = memo(function StageFrame({
   pending: boolean
   previews: ReturnType<typeof useStagePreviewCache>
 }) {
-  // The same slot owns the preview and live document. Pass the decoded
-  // image directly, even if it has already fallen out of the LRU.
-  const previewRef = useRef<HTMLImageElement | null>(null)
+  // Keep the decoded image across promotion and an explicit boot retry.
+  const [attempt, setAttempt] = useState(0)
+  const imageRef = useRef<HTMLImageElement | null>(null)
+  const previewRef = useMemo(
+    () => ({
+      imageRef,
+      pool: previews.pool,
+      retry: () => setAttempt((n) => n + 1),
+    }),
+    [previews.pool],
+  )
   if ((pending && !frame.html) || typeof mode === 'number') {
     return (
       <Pressable
@@ -1610,7 +1618,13 @@ const StageFrame = memo(function StageFrame({
   }
   return (
     <ErrorBoundary resetKey={frame} fallback={(retry) => <FrameFailed frame={frame} stack={stack} retry={retry} />}>
-      <FrameView {...view} frame={frame} stack={stack} previewRef={view.mobile ? previewRef : undefined} />
+      <FrameView
+        key={attempt}
+        {...view}
+        frame={frame}
+        stack={stack}
+        previewRef={view.mobile ? previewRef : undefined}
+      />
     </ErrorBoundary>
   )
 })

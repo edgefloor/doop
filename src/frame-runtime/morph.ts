@@ -95,6 +95,10 @@ let painted = false
 const pending = new Set<HTMLScriptElement>()
 let deadline: number | undefined
 
+export function paintBlocked() {
+  return !painted && deadline !== undefined
+}
+
 function reveal(): void {
   if (painted) return
   painted = true
