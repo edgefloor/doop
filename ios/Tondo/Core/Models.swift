@@ -62,30 +62,48 @@ public struct DesignFrame: Codable, Identifiable, Equatable, Sendable {
     public var rendered: Int64?
     // These transient fields never make it into a clipboard document or a write.
     private var snapshot: String?
+    private var previousPreview: String?
     public var unavailable = false
     private enum CodingKeys: String, CodingKey {
         case id, canvasId, name, x, y, width, height, document = "html", pageId, hidden, locked, updatedAt, rendered
     }
     public var html: String {
-        get { document ?? snapshot ?? "" }
-        set { document = newValue; snapshot = nil; unavailable = false }
+        get { document ?? snapshot ?? previousPreview ?? "" }
+        set { document = newValue; snapshot = nil; previousPreview = nil; unavailable = false }
     }
     public var editableDocument: Bool { document != nil }
-    public var hasPreview: Bool { editableDocument || snapshot != nil }
+    public var hasPreview: Bool { editableDocument || snapshot != nil || previousPreview != nil }
+    public var needsView: Bool { document == nil && snapshot == nil && !unavailable }
 
-    public mutating func evictView() {
+    // Keep the layer alive while a replacement is fetched. The old source
+    // is display-only, never an editable document of the incoming revision.
+    public mutating func invalidateView() {
+        previousPreview = document ?? snapshot ?? previousPreview
         document = nil
         snapshot = nil
         unavailable = false
     }
 
+    public mutating func keepPreview(from old: DesignFrame) {
+        guard !hasPreview, old.hasPreview, id == old.id, canvasId == old.canvasId else { return }
+        previousPreview = old.html
+    }
+
+    public mutating func evictView() {
+        document = nil
+        snapshot = nil
+        previousPreview = nil
+        unavailable = false
+    }
+
     public mutating func accept(_ view: FrameView) -> Bool {
-        guard id == view.frameId, !hasPreview, !unavailable else { return false }
+        guard id == view.frameId, needsView else { return false }
         guard ["composed", "fallback"].contains(view.kind), let value = view.html else {
             unavailable = true
             return true
         }
         guard let updatedAt, view.updatedAt == updatedAt, view.rendered == (rendered ?? 0) else { return false }
+        previousPreview = nil
         if view.kind == "composed" && view.readOnly != true { document = value }
         else { snapshot = value }
         return true
@@ -547,7 +565,7 @@ public extension CanvasDocument {
             remaining -= frames[i].html.utf16.count
             if remaining < 0 { break }
             retained.insert(i)
-            if !frames[i].hasPreview && !frames[i].unavailable && pending.count < 12 { pending.append(id) }
+            if frames[i].needsView && pending.count < 12 { pending.append(id) }
         }
         for i in frames.indices where !retained.contains(i) && (frames[i].hasPreview || frames[i].unavailable) {
             frames[i].evictView()
@@ -559,6 +577,7 @@ public extension CanvasDocument {
 /// Unknown protocol fields remain forward-compatible with newer servers.
 public struct CanvasEvent: Decodable {
     public var frameViews: FrameViewFormat?
+    public var componentId: String?
     public var type: String
     public var canvas: CanvasDocument?
     public var frame: DesignFrame?

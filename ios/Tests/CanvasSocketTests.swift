@@ -36,6 +36,29 @@ enum CanvasSocketChecks {
             precondition(accepted == (stamp == 2 && rendered == 1))
         }
         precondition(meta.editableDocument && meta.html.isEmpty)
+        let invalidation = try JSONDecoder().decode(CanvasEvent.self, from:
+            Data(#"{"type":"views:invalidate","componentId":"banner"}"#.utf8))
+        precondition(invalidation.componentId == "banner")
+        var old = meta
+        old.html = "<main>Last good preview</main>"
+        var refreshing = try JSONDecoder().decode(DesignFrame.self, from: raw)
+        refreshing.keepPreview(from: old)
+        refreshing.invalidateView()
+        precondition(refreshing.html == old.html && refreshing.hasPreview && refreshing.needsView)
+        precondition(!refreshing.editableDocument)
+        let encoded = try JSONEncoder().encode(refreshing)
+        precondition(!String(decoding: encoded, as: UTF8.self).contains("Last good preview"))
+        var pending = event.canvas!
+        pending.frames = [refreshing]
+        let requested = pending.trimViews([meta.id])
+        precondition(requested == [meta.id] && pending.frames[0].html == old.html)
+        let stale = try FrameViewPage.decode(page(1, 1), requested: requested)[0]
+        precondition(!refreshing.accept(stale) && refreshing.html == old.html)
+        let latest = try FrameViewPage.decode(page(2, 1), requested: requested)[0]
+        precondition(refreshing.accept(latest) && refreshing.editableDocument && !refreshing.needsView)
+        precondition(refreshing.html.isEmpty)
+        _ = pending.trimViews([])
+        precondition(!pending.frames[0].hasPreview)
         var board = event.canvas!
         board.frames.append(meta)
         _ = board.trimViews([meta.id, "f"], limit: 8)

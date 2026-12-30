@@ -169,6 +169,8 @@ final class CanvasModel: ObservableObject {
     private var viewport: (page: String, rect: CGRect)?
     private var wanted = [String]()
     private var viewTask: Task<Void, Never>?
+    private var reading = Set<String>()
+    private var changedComponents = Set<String>()
 
     /// The last page is first. Keep the same world point at the centre when reopening
     /// in a different orientation or window size.
@@ -224,10 +226,17 @@ final class CanvasModel: ObservableObject {
         guard paged, var document = canvas else { return }
         previewError = nil
         for i in document.frames.indices where document.frames[i].unavailable {
-            document.frames[i].evictView()
+            document.frames[i].invalidateView()
         }
         canvas = document
         refreshViews(force: true)
+    }
+
+    private func stopViews() {
+        viewTask?.cancel()
+        viewTask = nil
+        reading.removeAll()
+        changedComponents.removeAll()
     }
 
     private func refreshViews(force: Bool = false) {
@@ -236,16 +245,27 @@ final class CanvasModel: ObservableObject {
             viewport: viewport?.page == activePageID ? viewport?.rect : nil)
         guard force || priority != wanted else { return }
         wanted = priority
-        viewTask?.cancel()
+        // A camera move or edit may change the next batch without making
+        // the rest of the current HTTP response obsolete.
+        if !reading.isEmpty && reading.isDisjoint(with: wanted) { stopViews() }
+        guard viewTask == nil else { return }
         viewTask = Task { [weak self] in
+            defer {
+                if !Task.isCancelled {
+                    self?.viewTask = nil
+                    self?.reading.removeAll()
+                }
+            }
             do {
                 try await Task.sleep(nanoseconds: 60_000_000)
                 var misses = 0
                 while let self, var document = self.canvas {
                     try Task.checkCancellation()
-                    let ids = document.trimViews(priority)
+                    let ids = document.trimViews(self.wanted)
                     if document.frames != self.canvas?.frames { self.canvas = document }
                     if ids.isEmpty { return }
+                    self.reading = Set(ids)
+                    self.changedComponents.removeAll()
                     let path = FrameViewPage.path(canvas: self.id, ids: ids)
                     let data = try await self.client.data(path, method: "GET")
                     try Task.checkCancellation()
@@ -257,7 +277,15 @@ final class CanvasModel: ObservableObject {
                     // to the still-matching metadata, never to the pre-request array.
                     guard var current = self.canvas else { return }
                     var advanced = false
-                    for view in views {
+                    var eligible = self.reading.intersection(self.wanted)
+                    self.reading.removeAll()
+                    for view in views where eligible.contains(view.frameId) {
+                        // On first load we only know the dependencies once
+                        // the composed HTML arrives. Keep unrelated results.
+                        if let html = view.html, self.changedComponents.contains(where: { html.contains($0) }) {
+                            eligible.remove(view.frameId)
+                            continue
+                        }
                         guard let i = current.frames.firstIndex(where: { $0.id == view.frameId }),
                               current.frames[i].accept(view) else { continue }
                         advanced = true
@@ -265,10 +293,10 @@ final class CanvasModel: ObservableObject {
                     }
                     if advanced {
                         misses = 0
-                        let pending = current.trimViews(priority)
+                        let pending = current.trimViews(self.wanted)
                         self.canvas = current
                         if pending.isEmpty { return }
-                    } else {
+                    } else if views.contains(where: { eligible.contains($0.frameId) }) {
                         misses += 1
                         if misses >= 3 { throw URLError(.badServerResponse) }
                         try await Task.sleep(nanoseconds: 150_000_000)
@@ -491,7 +519,7 @@ final class CanvasModel: ObservableObject {
         connected = false
         presences = []
         streams = [:]
-        viewTask?.cancel()
+        stopViews()
         startingExpiry?.cancel()
         startingExpiry = nil
     }
@@ -584,8 +612,8 @@ final class CanvasModel: ObservableObject {
     func apply(_ event: CanvasEvent) {
         switch event.type {
         case "init":
-            guard let document = event.canvas, document.id == id else { return }
-            viewTask?.cancel()
+            guard var document = event.canvas, document.id == id else { return }
+            stopViews()
             previewError = nil
             pendingPageOrder = nil
             paged = event.frameViews.map { $0.version == 1 && ["composed", "fallback"].contains($0.mode) } ?? false
@@ -593,6 +621,11 @@ final class CanvasModel: ObservableObject {
             if canvas?.workspaceId != document.workspaceId {
                 draftReply = nil
                 agentError = nil
+            } else if paged, let canvas {
+                let old = Dictionary(canvas.frames.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+                for i in document.frames.indices {
+                    if let frame = old[document.frames[i].id] { document.frames[i].keepPreview(from: frame) }
+                }
             }
             canvas = document
             tasks = event.tasks ?? []
@@ -609,12 +642,25 @@ final class CanvasModel: ObservableObject {
             refreshViews(force: true)
         case "views:invalidate":
             if paged, var document = canvas {
-                for i in document.frames.indices { document.frames[i].evictView() }
+                if let id = event.componentId, !reading.isEmpty { changedComponents.insert(id) }
+                var invalidated = false
+                for i in document.frames.indices {
+                    let frame = document.frames[i]
+                    if let id = event.componentId, !frame.unavailable, !frame.html.contains(id) { continue }
+                    reading.remove(frame.id)
+                    document.frames[i].invalidateView()
+                    invalidated = true
+                }
+                guard invalidated else { break }
                 canvas = document
                 refreshViews(force: true)
             }
         case "frame:created", "frame:updated":
-            if let frame = event.frame, canvas != nil {
+            if var frame = event.frame, canvas != nil {
+                reading.remove(frame.id)
+                if paged, let old = canvas?.frames.first(where: { $0.id == frame.id }) {
+                    frame.keepPreview(from: old)
+                }
                 upsert(frame, into: &canvas!.frames)
                 refreshViews(force: wanted.contains(frame.id))
             }
@@ -653,7 +699,8 @@ final class CanvasModel: ObservableObject {
         case "frame:streaming":
             guard let frameID = event.frameId else { break }
             if paged, let index = canvas?.frames.firstIndex(where: { $0.id == frameID }) {
-                canvas?.frames[index].evictView()
+                reading.remove(frameID)
+                canvas?.frames[index].invalidateView()
                 refreshViews(force: wanted.contains(frameID))
             }
             if event.active == true, let actor = event.actor {

@@ -1460,11 +1460,15 @@ private final class FrameLayer {
         BlitzDocument.queue.async { _ = document } // released on the engine queue
     }
 
-    /// Coalesce bursts (streamed chunks, font arrivals) into one paint.
+    /// Coalesce bursts without postponing the paint on every new arrival.
     func scheduleRender() {
         dirty = true
-        pending?.cancel()
-        let work = DispatchWorkItem { [weak self] in guard let self else { return }; self.renderNow(time: self.animationTime) }
+        guard pending == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pending = nil
+            self.renderNow(time: self.animationTime)
+        }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: work)
     }
