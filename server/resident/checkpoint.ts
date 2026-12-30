@@ -99,7 +99,7 @@ export function restoreCheckpoint(raw: string, scope: string, state: RunState, p
   saved.history.messages.push({
     role: 'user',
     content: [
-      'Resuming after a server restart. Previous effects still apply. Inspect current state before continuing. Processes and tabs are gone. Verify saved frames and components again.',
+      'Resuming interrupted work. Previous effects still apply. Inspect current state before continuing. Processes and tabs are gone. Verify saved frames and components again.',
       changed.length ? 'Changed or missing since checkpoint: ' + changed.join(', ') : '',
       phase === 'process'
         ? 'A command had no collected result. Inspect the workspace logs and check its effects before continuing. Never relaunch it automatically.'

@@ -60,3 +60,15 @@ it('bounds reconnect snapshots while retaining sequence numbers across attempts'
     [45, 1600],
   ])
 })
+
+it('keeps distinct frame targets for consecutive steps with the same title', () => {
+  const actor: Actor = { name: 'Orbit', kind: 'agent', color: 'blue' }
+  const work: AgentTask = { id: 'a', agentName: actor.name, startedAt: 1, status: 'Check', color: actor.color }
+  const activity = trackActivity(actor, work, () => {})
+  recordStatus(actor, 'Checking “Card”…', 'first')
+  recordStatus(actor, 'Checking “Card”…', 'second')
+  recordStatus(actor, 'Checking “Card”…', 'second')
+  recordStatus(actor, 'Building a new frame…')
+  expect(work.orbitActivity?.map((e) => e.frameId)).toEqual(['first', 'second', undefined])
+  activity.close()
+})

@@ -3,8 +3,8 @@ import type { Page } from 'puppeteer-core'
 import { draftsCardTitle } from '../src/lib/homePrompt'
 import { findBrowserPath } from '../server/screenshot'
 import type { AgentTask } from '../shared/types'
-import { nextFrames, pagePerTest } from './browser'
-import { canvasFrame, openCanvasPage } from './canvasPageFixture'
+import { fixtureUrl, nextFrames, pagePerTest } from './browser'
+import { canvasFrame, openCanvasPage, prepareCanvasPage } from './canvasPageFixture'
 
 const chat = 'section[aria-label="Chat with the agents"]'
 const recent = 'section[aria-label="Recent tasks"]'
@@ -28,7 +28,7 @@ async function seed(page: Page, tasks: AgentTask[]) {
 
 describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
   const pages = pagePerTest()
-  it('keeps requested drafts visible through off-page work and follows the agent across designs', async () => {
+  it('shows activity without guessing draft positions, then follows real frames across designs', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 1400, height: 900 })
     const master = { ...frames[2]!, pageId: 'components' }
@@ -48,32 +48,87 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
       await page.evaluate((p) => window.canvasPageHarness.join(p), { ...agent, activeFrameId, status })
       await nextFrames(page)
     }
-    const pending = () => page.$$eval('[data-pending-frame]', (els) => els.length)
+    const activity = () => page.$eval('[data-empty-page-activity]', (el) => el.textContent)
     const cursor = () => page.$eval('[data-agent-cursor]', (el) => (el as HTMLElement).style.translate)
     await seed(page, [task])
     await update(null, 'Reading the brief…')
-    expect(await pending()).toBe(2)
+    expect(await activity()).toBe('Reading the brief…')
+    expect(await page.$$('[data-pending-frame], [data-agent-cursor]')).toHaveLength(0)
     expect(await page.$eval(chat, (el) => el.textContent)).toContain('Reading the brief…')
     await show([master])
     await seed(page, [{ ...task, frameIds: ['Schedule'] }])
     await update('Schedule', 'Designing components…')
-    expect(await pending()).toBe(2)
+    expect(await activity()).toBe('Designing components…')
+    expect(await page.$('[data-agent-cursor]')).toBeNull()
     await show([master, second])
     await seed(page, [{ ...task, frameIds: ['Schedule', 'Ticket'] }])
     await update('Ticket', 'Checking the design…')
-    expect(await pending()).toBe(1)
-    expect(await page.$eval('[data-pending-frame]', (el) => (el as HTMLElement).style.left)).toBe('0px')
+    expect(await page.$$('[data-empty-page-activity], [data-pending-frame]')).toHaveLength(0)
     const first = await cursor()
     await show([master, second, frames[0]!])
     await seed(page, [{ ...task, frameIds: ['Schedule', 'Ticket', 'Poster'] }])
     await update('Poster', 'Checking the design…')
     expect(await cursor()).not.toBe(first)
-    expect(await pending()).toBe(0)
+    expect(await page.$('[data-empty-page-activity]')).toBeNull()
     await update(null)
     expect(await page.$('[data-agent-cursor]')).toBeNull()
   })
 
-  it('shows pending drafts on the page the prompt came from, even when it is not first', async () => {
+  it('keeps the Orbit mark centered, click-through and still under reduced motion on phones', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+    await prepareCanvasPage(page)
+    await page.goto(fixtureUrl('canvasPage.html'))
+    await page.waitForFunction(() => !!window.canvasPageHarness && !!document.querySelector('.stage'))
+    await page.evaluate(() => window.canvasPageHarness.seed([]))
+    const task = { ...card, agentName: 'Doop', orbitAttempt: 'live', status: 'What does this project contain?' }
+    await page.evaluate((task) => {
+      window.canvasPageHarness.setTasks([task])
+      window.canvasPageHarness.join({
+        clientId: 'agent:Doop',
+        name: 'Doop',
+        color: '#C77800',
+        kind: 'agent',
+        status: 'Reading the guidelines…',
+      })
+    }, task)
+    const mark = '[data-empty-page-activity] canvas'
+    await page.waitForSelector(mark, { visible: true })
+    const image = () => page.$eval(mark, (el) => (el as HTMLCanvasElement).toDataURL())
+    const still = await image()
+    await page.evaluate(() => window.canvasPageHarness.pan(300))
+    await nextFrames(page)
+    const state = await page.$eval(mark, (el) => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      if (!(el instanceof HTMLCanvasElement)) throw new Error('Missing Orbit artwork')
+      const pixels = el.getContext('2d')!.getImageData(0, 0, el.width, el.height).data
+      const cx = x + width / 2
+      return {
+        cx,
+        density: el.width / width,
+        hasInk: pixels.some((channel, index) => index % 4 === 3 && channel === 255),
+        smooth: pixels.some((channel, index) => index % 4 === 3 && channel > 0 && channel < 255),
+        hit: document.elementFromPoint(cx, y + height / 2)?.closest('[data-empty-page-activity]') != null,
+        count: document.body.innerText.split('Reading the guidelines…').length - 1,
+      }
+    })
+    expect(state).toEqual({ cx: 195, density: 2, hasInk: true, smooth: true, hit: false, count: 1 })
+    expect(await page.$$('[data-pending-frame], [data-agent-cursor]')).toHaveLength(0)
+    expect(await image()).toBe(still)
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }])
+    await expect.poll(image).not.toBe(still)
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+    await nextFrames(page)
+    const paused = await image()
+    expect(paused).not.toBe(still)
+    await nextFrames(page)
+    expect(await image()).toBe(paused)
+    await page.evaluate(() => window.canvasPageHarness.setTasks([]))
+    await page.waitForSelector('[data-empty-page-activity]', { hidden: true })
+  })
+
+  it('shows activity only on the empty page the prompt came from', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 1400, height: 900 })
     await openCanvasPage(page, [], '?page=posters', {
@@ -93,8 +148,8 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
         status: 'Preparing',
       }),
     )
-    const count = () => page.$$eval('[data-pending-frame]', (els) => els.length)
-    await expect.poll(count).toBe(2)
+    const count = () => page.$$eval('[data-empty-page-activity]', (els) => els.length)
+    await expect.poll(count).toBe(1)
     await seed(page, [{ ...task, context: { viewingPageId: 'one' } }])
     await expect.poll(count).toBe(0)
   })
@@ -136,6 +191,52 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
     ])
     await expect.poll(content).toContain('Adjusting to your message')
     expect(await content()).not.toContain('Checking the narrow layout.')
+  })
+
+  it('shows recent script operations without opening history or inventing a pending frame', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1400, height: 900 })
+    await openCanvasPage(page, frames)
+    await seed(page, [
+      {
+        id: 'goal',
+        agentName: 'Doop',
+        status: 'Refining typography across the series',
+        color: '#333',
+        startedAt: 2,
+        runStartedAt: 1,
+      },
+      {
+        ...card,
+        agentName: 'Doop',
+        claimedAt: Date.now(),
+        orbitAttempt: 'live',
+        orbitActivity: [
+          { seq: 1, kind: 'commentary', text: 'I’ll refine the type.' },
+          { seq: 2, kind: 'status', text: 'Reading “Ticket”…', frameId: 'Ticket' },
+          { seq: 3, kind: 'status', text: 'Checking “Poster”…' },
+          { seq: 4, kind: 'status', text: 'Writing a script…' },
+        ],
+      },
+    ])
+    await page.evaluate(() =>
+      window.canvasPageHarness.join({
+        clientId: 'agent:Doop',
+        name: 'Doop',
+        color: '#333',
+        kind: 'agent',
+        status: 'Writing a script · 4 KB',
+        activeFrameId: null,
+      }),
+    )
+    const content = () => page.$eval(chat, (el) => (el as HTMLElement).innerText)
+    await expect.poll(content).toContain('4 KB')
+    expect(await content()).toContain('Refining typography across the series')
+    expect(await content()).toContain('Reading “Ticket”')
+    expect(await content()).toContain('Checking “Poster”')
+    expect(await page.$$('[data-empty-page-activity], [data-pending-frame], [data-agent-cursor]')).toHaveLength(0)
+    await page.click(chat + ' button::-p-text(Reading “Ticket”)')
+    await expect.poll(() => page.evaluate(() => window.canvasPageHarness.selectedIds()[0])).toBe('Ticket')
   })
 
   it('directs a live attempt without queuing a new prompt or feedback', async () => {

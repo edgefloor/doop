@@ -1,6 +1,6 @@
 import type { AgentTask, TaskFeedback } from '../../shared/types.ts'
 
-// Only a cold read can carry a pending checkpoint. Keep this server-side,
+// Cold reads and interrupted model turns can carry pending checkpoints. Keep this server-side,
 // including when the same card is retried after a failed access check.
 type Work = AgentTask | TaskFeedback
 export const pendingRecovery = new WeakMap<Work, { automaticHost: boolean }>()

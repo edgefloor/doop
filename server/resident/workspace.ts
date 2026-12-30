@@ -185,6 +185,7 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
       const f = store.getFrame(frame_id)
       if (!f || f.canvasId !== canvasId || typeof f.html !== 'string')
         throw new Error('Frame unavailable on this canvas')
+      showOperation(canvasId, actor, 'workspace_get_frame', f.id)
       return JSON.stringify({
         updatedAt: new Date(f.updatedAt).toISOString(),
         ...(await workspace.write(path, f.html)),

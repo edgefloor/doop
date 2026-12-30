@@ -1,4 +1,5 @@
 import { pendingRecovery, RecoveryError } from '../orbit/recovery.ts'
+import { isInterruptedModelTurn } from '../../packages/model/stream.ts'
 import { loadOrbit } from '../orbitRuntime.ts'
 import { env } from '../env.ts'
 import { scopeTargets } from '../../shared/cardScope.ts'
@@ -8,7 +9,7 @@ import type { AgentModel, AgentTurnRequest } from '../agentModel.ts'
 import { REDESIGN_RE } from './prompts.ts'
 import { type RunState, websiteOf, uncheckedChanges, stillToCheckOn } from './runState.ts'
 import { LARGE_FRAME_HINT } from './frameHtml.ts'
-import { drafting } from './progress.ts'
+import { drafting, draftProgress } from './progress.ts'
 import { runOnHost } from '../orbit/hostAccess.ts'
 import type { WorkspaceTools } from './workspace.ts'
 import type { Thread } from './thread.ts'
@@ -104,6 +105,16 @@ export async function runOrbitTask(task: OrbitTask) {
         await workspace.close()
       }
     })
+  } catch (error) {
+    if (error instanceof Error && task.connectionErrors.has(error) && isInterruptedModelTurn(error)) {
+      const saved = live?.preserveForRetry()
+      console.warn(`[resident] model connection lost canvas=${task.canvasId} checkpoint=${!!saved}`)
+      throw new RecoveryError(
+        'The model connection broke before the response finished. ' +
+          (saved ? 'Retry to continue from the last saved step.' : 'Check the canvas before retrying.'),
+      )
+    }
+    throw error
   } finally {
     await live?.close()
   }
@@ -224,11 +235,14 @@ async function driveSession(
       importFailure = undefined
       const started = Date.now()
       const commentary = live?.activity.turn(signal)
-      const pending =
-        live &&
-        setTimeout(() => {
-          if (!signal.aborted && !canceled()) actions.narrateAgent(canvasId, actor, 'Waiting for the model…')
-        }, 8000)
+      const waiting = () => {
+        if (!signal.aborted && !canceled()) actions.narrateAgent(canvasId, actor, 'Waiting for the model…', null)
+      }
+      let pending = live && setTimeout(waiting, 8000)
+      function resetWaitingTimer() {
+        clearTimeout(pending)
+        pending = live && setTimeout(waiting, 20000)
+      }
       try {
         return await runModel({
           modelInstructions,
@@ -236,12 +250,17 @@ async function driveSession(
           onCommentary:
             commentary &&
             ((id, text) => {
-              clearTimeout(pending)
+              resetWaitingTimer()
               commentary(id, text)
             }),
           onToolStart(name) {
-            clearTimeout(pending)
+            resetWaitingTimer()
             if (!signal.aborted && !canceled()) drafting(canvasId, actor, name)
+          },
+          onToolProgress(name, bytes) {
+            if (signal.aborted || canceled()) return
+            resetWaitingTimer()
+            draftProgress(canvasId, actor, name, bytes)
           },
           cacheKey: group ?? cacheKey,
           maxTokens: 16000,
@@ -277,6 +296,7 @@ async function driveSession(
       const calls = response.content.filter((block) => block.type === 'tool_use')
       const names = calls.map((c) => c.name)
       if (calls.length) await live?.executing(calls)
+      if (calls[0]?.name === 'code_mode') actions.narrateAgent(canvasId, actor, 'Running the script…', null)
       console.log(
         `[resident] response canvas=${canvasId} turn=${turn} stop=${response.stop_reason} tools=${names.join(',') || 'none'}`,
       )
@@ -285,7 +305,9 @@ async function driveSession(
       live?.activity.archive()
       console.warn(`[resident] model connection interrupted canvas=${canvasId} turn=${turn} retry=${attempt}`)
       interruptedStatus ??= await currentStatus(canvasId, actor)
-      await actions.setAgentStatus(canvasId, actor, `Model connection interrupted — reconnecting (${attempt}/2)…`)
+      await actions.setAgentStatus(canvasId, actor, `Model connection interrupted — reconnecting (${attempt}/2)…`, {
+        frameId: null,
+      })
     },
     // Imports must reach the model before a dependent design change can execute.
     parallelRead: (block) => PARALLEL_READS.has(block.name),

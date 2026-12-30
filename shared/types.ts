@@ -467,6 +467,8 @@ export interface Presence {
 }
 
 export interface OrbitActivity {
+  /** Only operations on a verified frame in this canvas can link to it. */
+  frameId?: string
   seq: number
   kind: 'status' | 'commentary'
   previous?: true

@@ -34,6 +34,8 @@ export interface TurnRequest {
   cacheKey?: string
   /** A streamed tool call has begun. Arguments are still incomplete and private. */
   onToolStart?: (name: string) => void
+  /** Public progress carries only the tool name and accumulated argument size. */
+  onToolProgress?: (name: string, bytes: number) => void
   /** Public commentary only. Each update replaces the same item in this turn. */
   onCommentary?: (id: string, text: string) => void
   system: string

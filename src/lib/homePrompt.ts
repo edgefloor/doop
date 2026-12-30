@@ -52,13 +52,6 @@ export function draftsCardTitle(text: string, drafts: DraftCount): string {
   return `Make ${drafts} distinct drafts of this, each as its own frame side by side, so they can be compared:\n\n${prompt}`
 }
 
-/** Only count the composer's own header. Ordinary prompts can mention any number. */
-export function requestedDrafts(status: string): number | undefined {
-  const count = /^Make (\d+) distinct drafts /.exec(status)?.[1]
-  const drafts = count && parseDraftCount(count)
-  return drafts && drafts > 1 && status.startsWith(draftsCardTitle('', drafts)) ? drafts : undefined
-}
-
 export function readStoredDrafts(storage: Pick<Storage, 'getItem'> | undefined): DraftCount {
   try {
     const raw = storage?.getItem(DRAFTS_STORAGE_KEY)

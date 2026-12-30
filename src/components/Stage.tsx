@@ -36,7 +36,7 @@ import { FlowOverlay } from './FlowOverlay'
 import { PrototypeOverlay } from './PrototypeOverlay'
 import { PrototypeAnchorPreview } from './PrototypeAnchorPreview'
 import { clientIntegrations } from '../integrations'
-import { GhostFrames } from './GhostFrames'
+import { EmptyPageActivity } from './WorkingNow'
 import { TondoMark } from './Logo'
 import { Cursors } from './Cursors'
 import { FollowFrame } from './FollowFrame'
@@ -1235,7 +1235,6 @@ export function Stage({
                   />
                 </FramePopoverLayer.Provider>
               </FrameLabelLayer.Provider>
-              <GhostFrames />
               <FlowOverlay />
               <GuideLines stage={ref} />
               <PrototypeOverlay insets={insets} bounds={bounds} />
@@ -1276,6 +1275,7 @@ export function Stage({
               }}
             />
           </div>
+          {!pageLoading && <EmptyPageActivity insets={insets} paper={paper} />}
           {showRulers && <Rulers stage={ref} />}
         </div>
       </ContextMenuArea>

@@ -7,7 +7,6 @@ import {
   draftsCardTitle,
   parseDraftCount,
   promptPipeline,
-  requestedDrafts,
   readStoredDrafts,
 } from '../src/lib/homePrompt.ts'
 
@@ -37,12 +36,6 @@ describe('home composer', () => {
     expect(promptPipeline('@orbit @copy @polish @copy', team).agents).toEqual(['orbit', 'copy', 'polish'])
     expect(promptPipeline('@orbit @copy').agents).toEqual(['doop', 'copy'])
     expect(promptPipeline('Design the cover')).toEqual({ agents: ['doop'], mentions: 0 })
-  })
-
-  it('only counts drafts from the composer header', () => {
-    expect(requestedDrafts(draftsCardTitle('sample', 2))).toBe(2)
-    expect(requestedDrafts('Make 3 distinct drafts into one page')).toBeUndefined()
-    expect(requestedDrafts('Make 100 icons')).toBeUndefined()
   })
 
   it('reads the stored draft count and falls back to the default', () => {

@@ -136,11 +136,14 @@ export function useFrameDocument({
     let cancelled = false
     const state = useStore.getState()
     const stream = state.viewOptions.cursors && state.streams[frame.id]
+    // Scripted edits often arrive as one atomic update. Its flash identifies
+    // the author without treating a committed document as an open stream.
+    const flash = state.viewOptions.cursors && !stream && state.flashes[frame.id]
     void requestFrame(frame.id, 'tondo:html', {
       html: composed,
       basis,
       boundedImages: mobile,
-      trackChanges: !!stream,
+      trackChanges: !!stream || !!(flash && flash.agent),
     }).then((reply) => {
       /* outdated: the runtime has edited since; that edit's save comes back instead */
       if (!reply || reply.outdated) return
@@ -153,20 +156,26 @@ export function useFrameDocument({
       if (!cancelled) setRuntimeDocument({ html, request })
       const point = reply.point
       if (
-        !cancelled &&
+        cancelled ||
+        !point ||
+        !live ||
+        !Number.isFinite(point.x) ||
+        !Number.isFinite(point.y) ||
+        point.x < 0 ||
+        point.x > live.width ||
+        point.y < 0 ||
+        point.y > live.height
+      )
+        return
+      const current = useStore.getState()
+      if (
         stream &&
-        point &&
-        live &&
-        Number.isFinite(point.x) &&
-        Number.isFinite(point.y) &&
-        point.x >= 0 &&
-        point.x <= live.width &&
-        point.y >= 0 &&
-        point.y <= live.height &&
-        (point.x !== stream.point?.x || point.y !== stream.point?.y) &&
-        useStore.getState().streams[frame.id] === stream
+        current.streams[frame.id] === stream &&
+        (point.x !== stream.point?.x || point.y !== stream.point?.y)
       ) {
         state.setStream(frame.id, { ...stream, point })
+      } else if (flash && flash.agent && current.flashes[frame.id] === flash && !current.streams[frame.id]) {
+        useStore.setState({ flashes: { ...current.flashes, [frame.id]: { ...flash, point } } })
       }
     })
     return () => {

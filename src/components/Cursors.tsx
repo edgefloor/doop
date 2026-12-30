@@ -4,7 +4,7 @@ import { frameWorldPoint } from '../../shared/frameRotation'
 import { framePageId } from '../../shared/pages'
 import { agentKeyOf } from '../../shared/agentIdentity'
 import { liveAgentFrame } from '../lib/locate'
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { useStore } from '../lib/store'
 import { getIdentity } from '../lib/identity'
 import { AgentIcon } from './AgentIcon'
@@ -39,17 +39,24 @@ const AgentCursor = memo(function AgentCursor({ agent }: { agent: Presence }) {
   const frame = useStore((s) => liveAgentFrame(agent, s))
   const onPage = useStore((s) => !!frame && !!s.canvas && framePageId(s.canvas, frame) === s.activePageId)
   const stream = useStore((s) => (frame ? s.streams[frame.id] : undefined))
-  if (!frame || !onPage || frame.hidden) return null
-  const own = stream && agentKeyOf(stream) === agentKeyOf(agent)
-  // Connected agents can edit without announcing a status. Resident roles
-  // can keep their last frame after their status clears at the end of a run.
-  if (!agent.status && !own && !agent.agentKey) return null
-  const point = own && stream.point
+  const flash = useStore((s) => (frame ? s.flashes[frame.id] : undefined))
+  const key = agentKeyOf(agent)
+  const own = stream && agentKeyOf(stream) === key
+  const change = own ? stream.point : flash?.agent === key ? flash.point : undefined
+  // Keep the last measured point while focus stays on this document. The
+  // stream ending or a flash expiring shouldn't fling the pointer to the top.
+  const [last, remember] = useState<{ id: string; point: { x: number; y: number } }>()
+  const visible = frame && onPage && !frame.hidden && (agent.status || own || agent.agentKey)
+  if (visible && frame && change && (last?.id !== frame.id || last.point !== change))
+    remember({ id: frame.id, point: change })
+  else if (last && (!visible || last.id !== frame?.id)) remember(undefined)
+  if (!frame || !visible) return null
+  const point = change ?? (last?.id === frame.id && last.point)
   const pos = frameWorldPoint(point || { x: Math.min(48, frame.width / 2), y: Math.min(12, frame.height / 2) }, frame)
   return <Cursor p={agent} pos={pos} />
 })
 
-export function Cursor({ p, pos }: { p: Presence; pos: { x: number; y: number } }) {
+function Cursor({ p, pos }: { p: Presence; pos: { x: number; y: number } }) {
   return (
     <div
       data-agent-cursor={p.kind === 'agent' ? p.clientId : undefined}

@@ -80,7 +80,7 @@ page: [INDEX.md](INDEX.md).
   with its original connection. A new task never implicitly resumes conversation history.
 - Chat in the Agents tab (`src/components/AgentChat.tsx`, `src/lib/agentChat.ts`) shows each composer
   card and its follow-ups once, oldest first. Recent tasks holds separate status updates and jobs.
-  The rail, panel and pending frames share one summary per task list (`src/lib/agentActivity.ts`).
+  The rail, panel and empty-page activity share one summary per task list (`src/lib/agentActivity.ts`).
   Count each working agent once by identity, even when it has both a card and an announcement.
   The cursor and Follow use live focus first (`src/lib/locate.ts`). A task link prefers the last
   surviving frame that task touched. It can follow live focus only while the task is running.

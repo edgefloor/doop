@@ -55,7 +55,8 @@ export function agentTouch(
      next tool call brings one, and viewers get the presence again */
   const learnedBrand = !isNew && !!agent.brand && p.brand !== agent.brand
   if (learnedBrand) p.brand = agent.brand
-  if (frameId !== undefined) p.activeFrameId = frameId
+  const moved = frameId !== undefined && frameId !== p.activeFrameId
+  if (moved) p.activeFrameId = frameId
   let statusChanged = false
   if (status !== undefined) {
     const next = status?.trim() || undefined
@@ -67,7 +68,7 @@ export function agentTouch(
   if (isNew || learnedBrand) {
     broadcast(canvasId, { type: 'presence:join', presence: p })
   } else {
-    if (frameId !== undefined) {
+    if (moved) {
       broadcast(canvasId, { type: 'editing', clientId: p.clientId, frameId: p.activeFrameId ?? null })
     }
     if (statusChanged) {

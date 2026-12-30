@@ -129,3 +129,64 @@ it('recognizes a stream that closes without a terminal response', async () => {
     ModelStreamInterruptedError,
   )
 })
+
+it('retries an unclassified transport termination only at the stream read boundary', async () => {
+  vi.useFakeTimers()
+  const interrupted = new TypeError('terminated')
+  const run = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      readEventStream(
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.error(interrupted)
+            },
+          }),
+        ),
+      ),
+    )
+    .mockResolvedValueOnce('complete')
+  const result = retryModelTurn(run, options())
+  await vi.runAllTimersAsync()
+  expect(await result).toBe('complete')
+  expect(run).toHaveBeenCalledTimes(2)
+  const failed = vi.fn(() => readEventStream(new Response('data: {"type":"error","message":"terminated"}\n\n')))
+  await expect(retryModelTurn(failed, options())).rejects.toThrow('terminated')
+  expect(failed).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('expires silent streams even through keepalives and keeps active drafts private', async () => {
+  vi.useFakeTimers()
+  let feed!: ReadableStreamDefaultController<Uint8Array>
+  const cancel = vi.fn()
+  const response = new Response(
+    new ReadableStream({
+      start(c) {
+        feed = c
+      },
+      cancel,
+    }),
+  )
+  const progress = vi.fn()
+  const result = expect(readEventStream(response, undefined, undefined, progress)).rejects.toBeInstanceOf(
+    ModelStreamInterruptedError,
+  )
+  function send(data: object) {
+    feed.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(data) + '\n\n'))
+  }
+  send({ type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', name: 'code_mode' } })
+  await vi.advanceTimersByTimeAsync(150000)
+  send({ type: 'response.function_call_arguments.delta', output_index: 0, delta: 'secret' })
+  await vi.advanceTimersByTimeAsync(150000)
+  expect(progress).toHaveBeenCalledExactlyOnceWith('code_mode', 6)
+  expect(cancel).not.toHaveBeenCalled()
+  feed.enqueue(new TextEncoder().encode(': keepalive\n\n'))
+  send({ type: 'response.in_progress' })
+  await vi.advanceTimersByTimeAsync(30001)
+  await result
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(response.body?.locked).toBe(false)
+  expect(vi.getTimerCount()).toBe(0)
+})

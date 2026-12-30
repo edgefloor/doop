@@ -180,6 +180,8 @@ it('returns usable frame IDs to scripts, with separate review notices and no ext
   const { bindCanvasTools } = await import('../server/resident/execTool.ts')
   const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
   const { runCode } = await import('../packages/orbit/src/code.ts')
+  const touch = vi.fn()
+  actions.wire(() => {}, touch)
   const tools = resident.RESIDENT_TOOLS.filter((t) =>
     ['create_frame', 'edit_frame_html', 'screenshot_frame'].includes(t.name),
   )
@@ -204,6 +206,9 @@ it('returns usable frame IDs to scripts, with separate review notices and no ext
   const { result, notices } = JSON.parse(output.content)
   expect(notices).toContain(STILL_TO_CHECK)
   expect(store.getFrame(result)?.html).toContain('Revision from script')
+  const steps = touch.mock.calls.filter((args) => args[3]).map((args) => args.slice(2))
+  expect(steps).toContainEqual([null, 'Building a new frame…'])
+  expect(steps).toContainEqual([result, 'Editing “Script”…'])
   expect(state.verifiedFrames.has(result)).toBe(false)
   expect(mode.tools.map((t) => t.name)).toEqual(tools.map((t) => t.name))
   expect(await exec(state, 'screenshot_frame', { frame_id: result })).toContain(ALL_CHECKED)
@@ -624,6 +629,8 @@ it('shows live progress before the first tool, during drafting and at inspection
     userId: OWNER,
     run(req: AgentTurnRequest) {
       if (turn++ === 0) {
+        req.onToolStart?.('code_mode')
+        req.onToolProgress?.('code_mode', 4123)
         req.onToolStart?.('edit_frame_html')
         return Promise.resolve({ stop_reason: 'tool_use', content: [editNotes(), shot(notesId)] })
       }
@@ -633,8 +640,11 @@ it('shows live progress before the first tool, during drafting and at inspection
   expect(card.failureReason).toBeUndefined()
   const activity = touch.mock.calls.filter((args) => args[3] !== undefined).map((args) => args.slice(2))
   expect(activity[0]).toEqual([null, 'Reading the brief…'])
-  expect(activity).toContainEqual([undefined, 'Composing changes…'])
-  expect(activity).toContainEqual([notesId, 'Checking the design…'])
+  expect(activity).toContainEqual([null, 'Writing a script…'])
+  expect(activity).toContainEqual([undefined, 'Writing a script · 4.1 KB'])
+  expect(card.orbitActivity?.some((step) => step.text.includes('4.1 KB'))).toBe(false)
+  expect(activity).toContainEqual([null, 'Composing changes…'])
+  expect(activity).toContainEqual([notesId, 'Checking “Notes”…'])
   expect(activity).toContainEqual([null, null])
   expect((await actions.tasks(canvasId)).filter((task) => !task.queuedBy).map((task) => task.status)).toEqual([
     'Reading the brief…',

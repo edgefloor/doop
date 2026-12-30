@@ -30,7 +30,7 @@ function failJob(task: AgentTask, now: number, cause: string) {
  *  work whose board cards already are the tasks (a repo import), so a failed
  *  card never leaves a narration behind that reads as finished work. */
 export function narrateAgent(canvasId: string, actor: Actor, status: string, frameId?: string | null) {
-  recordStatus(actor, status)
+  recordStatus(actor, status, frameId ?? undefined)
   agentTouch(canvasId, actor, frameId, status.trim() || null)
 }
 

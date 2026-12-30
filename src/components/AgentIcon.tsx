@@ -1,7 +1,9 @@
-/** Brand icons for well-known agents; the Tondo mark otherwise. The marks
+/** Orbit and external agents have their own marks. Other roles use Tondo. The marks
  *  themselves come from the BrandMark registry — this only knows which agent
  *  wears which brand. */
 
+import { agentDisplayName } from '../../shared/agents'
+import { OrbitMark } from './OrbitMark'
 import { agentBrandOf, type AgentBrand } from '../../shared/agentBrand'
 import { useStore } from '../lib/store'
 import { AppIcon, BrandMark, type AppIconBrand } from './ui/brand-mark'
@@ -26,6 +28,7 @@ export function AgentIcon({
     return undefined
   })
   const shown = brand ?? present ?? agentBrandOf(name)
+  if (!shown && agentDisplayName(name) === 'Orbit') return <OrbitMark size={size} color={color} />
   /* Anything else is a Tondo agent (the built-in roles, or an unknown MCP
      client) and wears the brand's own mark, as on the marketing site. */
   if (!shown) return <TondoMark size={size} color={color} />
@@ -48,6 +51,7 @@ const AGENT_APP_ICONS: Partial<Record<AgentBrand, AppIconBrand>> = {
  *  mark on a plain tile for a client without an icon of its own. */
 export function AgentTile({ name, brand, size = 18 }: { name: string; brand?: AgentBrand; size?: number }) {
   const shown = brand ?? agentBrandOf(name)
+  if (!shown && agentDisplayName(name) === 'Orbit') return <OrbitMark size={size} />
   if (!shown)
     return (
       <span aria-hidden className="flex-none" style={{ width: size, height: size }}>

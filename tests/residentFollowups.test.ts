@@ -514,3 +514,31 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     expect(await readFile(join(directory, 'saved'), 'utf8')).toBe('once')
   },
 )
+
+it('retains the last settled exchange after exhausted stream retries and resumes it on explicit Retry', async () => {
+  const { ModelStreamInterruptedError } = await import('../packages/model/stream.ts')
+  const { id, card } = await review()
+  const error = new ModelStreamInterruptedError('terminated')
+  run
+    .mockReset()
+    .mockResolvedValueOnce({
+      stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', id: 'already-read', name: 'list_frames', input: {} }],
+    })
+    .mockRejectedValue(error)
+  const item = (await actions.addTaskFeedback(id, card.id, 'Ann', 'Review the canvas', 'ann'))!
+  await vi.waitFor(() => expect(item.failedAt).toBeDefined(), { timeout: 7000 })
+  expect(run).toHaveBeenCalledTimes(4)
+  expect(item.failureReason).toContain('last saved step')
+  expect(item.failureReason).not.toContain('terminated')
+  await settle()
+  const row = () => db.select().from(schema.feedback).where(eq(schema.feedback.id, item.id))
+  expect((await row())[0]?.orbitCheckpoint).toContain('already-read')
+  run.mockReset().mockResolvedValueOnce(end('Continued.'))
+  await actions.retryTaskFeedback(id, item.id, 'Ann', 'ann')
+  await vi.waitFor(() => expect(item.completedAt).toBeDefined(), { timeout: 5000 })
+  expect(run).toHaveBeenCalledOnce()
+  expect(JSON.stringify(run.mock.calls[0]![0].messages)).toContain('"tool_use_id":"already-read"')
+  await settle()
+  expect((await row())[0]?.orbitCheckpoint).toBeNull()
+}, 15000)

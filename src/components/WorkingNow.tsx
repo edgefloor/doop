@@ -1,8 +1,51 @@
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { useMemo } from 'react'
-import { useStore } from '../lib/store'
+import { useStore, type State } from '../lib/store'
+import { agentKeyOf } from '../../shared/agentIdentity'
+import { cardPageId } from '../../shared/cardScope'
+import { canvasPages, framePageId } from '../../shared/pages'
+import { agentActivity, isActiveAgent } from '../lib/agentActivity'
+import type { StageInsets } from '../lib/viewFit'
+import type { Paper } from '../lib/paper'
+import { DotMatrix } from './ui/dot-matrix'
 import { AgentIcon } from './AgentIcon'
+import { OrbitMark } from './OrbitMark'
 import { useT } from '../lib/i18n'
+
+// An agent can be reading, answering a question or working on another page.
+// Only the live status belongs here. Artboards and cursors need real targets.
+function emptyPageAgent(s: State) {
+  const { canvas, activePageId } = s
+  const { activeCards } = agentActivity(s)
+  if (!canvas || !activePageId || !activeCards.size) return
+  if (canvas.frames.some((f) => framePageId(canvas, f) === activePageId)) return
+  return Object.values(s.presences).find((p) => {
+    if (!isActiveAgent(p)) return false
+    const task = activeCards.get(agentKeyOf(p))
+    return task && (cardPageId(canvas, task) ?? canvasPages(canvas)[0]!.id) === activePageId
+  })
+}
+
+export function EmptyPageActivity({ insets, paper }: { insets: StageInsets; paper: Paper }) {
+  const agent = useStore(emptyPageAgent)
+  if (!agent) return null
+  return (
+    <div
+      data-empty-page-activity={agent.clientId}
+      className="pointer-events-none absolute grid place-items-center overflow-hidden px-5 select-none motion-safe:animate-[fade-in_240ms_ease-out]"
+      style={{ ...insets, color: paper.background ? (paper.tone === 'dark' ? 'white' : 'black') : 'var(--ink)' }}
+    >
+      <div className="flex w-full max-w-[320px] flex-col items-center gap-4 text-center">
+        {!agent.brand && agentDisplayName(agent.name) === 'Orbit' ? (
+          <OrbitMark active size={84} />
+        ) : (
+          <AgentIcon name={agent.name} brand={agent.brand} size={36} />
+        )}
+        <span className="line-clamp-2 max-w-full text-copy font-medium wrap-anywhere opacity-80">{agent.status}</span>
+      </div>
+    </div>
+  )
+}
 
 /** Short agent updates share the notification column on desktop and
  *  sit just above the drawing tools on phones. */
@@ -11,9 +54,11 @@ export function WorkingNow() {
      array would re-render this on every store tick, pans included */
   const t = useT()
   const presences = useStore((s) => s.presences)
-  const streams = useStore((s) => s.streams)
-  const working = useMemo(() => Object.values(presences).filter((p) => p.status), [presences])
-  const streaming = useMemo(() => new Set(Object.values(streams).map((s) => s.name)), [streams])
+  const centered = useStore(emptyPageAgent)
+  const working = useMemo(
+    () => Object.values(presences).filter((p) => p.status && p !== centered),
+    [presences, centered],
+  )
   if (working.length === 0) return null
   return (
     <div className="pointer-events-none! z-30 flex max-w-[min(420px,100%)] shrink-0 flex-col items-start gap-1.5 self-start phone:absolute phone:inset-x-2 phone:bottom-[calc(56px+env(safe-area-inset-bottom))] phone:max-h-[40%] phone:max-w-none phone:overflow-y-auto phone:overscroll-contain phone:p-1">
@@ -32,9 +77,7 @@ export function WorkingNow() {
           )}
           <b className="max-w-[45%] flex-none truncate font-medium text-ink">{agentDisplayName(p.name)}</b>
           <span className="truncate">{p.status}</span>
-          {streaming.has(p.name) && (
-            <span className="size-1.5 flex-none animate-[status-pulse_1.6s_ease-in-out_infinite] rounded-full bg-success" />
-          )}
+          {p.kind === 'agent' && <DotMatrix />}
         </div>
       ))}
     </div>

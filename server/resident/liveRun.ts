@@ -182,6 +182,13 @@ export async function openRun(thread: Thread, task: OrbitTask) {
       })
       pendingRecovery.delete(work)
     },
+    // A generation failure precedes tool dispatch. Keep the last durable
+    // exchange for an explicit retry, without granting automatic host access.
+    preserveForRetry() {
+      if (!db || !current || task.canceled() || task.abort.signal.aborted) return false
+      pendingRecovery.set(work, { automaticHost: false })
+      return true
+    },
     // Keep an inventory of uncertain operations. Their arguments may include
     // raw credentials, HTML or scripts, so only store their names and IDs.
     executing: (calls: { name: string; id: string }[]) => {

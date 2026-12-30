@@ -605,16 +605,6 @@ body[data-panel-resizing] * {
   }
 }
 
-@keyframes ghost-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
 @keyframes fade-in {
   from {
     opacity: 0;

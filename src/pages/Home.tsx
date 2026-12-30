@@ -735,9 +735,9 @@ export function Home() {
                 variant="bare"
                 size="bar"
                 onClick={(e) => askOrbit(focusComposerOnClick(e))}
-                className="shrink-0 gap-1 rounded-full pl-1 pr-2 text-ink-soft hover:bg-paper-deep md:ml-1 md:bg-paper-deep/65 md:pr-3.5 md:text-ink"
+                className="shrink-0 gap-1.5 rounded-full pl-2.5 pr-2 text-ink-soft hover:bg-paper-deep md:ml-1 md:bg-paper-deep/65 md:pr-3.5 md:text-ink"
               >
-                <OrbitMark active={false} />
+                <OrbitMark />
                 {t('panels.promptAria')}
               </Button>
             )}

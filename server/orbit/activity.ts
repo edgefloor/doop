@@ -2,9 +2,9 @@ import type { Actor, AgentTask, OrbitActivity, TaskFeedback } from '../../shared
 
 // The actor object belongs to a single resident run. Other runs can use the
 // same display name, including on another canvas.
-const listeners = new WeakMap<Actor, (status: string) => void>()
-export function recordStatus(actor: Actor, status: string) {
-  listeners.get(actor)?.(status)
+const listeners = new WeakMap<Actor, (status: string, frameId?: string) => void>()
+export function recordStatus(actor: Actor, status: string, frameId?: string) {
+  listeners.get(actor)?.(status, frameId)
 }
 
 // Task/feedback room snapshots carry the same ordered window as live updates.
@@ -22,7 +22,7 @@ export function trackActivity(actor: Actor, work: AgentTask | TaskFeedback, publ
     timer = undefined
     if (!closed) publish()
   }
-  const record = (kind: OrbitActivity['kind'], raw: string, replace?: number) => {
+  const record = (kind: OrbitActivity['kind'], raw: string, replace?: number, frameId?: string) => {
     // PostgreSQL JSON rejects NUL and unpaired surrogates, including
     // emoji split at the length limit.
     const text = raw
@@ -36,8 +36,8 @@ export function trackActivity(actor: Actor, work: AgentTask | TaskFeedback, publ
     const last = events.at(-1)
     if (index >= 0 && events[index]!.text === text) return replace
     if (index >= 0) events[index] = { seq: replace!, kind, text }
-    else if (last?.text === text && last.kind === kind && !last.previous) return last.seq
-    else events.push({ seq: ++seq, kind, text })
+    else if (last?.text === text && last.kind === kind && !last.previous && last.frameId === frameId) return last.seq
+    else events.push({ seq: ++seq, kind, text, ...(frameId && { frameId }) })
     let chars = events.reduce((sum, e) => sum + e.text.length, 0)
     while (events.length > 20 || chars > 6000) chars -= events.shift()!.text.length
     work.orbitActivity = events
@@ -45,7 +45,7 @@ export function trackActivity(actor: Actor, work: AgentTask | TaskFeedback, publ
     timer ??= setTimeout(post, 180)
     return index >= 0 ? replace : seq
   }
-  listeners.set(actor, (text) => record('status', text))
+  listeners.set(actor, (text, frameId) => record('status', text, undefined, frameId))
   return {
     archive,
     turn(signal: AbortSignal) {

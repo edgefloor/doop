@@ -63,7 +63,7 @@ function summarize(tasks: AgentTask[]) {
 }
 
 // The store replaces tasks on each update. Reuse the same snapshot across
-// the rail, panel and pending frames while only the camera or pointers move.
+// the rail, panel and empty-page activity while only the camera or pointers move.
 const summaries = new WeakMap<AgentTask[], ReturnType<typeof summarize>>()
 export function agentActivity({ tasks }: Pick<State, 'tasks'>) {
   let summary = summaries.get(tasks)

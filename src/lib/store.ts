@@ -236,7 +236,7 @@ export interface State {
   /** a reconnect revealed a newer client bundle on the server — offer a reload */
   updateReady: boolean
   /** frameId -> color, set briefly when a remote actor updates a frame */
-  flashes: Record<string, { color: string; at: number }>
+  flashes: Record<string, { color: string; at: number; agent?: string; point?: { x: number; y: number } }>
   /** frameId -> actor currently streaming a design into it */
   /** frame id -> the agent streaming into it (agentKey: shared/agentIdentity.ts) */
   // The local iframe may have a design-space cursor point for this stream.
@@ -471,7 +471,7 @@ export interface State {
   selectGuide(id: string | null): void
   /** add or move (guide set) or remove (null) a ruler guide on the open canvas */
   setGuideLocal(id: string, guide: CanvasGuide | null): void
-  flash(frameId: string, color: string): void
+  flash(frameId: string, color: string, agent?: string): void
   setStream(frameId: string, actor: State['streams'][string] | null): void
 }
 
@@ -1370,8 +1370,8 @@ export const useStore = create<State>((set, get) => ({
       else delete streams[frameId]
       return { streams }
     }),
-  flash: (frameId, color) => {
-    set((s) => ({ flashes: { ...s.flashes, [frameId]: { color, at: Date.now() } } }))
+  flash: (frameId, color, agent) => {
+    set((s) => ({ flashes: { ...s.flashes, [frameId]: { color, at: Date.now(), agent } } }))
     setTimeout(() => {
       const cur = get().flashes[frameId]
       if (cur && Date.now() - cur.at >= 1150) {

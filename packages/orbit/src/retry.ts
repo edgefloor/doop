@@ -1,14 +1,6 @@
 import { addAbortListener } from 'node:events'
-import { ModelStreamInterruptedError } from '../../model/stream.ts'
-export { ModelStreamInterruptedError }
-
-const TRANSIENT_CODES = new Set([
-  'UND_ERR_SOCKET',
-  'ECONNRESET',
-  'ETIMEDOUT',
-  'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT',
-])
+import { isInterruptedModelTurn } from '../../model/stream.ts'
+export { ModelStreamInterruptedError } from '../../model/stream.ts'
 
 const MAX_RETRIES = 2
 
@@ -32,18 +24,6 @@ function waitForRetry(ms: number, signal?: AbortSignal) {
       resolve()
     }
   })
-}
-
-function isInterruptedModelTurn(error: unknown): boolean {
-  const seen = new Set<unknown>()
-  while (error && typeof error === 'object' && !seen.has(error)) {
-    seen.add(error)
-    if (error instanceof ModelStreamInterruptedError) return true
-    const detail = error as { code?: string; cause?: unknown }
-    if (detail.code && TRANSIENT_CODES.has(detail.code)) return true
-    error = detail.cause
-  }
-  return false
 }
 
 /** Retry only response generation. Callers execute tools after this resolves,

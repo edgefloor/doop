@@ -1,13 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentTask } from '../../shared/types'
+import { taskAgentKey } from '../../shared/agentIdentity'
 import { scopeTargets } from '../../shared/cardScope'
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { canEditSelection, useStore, type State } from '../lib/store'
 import { authClient } from '../lib/auth'
 import { timeAgo } from '../lib/time'
 import { taskFrameId } from '../lib/locate'
-import { agentPresence, isWorkingTask } from '../lib/agentActivity'
+import { agentActivity, agentPresence, isWorkingTask } from '../lib/agentActivity'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 import { focusComposerOnClick } from '../hooks/use-mobile'
@@ -146,19 +147,50 @@ function WorkingStatus({ turn }: { turn: ChatTurn }) {
   )
 }
 
-function RunActivity({ turn }: { turn: ChatTurn }) {
+function RunActivity({ turn, frameNames }: { turn: ChatTurn; frameNames: FrameNames }) {
   const t = useT()
-  if (!turn.activity?.length) return null
   const current = turn.state === 'working'
+  // A set_status announcement describes the goal across many short tools.
+  // Keep it beside the live operation even after the history window rotates.
+  const goal = useStore((s) =>
+    current && turn.activity?.length
+      ? agentActivity(s).working.find((task) => task.runStartedAt && taskAgentKey(task) === turn.agentKey)?.status
+      : undefined,
+  )
+  if (!turn.activity?.length) return null
+  const purpose = goal && goal !== turn.activity.at(-1)?.text ? goal : undefined
   const latest = current
     ? turn.activity
         .slice()
         .reverse()
         .find((e) => e.kind === 'commentary' && !e.previous)
     : undefined
-  const earlier = turn.activity.filter(
-    (e) => e !== latest && !(current && !e.previous && e === turn.activity?.at(-1) && e.kind === 'status'),
+  const history = turn.activity.filter(
+    (e) =>
+      e !== latest &&
+      !(purpose && !e.previous && e.kind === 'status' && e.text === purpose) &&
+      !(current && !e.previous && e === turn.activity?.at(-1) && e.kind === 'status'),
   )
+  // Keep the most recent operations after the agent's latest explanation
+  // visible even when a fast script has already moved on to the next step.
+  const recent = current
+    ? history.filter((e) => !e.previous && e.kind === 'status' && e.seq > (latest?.seq ?? 0)).slice(-3)
+    : []
+  const earlier = history.filter((e) => !recent.includes(e))
+  function entry(e: NonNullable<ChatTurn['activity']>[number]) {
+    const id = e.frameId
+    if (!id || !frameNames.has(id)) return e.text
+    return (
+      <Pressable
+        className="flex max-w-full items-center gap-1.5 rounded-row text-left hover:text-ink phone:min-h-9"
+        title={t('panels.activityGoTo', { name: frameNames.get(id) || t('canvas.untitled') })}
+        onClick={() => visitTaskFrame(id)}
+      >
+        <span className="truncate">{e.text}</span>
+        <ArrowRightIcon size="rail" className="shrink-0" />
+      </Pressable>
+    )
+  }
   return (
     <>
       {!!earlier.length && (
@@ -169,13 +201,26 @@ function RunActivity({ turn }: { turn: ChatTurn }) {
                 key={e.seq}
                 className={cn('whitespace-pre-wrap wrap-anywhere', e.kind === 'commentary' && 'text-ink')}
               >
-                {e.text}
+                {entry(e)}
               </li>
             ))}
           </ol>
         </Disclosure>
       )}
       {latest && <p className="whitespace-pre-wrap wrap-anywhere text-ink">{latest.text}</p>}
+      {purpose && <p className="text-label font-medium wrap-anywhere text-ink">{purpose}</p>}
+      {!!recent.length && (
+        <ol
+          aria-label={t('panels.chatActivity')}
+          className="space-y-1 border-l border-line pl-2 text-caption text-ink-soft"
+        >
+          {recent.map((e) => (
+            <li key={e.seq} className="truncate" title={e.text}>
+              {entry(e)}
+            </li>
+          ))}
+        </ol>
+      )}
     </>
   )
 }
@@ -231,7 +276,7 @@ function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { 
             {g.text}
           </p>
         ))}
-        <RunActivity turn={turn} />
+        <RunActivity turn={turn} frameNames={frameNames} />
         <AgentAnswer turn={turn} promptId={promptId} disabled={disabled} userId={userId} />
         {turn.card && <RelatedFrames card={turn.card} frameNames={frameNames} />}
         {userId && (turn.canReply || turn.orbitAttempt) && (

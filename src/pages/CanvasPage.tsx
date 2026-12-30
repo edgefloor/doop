@@ -924,11 +924,11 @@ export function CanvasPage({
                 variant="primary"
                 className={cn(
                   docked ? barPrimaryCompactBtn : barPrimaryBtn,
-                  'gap-1 rounded-full bg-(--graphite) pl-1 pr-3.5 text-white shadow-ring hover:bg-(--graphite-hover)',
+                  'gap-1.5 rounded-full bg-(--graphite) pl-2.5 pr-3.5 text-white shadow-ring hover:bg-(--graphite-hover)',
                 )}
                 onClick={(e) => openAgent(focusComposerOnClick(e))}
               >
-                <OrbitMark active={!uiHidden && agentsOpen && panelTab === 'tasks'} />
+                <OrbitMark />
                 {t('panels.promptAria')}
               </Button>
             )}

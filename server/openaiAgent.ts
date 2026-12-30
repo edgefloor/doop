@@ -268,13 +268,24 @@ function publicText(item: ResponseItem) {
     .join('')
 }
 
+// Allow long reasoning turns. A connection with only keepalives must still
+// leave time to regenerate the interrupted turn within the run deadline.
+const STREAM_IDLE_MS = 180_000
+
 export async function readEventStream(
   res: Response,
   onToolStart?: (name: string) => void,
   onCommentary?: TurnRequest['onCommentary'],
+  onToolProgress?: TurnRequest['onToolProgress'],
 ): Promise<ResponseBody> {
-  if (!res.body) throw new Error('OpenAI returned no response body')
+  if (!res.body) throw new ModelStreamInterruptedError('OpenAI returned no response body')
   const reader = res.body.getReader()
+  let idle = false
+  const watchdog = setTimeout(() => {
+    idle = true
+    void reader.cancel().catch(() => {})
+  }, STREAM_IDLE_MS)
+  const drafts = new Map<number, { name: string; bytes: number; reportedAt: number }>()
   const decoder = new TextDecoder()
   let buffer = ''
   const streamed: NonNullable<ResponseBody['output']> = []
@@ -292,7 +303,11 @@ export async function readEventStream(
   // stream alive afterwards. Don't spend the run deadline waiting for EOF.
   try {
     events: for (;;) {
-      const { done, value } = await reader.read()
+      const { done, value } = await reader.read().catch((cause: unknown) => {
+        if (cause instanceof Error && cause.name === 'AbortError') throw cause
+        throw new ModelStreamInterruptedError('Model response stream disconnected', { cause })
+      })
+      if (idle) throw new ModelStreamInterruptedError('Model response stream stopped sending events')
       if (done && !buffer) break
       buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true })
       let cut = buffer.indexOf('\n')
@@ -316,6 +331,23 @@ export async function readEventStream(
           event = JSON.parse(payload)
         } catch {
           throw new ModelStreamInterruptedError('Invalid event in OpenAI response stream')
+        }
+        if (event.type?.startsWith('response.') && event.type !== 'response.in_progress') watchdog.refresh()
+        if (onToolProgress && event.output_index !== undefined) {
+          const index = event.output_index
+          if (event.type === 'response.output_item.added' && event.item?.type === 'function_call' && event.item.name)
+            drafts.set(index, { name: event.item.name, bytes: 0, reportedAt: Date.now() })
+          if (event.type === 'response.output_item.done') drafts.delete(index)
+          if (event.type === 'response.function_call_arguments.delta' && typeof event.delta === 'string') {
+            const draft = drafts.get(index)
+            if (draft) {
+              draft.bytes += Buffer.byteLength(event.delta)
+              if (Date.now() - draft.reportedAt >= 2000) {
+                draft.reportedAt = Date.now()
+                onToolProgress(draft.name, draft.bytes)
+              }
+            }
+          }
         }
         if (onCommentary) {
           // A delta carries no phase. Only match an open, explicitly announced
@@ -349,6 +381,7 @@ export async function readEventStream(
       }
     }
   } finally {
+    clearTimeout(watchdog)
     void reader.cancel().catch(() => {})
     reader.releaseLock()
   }
@@ -491,7 +524,9 @@ export class ResponsesSession {
     })
     if (!res.ok) throw await responseError(res, label)
     const sse = stream && !res.headers.get('content-type')?.includes('application/json')
-    const body: ResponseBody = sse ? await readEventStream(res, req.onToolStart, req.onCommentary) : await res.json()
+    const body: ResponseBody = sse
+      ? await readEventStream(res, req.onToolStart, req.onCommentary, req.onToolProgress)
+      : await res.json()
     if (!sse && req.onCommentary)
       body.output?.forEach((item, index) => {
         const text = publicText(item)

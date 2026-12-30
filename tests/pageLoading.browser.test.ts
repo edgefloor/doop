@@ -170,6 +170,42 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     await page.waitForSelector(cursor, { hidden: true })
   })
 
+  it('tracks atomic Orbit edits inside a frame and releases focus during script work', async () => {
+    await open('', ['first'])
+    const agent = { name: 'Doop', kind: 'agent', color: '#765' } as const
+    const clientId = 'agent:Doop'
+    const cursor = '[data-agent-cursor="agent:Doop"]'
+    await page.evaluate(
+      (agent, clientId) => {
+        window.room.deliver({
+          type: 'presence:join',
+          presence: { ...agent, clientId, status: 'Editing', activeFrameId: 'home' },
+        })
+      },
+      agent,
+      clientId,
+    )
+    await page.waitForSelector(cursor)
+    const marker = () => page.$eval(cursor, (el) => (el as HTMLElement).style.translate)
+    for (const top of [20, 100]) {
+      await page.evaluate(
+        (frame, actor, top) => {
+          const html = `<body style="margin:0"><div style="position:absolute;width:60px;height:40px;left:20px;top:${top}px">New</div></body>`
+          window.room.deliver({ type: 'frame:updated', frame: { ...frame, updatedAt: top, html }, actor })
+        },
+        home,
+        agent,
+        top,
+      )
+      await expect.poll(marker).toBe(`36px ${top + 16}px`)
+    }
+    await page.evaluate((clientId) => {
+      window.room.deliver({ type: 'editing', clientId, frameId: null })
+      window.room.deliver({ type: 'status', clientId, status: 'Writing a script · 4 KB' })
+    }, clientId)
+    await page.waitForSelector(cursor, { hidden: true })
+  })
+
   it('draws every phone artboard at 10% with bounded previews and opens just the tapped document', async () => {
     await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
     // An uneven mobile flow with the longest row spanning the phone.

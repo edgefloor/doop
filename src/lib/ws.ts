@@ -1,3 +1,4 @@
+import { agentKeyOf } from '../../shared/agentIdentity'
 import type { ClientMessage, Frame, ServerMessage, WireFrame } from '../../shared/types'
 import { isPeerViewport } from '../../shared/viewport'
 import { roleAllows } from '../../shared/canvasRole'
@@ -587,7 +588,8 @@ function handle(msg: ServerMessage) {
       if (msg.actor.clientId === me || msg.actor.clientId === editorSession().instanceEditClientId) break
       noteTheirSave(msg.frame)
       /* during a live stream the marching border replaces per-chunk flashes */
-      if (!s.streams[msg.frame.id]) s.flash(msg.frame.id, msg.actor.color)
+      if (!s.streams[msg.frame.id])
+        s.flash(msg.frame.id, msg.actor.color, msg.actor.kind === 'agent' ? agentKeyOf(msg.actor) : undefined)
       break
     case 'frame:streaming':
       s.setStream(msg.frameId, msg.active ? msg.actor : null)
