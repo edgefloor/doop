@@ -1,3 +1,4 @@
+import { FrameUpdates } from './frameUpdates'
 import { FrameRenderer } from './frameRenderer'
 import { CanvasViews } from './canvasViews'
 import type { WireFrame } from '../../shared/types'
@@ -50,6 +51,7 @@ function createSession(canvasId?: string, userId?: string) {
     views: new CanvasViews(canvasId, userId),
     /** Mounted frames still waiting for their first document, by mount time. */
     startingFrames: new Map<string, number>(),
+    frameUpdates: new FrameUpdates(),
     /** Frames as the server sent them, to save them without the instances an edit left alone. */
     references: new Map<string, MappedText>(),
     disposed: false,
@@ -101,6 +103,7 @@ function createSession(canvasId?: string, userId?: string) {
       this.history.draft = null
       this.saves.clear()
       this.startingFrames.clear()
+      this.frameUpdates.clear()
       this.references.clear()
       this.htmlDrafts.setState({}, true)
       this.flags.clear()

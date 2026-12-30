@@ -1,3 +1,4 @@
+import { pathTo } from './elementPath.ts'
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { TONDO_ATTR } from '../shared/tondoAttrs.ts'
 import type { Frame } from '../shared/types.ts'
@@ -62,22 +63,6 @@ function collectShapes(frames: readonly CandidateFrame[]): {
     }
   }
   return { shapes, sizes }
-}
-
-function pathTo(el: Element): string {
-  const steps: string[] = []
-  let node: Element | undefined = el
-  while (node && node.tagName !== 'html') {
-    const parent: Tree.ParentNode | null = node.parentNode
-    if (!parent) break
-    const tag: string = node.tagName
-    const nth = kidsOf(parent)
-      .filter((kid) => kid.tagName === tag)
-      .indexOf(node)
-    steps.unshift(`${tag}:nth-of-type(${nth + 1})`)
-    node = isElement(parent as Element) ? (parent as Element) : undefined
-  }
-  return steps.join(' > ')
 }
 
 function textSample(el: Element): string {

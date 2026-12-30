@@ -221,9 +221,12 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
     expect(result.unmatched ?? []).toEqual([])
   }, 30_000)
 
-  it('is an MCP tool', async () => {
+  it('publishes the measured inspection point for both MCP and Orbit', async () => {
+    const { agentTouch, agentsInRoom } = await import('../server/realtime/presence.ts')
+    const { execTool, newRunState } = await import('../server/resident.ts')
     const actions = await import('../server/actions.ts')
     const { buildMcpServer } = await import('../server/mcp.ts')
+    actions.wire(() => {}, agentTouch)
     const canvas = store.createCanvas('inspect', 'owner')
     const owner = actions.resolveActor({ name: 'Owner', kind: 'user' })
     const { html } = frame(
@@ -236,7 +239,7 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
     await client.connect(a)
     const result = (await client.callTool({
       name: 'inspect_frame',
-      arguments: { frame_id: made.id, selectors: ['.badge'] },
+      arguments: { frame_id: made.id, selectors: ['.badge'], agent_name: 'Scout' },
     })) as { isError?: boolean; content: { text: string }[] }
     await client.close()
     expect(result.isError).toBeFalsy()
@@ -245,5 +248,23 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
     expect(body.problems.map((p) => p.type)).toEqual(['off-frame', 'broken-image', 'clipped', 'overlap'])
     expect(body.elements.map((e) => e.text)).toEqual(['12:40'])
     expect(result.content[0]!.text).not.toContain('private-image-token')
+    const { x, y, width, height } = body.elements[0]!.rect
+    const resident = actions.resolveActor({ name: 'Artist', kind: 'agent' })
+    const native = await execTool(
+      { type: 'tool_use', id: 'check', name: 'inspect_frame', input: { frame_id: made.id, selectors: ['.badge'] } },
+      canvas.id,
+      resident,
+      newRunState(),
+    )
+    expect(native.is_error).toBeFalsy()
+    const roster = agentsInRoom(canvas.id)
+    expect(roster).toHaveLength(2)
+    for (const p of roster)
+      expect(p).toMatchObject({
+        activeFrameId: made.id,
+        focus: { kind: 'read', updatedAt: made.updatedAt, point: { x: x + width / 2, y: y + height / 2 } },
+      })
+    expect(JSON.stringify(roster)).not.toContain('.badge')
+    expect(JSON.stringify(roster)).not.toContain('12:40')
   }, 30_000)
 })

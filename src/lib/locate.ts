@@ -11,9 +11,8 @@ export function liveAgentFrame(
   agent: Pick<Presence, 'name' | 'agentKey' | 'activeFrameId'>,
   { canvas, streams }: Scene,
 ) {
-  if (!canvas) return
-  const editing = agent.activeFrameId && canvas.frames.find((f) => f.id === agent.activeFrameId)
-  if (editing) return editing
+  if (!canvas || agent.activeFrameId === null) return
+  if (agent.activeFrameId) return canvas.frames.find((f) => f.id === agent.activeFrameId)
   const key = agentKeyOf(agent)
   const stream = Object.entries(streams).find(([, actor]) => agentKeyOf(actor) === key)
   if (stream) return canvas.frames.find((f) => f.id === stream[0])

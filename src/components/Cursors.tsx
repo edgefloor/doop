@@ -1,10 +1,10 @@
 import { peerDisplayName } from '../lib/roleDisplayName'
-import type { Presence } from '../../shared/types'
+import type { AgentFocus, Presence } from '../../shared/types'
 import { frameWorldPoint } from '../../shared/frameRotation'
 import { framePageId } from '../../shared/pages'
-import { agentKeyOf } from '../../shared/agentIdentity'
+import { onFrameDocument, requestFrame } from '../lib/frameBridge'
 import { liveAgentFrame } from '../lib/locate'
-import { memo, useState } from 'react'
+import { memo, useState, useEffect } from 'react'
 import { useStore } from '../lib/store'
 import { getIdentity } from '../lib/identity'
 import { AgentIcon } from './AgentIcon'
@@ -33,27 +33,46 @@ export const Cursors = memo(function Cursors() {
   )
 })
 
-/** Agents without a pointer report the frame being edited. During a
- * stream the local renderer can narrow it down to the last changed element. */
+/** The room supplies the target. For a source edit only the live iframe
+ * knows where that exact element lays out, just as for a comment pin. */
 const AgentCursor = memo(function AgentCursor({ agent }: { agent: Presence }) {
-  const frame = useStore((s) => liveAgentFrame(agent, s))
-  const onPage = useStore((s) => !!frame && !!s.canvas && framePageId(s.canvas, frame) === s.activePageId)
-  const stream = useStore((s) => (frame ? s.streams[frame.id] : undefined))
-  const flash = useStore((s) => (frame ? s.flashes[frame.id] : undefined))
-  const key = agentKeyOf(agent)
-  const own = stream && agentKeyOf(stream) === key
-  const change = own ? stream.point : flash?.agent === key ? flash.point : undefined
-  // Keep the last measured point while focus stays on this document. The
-  // stream ending or a flash expiring shouldn't fling the pointer to the top.
-  const [last, remember] = useState<{ id: string; point: { x: number; y: number } }>()
-  const visible = frame && onPage && !frame.hidden && (agent.status || own || agent.agentKey)
-  if (visible && frame && change && (last?.id !== frame.id || last.point !== change))
-    remember({ id: frame.id, point: change })
-  else if (last && (!visible || last.id !== frame?.id)) remember(undefined)
-  if (!frame || !visible) return null
-  const point = change ?? (last?.id === frame.id && last.point)
-  const pos = frameWorldPoint(point || { x: Math.min(48, frame.width / 2), y: Math.min(12, frame.height / 2) }, frame)
-  return <Cursor p={agent} pos={pos} />
+  const frame = useStore((s) => {
+    const f = liveAgentFrame(agent, s)
+    return f && !f.hidden && s.canvas && framePageId(s.canvas, f) === s.activePageId ? f : undefined
+  })
+  const pending = useStore((s) => !!frame && s.pendingFrames[frame.id])
+  const focus =
+    frame &&
+    agent.activeFrameId === frame.id &&
+    agent.focus?.updatedAt === frame.updatedAt &&
+    (agent.focus.rendered ?? 0) === (frame.rendered ?? 0)
+      ? agent.focus
+      : undefined
+  const [hit, setHit] = useState<{ focus: AgentFocus; x: number; y: number }>()
+  const frameId = frame?.id
+  const html = frame?.html
+  useEffect(() => {
+    if (!frameId || !html || pending || focus?.kind !== 'element') return
+    let current = true
+    const off = onFrameDocument(frameId, html, () => {
+      void requestFrame(frameId, 'tondo:locate', { selector: focus.selector }).then((reply) => {
+        if (!current || !reply?.rect) return
+        const { x, y, width, height } = reply.rect
+        if (width > 0 && height > 0) setHit({ focus, x: x + width / 2, y: y + height / 2 })
+      })
+    })
+    return () => {
+      current = false
+      off()
+    }
+  }, [frameId, html, pending, focus])
+  if (!frame) return null
+  const target = focus?.kind === 'read' ? focus.point : hit?.focus === focus ? hit : undefined
+  const point =
+    target && target.x >= 0 && target.x <= frame.width && target.y >= 0 && target.y <= frame.height
+      ? target
+      : { x: frame.width / 2, y: frame.height / 2 }
+  return <Cursor p={agent} pos={frameWorldPoint(point, frame)} />
 })
 
 function Cursor({ p, pos }: { p: Presence; pos: { x: number; y: number } }) {
@@ -62,7 +81,7 @@ function Cursor({ p, pos }: { p: Presence; pos: { x: number; y: number } }) {
       data-agent-cursor={p.kind === 'agent' ? p.clientId : undefined}
       className={
         p.kind === 'agent'
-          ? 'pointer-events-none absolute z-30 origin-top-left motion-safe:[transition:translate_0.32s_ease-out]'
+          ? 'pointer-events-none absolute z-30 origin-top-left motion-safe:[transition:translate_0.2s_ease-out]'
           : 'pointer-events-none absolute z-30 origin-top-left [transition:translate_0.06s_linear]'
       }
       style={{ translate: `${pos.x}px ${pos.y}px`, scale: 'calc(1 / var(--zoom, 1))' }}
@@ -86,6 +105,7 @@ function Cursor({ p, pos }: { p: Presence; pos: { x: number; y: number } }) {
           </>
         )}
         {peerDisplayName(p)}
+        {p.kind === 'agent' && p.status && <span className="block max-w-48 truncate font-normal">{p.status}</span>}
       </span>
     </div>
   )

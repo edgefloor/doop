@@ -38,7 +38,7 @@ const actions = await import('../server/actions.ts')
 const { store } = await import('../server/store.ts')
 /* idle streams settle through the canvas write entry, as the server wires it at boot */
 ;(await import('../server/canvasWrites.ts')).wireCanvasWrites()
-actions.startFramePlayback()
+actions.startIdleStreamChecks()
 
 /**
  * A frame write that names a library family gets that family's @font-face —

@@ -2,6 +2,29 @@ export const MIN_ZOOM = 0.08
 /* Keep the raster sharp up to this zoom. Mirrored by FOLLOW_MAX_ZOOM. */
 export const MAX_ZOOM = 16
 
+export function isWebKit() {
+  return (
+    typeof navigator !== 'undefined' &&
+    (navigator.vendor === 'Apple Computer, Inc.' || /iPhone|iPad|iPod/.test(navigator.userAgent))
+  )
+}
+
+/** At overview scales a full-sized WebKit layer for each iframe can exhaust
+ * the compositor. Keep at least 25% more samples than the screen needs.
+ * Change density only on camera settle, never when selecting a frame. */
+export function overviewDivisor(zoom: number): number {
+  return Math.min(3, Math.max(1, Math.floor(0.8 / zoom)))
+}
+
+/** CSS zoom rounds the iframe box to whole pixels before layout. Only
+ * shrink by an exact divisor so viewport units keep their design size. */
+export function frameDivisor(width: number, height: number, limit: number): number {
+  for (let d = limit; d > 1; d--) {
+    if (width % d === 0 && height % d === 0) return d
+  }
+  return 1
+}
+
 /* On the counter-zoom path the world takes CSS zoom k and each iframe undoes it
    with zoom 1/k (Stage, FrameView). Chromium and WebKit multiply zoom in
    float32, and for about a quarter of all k the plain 1/k leaves the iframe's

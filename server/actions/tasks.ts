@@ -3,7 +3,8 @@ import { nanoid } from 'nanoid'
 import { isAgentsTask } from '../../shared/agentIdentity.ts'
 import { isJobWorker } from '../../shared/agents.ts'
 import { afterCommit } from '../journal.ts'
-import type { Actor, AgentTask, Frame } from '../../shared/types.ts'
+import { editFocus } from '../agentFocus.ts'
+import type { Actor, AgentTask, Frame, AgentFocus } from '../../shared/types.ts'
 import { agentTouch, broadcast, stored, edit, logActivity, resolveActor } from './effects.ts'
 import { db } from '../db/index.ts'
 import * as persist from '../db/persist.ts'
@@ -37,10 +38,10 @@ export function narrateAgent(
   actor: Actor,
   status: string,
   frameId?: string | null,
-  activityFrameId = frameId,
+  focus?: AgentFocus,
 ) {
-  recordStatus(actor, status, activityFrameId ?? undefined)
-  agentTouch(canvasId, actor, frameId, status.trim() || null)
+  recordStatus(actor, status, frameId ?? undefined)
+  return agentTouch(canvasId, actor, frameId, status.trim() || null, focus)
 }
 
 /** Agent announces what it is working on right now (empty string clears it).
@@ -51,11 +52,11 @@ function setAgentStatusNow(
   canvasId: string,
   actor: Actor,
   status: string,
-  options: { failed?: boolean; frameId?: string | null } = {},
+  options: { failed?: boolean; frameId?: string | null; focus?: AgentFocus } = {},
 ) {
   const clean = status.trim()
   if (clean) recordStatus(actor, clean)
-  agentTouch(canvasId, actor, options.frameId, clean || null)
+  agentTouch(canvasId, actor, clean ? options.frameId : null, clean || null, clean ? options.focus : undefined)
 
   /* board cards stay open until explicitly completed — a status change
      narrates work ON a card, it doesn't end it */
@@ -170,7 +171,7 @@ function finishProgressTaskNow(canvasId: string, taskId: string, outcome: { stat
   task.endedAt = now
   stored.saveTask(canvasId, task)
   broadcast(canvasId, { type: 'task', task })
-  agentTouch(canvasId, progressAgent(task), undefined, null)
+  agentTouch(canvasId, progressAgent(task), null, null)
   logActivity(canvasId, resolveActor({ ...progressAgent(task), kind: 'agent' }), outcome.status)
 }
 
@@ -210,13 +211,18 @@ function hasAnnouncedTaskNow(canvasId: string, actor: Actor): boolean {
  *  latest one; the rest are history for a sweeping multi-frame task. */
 const TASK_FRAMES_CAP = 20
 
-export type FrameWork = 'Designing' | 'Redesigning' | 'Tweaking' | 'continue'
+type FrameWork = 'Designing' | 'Redesigning' | 'Tweaking' | 'Streaming'
 
 /** Every frame write refreshes presence and can resume a timed-out announcement.
- *  Only design work needs a task. Continuing a reveal never starts another one. */
-export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork) {
+ *  Only design work needs a task. Only a real stream leaves an inferred task open. */
+export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork, change?: { start: number; end: number }) {
   if (actor.kind !== 'agent') return
   const { canvasId, id: frameId } = frame
+  const revision = frame.updatedAt
+  const publish = (status?: string) => {
+    const focus = change && frame.updatedAt === revision ? editFocus(frame, change.start, change.end) : undefined
+    agentTouch(canvasId, actor, frameId, status, focus)
+  }
   const latest = actor.agentKey ? latestStatus(canvasId, actor) : undefined
   if (latest?.endedAt && Date.now() < (resumeUntil.get(latest) ?? 0)) {
     edit(latest)
@@ -224,9 +230,9 @@ export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork) {
     noteFrame(canvasId, latest, frameId)
     afterCommit(() => {
       resumeUntil.delete(latest)
-      if (!latest.endedAt) agentTouch(canvasId, actor, latest.frameIds?.at(-1), latest.status)
+      if (!latest.endedAt) publish(latest.status)
     })
-  } else agentTouch(canvasId, actor, frameId)
+  } else afterCommit(publish)
   if (!work) return
 
   /* A claimed card and an announcement can be open side by side.
@@ -239,7 +245,8 @@ export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork) {
     edit(open)
     noteFrame(canvasId, open, frameId)
   }
-  if (hasTask || work === 'continue') return
+  if (hasTask) return
+  const now = Date.now()
 
   const task: AgentTask = {
     id: nanoid(8),
@@ -247,8 +254,9 @@ export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork) {
     ...(actor.agentKey ? { agentKey: actor.agentKey } : {}),
     owner: actor.owner,
     color: actor.color,
-    status: `${work} “${frame.name}”`,
-    startedAt: Date.now(),
+    status: `${work === 'Streaming' ? 'Designing' : work} “${frame.name}”`,
+    startedAt: now,
+    ...(work === 'Streaming' ? {} : { endedAt: now }),
     auto: true,
     frameIds: [frameId],
   }

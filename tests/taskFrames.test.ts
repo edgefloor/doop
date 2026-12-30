@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Actor } from '../shared/types'
+import type { Actor, ServerMessage } from '../shared/types'
 
 /* Tasks mirror into Postgres and broadcast; this test only cares about the
    frames a task remembers. */
 vi.mock('../server/db/persist.ts', () => ({
   readTasks: async () => ({ tasks: [], feedback: [] }),
   saveTask: () => {},
+  saveFrameVersion: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
   readComments: async () => [],
@@ -59,7 +60,30 @@ describe('task frames', () => {
     const frame = actions.createFrame(canvasId, { name: 'Hero', html: '<h1>Hi</h1>' }, agent)!
     const task = (await actions.tasks(canvasId))[0]!
     expect(task.auto).toBe(true)
+    expect(task.endedAt).toBeDefined()
     expect(task.frameIds).toEqual([frame.id])
+  })
+
+  it('publishes each complete design once and keeps real streams open across unrelated writes', async () => {
+    const sent: ServerMessage[] = []
+    actions.wire(
+      (_id, message) => sent.push(message),
+      () => {},
+    )
+    const live = actions.createFrame(canvasId, { name: 'Live' }, agent)!
+    actions.appendFrameHtml(live.id, '<p>Start', agent, { start: true })
+    sent.length = 0
+    const first = '<section>One</section>'.repeat(200)
+    const next = '<article>Two</article>'.repeat(200)
+    const frame = actions.createFrame(canvasId, { name: 'Complete', html: first }, agent)!
+    expect(sent.filter((m) => m.type === 'frame:created').map((m) => m.frame.html)).toEqual([first])
+    actions.updateFrame(frame.id, { html: next }, agent, { replace: true })
+    expect(sent.filter((m) => m.type === 'frame:updated').map((m) => m.frame.html)).toEqual([next])
+    expect(sent.some((m) => m.type === 'frame:streaming')).toBe(false)
+    expect(actions.isFrameStreaming(frame.id)).toBe(false)
+    expect(actions.isFrameStreaming(live.id)).toBe(true)
+    expect((await actions.tasks(canvasId))[0]?.endedAt).toBeUndefined()
+    actions.appendFrameHtml(live.id, ' done</p>', agent, { done: true })
   })
 
   it('infers one task for a whole stream, starting with the first chunk', async () => {

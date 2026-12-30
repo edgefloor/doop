@@ -5,7 +5,13 @@ import { useCamera } from '../../lib/camera'
 import { discardZoomPreview, setFrameDensity } from '../../lib/visibleFrameZoom'
 import { isCanvasElement } from '../../lib/drawing'
 import { FRAME_BOOTSTRAP } from '../../lib/frameRuntime'
-import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, layoutZoomFor, MAX_ZOOM } from '../../lib/layoutZoom'
+import {
+  FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY,
+  counterZoom,
+  isWebKit,
+  layoutZoomFor,
+  MAX_ZOOM,
+} from '../../lib/layoutZoom'
 import { imageBoxStyle } from '../../lib/imageCrop'
 import { PreviewCover, type PreviewSlot } from '../StagePreview'
 import { PixelGrid } from '../PixelGrid'
@@ -218,7 +224,11 @@ export function FrameSurface({
         >
           <iframe
             ref={iframeRef}
-            className="relative block border-none bg-transparent"
+            /* Isolate paints from neighbouring artboards and moving overlays. */
+            className={cn(
+              'relative block border-none bg-transparent',
+              !previewRef && !standalone && isWebKit() && 'will-change-transform',
+            )}
             data-bleed={bleed || undefined}
             data-standalone={standalone ? '' : undefined}
             title={frame.name}

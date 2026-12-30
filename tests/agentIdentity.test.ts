@@ -35,7 +35,9 @@ beforeEach(() => {
   touched = []
   actions.wire(
     () => {},
-    (_canvasId, agent) => touched.push({ name: agent.name, agentKey: agent.agentKey }),
+    (_canvasId, agent) => {
+      touched.push({ name: agent.name, agentKey: agent.agentKey })
+    },
   )
   actions.hydrateLogs({
     tasks: new Map(),

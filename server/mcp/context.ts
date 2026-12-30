@@ -1,6 +1,8 @@
 import { resolveAgentBrand } from '../../shared/agentBrand.ts'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { agentTouch } from '../actions/effects.ts'
+import { readFocus } from '../agentFocus.ts'
 import { store } from '../store.ts'
 import type { SharedToolName } from '../agentToolShapes.ts'
 import { sharedToolHandler } from '../sharedToolHandlers.ts'
@@ -105,8 +107,11 @@ export function createToolContext(owner?: string, ownerId?: string, clientName?:
   /* Reads count as arrival: presence (and with it every "your agent is
      connected" confirmation in the UI) must appear on an agent's FIRST
      canvas-scoped call, not only once it mutates something. */
-  const arrive = (canvasId: string, agent_name?: string) => {
-    if (agent_name) actions.heartbeatAgent(canvasId, actorFrom(agent_name))
+  const arrive = (canvasId: string, agent_name?: string, frame?: Frame) => {
+    if (!agent_name) return
+    const actor = actorFrom(agent_name)
+    if (frame?.canvasId === canvasId) return agentTouch(canvasId, actor, frame.id, undefined, readFocus(frame))
+    actions.heartbeatAgent(canvasId, actor)
   }
 
   /** A tool's shared handler (server/sharedToolHandlers.ts) behind what MCP does around any call: the account's

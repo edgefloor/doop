@@ -16,7 +16,7 @@ function editorsFor(roster: State['presences'], frameId: string) {
     const me = getIdentity().clientId
     for (const peer of Object.values(roster)) {
       const id = peer.activeFrameId
-      if (!id || peer.clientId === me) continue
+      if (!id || peer.clientId === me || peer.focus?.kind === 'read') continue
       const editors = byFrame.get(id)
       if (editors) editors.push(peer)
       else byFrame.set(id, [peer])

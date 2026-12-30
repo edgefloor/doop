@@ -236,11 +236,9 @@ export interface State {
   /** a reconnect revealed a newer client bundle on the server — offer a reload */
   updateReady: boolean
   /** frameId -> color, set briefly when a remote actor updates a frame */
-  flashes: Record<string, { color: string; at: number; agent?: string; point?: { x: number; y: number } }>
-  /** frameId -> actor currently streaming a design into it */
-  /** frame id -> the agent streaming into it (agentKey: shared/agentIdentity.ts) */
-  // The local iframe may have a design-space cursor point for this stream.
-  streams: Record<string, StreamActor & { point?: { x: number; y: number } }>
+  flashes: Record<string, { color: string; at: number }>
+  /** frame id -> the agent streaming into it */
+  streams: Record<string, StreamActor>
   /** a transient toast — in the store so long actions fired from surfaces
    *  that close at once (a context menu) can still report back. A `busy`
    *  notice (an export in flight) stays up until the next notice replaces it. */
@@ -321,7 +319,7 @@ export interface State {
   upsertPresence(p: Presence): void
   removePresence(clientId: string): void
   setCursor(clientId: string, x: number, y: number): void
-  setEditing(clientId: string, frameId: string | null): void
+  setEditing(clientId: string, frameId: string | null, focus?: Presence['focus']): void
   setPeerViewport(clientId: string, viewport: PeerViewport): void
   /** start (clientId) or stop (null) following a peer's camera */
   setFollowing(clientId: string | null): void
@@ -471,7 +469,7 @@ export interface State {
   selectGuide(id: string | null): void
   /** add or move (guide set) or remove (null) a ruler guide on the open canvas */
   setGuideLocal(id: string, guide: CanvasGuide | null): void
-  flash(frameId: string, color: string, agent?: string): void
+  flash(frameId: string, color: string): void
   setStream(frameId: string, actor: State['streams'][string] | null): void
 }
 
@@ -870,11 +868,11 @@ export const useStore = create<State>((set, get) => ({
   },
   setViewportFollowing: (viewport) => useCamera.setState({ viewport, source: 'follow' }),
   setCursor: (clientId, x, y) => set((s) => ({ cursors: { ...s.cursors, [clientId]: { x, y } } })),
-  setEditing: (clientId, frameId) =>
+  setEditing: (clientId, frameId, focus) =>
     set((s) => {
       const p = s.presences[clientId]
       if (!p) return {}
-      return { presences: { ...s.presences, [clientId]: { ...p, activeFrameId: frameId } } }
+      return { presences: { ...s.presences, [clientId]: { ...p, activeFrameId: frameId, focus } } }
     }),
   setStatus: (clientId, status) =>
     set((s) => {
@@ -1384,8 +1382,8 @@ export const useStore = create<State>((set, get) => ({
       else delete streams[frameId]
       return { streams }
     }),
-  flash: (frameId, color, agent) => {
-    set((s) => ({ flashes: { ...s.flashes, [frameId]: { color, at: Date.now(), agent } } }))
+  flash: (frameId, color) => {
+    set((s) => ({ flashes: { ...s.flashes, [frameId]: { color, at: Date.now() } } }))
     setTimeout(() => {
       const cur = get().flashes[frameId]
       if (cur && Date.now() - cur.at >= 1150) {

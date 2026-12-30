@@ -7,9 +7,8 @@
  *   `page:frames`) and of pages made since it joined; elsewhere it reads the page when it opens it.
  * - A browser that reads frames from the canvas's actor (`actorReads`, an actor canvas: step 7a
  *   of .context/plans/actor-owns-writes.md) gets no frame HTML from the room, since the actor
- *   tells it of every committed write and it reads the frames there. Except a frame mid-stream or
- *   mid-playback on a page it shows: the room sends each chunk healed (and playback is the
- *   server's alone), which keeps a live stream as live as it was.
+ *   tells it of every committed write and it reads the frames there. For an open stream on a page it
+ *   shows, the room sends each chunk healed so the browser can display it immediately.
  */
 export type RoomReader = {
   onDemand: boolean

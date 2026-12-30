@@ -1,5 +1,5 @@
 import * as actions from '../actions.ts'
-import { colorFor, type Actor, type Presence } from '../../shared/types.ts'
+import { colorFor, type Actor, type AgentFocus, type Presence } from '../../shared/types.ts'
 import { agentKeyOf } from '../../shared/agentIdentity.ts'
 import { connections } from './rooms.ts'
 import { broadcast } from './broadcast.ts'
@@ -15,17 +15,48 @@ export function refreshPresenceImage(userId: string, image: string | undefined):
   }
 }
 
-/* Agents show up in presence while they are actively calling tools. */
-interface AgentPresence extends Presence {
+// A burst has one pointer. Show the leading frame immediately and keep
+// only the newest destination during the move. Writes still flash separately.
+type Destination = { frameId: string | null; focus?: AgentFocus }
+interface AgentState {
+  presence: Presence
   lastSeen: number
+  lastMove: number
+  latest: Destination
+  timer?: NodeJS.Timeout
 }
-const agentPresences = new Map<string, Map<string, AgentPresence>>() // canvasId -> agent identity -> presence
+const agentPresences = new Map<string, Map<string, AgentState>>()
+const MOVE_MS = 240
+
+function move(canvasId: string, state: AgentState) {
+  const {
+    presence,
+    latest: { frameId, focus },
+  } = state
+  if (presence.activeFrameId === frameId && presence.focus === focus) return
+  if (presence.activeFrameId !== frameId) state.lastMove = Date.now()
+  presence.activeFrameId = frameId
+  presence.focus = focus
+  broadcast(canvasId, { type: 'editing', clientId: presence.clientId, frameId, focus })
+}
+
+function aim(canvasId: string, state: AgentState, destination: Destination) {
+  state.latest = destination
+  clearTimeout(state.timer)
+  const { frameId } = destination
+  const from = state.presence.activeFrameId
+  const remaining = state.lastMove + MOVE_MS - Date.now()
+  if (from && frameId && from !== frameId && remaining > 0) {
+    state.timer = setTimeout(() => move(canvasId, state), remaining).unref()
+  } else move(canvasId, state)
+}
 
 export function agentTouch(
   canvasId: string,
   agent: Pick<Actor, 'name' | 'owner' | 'brand' | 'agentKey'>,
   frameId?: string | null,
   status?: string | null,
+  focus?: AgentFocus,
 ) {
   const owner = agent.owner
   /* one presence per agent identity (shared/agentIdentity.ts), not per name:
@@ -33,10 +64,11 @@ export function agentTouch(
   const key = agentKeyOf(agent)
   let byKey = agentPresences.get(canvasId)
   if (!byKey) agentPresences.set(canvasId, (byKey = new Map()))
-  let p = byKey.get(key)
-  const isNew = !p
-  if (!p) {
-    p = {
+  const destination = { frameId: frameId ?? null, focus }
+  let state = byKey.get(key)
+  const isNew = !state
+  if (!state) {
+    const presence: Presence = {
       clientId: `agent:${key}`,
       name: agent.name,
       color: colorFor(agent.name),
@@ -44,19 +76,20 @@ export function agentTouch(
       owner,
       brand: agent.brand,
       ...(agent.agentKey ? { agentKey: agent.agentKey } : {}),
-      lastSeen: Date.now(),
-      activeFrameId: frameId ?? null,
+      activeFrameId: destination.frameId,
+      focus,
     }
-    byKey.set(key, p)
+    state = { presence, latest: destination, lastSeen: Date.now(), lastMove: Date.now() }
+    byKey.set(key, state)
   }
-  p.lastSeen = Date.now()
+  const p = state.presence
+  state.lastSeen = Date.now()
   if (owner && !p.owner) p.owner = owner
   /* a presence first seen through a task update has no client to read; the
      next tool call brings one, and viewers get the presence again */
   const learnedBrand = !isNew && !!agent.brand && p.brand !== agent.brand
   if (learnedBrand) p.brand = agent.brand
-  const moved = frameId !== undefined && frameId !== p.activeFrameId
-  if (moved) p.activeFrameId = frameId
+  if (!isNew && frameId !== undefined) aim(canvasId, state, destination)
   let statusChanged = false
   if (status !== undefined) {
     const next = status?.trim() || undefined
@@ -67,18 +100,21 @@ export function agentTouch(
   }
   if (isNew || learnedBrand) {
     broadcast(canvasId, { type: 'presence:join', presence: p })
-  } else {
-    if (moved) {
-      broadcast(canvasId, { type: 'editing', clientId: p.clientId, frameId: p.activeFrameId ?? null })
-    }
-    if (statusChanged) {
-      broadcast(canvasId, { type: 'status', clientId: p.clientId, status: p.status ?? null })
-    }
+  } else if (statusChanged) {
+    broadcast(canvasId, { type: 'status', clientId: p.clientId, status: p.status ?? null })
+  }
+  if (focus?.kind !== 'read' || !frameId) return
+  const current = state
+  return (point: { x: number; y: number }) => {
+    // Even another inspection of the same revision supersedes this one.
+    if (current.latest !== destination || byKey.get(key) !== current) return
+    destination.focus = { ...focus, point }
+    if (p.activeFrameId === frameId) move(canvasId, current)
   }
 }
 
-export function agentsInRoom(canvasId: string): AgentPresence[] {
-  return [...(agentPresences.get(canvasId)?.values() ?? [])]
+export function agentsInRoom(canvasId: string): Presence[] {
+  return Array.from(agentPresences.get(canvasId)?.values() ?? [], (state) => state.presence)
 }
 
 export function hasAgentPresence(canvasId: string): boolean {
@@ -92,13 +128,14 @@ export function startPresenceExpiry(): void {
 /** Ends the presence of every agent that has not been heard from for long enough at `now`. */
 export function expireAgentPresence(now: number): void {
   for (const [canvasId, byKey] of agentPresences) {
-    for (const [key, p] of byKey) {
+    for (const [key, { presence: p, lastSeen, timer }] of byKey) {
       /* an agent with a posted status is likely thinking between tool calls —
          keep it (and its status) on screen longer before expiring */
-      if (now - p.lastSeen > (p.status ? 60_000 : 20_000)) {
+      if (now - lastSeen > (p.status ? 60_000 : 20_000)) {
+        clearTimeout(timer)
         byKey.delete(key)
         broadcast(canvasId, { type: 'presence:leave', clientId: p.clientId })
-        void actions.endAgentTasks(canvasId, p, p.lastSeen)
+        void actions.endAgentTasks(canvasId, p, lastSeen)
       }
     }
   }

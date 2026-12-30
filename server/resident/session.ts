@@ -326,7 +326,7 @@ async function driveSession(
       runState.trace?.record('model-start', { turn })
       const commentary = live?.activity.turn(signal)
       const waiting = () => {
-        if (!signal.aborted && !canceled()) actions.narrateAgent(canvasId, actor, 'Waiting for the model…', null)
+        if (!signal.aborted && !canceled()) actions.narrateAgent(canvasId, actor, 'Waiting for the model…')
       }
       let pending = live && setTimeout(waiting, 8000)
       function resetWaitingTimer() {

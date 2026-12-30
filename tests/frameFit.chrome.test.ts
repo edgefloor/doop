@@ -320,7 +320,7 @@ describe('fit_to_content around the measure', () => {
     expect(set.content[1]!.text).toContain('now 512px tall')
   })
 
-  it('delivers the write before the browser wait and keeps metadata broadcasts at the current playback position', async () => {
+  it('delivers the complete document before the browser wait and keeps it through metadata changes', async () => {
     const measuring = holdNextMeasure()
     const pending = callTool('create_frame', {
       canvas_id: canvasId,
@@ -339,7 +339,7 @@ describe('fit_to_content around the measure', () => {
       actions.restackFrames(canvasId, [{ id: frame.id, z: 99 }], agent())
       const updates = sent.slice(before).filter((message) => message.type === 'frame:updated')
       expect(updates).toHaveLength(3)
-      for (const update of updates) expect(update.frame!.html.length).toBeLessThan(frame.html.length)
+      for (const update of updates) expect(update.frame!.html).toBe(frame.html)
     } finally {
       measuring.release()
     }

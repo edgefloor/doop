@@ -9,7 +9,6 @@ import { type RunState, WEBSITE_TOOLS, websiteOf, uncheckedChanges, stillToCheck
 import { checkedInput, RESIDENT_TOOL_NAMES } from './toolSchemas.ts'
 import { canReadCanvas, readerOf, FRAME_NOT_READABLE, canvasReadElsewhere, withCanvasHeld } from './toolAccess.ts'
 import { compareDesigns } from './images.ts'
-import { showOperation } from './progress.ts'
 import { runResidentTool } from './toolHandlers.ts'
 import { CANVAS_READS } from './toolReads.ts'
 
@@ -97,7 +96,6 @@ export async function execTool(
   /* one tool call is one operation, as over MCP: a work budget of its own (server/workBudget.ts) */
   /* a write refused for what it would leave behind was undone with its operation: the agent
      hears why (shared/writeRefusal.ts) */
-  if (checked.ok && !elsewhere) showOperation(canvasId, actor, block.name, input.frame_id, runState.importedImages.size)
   const answered = !checked.ok
     ? fail(checked.error)
     : outOfReach

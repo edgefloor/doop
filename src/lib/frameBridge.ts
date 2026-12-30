@@ -378,6 +378,17 @@ export function noteFrameDocument(frameId: string, html: string | null) {
   documentListeners.get(frameId)?.forEach((cb) => cb())
 }
 
+/** Watch only the acknowledged document. A later mount or a queued update
+ * can put it on screen long after the room announced its revision. */
+export function onFrameDocument(frameId: string, html: string, ready: () => void) {
+  const check = () => {
+    if (shownDocuments.get(frameId) === html) ready()
+  }
+  const off = subscribe(documentListeners, frameId, check)
+  check()
+  return off
+}
+
 /** Resolve true once the frame's runtime shows `html`, false if it does not
  *  within the reply timeout. The store can run ahead of the frame's
  *  throttled render, and a hit test on the older document would name its
@@ -385,19 +396,15 @@ export function noteFrameDocument(frameId: string, html: string | null) {
 export function frameShows(frameId: string, html: string): Promise<boolean> {
   if (shownDocuments.get(frameId) === html) return Promise.resolve(true)
   return new Promise((resolve) => {
-    const set = documentListeners.get(frameId) ?? new Set()
-    documentListeners.set(frameId, set)
     const done = (shown: boolean) => {
       window.clearTimeout(timer)
-      set.delete(check)
-      if (set.size === 0 && documentListeners.get(frameId) === set) documentListeners.delete(frameId)
+      off()
       resolve(shown)
     }
-    const check = () => {
-      if (shownDocuments.get(frameId) === html) done(true)
-    }
     const timer = window.setTimeout(() => done(false), REPLY_TIMEOUT_MS)
-    set.add(check)
+    const off = subscribe(documentListeners, frameId, () => {
+      if (shownDocuments.get(frameId) === html) done(true)
+    })
   })
 }
 

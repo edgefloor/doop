@@ -20,7 +20,9 @@ function protectedIds() {
   return ids
 }
 
-type Request = { ids: string[]; controller: AbortController }
+// Only entries still wanted may land, even for an append snapshot whose
+// timestamp matches the next chunk. Cancel only when the batch is obsolete.
+type Request = { wanted: Set<string>; controller: AbortController }
 
 const BATCH_SIZE = 12
 // Chrome starts the iframes in one React commit before it can show any
@@ -41,6 +43,7 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
   const renderer = new FrameRenderer()
   const snapshots = new Set<string>()
   let flight: Request | undefined
+  let resume: Set<string> | undefined
   let stopped = false
   let misses = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -60,7 +63,7 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
     for (const id of ids) {
       snapshots.delete(id)
       pendingFrames[id] = true
-      if (flight?.ids.includes(id)) cancel()
+      if (flight?.wanted.delete(id) && !flight.wanted.size) cancel()
     }
     useStore.setState({ pendingFrames })
     schedule()
@@ -130,27 +133,39 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
       useStore.setState({ canvas: { ...canvas, frames }, pendingFrames })
     }
     if (flight) {
-      if (flight.ids.some((id) => keep.has(id))) return
+      for (const id of flight.wanted) if (keep.has(id)) return
       cancel()
     }
-    const ids = (priority ?? [...keep]).filter(readable).slice(0, opening ? FIRST_BATCH_SIZE : BATCH_SIZE)
+    const candidates = (priority ?? [...keep]).filter(readable)
+    if (resume) {
+      const remaining = resume
+      candidates.sort((a, b) => Number(remaining.has(b)) - Number(remaining.has(a)))
+      resume = undefined
+    }
+    const ids = candidates.slice(0, opening ? FIRST_BATCH_SIZE : BATCH_SIZE)
     if (!ids.length) return
-    const request = { ids, controller: new AbortController() }
+    const request = { wanted: new Set(ids), controller: new AbortController() }
     flight = request
     void load(request)
   }
 
   async function load(request: Request) {
-    const { controller, ids } = request
+    const { controller, wanted } = request
     const deadline = setTimeout(() => controller.abort(), 15_000)
     try {
       const defs = useStore.getState().canvas?.components ?? empty
-      const views = await readWindow(canvasId, ids, defs, renderer, controller.signal)
+      const views = await readWindow(canvasId, [...wanted], defs, renderer, controller.signal)
       if (flight !== request) return
       controller.signal.throwIfAborted()
       const { canvas, pendingFrames: waiting, streams } = useStore.getState()
       if (!canvas || canvas.id !== canvasId) return
-      const byId = new Map(views.map((v) => [v.frameId, v]))
+      const byId = new Map(views.filter((v) => wanted.has(v.frameId)).map((v) => [v.frameId, v]))
+      // A size-limited response may contain just the superseded prefix.
+      // No server failure in that case. Let the next batch advance past it.
+      if (!byId.size) {
+        resume = wanted
+        return
+      }
       const protectedFrames = protectedIds()
       const pendingFrames = { ...waiting }
       let accepted = false
@@ -212,13 +227,14 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
     componentChanged(componentId: string) {
       // An actor can serve a cold frame without retaining it. There may
       // be no later frame event, and no prior HTML to search on first read.
-      const ids = new Set(flight?.ids)
+      const ids = new Set(flight?.wanted)
       for (const frame of useStore.getState().canvas?.frames ?? []) {
         if (frame.html.includes(componentId)) ids.add(frame.id)
       }
       invalidate([...ids])
     },
     forget(id: string) {
+      if (flight?.wanted.delete(id) && !flight.wanted.size) cancel()
       snapshots.delete(id)
       session.references.delete(id)
     },

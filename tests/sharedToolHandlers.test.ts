@@ -548,3 +548,29 @@ describe('visual searches over MCP and in Orbit', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 })
+
+it('publishes the same frame and source targets for native and MCP tools', async () => {
+  actions.wire(() => {}, agentTouch)
+  const frame = store.getFrame(frameId)!
+  actions.updateFrame(
+    frameId,
+    { html: '<body><p>Private copy</p><p>Other</p></body>' },
+    actions.resolveActor({ name: 'Ada', kind: 'user' }),
+  )
+  expect((await overMcp('get_frame', { frame_id: frameId })).error).toBe(false)
+  expect((await inRun('get_frame_html', { frame_id: frameId })).error).toBe(false)
+  const roster = () => agentsInRoom(canvasId)
+  expect(roster()).toHaveLength(2)
+  for (const p of roster())
+    expect(p).toMatchObject({ activeFrameId: frameId, focus: { kind: 'read', updatedAt: frame.updatedAt } })
+  const edit = { frame_id: frameId, old_str: 'Private copy', new_str: 'Local update' }
+  expect((await overMcp('edit_frame_html', edit)).error).toBe(false)
+  const first = roster().find((p) => p.name === 'Claude')?.focus
+  expect(first).toMatchObject({ kind: 'element', updatedAt: frame.updatedAt })
+  expect((await inRun('edit_frame_html', { ...edit, old_str: 'Local update', new_str: 'Final copy' })).error).toBe(
+    false,
+  )
+  const second = roster().find((p) => p.name === actor().name)?.focus
+  expect(second).toEqual({ ...first, updatedAt: frame.updatedAt })
+  expect(JSON.stringify(roster())).not.toContain('Private copy')
+})

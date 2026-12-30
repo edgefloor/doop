@@ -442,6 +442,11 @@ export interface Actor {
 
 export type StreamActor = Pick<Actor, 'name' | 'color' | 'agentKey'>
 
+/** Frame-relative focus. A read may supply a measured point. A targeted edit
+ * names an element of one revision, never the source text or tool arguments. */
+export type AgentFocus = Pick<Frame, 'updatedAt' | 'rendered'> &
+  ({ kind: 'read'; point?: { x: number; y: number } } | { kind: 'element'; selector: string })
+
 export interface Presence {
   clientId: string
   /** Authenticated identity for people, shared across their connections. */
@@ -456,6 +461,7 @@ export interface Presence {
    *  stage size, so a follower can fit the same world rect on its own screen */
   viewport?: PeerViewport
   activeFrameId?: string | null
+  focus?: AgentFocus
   /** one-line "what I'm working on right now" (agents set this via set_status) */
   status?: string
   /** for agents: whose token they connected with */
@@ -828,7 +834,7 @@ export type ServerMessage =
   | { type: 'presence:leave'; clientId: string }
   | { type: 'cursor'; clientId: string; x: number; y: number }
   | { type: 'viewport'; clientId: string; viewport: PeerViewport }
-  | { type: 'editing'; clientId: string; frameId: string | null }
+  | { type: 'editing'; clientId: string; frameId: string | null; focus?: AgentFocus }
   | { type: 'status'; clientId: string; status: string | null }
   | { type: 'task'; task: AgentTask }
   | { type: 'feedback'; feedback: TaskFeedback }

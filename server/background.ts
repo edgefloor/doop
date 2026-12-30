@@ -47,7 +47,7 @@ export function startBackgroundJobs(sockets: () => number): void {
   startMemoryLog(env.MEMORY_LOG_MS, { pool: dbPool(), sockets })
   /* automations fire from here: one tick a minute over the due rows */
   startScheduler()
-  actions.startFramePlayback()
+  actions.startIdleStreamChecks()
   startLocalAgentExpiry()
   startMcpTokenPrune()
   for (const extension of extensions) extension.startWorker?.()

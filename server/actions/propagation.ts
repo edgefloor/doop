@@ -110,7 +110,6 @@ export async function propagateIntoFrame(
   if (!canvas || !frame || frame.canvasId !== canvasId) return {}
   /* left memory since it was queued: rendered from its components when its page is next read */
   if (!htmlLoaded(frame)) return {}
-  /* a one-shot reveal is only playback of what is already stored, so it updates like any frame */
   const followed = componentIds.filter((id) => !isDeleted(canvas.components?.find((def) => def.id === id)))
   if (isFrameMidStream(frame.id)) return {}
   const refresh = refreshResident(frame, followed, canvas.components ?? [])

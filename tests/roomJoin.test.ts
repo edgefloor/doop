@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import * as actions from '../server/actions.ts'
-import { revealSteps, startReveal, finishReveal, memoryStreams } from '../server/actions/playback.ts'
+import { memoryStreams } from '../server/actions/playback.ts'
 import { store } from '../server/store.ts'
+import { agentTouch, agentsInRoom } from '../server/realtime/presence.ts'
 import { broadcast } from '../server/realtime/broadcast.ts'
 import { joinRoom } from '../server/realtime/join.ts'
 import { connectionFor, leaveConnection } from '../server/realtime/rooms.ts'
@@ -21,8 +22,7 @@ vi.mock('../server/db/persist.ts', () => ({
 
 afterEach(() => vi.restoreAllMocks())
 
-function visitor() {
-  const { id: canvasId } = store.createCanvas('Joining')
+function visitor(canvasId = store.createCanvas('Joining').id, clientId = 'a') {
   const messages: ServerMessage[] = []
   const socket = {
     readyState: Number(WebSocket.OPEN),
@@ -37,7 +37,7 @@ function visitor() {
   const ws = socket as unknown as WebSocket
   const session = Promise.resolve({ user: { id: 'ada', name: 'Ada' }, session: {} }) as Parameters<typeof joinRoom>[2]
   const join = () =>
-    joinRoom(ws, { type: 'join', canvasId, clientId: 'a', name: 'Ada', kind: 'user', composesFrames: true }, session)
+    joinRoom(ws, { type: 'join', canvasId, clientId, name: 'Ada', kind: 'user', composesFrames: true }, session)
   return { canvasId, ws, join, messages, closed: () => socket.closed }
 }
 
@@ -78,44 +78,97 @@ it('closes a join whose canvas cannot be read, so the browser retries instead of
   expect(messages).toEqual([])
 })
 
-it('reveals body content first even when styles and image attributes dominate the document', () => {
-  const head = `<head><style>/* <body> ${'x'.repeat(3000)} */</style></head>`
-  const hero = `<img alt="one > two" src="${'a'.repeat(500)}">`
-  const html = `${head}<body><h1>Title</h1>${hero}<p>Detail</p></body>`
-  const steps = revealSteps(html, 0)
-  expect(html.slice(0, steps[0])).toBe(head + '<body><h1>Title')
-  expect(html.slice(0, steps[1])).toContain(hero)
-  expect(steps.at(-1)).toBe(html.length)
-  expect(revealSteps('<p>Hello</p>'.repeat(5000), 0).length).toBeLessThanOrEqual(30)
-  expect(html.slice(0, revealSteps(html, steps[0]!)[0])).toContain(hero)
-})
-
-it('joins mid-reveal and mid-append with only the open canvas’s public stream identities', async () => {
+it('joins mid-append with only the open canvas’s public stream identities', async () => {
   const { canvasId, ws, join, messages } = visitor()
   const actor = { name: 'Design', kind: 'agent' as const, color: '#123', owner: 'Private', agentKey: 'design' }
-  const reveal = store.createFrame(canvasId, { name: 'Reveal' }, 'Ada')!
   const append = store.createFrame(canvasId, { name: 'Append' }, 'Ada')!
   const other = store.createFrame(store.createCanvas('Other').id, { name: 'Elsewhere' }, 'Ada')!
-  startReveal(reveal, actor, 0)
-  startReveal(other, actor, 0)
-  memoryStreams.keepStream(append.id, {
-    actor,
-    escaped: false,
-    lastActivity: Date.now(),
-    base: 'private',
-    tail: '',
-    issues: [],
-    renames: [],
-  })
+  for (const frame of [append, other])
+    memoryStreams.keepStream(frame.id, {
+      actor,
+      escaped: false,
+      lastActivity: Date.now(),
+      base: 'private',
+      tail: '',
+      issues: [],
+      renames: [],
+    })
   try {
     await join()
     const badge = { name: 'Design', color: '#123', agentKey: 'design' }
     const init = messages[0]
-    expect(init?.type === 'init' && init.streams).toEqual({ [append.id]: badge, [reveal.id]: badge })
+    expect(init?.type === 'init' && init.streams).toEqual({ [append.id]: badge })
   } finally {
     ws.close()
-    finishReveal(reveal.id)
-    finishReveal(other.id)
+    memoryStreams.dropStream(other.id)
     memoryStreams.dropStream(append.id)
+  }
+})
+
+it('shares a measured target across viewers and rejoin, dropping superseded inspection replies', async () => {
+  const first = visitor()
+  const { canvasId } = first
+  const second = visitor(canvasId, 'b')
+  const later = visitor(canvasId, 'c')
+  const agent = { name: 'Artist', agentKey: 'one' }
+  const frame = store.createFrame(canvasId, { name: 'Ad' }, 'Ada')!
+  const read = { kind: 'read' as const, updatedAt: frame.updatedAt }
+  try {
+    await first.join()
+    await second.join()
+    const old = agentTouch(canvasId, agent, frame.id, 'Checking', read)
+    const current = agentTouch(canvasId, agent, frame.id, 'Checking', { ...read })
+    current?.({ x: 71, y: 29 })
+    old?.({ x: 0, y: 0 })
+    agentTouch(canvasId, agent, undefined, 'Writing a script')
+    const expected = { ...read, point: { x: 71, y: 29 } }
+    const focusMessages = (viewer: ReturnType<typeof visitor>) => viewer.messages.filter((m) => m.type === 'editing')
+    expect(focusMessages(first)).toEqual(focusMessages(second))
+    expect(focusMessages(first).at(-1)).toMatchObject({ frameId: frame.id, focus: expected })
+    await later.join()
+    const init = later.messages[0]
+    expect(init?.type === 'init' && init.presences.find((p) => p.kind === 'agent')).toMatchObject({
+      activeFrameId: frame.id,
+      focus: expected,
+      status: 'Writing a script',
+    })
+    agentTouch(canvasId, agent, null, null)
+    current?.({ x: 1, y: 1 })
+    expect(agentsInRoom(canvasId)[0]?.activeFrameId).toBeNull()
+    expect(agentsInRoom(canvasId)[0]?.focus).toBeUndefined()
+  } finally {
+    for (const v of [first, second, later]) v.ws.close()
+  }
+})
+
+it('coalesces a burst per agent and never replays a queued move after completion', async () => {
+  const { canvasId, join, ws, messages } = visitor()
+  await join()
+  vi.useFakeTimers()
+  const a = { name: 'Claude', agentKey: 'a' }
+  const b = { name: 'Claude', agentKey: 'b' }
+  try {
+    agentTouch(canvasId, a, 'first')
+    agentTouch(canvasId, a, 'intermediate')
+    const refine = agentTouch(canvasId, a, 'last', undefined, { kind: 'read', updatedAt: 10 })
+    agentTouch(canvasId, b, 'independent')
+    refine?.({ x: 11, y: 31 })
+    expect(agentsInRoom(canvasId).map((p) => p.activeFrameId)).toEqual(['first', 'independent'])
+    vi.advanceTimersByTime(500)
+    expect(messages.filter((m) => m.type === 'editing')).toEqual([
+      {
+        type: 'editing',
+        clientId: 'agent:a',
+        frameId: 'last',
+        focus: { kind: 'read', updatedAt: 10, point: { x: 11, y: 31 } },
+      },
+    ])
+    agentTouch(canvasId, a, 'queued')
+    agentTouch(canvasId, a, null, null)
+    vi.advanceTimersByTime(500)
+    expect(agentsInRoom(canvasId).map((p) => p.activeFrameId)).toEqual([null, 'independent'])
+  } finally {
+    vi.useRealTimers()
+    ws.close()
   }
 })

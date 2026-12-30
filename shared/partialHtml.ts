@@ -1,6 +1,6 @@
 import { indexOfAscii, lastIndexOfAscii } from './asciiSearch.ts'
 
-/** Make partially-revealed HTML paint sensibly: a frame mid-stream or mid-playback, as the room
+/** Repair a partial document during a stream, as the room
  *  sends it and as a browser that reads it from the canvas's actor shows it (src/lib/actorReads.ts). */
 export function healPartialHtml(html: string): string {
   // drop a trailing half-written tag: "<div cla"

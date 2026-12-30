@@ -65,8 +65,8 @@ export function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?
   if (msg.type === 'frame:deleted') for (const c of room(canvasId)) c.sent.delete(msg.frameId)
 }
 
-/** A frame's composed document for connections that cannot compose. Mid-stream or
- *  mid-playback the document is a prefix: nothing goes into a half-written top. */
+/** A frame's composed document for connections that cannot compose. During a
+ *  stream the document is a prefix: nothing goes into a half-written top. */
 function legacyFrameOf<F extends WireFrame>(canvasId: string, frame: F): LegacyFrame<F> {
   return legacyFrame(store.getCanvas(canvasId), frame, { partial: actions.isFrameStreaming(frame.id) })
 }

@@ -63,7 +63,7 @@ export function registerFrameLifecycleTools(server: McpServer, ctx: ToolContext)
     async ({ frame_id, agent_name }) => {
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
-      arrive(f.canvasId, agent_name)
+      arrive(f.canvasId, agent_name, f)
       return text({ frame: frameSummary(f), versions: await listedFrameVersions(frame_id) })
     },
   )
@@ -82,7 +82,7 @@ export function registerFrameLifecycleTools(server: McpServer, ctx: ToolContext)
       if (!frame) return noFrame(frame_id)
       const version = await readFrameVersion(frame, version_id, offset)
       if (!version) return err('Version unavailable on this frame.')
-      arrive(frame.canvasId, agent_name)
+      arrive(frame.canvasId, agent_name, frame)
       return text(version)
     },
   )

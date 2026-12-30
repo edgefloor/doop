@@ -1279,6 +1279,50 @@ it('paces automatic reads behind starting iframes without blocking a selection o
   }
 })
 
+it.each([false, true])(
+  'finishes unaffected siblings during repeated edits (truncated response %s)',
+  async (truncated) => {
+    const session = openEditorSession('c1')
+    useStore.setState({ selectedId: null, selectedIds: [] })
+    const requests: string[][] = []
+    const signals: AbortSignal[] = []
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+      const ids = new URL(url, 'https://example.org').searchParams.getAll('frameId')
+      requests.push(ids)
+      signals.push(options.signal!)
+      const views = ids.map((frameId) => {
+        const { html, updatedAt } = held.get(frameId)!
+        return { frameId, updatedAt, rendered: 0, kind: 'expanded', html }
+      })
+      if (requests.length === 1) await blocked
+      return Response.json({ version: 1, views: truncated && requests.length === 1 ? views.slice(0, 1) : views })
+    })
+    try {
+      await paged()
+      await until(() => requests.length === 1)
+      for (let i = 2; i <= 9; i++) {
+        held.set('a', frame('a', 'p1', 'edit ' + i, i))
+        roomSays({
+          type: 'frame:updated',
+          frame: meta(held.get('a')!),
+          actor: { kind: 'agent', name: 'Orbit', color: '#fff' },
+        })
+      }
+      expect(signals[0]?.aborted).toBe(false)
+      release()
+      await until(() => htmlOf('b') === '<p>b</p>' && htmlOf('a') === 'edit 9')
+      expect(requests).toEqual([['a', 'b'], truncated ? ['b', 'a'] : ['a']])
+    } finally {
+      release()
+      session.dispose()
+    }
+  },
+)
+
 it('cancels a stale viewport response and keeps a stream snapshot read-only until its final document', async () => {
   const session = openEditorSession('c1')
   const agent = { name: 'agent', kind: 'agent' as const, color: '#111' }

@@ -111,7 +111,7 @@ export {
   streamState,
   openStreams,
   healPartialHtml,
-  startFramePlayback,
+  startIdleStreamChecks,
   settleIdleStreamsWith,
   type IdleStream,
   idleStreams,

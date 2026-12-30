@@ -113,7 +113,7 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
     async ({ frame_id, expand_components, agent_name, inspect_instances }) => {
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
-      arrive(f.canvasId, agent_name)
+      arrive(f.canvasId, agent_name, f)
       if (inspect_instances) {
         const read = inspectFrameInstances(f, inspect_instances)
         if (read.error) return err(read.error)

@@ -5,6 +5,7 @@ import { resolveOrbitContext, staleContext } from './orbit/context.ts'
 import { env } from './env.ts'
 import { canEditCanvas } from './access.ts'
 import { membership } from './tondo/membership.ts'
+import { scopedFocus } from './agentFocus.ts'
 import { cardPageId, scopeTargets } from '../shared/cardScope.ts'
 import { store } from './store.ts'
 import { ModelAuthError, ModelConfigurationError, ModelUnavailableError } from './agentModel.ts'
@@ -67,7 +68,7 @@ export { execTool } from './resident/execTool.ts'
  *
  * Everything each agent does flows through the same actions the MCP tools
  * use, so users see the full show: presence, set_status in the working-now
- * strip, a task in the panel, and edits playing back through the reveal.
+ * strip, a task in the panel, and shared focus on the canvas.
  *
  * taskRunner.ts selects either an external harness or a model for Orbit.
  * Both use the same canvas operations, permissions and verification rules.
@@ -281,7 +282,8 @@ async function runQueuedTask(
   }
 
   // Reset the previous run's focus even when this role is already in the room.
-  const focus = cards[0]?.scope?.frameId ?? comments[0]?.frameId
+  const scope = cards[0]?.scope ?? comments[0]
+  const focus = scope?.frameId && store.getFrame(scope.frameId)
   const checks = stopChecks.get(canvasId) ?? new Set()
   stopChecks.set(canvasId, checks.add(stopCheck))
   const trace = beginAttempt(target.provider, actor)
@@ -299,7 +301,9 @@ async function runQueuedTask(
       canvasId,
       actor,
       items.length + comments.length > 0 ? 'Reading feedback…' : 'Reading the brief…',
-      { frameId: focus && store.getFrame(focus)?.canvasId === canvasId ? focus : null },
+      scope && focus && focus.canvasId === canvasId
+        ? { frameId: focus.id, focus: scopedFocus(focus, scope) }
+        : { frameId: null },
     )
 
     const canvas = store.getCanvas(canvasId)

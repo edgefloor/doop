@@ -22,7 +22,7 @@ import {
 } from '../../shared/tokenCommands.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
 import { broadcast, logActivity, touch } from './effects.ts'
-import { isFrameStreaming, memoryStreams, sharedSpan, rewindReveal } from './playback.ts'
+import { memoryStreams } from './playback.ts'
 import { broadcastComponent } from './componentEvents.ts'
 
 /* ------------------------------------------------------------------ */
@@ -93,14 +93,11 @@ function restyleTokenFrame(
     html = restyledHtml(frame.html, steps, source)
   }
   if (html === null) return false
-  /* read only where viewers are being shown the frame bit by bit: a large one is written out to be read */
-  const prevHtml = isFrameStreaming(frame.id) ? frame.html : ''
   const updated = store.updateFrame(frame.id, { html }, actor.name, { annotation: true })
   if (!updated) return false
   prepared?.wrote(updated)
   afterCommit(() => thumbs.purge(frame.id))
-  if (!rewindReveal(updated, () => sharedSpan(prevHtml, updated.html).prefix))
-    broadcast(canvasId, { type: 'frame:updated', frame: updated, actor })
+  broadcast(canvasId, { type: 'frame:updated', frame: updated, actor })
   return true
 }
 

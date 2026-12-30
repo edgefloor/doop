@@ -24,7 +24,7 @@ import type { Actor, Frame } from '../../shared/types.ts'
 import { broadcast, logActivity } from './effects.ts'
 import { priorStateWithout, priorState, noteHtmlChange } from './versions.ts'
 import { endAutoTask, recordFrameWork } from './tasks.ts'
-import { type StreamState, memoryStreams, finishReveal } from './playback.ts'
+import { type StreamState, memoryStreams } from './playback.ts'
 import { prepareWrite, announceAdopted, recordPrepared } from './components.ts'
 import { propagateFromFrameWrite } from './propagation.ts'
 
@@ -78,11 +78,10 @@ export function adoptStreamWrite(
   if (step.kind === 'chunk') {
     if (step.html !== undefined) noteHtmlChange(prior, step.actor, step.started ? 'replace' : 'continue')
     if (step.started) {
-      finishReveal(frameId)
       broadcast(frame.canvasId, { type: 'frame:streaming', frameId, active: true, actor: step.actor })
       logActivity(frame.canvasId, step.actor, `is designing “${frame.name}” live…`, frameId)
     }
-    recordFrameWork(frame, step.actor, step.started ? 'Designing' : undefined)
+    recordFrameWork(frame, step.actor, step.started ? 'Streaming' : undefined)
     broadcast(frame.canvasId, {
       type: 'frame:updated',
       frame: step.done || !htmlLoaded(frame) ? frame : { ...frame, html: step.shown ?? healPartialHtml(frame.html) },
@@ -287,11 +286,10 @@ const appendChunk = atomic(function appendChunk(
   announceAdopted(before.canvasId, write.adopted, actor, true)
 
   if (write.starting) {
-    finishReveal(frameId) /* a live stream overrides any one-shot playback in flight */
     broadcast(frame.canvasId, { type: 'frame:streaming', frameId, active: true, actor })
     logActivity(frame.canvasId, actor, `is designing “${frame.name}” live…`, frameId)
   }
-  recordFrameWork(frame, actor, write.starting ? 'Designing' : undefined)
+  recordFrameWork(frame, actor, write.starting ? 'Streaming' : undefined)
 
   /* the chunk renders the moment it arrives — viewers see the agent's real progress */
   broadcast(frame.canvasId, {

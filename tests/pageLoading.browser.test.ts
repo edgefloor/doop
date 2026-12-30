@@ -150,7 +150,7 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(await page.evaluate(() => window.room.sent)).toContainEqual({ type: 'editing', frameId: 'home' })
   })
 
-  it('follows rendered changes inside a streaming frame without a status or a pointer packet', async () => {
+  it('keeps frame focus stable through stream mutations and honors explicit pointer packets', async () => {
     await open('', ['first'])
     const agent = { name: 'Claude', kind: 'agent', color: '#765', agentKey: 'mcp:test' } as const
     const clientId = 'agent:mcp:test'
@@ -176,9 +176,10 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
       )
     await page.waitForSelector(cursor)
     await post(20)
-    await expect.poll(marker).toBe('36px 36px')
+    await expect.poll(marker).toBe('100px 100px')
     await post(100)
-    await expect.poll(marker).toBe('36px 116px')
+    await page.waitForFunction(() => window.loadingState().frames.home?.includes('top:100px'))
+    expect(await marker()).toBe('100px 100px')
     await page.evaluate((clientId) => window.room.deliver({ type: 'cursor', clientId, x: 12, y: 15 }), clientId)
     await expect.poll(marker).toBe('12px 15px')
     expect(await page.$$(cursor)).toHaveLength(1)
@@ -186,7 +187,7 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     await page.waitForSelector(cursor, { hidden: true })
   })
 
-  it('tracks atomic Orbit edits inside a frame and releases focus during script work', async () => {
+  it('locates only the announced element on its acknowledged revision and holds focus while thinking', async () => {
     await open('', ['first'])
     const agent = { name: 'Doop', kind: 'agent', color: '#765' } as const
     const clientId = 'agent:Doop'
@@ -208,8 +209,18 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
         (frame, actor, top) => {
           const html = `<body style="margin:0"><div style="position:absolute;width:60px;height:40px;left:20px;top:${top}px">New</div></body>`
           window.room.deliver({
+            type: 'editing',
+            clientId: 'agent:Doop',
+            frameId: frame.id,
+            focus: { kind: 'element', updatedAt: top, selector: 'body > div:nth-of-type(1)' },
+          })
+          window.room.deliver({
             type: 'frame:updated',
-            frame: { ...frame, updatedAt: top, html },
+            frame: {
+              ...frame,
+              updatedAt: top,
+              html: html.replace('</body>', '<footer>Unrelated change</footer></body>'),
+            },
             actor,
             receipt: 'edit-' + top,
           })
@@ -218,7 +229,7 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
         agent,
         top,
       )
-      await expect.poll(marker).toBe(`36px ${top + 16}px`)
+      await expect.poll(marker).toBe(`50px ${top + 20}px`)
       await page.waitForFunction(
         (top) => window.room.sent.some((m) => m.type === 'frame:rendered' && m.receipt === 'edit-' + top),
         {},
@@ -226,9 +237,49 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
       )
     }
     await page.evaluate((clientId) => {
-      window.room.deliver({ type: 'editing', clientId, frameId: null })
       window.room.deliver({ type: 'status', clientId, status: 'Writing a script · 4 KB' })
     }, clientId)
+    await page.waitForFunction(() =>
+      document.querySelector('[data-agent-cursor]')?.textContent?.includes('Writing a script'),
+    )
+    expect(await marker()).toBe('50px 120px')
+    await page.evaluate((clientId) => window.room.deliver({ type: 'editing', clientId, frameId: null }), clientId)
+    await page.waitForSelector(cursor, { hidden: true })
+  })
+
+  it('projects an inspection through frame rotation and ignores stale coordinates on another revision', async () => {
+    const frame = { ...home, x: 100, y: 200, rotation: 90 }
+    await open('', ['first'], [frame])
+    const cursor = '[data-agent-cursor]'
+    const marker = () => page.$eval(cursor, (el) => (el as HTMLElement).style.translate)
+    await page.evaluate(
+      (frame) =>
+        window.room.deliver({
+          type: 'presence:join',
+          presence: {
+            clientId: 'agent:reader',
+            kind: 'agent',
+            color: '#765',
+            name: 'Reader',
+            activeFrameId: frame.id,
+            focus: { kind: 'read', updatedAt: frame.updatedAt, point: { x: 10, y: 30 } },
+          },
+        }),
+      frame,
+    )
+    await page.waitForSelector(cursor)
+    await expect.poll(marker).toBe('270px 210px')
+    await page.evaluate(
+      (frame) =>
+        window.room.deliver({
+          type: 'frame:updated',
+          frame: { ...frame, updatedAt: 90 },
+          actor: { kind: 'user', name: 'Ada', color: '#345' },
+        }),
+      frame,
+    )
+    await expect.poll(marker).toBe('200px 300px')
+    await page.evaluate(() => window.openPage('second'))
     await page.waitForSelector(cursor, { hidden: true })
   })
 

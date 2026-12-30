@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 
-it('starts frame playback and local agent expiry only once and only when asked', async () => {
+it('starts idle stream checks and local agent expiry only once and only when asked', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   try {
     const actions = await import('../server/actions.ts')
@@ -14,13 +14,13 @@ it('starts frame playback and local agent expiry only once and only when asked',
     expect(expire).not.toHaveBeenCalled()
 
     for (let i = 0; i < 2; i++) {
-      actions.startFramePlayback()
+      actions.startIdleStreamChecks()
       startLocalAgentExpiry()
     }
-    vi.advanceTimersByTime(80)
+    vi.advanceTimersByTime(1000)
     expect(settle).toHaveBeenCalledTimes(1)
     expect(expire).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(5_000 - 80)
+    vi.advanceTimersByTime(5_000 - 1000)
     expect(expire).toHaveBeenCalledTimes(1)
   } finally {
     vi.restoreAllMocks()

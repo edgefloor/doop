@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot.ts'
 import { fixtureUrl, pagePerTest } from './browser.ts'
-import { counterZoom, layoutZoomFor } from '../src/lib/layoutZoom.ts'
+import { counterZoom, frameDivisor, layoutZoomFor, overviewDivisor } from '../src/lib/layoutZoom.ts'
 
 type Rect = { x: number; y: number; width: number; height: number }
 declare global {
@@ -27,6 +27,14 @@ const PATHS: FramePath[] = ['density', 'counter']
    the world's zoom into the document made WebKit lay it out at the zoomed
    width. A real browser is needed: DOM emulators have no layout or zoom. */
 describe('layout zoom', () => {
+  it('only reduces overview layers when the iframe viewport stays exact and oversampled', () => {
+    expect(frameDivisor(1080, 1350, overviewDivisor(0.14))).toBe(3)
+    expect(frameDivisor(1080, 1350, overviewDivisor(0.35))).toBe(2)
+    expect(frameDivisor(1080, 1350, overviewDivisor(0.5))).toBe(1)
+    expect(frameDivisor(1280, 720, overviewDivisor(0.1))).toBe(2)
+    expect(frameDivisor(1081, 1350, overviewDivisor(0.1))).toBe(1)
+  })
+
   it('stays within a float32 ulp of the settled zoom, clamped to [1, max]', () => {
     expect(layoutZoomFor(0.5, 3, false)).toBe(1)
     expect(layoutZoomFor(4, 3, false)).toBe(3)

@@ -1,3 +1,4 @@
+import { isWebKit } from '../../lib/layoutZoom'
 import { renderedFrame } from '../../lib/frameDelivery'
 import { useAssetTickets } from '../../lib/tondoAssets'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -127,75 +128,55 @@ export function useFrameDocument({
   const { runtimeReady } = runtime
   useEffect(() => {
     if (!runtimeReady || editing || suspendPost || html !== frame.html) return
-    /* This render is behind the frame: effects run in a later task than their render, and
+    let cancelled = false
+    function post() {
+      /* This render is behind the frame: effects run in a later task than their render, and
        the runtime's next edit can be saved in between. `localHtml` is that newer edit's by
        now, so the check below would take this document for someone else's and post it,
        putting the older document back over the edit in the runtime (and a later edit, made
        on that, would save without it). The render that follows has the frame as it is. */
-    const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
-    if (live && live.html !== frame.html) return
-    /* the runtime made this document itself (an edit), and the canvas's styles in it are current */
-    if (html === localHtml.current && shared === shownShared.current) return
-    const basis = savedEdit.current?.html === html ? savedEdit.current.edit : undefined
-    savedEdit.current = null
-    localHtml.current = null
-    shownShared.current = shared
-    const request = ++htmlRequest.current
-    noteFrameDocument(frame.id, null)
-    let cancelled = false
-    const state = useStore.getState()
-    const stream = state.viewOptions.cursors && state.streams[frame.id]
-    // Scripted edits often arrive as one atomic update. Its flash identifies
-    // the author without treating a committed document as an open stream.
-    const flash = state.viewOptions.cursors && !stream && state.flashes[frame.id]
-    void requestFrame(frame.id, 'tondo:html', {
-      html: composed,
-      basis,
-      boundedImages: mobile,
-      trackChanges: !!stream || !!(flash && flash.agent),
-    }).then((reply) => {
-      /* outdated: the runtime has edited since; that edit's save comes back instead */
-      if (!reply || reply.outdated) return
-      /* the runtime shows documents in the order they were posted: a crop
+      const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
+      if (live && live.html !== frame.html) return
+      /* the runtime made this document itself (an edit), and the canvas's styles in it are current */
+      if (html === localHtml.current && shared === shownShared.current) return
+      const basis = savedEdit.current?.html === html ? savedEdit.current.edit : undefined
+      savedEdit.current = null
+      localHtml.current = null
+      shownShared.current = shared
+      const request = ++htmlRequest.current
+      noteFrameDocument(frame.id, null)
+      void requestFrame(frame.id, 'tondo:html', {
+        html: composed,
+        basis,
+        boundedImages: mobile,
+      }).then((reply) => {
+        /* outdated: the runtime has edited since; that edit's save comes back instead */
+        if (!reply || reply.outdated) return
+        /* the runtime shows documents in the order they were posted: a crop
          being dragged follows each one, even one a newer post overtakes */
-      setShownHtml(html)
-      if (request !== htmlRequest.current) return
-      /* the runtime shows it whether or not this effect is still current */
-      noteFrameDocument(frame.id, html)
-      if (!cancelled && live) renderedFrame(live, iframeRef.current)
-      if (!cancelled)
-        setRuntimeDocument({
-          html,
-          request,
-          target,
-          documentId: typeof reply.reqId === 'number' ? reply.reqId : undefined,
-        })
-      const point = reply.point
-      if (
-        cancelled ||
-        !point ||
-        !live ||
-        !Number.isFinite(point.x) ||
-        !Number.isFinite(point.y) ||
-        point.x < 0 ||
-        point.x > live.width ||
-        point.y < 0 ||
-        point.y > live.height
-      )
-        return
-      const current = useStore.getState()
-      if (
-        stream &&
-        current.streams[frame.id] === stream &&
-        (point.x !== stream.point?.x || point.y !== stream.point?.y)
-      ) {
-        state.setStream(frame.id, { ...stream, point })
-      } else if (flash && flash.agent && current.flashes[frame.id] === flash && !current.streams[frame.id]) {
-        useStore.setState({ flashes: { ...current.flashes, [frame.id]: { ...flash, point } } })
-      }
-    })
+        setShownHtml(html)
+        if (request !== htmlRequest.current) return
+        /* the runtime shows it whether or not this effect is still current */
+        noteFrameDocument(frame.id, html)
+        if (!cancelled && live) renderedFrame(live, iframeRef.current)
+        if (!cancelled)
+          setRuntimeDocument({
+            html,
+            request,
+            target,
+            documentId: typeof reply.reqId === 'number' ? reply.reqId : undefined,
+          })
+      })
+    }
+    // The selected frame and local edits bypass the queue. Recheck selection
+    // at paint time in case the user picked a frame while it was waiting.
+    const selected = () => useStore.getState().selectedId === frame.id
+    const queued = !mobile && isWebKit() && !localHtml.current && !selected()
+    const remove = queued ? editorSession().frameUpdates.enqueue(post, selected) : undefined
+    if (!queued) post()
     return () => {
       cancelled = true
+      remove?.()
     }
   }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost, mobile, target, iframeRef])
 

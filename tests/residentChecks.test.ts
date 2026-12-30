@@ -206,9 +206,9 @@ it('returns usable frame IDs to scripts, with separate review notices and no ext
   const { result, notices } = JSON.parse(output.content)
   expect(notices).toContain(STILL_TO_CHECK)
   expect(store.getFrame(result)?.html).toContain('Revision from script')
-  const steps = touch.mock.calls.filter((args) => args[3]).map((args) => args.slice(2))
+  const steps = touch.mock.calls.filter((args) => args[3]).map((args) => args.slice(2, 4))
   expect(steps).toContainEqual([undefined, 'Building a new frame…'])
-  expect(steps).toContainEqual([undefined, 'Editing “Script”…'])
+  expect(steps).toContainEqual([result, 'Editing “Script”…'])
   expect(state.verifiedFrames.has(result)).toBe(false)
   expect(mode.tools.map((t) => t.name)).toEqual(tools.map((t) => t.name))
   expect(await exec(state, 'screenshot_frame', { frame_id: result })).toContain(ALL_CHECKED)
@@ -655,13 +655,13 @@ it('shows live progress before the first tool, during drafting and at inspection
     },
   })
   expect(card.failureReason).toBeUndefined()
-  const activity = touch.mock.calls.filter((args) => args[3] !== undefined).map((args) => args.slice(2))
+  const activity = touch.mock.calls.filter((args) => args[3] !== undefined).map((args) => args.slice(2, 4))
   expect(activity[0]).toEqual([null, 'Reading the brief…'])
   expect(activity).toContainEqual([undefined, 'Writing a script…'])
   expect(activity).toContainEqual([undefined, 'Writing a script · 4.1 KB'])
   expect(card.orbitActivity?.some((step) => step.text.includes('4.1 KB'))).toBe(false)
   expect(activity).toContainEqual([undefined, 'Composing changes…'])
-  expect(activity).toContainEqual([undefined, 'Checking “Notes”…'])
+  expect(activity).toContainEqual([notesId, 'Checking “Notes”…'])
   expect(activity).toContainEqual([null, null])
   expect((await actions.tasks(canvasId)).filter((task) => !task.queuedBy).map((task) => task.status)).toEqual([
     'Reading the brief…',

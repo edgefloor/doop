@@ -1329,7 +1329,7 @@ async function closeUnsettled(frameId: string, canvasId: string | undefined, las
 let wired = false
 
 /**
- * Hand the server's own write work to this entry: idle streams settled on the playback tick
+ * Hand the server's own write work to this entry: idle streams settled on the idle timer
  * (actions/playback.ts), and the opening, the seed and the feeder of canvases kept in actors. Called once at boot by
  * the server (server/wiring.ts), and by a test that runs either. Until it is called, idle streams
  * do not settle, and say so.

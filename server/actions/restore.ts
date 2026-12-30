@@ -6,14 +6,13 @@ import type { Actor, Frame, FrameVersion } from '../../shared/types.ts'
 import { broadcast, logActivity } from './effects.ts'
 import { recordFrameWork } from './tasks.ts'
 import { priorStateWithout, priorState, noteHtmlChange, agentWroteFrame } from './versions.ts'
-import { finishReveal } from './playback.ts'
 import { prepareWrite } from './components.ts'
 import { takePrepared, type PreparedEdit } from './frames.ts'
 import { propagateFromFrameWrite } from './propagation.ts'
 import { finishStream } from './streams.ts'
 
 /** canvas-actors: a frame of an actor canvas put back to one of its versions by its actor,
- *  filed as `restoreFrameVersion` files its own: any live stream or playback ends, the design
+ *  filed as `restoreFrameVersion` files its own: any live stream ends, the design
  *  replaced is filed as a version, and the room and the activity feed hear it. */
 export function adoptRestoredVersion(
   frameId: string,
@@ -26,7 +25,6 @@ export function adoptRestoredVersion(
   if (!before) return undefined
   const prior = htmlLoaded(before) ? priorState(before) : priorStateWithout(before)
   finishStream(frameId, false)
-  finishReveal(frameId)
   const frame = store.updateFrame(frameId, patch, actor.name, { adopted: { updatedAt } })
   if (!frame) return undefined
   noteHtmlChange(prior, actor, 'replace')
@@ -38,7 +36,7 @@ export function adoptRestoredVersion(
 
 export type RestoredFrame = {
   frame: Frame
-  /** the complete state the restore replaced — a client mid-reveal only
+  /** the complete state the restore replaced — a client mid-stream only
    *  holds a partial copy, so this is what its undo must put back */
   replaced: Pick<Frame, 'html' | 'width' | 'height'>
   /** whether an agent wrote the design the restore replaced. Read here,
@@ -77,9 +75,8 @@ export const restoreFrameVersion = atomic(function restoreFrameVersion(
   const prepared = ahead
     ? takePrepared(canvasId, frameId, actor.name, ahead.edit)
     : prepareWrite(canvasId, frameId, woken ?? '', html, actor.name)
-  /* whoever restores takes over: any live stream or playback ends */
+  /* whoever restores takes over: any live stream ends */
   finishStream(frameId, false)
-  finishReveal(frameId)
   const prior = priorState(before)
   const patch = { html: prepared.html, width: version.width, height: version.height }
   const frame = store.updateFrame(frameId, patch, actor.name)

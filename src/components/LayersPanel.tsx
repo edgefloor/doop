@@ -1093,7 +1093,7 @@ function FrameRow({
   const presences = useStore((s) => s.presences)
   const me = getIdentity().clientId
   const editors = Object.values(presences).filter(
-    (p) => p.activeFrameId === frame.id && p.clientId !== me && p.name !== stream?.name,
+    (p) => p.activeFrameId === frame.id && p.focus?.kind !== 'read' && p.clientId !== me && p.name !== stream?.name,
   )
   /* Paste from this menu lands mid-stage rather than under the rail */
   const pasteAt = useRef({ x: 0, y: 0 })

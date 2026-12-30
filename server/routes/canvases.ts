@@ -2,7 +2,7 @@ import { compactBrowserPage } from '../browserSource.ts'
 import { sendCanvas } from '../canvasJson.ts'
 import { reportViewResults } from '../componentRenderReports.ts'
 import { parse as parseQuery } from 'node:querystring'
-import { frameForViewers, healPartialHtml } from '../actions/playback.ts'
+import { healPartialHtml } from '../actions/playback.ts'
 import { htmlLoaded } from '../frameHtml.ts'
 import { viewMode } from '../../shared/frameViews.ts'
 import { firstPage, sentWhole, frameView, viewPage, viewQuery } from '../frameViews.ts'
@@ -213,7 +213,7 @@ export function mountCanvasRoutes(app: express.Express): void {
       ids,
       (frames) => firstPage(frames.filter((frame) => goesWhole(frame, actions.isFrameStreaming(frame.id)))).full,
     )
-    // A restart loses the in-process playback map. Only the actor knows
+    // A restart loses the in-process stream map. Only the actor knows
     // whether these documents are complete. Never promote a partial
     // document to editable HTML when the two reads straddle a write.
     const durable = canvas.frameStore === 'actor' ? await readActorStreams(canvas.id, ids) : undefined
@@ -239,15 +239,12 @@ export function mountCanvasRoutes(app: express.Express): void {
       const frame = read(frameId)
       if (!frame) return { frameId, kind: 'missing' }
       if (!first && goesWhole(frame, isStreaming(frameId)) && !ready(frame)) return undefined
-      // Keep the stream repairs and the current playback prefix that a
-      // room with inline HTML would show, including a partial script.
+      // Repair incomplete scripts just as the room does for inline streams.
       const streaming = isStreaming(frameId)
       if (!streaming || !htmlLoaded(frame))
         return frameView(frame, resources, mode, streaming, renderer, () => whole(frame).html)
       const written = whole(frame)
-      const visible = actions.isFrameStreaming(frameId)
-        ? frameForViewers(written)
-        : { ...written, html: healPartialHtml(written.html) }
+      const visible = { ...written, html: healPartialHtml(written.html) }
       return frameView(visible, resources, mode, streaming, renderer)
     })
     if (mode === 'source' && renderer === 'worker' && canvas.components?.length) {

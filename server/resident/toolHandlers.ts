@@ -11,6 +11,8 @@ import { inlineDataRefusal, storedHtmlOf } from '../inlineData.ts'
 import { webFontFamilies } from '../../shared/webFonts.ts'
 import * as actions from '../actions.ts'
 import { captureFeature } from '../featureEvents.ts'
+import { reportInspection } from '../agentFocus.ts'
+import { showOperation } from './progress.ts'
 import { inspectFrame } from '../screenshot.ts'
 import { fitNotes, readFitAxes, updateFrameMetaWithFit } from '../frameFit.ts'
 import { commentPeople, threadAuthorIds } from '../canvasPeople.ts'
@@ -101,6 +103,9 @@ export async function runResidentTool(
   try {
     /* a check right after a component change sees it, not the frame as it was queued */
     await settleForRead(block.name, [canvasId])
+    const reportPoint = elsewhere
+      ? undefined
+      : showOperation(canvasId, actor, block.name, input.frame_id, runState.importedImages.size)
     switch (block.name) {
       case 'list_fonts': {
         const canvas = store.getCanvas(canvasId)
@@ -183,7 +188,7 @@ export async function runResidentTool(
         }
         return ok(
           [
-            `created frame ${f.id} ("${f.name}", ${Math.round(f.width)}x${Math.round(f.height)}) — ${html ? 'it is revealing to viewers now' : 'ready for append_frame_html'}`,
+            `created frame ${f.id} ("${f.name}", ${Math.round(f.width)}x${Math.round(f.height)}) — ${html ? 'design saved' : 'ready for append_frame_html'}`,
             ...notes,
           ].join('\n'),
         )
@@ -194,6 +199,7 @@ export async function runResidentTool(
         const asked = (input as Record<string, unknown>).selectors
         const selectors = Array.isArray(asked) ? asked.filter((x): x is string => typeof x === 'string') : undefined
         const inspection = await inspectFrame(f, { selectors })
+        reportInspection(reportPoint, inspection)
         return ok(
           JSON.stringify({
             ...inspection,
@@ -303,13 +309,7 @@ export async function runResidentTool(
         if (!saved.ok) return fail('inline' in saved ? saved.inline : 'frame not found on this canvas')
         runState.rewriteDrafts.delete(input.frame_id)
         noteFrameChange(runState, input.frame_id)
-        return ok(
-          [
-            'applied — the new design is revealing to viewers now',
-            ...fitNotes(saved.fit),
-            ...(await saved.review).notes,
-          ].join('\n'),
-        )
+        return ok(['applied', ...fitNotes(saved.fit), ...(await saved.review).notes].join('\n'))
       }
       case 'begin_frame_rewrite': {
         const f = store.getFrame(input.frame_id)
@@ -355,12 +355,7 @@ export async function runResidentTool(
         if (!committed.ok) return fail('inline' in committed ? committed.inline : 'frame not found on this canvas')
         runState.rewriteDrafts.delete(input.frame_id)
         noteFrameChange(runState, input.frame_id)
-        return ok(
-          [
-            `committed ${html.length} characters — the new design is revealing to viewers now`,
-            ...(await committed.review).notes,
-          ].join('\n'),
-        )
+        return ok([`committed ${html.length} characters`, ...(await committed.review).notes].join('\n'))
       }
       case 'upload_font': {
         const raw = block.input as { source_url?: unknown; file_name?: unknown }

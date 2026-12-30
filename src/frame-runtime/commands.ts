@@ -398,10 +398,10 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     stopPreview?.()
     stopPreview = undefined
     renderedId = d.reqId
-    const point = render(d.html, d.boundedImages === true, d.trackChanges === true)
+    render(d.html, d.boundedImages === true)
     notifyFrameUpdated()
     protoHtmlChanged()
-    if (d.reqId) answer('tondo:html-result', d.reqId, point ? { point } : {})
+    if (d.reqId) answer('tondo:html-result', d.reqId, {})
   },
   'tondo:text-format': (d) => {
     if (Array.isArray(d.selectors))

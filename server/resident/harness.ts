@@ -68,7 +68,7 @@ export async function runHarnessTask(
     clearTimeout(waiting)
     waiting = setTimeout(() => {
       if (!task.canceled() && !task.abort.signal.aborted)
-        narrateAgent(task.canvasId, task.actor, 'Waiting for the model…', null)
+        narrateAgent(task.canvasId, task.actor, 'Waiting for the model…')
     }, 8000)
   }
   async function run(workspace?: WorkspaceTools) {
@@ -84,7 +84,7 @@ export async function runHarnessTask(
       isCanceled: task.canceled,
       progress(event) {
         if (event.type === 'commentary') commentary?.(String(++message), event.text)
-        else if (event.type === 'started') narrateAgent(task.canvasId, task.actor, 'Reading the request…', null)
+        else if (event.type === 'started') narrateAgent(task.canvasId, task.actor, 'Reading the request…')
         waitForModel()
       },
       async execute(block) {

@@ -1,3 +1,4 @@
+import { isWebKit } from './layoutZoom'
 import { MAX_EXPORT_PIXELS, MAX_EXPORT_SIDE } from '../../shared/exportScale'
 import { frameExportSize } from '../../shared/frameRotation'
 import { isCanvasElementHtml } from '../../shared/canvasPreview'
@@ -46,10 +47,6 @@ export interface RasterOptions {
 }
 
 const RESOURCE_FETCH_MS = 15_000
-
-function isWebKit() {
-  return navigator.vendor === 'Apple Computer, Inc.' || /iPhone|iPad|iPod/.test(navigator.userAgent)
-}
 
 function hasEmbeddedImage(markup: string) {
   return /<(?:img|image|picture|video)\b|data:image\//i.test(markup)

@@ -89,7 +89,7 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
         () => access(task.abort.signal),
         () => {
           runState.trace?.record('workspace-queued')
-          narrateAgent(canvasId, actor, 'Waiting for workspace capacity…', null)
+          narrateAgent(canvasId, actor, 'Waiting for workspace capacity…')
         },
       )
     : HostWorkspace.forThread(env.TONDO_ORBIT_HOST_DIR, [user, workspaceId ?? '', canvasId, root], findBrowserPath())

@@ -1,3 +1,5 @@
+import { readFocus } from '../agentFocus.ts'
+import { CANVAS_READS } from './toolReads.ts'
 import { narrateAgent } from '../actions.ts'
 import { agentTouch } from '../actions/effects.ts'
 import { store } from '../store.ts'
@@ -88,6 +90,7 @@ const frameActions: Record<string, string> = {
   append_frame_rewrite: 'Rewriting',
   commit_frame_rewrite: 'Updating',
   export_frame: 'Exporting',
+  export_layer: 'Exporting a layer in',
 }
 
 // Direct and scripted calls reach this point through the same dispatcher.
@@ -96,16 +99,17 @@ export function showOperation(canvasId: string, actor: Actor, name: string, fram
     const frame = frameId && store.getFrame(frameId)
     if (!frame || frame.canvasId !== canvasId) return
     const title = frame.name.replace(/\s+/g, ' ').trim().slice(0, 80)
-    // Keep the activity link. Only a write should move presence to the frame.
-    narrateAgent(
+    const reading =
+      CANVAS_READS.has(name) || name === 'workspace_get_frame' || name === 'export_frame' || name === 'export_layer'
+    return narrateAgent(
       canvasId,
       actor,
       frameActions[name] + (title ? ' “' + title + '”' : ' the frame') + '…',
-      undefined,
       frame.id,
+      reading ? readFocus(frame) : undefined,
     )
   } else if (name === 'workspace_upload' || name === 'upload_asset') {
-    narrateAgent(canvasId, actor, imageCount ? `Preparing assets · ${imageCount} imported` : 'Preparing assets…', null)
+    narrateAgent(canvasId, actor, imageCount ? `Preparing assets · ${imageCount} imported` : 'Preparing assets…')
   } else if (Object.hasOwn(operations, name)) {
     narrateAgent(canvasId, actor, operations[name] + '…')
   }

@@ -6,6 +6,7 @@ import {
   type Actor,
   type ActivityItem,
   type AgentTask,
+  type AgentFocus,
   type DesignDecision,
   type ElementComment,
   type MemoryProposal,
@@ -16,12 +17,15 @@ import type { AgentBrand } from '../../shared/agentBrand.ts'
 import { emitCanvasEvent } from '../events.ts'
 
 type Broadcast = (canvasId: string, msg: ServerMessage, excludeClientId?: string) => void
+/** An inspection can refine its own focus once layout has returned. */
+export type ReportPoint = (point: { x: number; y: number }) => void
 type AgentTouch = (
   canvasId: string,
   agent: Pick<Actor, 'name' | 'owner' | 'brand' | 'agentKey'>,
   frameId?: string | null,
   status?: string | null,
-) => void
+  focus?: AgentFocus,
+) => void | ReportPoint
 
 let send: Broadcast = () => {}
 /* the canvases with a room open (server/realtime/rooms.ts): a notice for many canvases goes to those only */

@@ -1,3 +1,4 @@
+import { reportInspection } from '../../agentFocus.ts'
 import * as actions from '../../actions.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { FRAME_REVIEW, frameScreenshotParameters, TOOL_SHAPES } from '../../agentToolShapes.ts'
@@ -34,9 +35,10 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
     async ({ frame_id, selectors, agent_name }) => {
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
-      arrive(f.canvasId, agent_name)
+      const report = arrive(f.canvasId, agent_name, f)
       try {
         const inspection = await inspectFrame({ ...f }, { selectors })
+        reportInspection(report, inspection)
         return await withFeedbackNotice(
           text({ ...inspection, ...actions.frameStatusView(f) }),
           f.canvasId,
@@ -63,7 +65,7 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
     async ({ frame_id, scale, delay_ms: delayMs, finish_animations: finishAnimations, agent_name }) => {
       const live = await frameFor(frame_id, 'view')
       if (!live) return noFrame(frame_id)
-      arrive(live.canvasId, agent_name)
+      arrive(live.canvasId, agent_name, live)
       /* a snapshot, so the picture and the text beside it are of one version: an edit landing
          while Chromium renders is not in either */
       const f = { ...live }

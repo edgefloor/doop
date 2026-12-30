@@ -82,7 +82,16 @@ import { useCanvasDrawing } from './CanvasDrawing'
 import { CommentThreadLayer, FrameLabelLayer, FramePopoverLayer } from './FrameLabelLayer'
 import { pixelGridLines } from './PixelGrid'
 import { visibleFrameZoom } from '../lib/visibleFrameZoom'
-import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, layoutZoomFor, MAX_ZOOM, MIN_ZOOM } from '../lib/layoutZoom'
+import { isCanvasElement } from '../lib/drawing'
+import {
+  FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY,
+  frameDivisor,
+  isWebKit,
+  overviewDivisor,
+  layoutZoomFor,
+  MAX_ZOOM,
+  MIN_ZOOM,
+} from '../lib/layoutZoom'
 import { useHoldAnimationsWhileZooming } from '../hooks/use-hold-animations'
 import { useFrameWindow } from '../hooks/use-frame-window'
 import { StagePreview, useStagePreviewCache } from './StagePreview'
@@ -352,6 +361,7 @@ export function Stage({
      raster stays sharp and nothing needs a relayout; the ref serves the
      per-frame viewport writes */
   const [layoutZoom, setLayoutZoom] = useState(1)
+  const [overview, setOverview] = useState(1)
   const layoutZoomRef = useRef(1)
   const pageCameras = useMemo(() => (canvasId && editorViews(canvasId)) || new CanvasViews(), [canvasId])
   const cameraPage = useRef<string | null>(null)
@@ -376,7 +386,10 @@ export function Stage({
       return
     }
     window.clearTimeout(settleTimer.current)
-    settleTimer.current = window.setTimeout(() => setLayoutZoom(layoutZoomFor(zoom, MAX_ZOOM)), 250)
+    settleTimer.current = window.setTimeout(() => {
+      setLayoutZoom(layoutZoomFor(zoom, MAX_ZOOM))
+      if (isWebKit()) setOverview(overviewDivisor(zoom))
+    }, 250)
   }, [frameZoom])
   const refreshZoom = useCallback(() => {
     if (FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY && ref.current && worldRef.current) {
@@ -389,6 +402,7 @@ export function Stage({
      transform, the pixel grid, the --zoom variable (which counter-scales
      labels/pins/cursors from CSS), and the zoom pill's % directly. */
   useLayoutEffect(() => {
+    let enteringPage = true
     let appliedZoom = 0
     function apply(vp: { x: number; y: number; zoom: number }) {
       const world = worldRef.current
@@ -453,6 +467,7 @@ export function Stage({
       /* The outgoing camera is still in the store until setActivePage returns. */
       if (!sameCanvas || s.activePageId !== prev.activePageId || (s.following && !prev.following)) save(prev)
       if (!sameCanvas || s.activePageId !== prev.activePageId) {
+        enteringPage = true
         cameraPage.current = null
         refitRef.current = null
         pageFit.current = null
@@ -464,6 +479,12 @@ export function Stage({
       if (s.viewOptions.pixelGrid !== prev.viewOptions.pixelGrid) apply(vp)
     })
     const unsubCamera = useCamera.subscribe(({ viewport, source }, { viewport: previous }) => {
+      // Allocate the first layers at the entry zoom. Waiting for the gesture
+      // debounce here would paint a full-resolution board first.
+      if (enteringPage && source !== 'reset') {
+        enteringPage = false
+        if (isWebKit()) setOverview(overviewDivisor(viewport.zoom))
+      }
       apply(viewport)
       if (ref.current) sendViewport(viewport, ref.current)
       // More wheel ticks at the zoom limit do not move the camera.
@@ -1230,6 +1251,7 @@ export function Stage({
                     stage={ref}
                     mobile={isPhone || navigator.maxTouchPoints > 0}
                     layoutZoom={layoutZoom}
+                    overview={overview}
                     onFollowLink={followFrameLink}
                     onDrawn={framesDrawn}
                   />
@@ -1521,10 +1543,12 @@ const FrameStack = memo(function FrameStack({
   stage,
   mobile,
   layoutZoom,
+  overview,
   onFollowLink,
   onDrawn,
 }: {
   layoutZoom: number
+  overview: number
   onFollowLink: (source: Frame, href: string) => void
   stage: React.RefObject<HTMLElement | null>
   mobile: boolean
@@ -1558,6 +1582,7 @@ const FrameStack = memo(function FrameStack({
             firstEdit={firstEdit === f.id}
             mobile={mobile}
             layoutZoom={layoutZoom}
+            overview={mobile || layoutZoom !== 1 ? 1 : overview}
             onFollowLink={onFollowLink}
           />
         ),
@@ -1569,12 +1594,14 @@ const FrameStack = memo(function FrameStack({
 const StageFrame = memo(function StageFrame({
   frame,
   mode,
+  overview,
   pending,
   previews,
   stack,
   ...view
 }: Omit<React.ComponentProps<typeof FrameView>, 'previewRef'> & {
   mode?: 'live' | StageEdge
+  overview: number
   pending: boolean
   previews: ReturnType<typeof useStagePreviewCache>
 }) {
@@ -1621,6 +1648,11 @@ const StageFrame = memo(function StageFrame({
       <FrameView
         key={attempt}
         {...view}
+        layoutZoom={
+          overview > 1 && !isCanvasElement(frame.html)
+            ? frameDivisor(frame.width, frame.height, overview)
+            : view.layoutZoom
+        }
         frame={frame}
         stack={stack}
         previewRef={view.mobile ? previewRef : undefined}

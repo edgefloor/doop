@@ -35,16 +35,9 @@ import {
   startFrameHistory,
   forgetFrameHistory,
 } from './versions.ts'
-import { recordFrameWork, type FrameWork } from './tasks.ts'
-import {
-  memoryStreams,
-  frameForViewers,
-  sharedSpan,
-  startReveal,
-  finishReveal,
-  isFrameStreaming,
-  rewindReveal,
-} from './playback.ts'
+import { sharedStart, sharedEnd } from '../../shared/commonEnds.ts'
+import { recordFrameWork } from './tasks.ts'
+import { memoryStreams, frameForViewers, isFrameStreaming } from './playback.ts'
 import { forgetStamps } from './annotations.ts'
 import { releaseMains, takeComponentIssues, prepareWrite, recordPrepared, assignComponentIssues } from './components.ts'
 import { propagateFromFrameWrite } from './propagation.ts'
@@ -110,8 +103,8 @@ export const createFrame = atomic(function createFrame(
   }
   const frame = opts.adopted ? store.adoptFrame(canvasId, opts.adopted) : store.createFrame(canvasId, input, actor.name)
   if (!frame) return undefined
-  const reveal = actor.kind === 'agent' && !opts.unloaded && !opts.copied && frame.html.length > 0
-  recordFrameWork(frame, actor, reveal ? 'Designing' : undefined)
+  const designed = actor.kind === 'agent' && !opts.unloaded && !opts.copied && frame.html.length > 0
+  recordFrameWork(frame, actor, designed ? 'Designing' : undefined)
   if (opts.adopted && opts.unloaded) {
     unloadHtml(frame)
     takeComponentIssues('')
@@ -131,13 +124,7 @@ export const createFrame = atomic(function createFrame(
     emitEvent(canvasId, { type: 'frame.created', frame, actor })
     return frame
   }
-  if (reveal) {
-    /* agent one-shot creation still plays back as a reveal */
-    broadcast(canvasId, { type: 'frame:created', frame: { ...frame, html: '' }, actor })
-    startReveal(frame, actor, 0)
-  } else {
-    broadcast(canvasId, { type: 'frame:created', frame, actor })
-  }
+  broadcast(canvasId, { type: 'frame:created', frame, actor })
   logActivity(canvasId, actor, `created frame “${frame.name}”`, frame.id)
   emitEvent(canvasId, { type: 'frame.created', frame, actor })
   return frame
@@ -159,8 +146,7 @@ export function refusesUnclosed(frameId: string, actor: Actor, replace: boolean)
 
 /** `replace` marks a deliberate whole-document write (set_frame_html): it
  *  always opens a history burst, even when the new document keeps most of
- *  the old one's wrapper — only the reveal-or-morph choice stays similarity
- *  based. Without it a write is judged by how much it changed. */
+ *  the old one's wrapper. Without it a write is judged by how much it changed. */
 export const updateFrame = atomic(function updateFrame(
   frameId: string,
   /* `approval` only with `adopted`: sign-off as the canvas's actor committed it */
@@ -209,11 +195,13 @@ export const updateFrame = atomic(function updateFrame(
   if (map) keepFrameMap(frame, map)
 
   const htmlChanged = patch.html !== undefined && patch.html !== prevHtml
-  const { prefix, shared } = htmlChanged ? sharedSpan(prevHtml, frame.html) : { prefix: 0, shared: 0 }
-  /* mostly-unchanged replace (small tweak): the client morphs the live DOM
-     in place, so a reveal would only add churn — and the design history
-     files one version per burst of tweaks, not one per keystroke */
-  const smallTweak = htmlChanged && shared >= frame.html.length * 0.5 && shared >= prevHtml.length * 0.5
+  // Similarity groups small tweaks in history. A committed document always
+  // goes to viewers whole, regardless of how much of the design changed.
+  const prefix = htmlChanged ? sharedStart(prevHtml, frame.html) : 0
+  const shared = htmlChanged
+    ? prefix + sharedEnd(prevHtml, frame.html, Math.min(prevHtml.length, frame.html.length) - prefix)
+    : 0
+  const smallTweak = htmlChanged && shared >= Math.max(frame.html.length, prevHtml.length) * 0.5
   if (htmlChanged && !opts.adopted?.stored) {
     if (opts.adopted?.property) planHtmlChange(prior, actor, 'replace').publish()
     else noteHtmlChange(prior, actor, smallTweak && !opts.replace ? 'tweak' : 'replace')
@@ -228,39 +216,25 @@ export const updateFrame = atomic(function updateFrame(
       noteFrameUpdate(frame, prior, actor, resized ? 'resize' : metadataChanged ? 'metadata' : 'unchanged')
     }
   }
-  let work: FrameWork | undefined
-  if (htmlChanged && actor.kind === 'agent') {
-    finishStream(frameId, false) /* a full replace ends an open append stream */
-    if (rewindReveal(frame, () => prefix, actor)) {
-      work = 'continue'
-    } else if (smallTweak || opts.adopted?.property) {
-      // A targeted reset or swap can change most of a small frame. Publish
-      // its committed view atomically. Starting a reveal would block the
-      // next guarded command until playback finishes.
-      broadcast(frame.canvasId, { type: 'frame:updated', frame, actor })
-      logActivity(frame.canvasId, actor, `tweaked the design of “${frame.name}”`, frame.id)
-      work = 'Tweaking'
-    } else {
-      startReveal(frame, actor, prefix)
-      logActivity(frame.canvasId, actor, `updated the design of “${frame.name}”`, frame.id)
-      work = 'Redesigning'
-    }
+  if (htmlChanged) finishStream(frameId, false)
+  broadcast(frame.canvasId, { type: 'frame:updated', frame: htmlChanged ? frame : frameForViewers(frame), actor })
+  if (htmlChanged) {
+    const tweak = actor.kind === 'agent' && (smallTweak || opts.adopted?.property)
+    logActivity(frame.canvasId, actor, `${tweak ? 'tweaked' : 'updated'} the design of “${frame.name}”`, frame.id)
+    recordFrameWork(
+      frame,
+      actor,
+      tweak ? 'Tweaking' : 'Redesigning',
+      tweak ? { start: prefix, end: frame.html.length - (shared - prefix) } : undefined,
+    )
   } else {
-    if (htmlChanged) {
-      /* a human takes over: cancel any live stream or playback */
-      finishStream(frameId, false)
-      finishReveal(frameId)
-    }
-    broadcast(frame.canvasId, { type: 'frame:updated', frame: htmlChanged ? frame : frameForViewers(frame), actor })
-    if (htmlChanged) {
-      logActivity(frame.canvasId, actor, `updated the design of “${frame.name}”`, frame.id)
-    } else if (patch.name !== undefined && patch.name !== prevName) {
+    if (patch.name !== undefined && patch.name !== prevName) {
       logActivity(frame.canvasId, actor, `renamed “${prevName}” to “${frame.name}”`, frame.id)
     } else if (patch.hidden !== undefined && !!patch.hidden !== prevHidden) {
       logActivity(frame.canvasId, actor, `${frame.hidden ? 'hid' : 'showed'} frame “${frame.name}”`, frame.id)
     }
+    recordFrameWork(frame, actor)
   }
-  recordFrameWork(frame, actor, work)
   /* a lock change is its own line, whatever else the same update carried */
   if (patch.locked !== undefined && !!patch.locked !== prevLocked) {
     logActivity(frame.canvasId, actor, `${frame.locked ? 'locked' : 'unlocked'} “${frame.name}”`, frame.id)
@@ -388,10 +362,9 @@ export const deleteFrame = atomic(function deleteFrame(
    *  (the definitions come with its answer, server/actorHost.ts) */
   opts: { adopted?: boolean } = {},
 ): Frame | undefined {
-  /* close any live stream or playback while the frame still exists,
-     so their auto “Designing…” tasks end with it */
+  /* close any live stream while the frame still exists,
+     so its auto “Designing…” task ends with it */
   finishStream(frameId, false)
-  finishReveal(frameId)
   const frame = store.deleteFrame(frameId)
   if (!frame) return undefined
   forgetStamps(frameId)
