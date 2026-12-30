@@ -3,7 +3,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createManagedHarnessWorker } from '../server/managedHarnessWorker.ts'
 import { until } from './support/until.ts'
 import { once } from 'node:events'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,15 +17,15 @@ it('protects management and downloads with the signed-in owner and current canva
   const data = mkdtempSync(join(tmpdir(), 'tondo-worker-api-'))
   const config = workerConfig({ ORBIT_DATA: data, ORBIT_WORKER_TOKEN: randomBytes(32).toString('hex') })
   const commands: string[] = []
-  const manager = new ExecutionManager(config, (archive) => ({
+  const manager = new ExecutionManager(config, () => ({
     start: async () => {},
     execute: async (op) => {
       if (op.op === 'write') commands.push(op.path)
       return { pending: false, value: {} }
     },
-    save: async () => {
+    save: async (archive) => {
       writeFileSync(archive, 'private')
-      return { bytes: 7, files: ['note.txt'] }
+      return { bytes: 7, digest: createHash('sha256').update('private').digest('hex'), files: ['note.txt'] }
     },
     destroy: async () => {},
   }))

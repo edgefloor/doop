@@ -8,6 +8,8 @@ export type WorkspaceOperation =
   | { op: 'browse'; options: { url?: string; path?: string; script?: string; width?: number; height?: number } }
 
 export interface ExecutionScope {
+  /** Diagnostic correlation only. Never part of workspace identity or a credential. */
+  attempt?: string
   user: string
   canvas: string
   team: string
@@ -37,6 +39,7 @@ export interface UserQuota {
 }
 
 export interface ExecutionEvent {
+  attempt?: string | null
   seq: number
   at: number
   user: string
@@ -47,6 +50,7 @@ export interface ExecutionEvent {
 }
 
 export interface WorkerStatus {
+  draining?: boolean
   history: ExecutionEvent[]
   capacity?: { cpus: number; freeMemory: number; freeDisk: number; maxWorkspaces: number }
   quotas?: (UserQuota & { user: string })[]

@@ -1,8 +1,8 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { rename, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import type { WorkspaceOperation } from '../../shared/orbitExecution.ts'
@@ -58,7 +58,7 @@ export async function recoverContainers(c: WorkerConfig) {
 export interface Sandbox {
   start(restore: boolean): Promise<void>
   execute(op: WorkspaceOperation): Promise<unknown>
-  save(): Promise<{ bytes: number; files: string[] }>
+  save(staging: string): Promise<{ bytes: number; files: string[]; digest: string }>
   destroy(): Promise<void>
 }
 
@@ -125,7 +125,7 @@ export class DockerSandbox implements Sandbox {
     const answer = await ready
     if (!answer || typeof answer !== 'object' || !('ready' in answer) || answer.ready !== true)
       throw new Error('Invalid sandbox handshake')
-    if (restore) await this.transfer(true)
+    if (restore) await this.transfer()
   }
   async execute(op: WorkspaceOperation) {
     const result = this.receive()
@@ -135,8 +135,9 @@ export class DockerSandbox implements Sandbox {
 
   // Never unpack guest files on the worker. A bounded tar stream moves
   // between the private store and a fresh guest, with no host bind mount.
-  private async transfer(restore: boolean) {
-    const tmp = this.archive + '.partial'
+  private async transfer(tmp?: string) {
+    const hash = createHash('sha256')
+    const restore = tmp === undefined
     const p = spawn(
       'docker',
       [
@@ -158,28 +159,38 @@ export class DockerSandbox implements Sandbox {
       else p.stdin.end()
       const limit = this.config.storageMB * 1024 * 1024
       const stream = restore
-        ? pipeline(createReadStream(this.archive), p.stdin)
+        ? pipeline(
+            createReadStream(this.archive).on('data', (chunk) => {
+              hash.update(chunk)
+            }),
+            p.stdin,
+          )
         : pipeline(
             p.stdout,
             async function* (source) {
               for await (const chunk of source) {
                 bytes += chunk.length
+                hash.update(chunk)
                 if (bytes > limit) throw new Error('Workspace storage quota exceeded')
                 yield chunk
               }
             },
-            createWriteStream(tmp, { mode: 0o600 }),
+            createWriteStream(tmp, { mode: 0o600, flush: true }),
           )
       const [[code]] = await Promise.all([exit, stream])
       if (code !== 0 || (!restore && !bytes)) throw new Error('Workspace transfer failed')
-      if (!restore) await rename(tmp, this.archive)
-      return bytes
+      const digest = hash.digest('hex')
+      const expected = /[.]([a-f0-9]{64})[.]tar$/.exec(this.archive)?.[1]
+      if (restore && expected && digest !== expected) throw new Error('Workspace archive checksum mismatch')
+      return { bytes, digest }
+    } catch (error) {
+      if (tmp) await rm(tmp, { force: true })
+      throw error
     } finally {
       p.kill()
-      if (!restore) await rm(tmp, { force: true })
     }
   }
-  async save() {
+  async save(staging: string) {
     const { stdout } = await docker('docker', ['exec', this.name, 'find', '/work', '-type', 'f', '-printf', '%P\\0'], {
       timeout: 5000,
       maxBuffer: 128 * 1024,
@@ -188,7 +199,7 @@ export class DockerSandbox implements Sandbox {
       .split('\0')
       .filter((s) => s && !s.startsWith('.orbit-') && s.length <= 256)
       .slice(0, 100)
-    return { bytes: await this.transfer(false), files }
+    return { ...(await this.transfer(staging)), files }
   }
   async destroy() {
     this.fail()

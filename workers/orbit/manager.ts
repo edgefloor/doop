@@ -1,7 +1,8 @@
+import { Archives } from './archives.ts'
 import { WorkerUsage } from './usage.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   Environment,
@@ -14,6 +15,7 @@ import type { WorkerConfig } from './config.ts'
 import { DockerSandbox, type Sandbox } from './container.ts'
 
 type Lease = {
+  attempt?: string
   id: string
   user: string
   token: string
@@ -38,6 +40,7 @@ export class Denied extends Error {}
 // Single writer per worker. Tondo owns the durable card queue and recovery.
 // A lease is deliberately ephemeral: boot never replays a shell command.
 export class ExecutionManager {
+  private archives: Archives
   private config: WorkerConfig
   private db: DatabaseSync
   private usage: WorkerUsage
@@ -45,6 +48,7 @@ export class ExecutionManager {
   private waiting = new Set<string>()
   private create: (file: string) => Sandbox
   private closing = false
+  private draining = false
 
   constructor(c: WorkerConfig, create = (file: string): Sandbox => new DockerSandbox(c, file)) {
     this.config = c
@@ -64,16 +68,10 @@ export class ExecutionManager {
       )
       .all())
       this.usage.record(String(user), String(id), 'interrupted')
-    // A worker killed during tar streaming can leave one incomplete copy
-    // per active lease. Only a completed archive may be restored.
-    for (const { id } of this.db.prepare('SELECT id FROM environments').all())
-      rmSync(this.archive(String(id)) + '.partial', { force: true })
+    this.archives = new Archives(this.db, c.data)
     this.expire()
   }
 
-  private archive(id: string) {
-    return join(this.config.data, id + '.tar')
-  }
   private blocked(user: string) {
     return !!this.db.prepare('SELECT 1 FROM blocked WHERE user=?').get(user)
   }
@@ -85,12 +83,23 @@ export class ExecutionManager {
   private event(id: string, name: string) {
     this.db.prepare('UPDATE environments SET lastEvent=?, updated=? WHERE id=?').run(name, Date.now(), id)
   }
+  private validArchive(id: string, bytes: number) {
+    const file = lstatSync(this.archives.path(id), { throwIfNoEntry: false })
+    return !!file?.isFile() && file.size === bytes && bytes <= this.config.storageMB * 1024 * 1024
+  }
   exists(scope: ExecutionScope) {
     const id = workspaceKey(scope)
     const row = this.db.prepare('SELECT bytes FROM environments WHERE id=? AND user=?').get(id, scope.user)
-    return !!row?.bytes && statSync(this.archive(id), { throwIfNoEntry: false })?.size === row.bytes
+    return !!row?.bytes && this.validArchive(id, Number(row.bytes))
+  }
+  drain(enabled: boolean, actor: string) {
+    if (!actor || typeof enabled !== 'boolean') throw new Denied('Invalid drain request')
+    if (enabled === this.draining) return
+    this.usage.record(actor, null, enabled ? 'drain' : 'resume', actor)
+    this.draining = enabled
   }
   open(scope: ExecutionScope, requireExisting: boolean) {
+    if (this.draining) throw new Denied('Workspace worker is draining for maintenance')
     const { user, canvas, team, thread } = scope
     const id = workspaceKey(scope)
     const c = this.config
@@ -109,6 +118,7 @@ export class ExecutionManager {
         .run(id, user, canvas, team, thread, Date.now())
     }
     const l: Lease = {
+      attempt: scope.attempt,
       id,
       user,
       created: Date.now(),
@@ -120,7 +130,7 @@ export class ExecutionManager {
     }
     this.leases.set(id, l)
     this.waiting.add(user)
-    this.usage.record(user, id, 'queued')
+    this.usage.record(user, id, 'queued', undefined, undefined, l.attempt)
     this.event(id, 'queued')
     this.schedule()
     return { id, token: l.token, state: l.state }
@@ -149,9 +159,9 @@ export class ExecutionManager {
       l.started = Date.now()
       l.state = 'starting'
       this.event(l.id, l.state)
-      this.usage.record(l.user, l.id, l.state, undefined, l.started - l.created)
+      this.usage.record(l.user, l.id, l.state, undefined, l.started - l.created, l.attempt)
       this.db.prepare('UPDATE environments SET runs=runs+1 WHERE id=?').run(l.id)
-      l.box = this.create(this.archive(l.id))
+      l.box = this.create(this.archives.path(l.id))
       const restore = !!this.row(l.id).bytes
       const boot = l.box.start(restore)
       l.busy = boot
@@ -195,10 +205,9 @@ export class ExecutionManager {
   }
   private async save(l: Lease) {
     if (!l.dirty || !l.box) return true
-    const { bytes, files } = await l.box.save()
-    this.db
-      .prepare('UPDATE environments SET bytes=?, files=?, updated=? WHERE id=?')
-      .run(bytes, JSON.stringify(files), Date.now(), l.id)
+    const { bytes, files, digest } = await l.box.save(this.archives.staging(l.id))
+    if (l.state !== 'running' || this.expired(l)) throw new Denied('Workspace lease ended')
+    this.archives.commit(l.id, digest, bytes, files)
     l.dirty = false
     return true
   }
@@ -218,7 +227,7 @@ export class ExecutionManager {
         await l.box?.destroy()
         await l.busy?.catch(() => {})
         const duration = l.started ? Date.now() - l.started : 0
-        this.usage.record(l.user, l.id, reason, actor, duration)
+        this.usage.record(l.user, l.id, reason, actor, duration, l.attempt)
         this.event(l.id, reason)
         this.db.prepare('UPDATE environments SET runtimeMs=runtimeMs+? WHERE id=?').run(duration, l.id)
         this.leases.delete(l.id)
@@ -246,9 +255,7 @@ export class ExecutionManager {
   }
   private remove(id: string) {
     if (this.leases.has(id)) throw new Denied('Stop the workspace before deleting it')
-    rmSync(this.archive(id), { force: true })
-    rmSync(this.archive(id) + '.partial', { force: true })
-    this.db.prepare('DELETE FROM environments WHERE id=?').run(id)
+    this.archives.remove(id)
   }
   setQuota(user: string, quota: UserQuota | null, actor: string) {
     if (
@@ -288,9 +295,10 @@ export class ExecutionManager {
     }
   }
   download(id: string, user: string) {
-    if (this.blocked(user) || !this.row(id, user).bytes) throw new Denied('No saved files')
+    if (this.blocked(user) || !this.validArchive(id, Number(this.row(id, user).bytes)))
+      throw new Denied('No saved files')
     this.usage.record(user, id, 'download', user)
-    return this.archive(id)
+    return this.archives.path(id)
   }
   status(owner?: string): WorkerStatus {
     const { runtime, image, slots, memoryMB, cpus, storageMB, retentionDays } = this.config
@@ -316,6 +324,7 @@ export class ExecutionManager {
     })
     const blockedUsers = owner === undefined ? [...blocked] : []
     return {
+      draining: this.draining,
       runtime,
       image,
       slots,

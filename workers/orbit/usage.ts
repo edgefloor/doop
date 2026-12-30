@@ -18,6 +18,8 @@ export class WorkerUsage {
       CREATE TRIGGER IF NOT EXISTS bound_events AFTER INSERT ON events BEGIN
         DELETE FROM events WHERE seq <= NEW.seq - 10000;
       END;`)
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name='attempt'").get())
+      this.db.exec('ALTER TABLE events ADD COLUMN attempt TEXT')
   }
   limits(user: string): UserQuota {
     const row = this.db.prepare('SELECT concurrency, workspaces FROM quotas WHERE user=?').get(user)
@@ -37,10 +39,17 @@ export class WorkerUsage {
     const { concurrency, workspaces } = this.limits(user)
     this.record(user, null, quota ? `limits ${concurrency}/${workspaces}` : 'limits reset', actor)
   }
-  record(user: string, environment: string | null, action: string, actor?: string, duration?: number) {
+  record(
+    user: string,
+    environment: string | null,
+    action: string,
+    actor?: string,
+    duration?: number,
+    attempt?: string,
+  ) {
     this.db
-      .prepare('INSERT INTO events(at,user,environment,action,actor,duration) VALUES(?,?,?,?,?,?)')
-      .run(Date.now(), user, environment, action, actor ?? null, duration ?? null)
+      .prepare('INSERT INTO events(at,user,environment,action,actor,duration,attempt) VALUES(?,?,?,?,?,?,?)')
+      .run(Date.now(), user, environment, action, actor ?? null, duration ?? null, attempt ?? null)
   }
   expire(cutoff: number) {
     this.db.prepare('DELETE FROM events WHERE at < ?').run(cutoff)

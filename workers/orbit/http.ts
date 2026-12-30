@@ -10,6 +10,8 @@ import { Denied, type ExecutionManager } from './manager.ts'
 function validScope(s: ExecutionScope) {
   return (
     s &&
+    (s.attempt === undefined ||
+      (typeof s.attempt === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s.attempt))) &&
     [s.user, s.thread, s.canvas, s.team].every((v) => typeof v === 'string' && v.length <= 256) &&
     s.user &&
     s.thread &&
@@ -36,9 +38,8 @@ export function workerServer(config: WorkerConfig, manager: ExecutionManager) {
         if (size > wireLimit) throw new Denied('Request too large')
         chunks.push(chunk)
       }
-      const { id, token, scope, op, owner, action, runtime, existing, worker, discard, actor, quota } = JSON.parse(
-        Buffer.concat(chunks).toString(),
-      )
+      const { id, token, scope, op, owner, action, runtime, existing, worker, discard, actor, quota, draining } =
+        JSON.parse(Buffer.concat(chunks).toString())
       if (runtime !== config.runtime || worker !== config.name)
         throw new Denied('Worker identity or isolation mismatch')
       if (owner !== undefined && (typeof owner !== 'string' || !owner)) throw new Denied('Owner required')
@@ -60,6 +61,10 @@ export function workerServer(config: WorkerConfig, manager: ExecutionManager) {
           break
         case '/v1/status':
           result = manager.status(owner)
+          break
+        case '/v1/drain':
+          if (owner !== undefined || typeof actor !== 'string') throw new Denied('Administrator required')
+          manager.drain(draining, actor)
           break
         case '/v1/quota':
           if (owner !== undefined || typeof actor !== 'string' || typeof id !== 'string')

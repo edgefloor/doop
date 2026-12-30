@@ -11,7 +11,7 @@ import { parseWorkers, workerCall } from '../server/orbit/workers.ts'
 import { RemoteWorkspace } from '../server/orbit/remoteWorkspace.ts'
 import { hostThread, markInteractive } from '../server/orbit/hostAccess.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 const token = 'a'.repeat(48)
 const worker = { id: 'default', url: 'http://127.0.0.1:4402', users: ['alice'], token, runtime: 'runsc' as const }
@@ -29,12 +29,12 @@ function setup(overrides: Partial<Sandbox> = {}) {
   const config = workerConfig({ ORBIT_DATA: data, ORBIT_SLOTS: '2', ORBIT_WORKER_TOKEN: token })
   const start = vi.fn(async () => {})
   const destroy = vi.fn(async () => {})
-  const manager = new ExecutionManager(config, (archive) => ({
+  const manager = new ExecutionManager(config, () => ({
     start,
     destroy,
-    save: async () => {
+    save: async (archive) => {
       writeFileSync(archive, 'abc')
-      return { bytes: 3, files: ['demo.txt'] }
+      return { bytes: 3, files: ['demo.txt'], digest: createHash('sha256').update('abc').digest('hex') }
     },
     execute: async () => ({ pending: false, value: true }),
     ...overrides,
@@ -261,7 +261,7 @@ it('rejects a missing checkpoint even on an ordinary follow-up and discards inte
   const a = manager.open(alice, false)
   await Promise.resolve()
   await manager.close(a.id, a.token)
-  const file = join(config.data, a.id + '.tar')
+  const file = manager.download(a.id, alice.user)
   rmSync(file)
   writeFileSync(file + '.partial', 'unfinished')
   expect(() => manager.open(alice, false)).toThrow('Saved workspace unavailable')
@@ -308,4 +308,119 @@ it('applies account limits to queued runs and retains settings and audit history
   next.setQuota('alice', null, 'operator')
   expect(next.status('alice').perUserWorkspaces).toBe(config.perUserWorkspaces)
   expect(next.status().quotas).toEqual([])
+})
+
+it('preserves the committed archive through a failed write and restores verified offline copies', async () => {
+  const { copyStore } = await import('../workers/orbit/snapshot.ts')
+  const { readFileSync, existsSync } = await import('node:fs')
+  let fail = false
+  const { manager, config } = setup({
+    save: async (path) => {
+      if (fail) {
+        writeFileSync(path, 'partial')
+        throw new Error('ENOSPC')
+      }
+      writeFileSync(path, 'good')
+      return { digest: createHash('sha256').update('good').digest('hex'), bytes: 4, files: ['original'] }
+    },
+  })
+  const lease = manager.open(alice, false)
+  await Promise.resolve()
+  await manager.call(lease.id, lease.token, { op: 'save' })
+  const saved = manager.download(lease.id, alice.user)
+  await manager.call(lease.id, lease.token, { op: 'write', path: 'x', data: 'eA==' })
+  fail = true
+  await expect(manager.call(lease.id, lease.token, { op: 'save' })).rejects.toThrow('ENOSPC')
+  await manager.manage(lease.id, 'alice', 'stop')
+  expect(readFileSync(manager.download(lease.id, alice.user), 'utf8')).toBe('good')
+  await manager.manage('bob', undefined, 'block')
+  await manager.shutdown()
+  cleanups.pop()
+  const restored = join(config.data, 'restored')
+  expect(await copyStore(config.data, restored)).toBe(1)
+  await expect(copyStore(config.data, restored)).rejects.toThrow()
+  const next = new ExecutionManager({ ...config, data: restored })
+  cleanups.push(() => next.shutdown())
+  expect(next.exists(alice)).toBe(true)
+  expect(() => next.open(bob, false)).toThrow('disabled')
+  expect(readFileSync(next.download(lease.id, alice.user), 'utf8')).toBe('good')
+  writeFileSync(saved, 'evil')
+  const damaged = join(config.data, 'damaged')
+  await expect(copyStore(config.data, damaged)).rejects.toThrow('checksum')
+  expect(existsSync(damaged)).toBe(false)
+})
+
+it('recovers the committed pointer when SQLite rejects a completed archive', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { readFileSync, readdirSync } = await import('node:fs')
+  let data = 'first'
+  const { manager, config } = setup({
+    save: async (path) => {
+      writeFileSync(path, data)
+      return { digest: createHash('sha256').update(data).digest('hex'), bytes: data.length, files: [data] }
+    },
+  })
+  const lease = manager.open(alice, false)
+  await Promise.resolve()
+  await manager.call(lease.id, lease.token, { op: 'save' })
+  const db = new DatabaseSync(join(config.data, 'environments.sqlite'))
+  db.exec("CREATE TRIGGER failSave BEFORE UPDATE OF digest ON environments BEGIN SELECT RAISE(FAIL, 'disk error'); END")
+  db.close()
+  data = 'second'
+  await manager.call(lease.id, lease.token, { op: 'write', path: 'x', data: 'eA==' })
+  await expect(manager.call(lease.id, lease.token, { op: 'save' })).rejects.toThrow('disk error')
+  await manager.shutdown()
+  cleanups.pop()
+  const next = new ExecutionManager(config)
+  cleanups.push(() => next.shutdown())
+  expect(readFileSync(next.download(lease.id, alice.user), 'utf8')).toBe('first')
+  expect(next.status('alice').environments[0]?.files).toEqual(['first'])
+  expect(readdirSync(config.data).filter((name) => name.endsWith('.tar'))).toHaveLength(1)
+})
+
+it('marks a lost controller as a recoverable workspace interruption instead of user cancellation', async () => {
+  const { WorkspaceLost } = await import('../server/orbit/recovery.ts')
+  const { config, manager } = setup()
+  const server = workerServer(config, manager).listen(0, '127.0.0.1')
+  cleanups.push(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  await once(server, 'listening')
+  const address = server.address()
+  const controller = new AbortController()
+  const remote = new RemoteWorkspace(
+    { ...worker, url: 'http://127.0.0.1:' + (typeof address === 'object' && address?.port) },
+    alice,
+    controller,
+    async () => {},
+    () => {},
+  )
+  try {
+    await remote.enter(controller.signal)
+    await manager.manage(workspaceKey(alice), 'alice', 'stop')
+    await expect(remote.read('note', 10)).rejects.toThrow('lease ended')
+    expect(controller.signal.reason).toBeInstanceOf(WorkspaceLost)
+  } finally {
+    await remote.close()
+  }
+})
+
+it('drains current and queued leases while rejecting new work and preserving workspace identity', async () => {
+  const { manager } = setup()
+  const scope = { ...alice, attempt: randomUUID() }
+  expect(workspaceKey(scope)).toBe(workspaceKey(alice))
+  const a = manager.open(scope, false)
+  const b = manager.open({ ...alice, thread: 'two' }, false)
+  expect(b.state).toBe('queued')
+  manager.drain(true, 'admin')
+  expect(manager.status().draining).toBe(true)
+  expect(() => manager.open(bob, false)).toThrow('draining')
+  await Promise.resolve()
+  await manager.close(a.id, a.token)
+  expect(manager.renew(b.id, b.token)).toBe('running')
+  await manager.close(b.id, b.token)
+  expect(manager.exists(alice)).toBe(true)
+  manager.drain(false, 'admin')
+  expect(manager.open(alice, true)).toBeDefined()
 })
