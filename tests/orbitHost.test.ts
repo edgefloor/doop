@@ -100,13 +100,17 @@ unix(
     vi.stubEnv('ORBIT_TEST_SECRET', 'private')
     await first.enter(signal)
     const run = await first.exec(
-      'printf "%s" "$ORBIT_TEST_SECRET" > file; printf ready >> file; node -e "console.log(\'x\'.repeat(25000))"',
+      'printf "%s" "$ORBIT_TEST_SECRET" > file; printf ready >> file; node -e "console.log(\'heading\'+\'x\'.repeat(25000)+\'footer\')"',
       5000,
       false,
       signal,
     )
     expect(run.exitCode).toBe(0)
-    expect(run.output).toHaveLength(16000)
+    expect(run.output).toMatch(/^heading.*\n.*characters omitted.*\n.*footer\n$/)
+    expect(run.output.length).toBeLessThan(16100)
+    const unicode = await first.exec("node -e \"console.log('x' + '🪴'.repeat(10000))\"", 5000, false, signal)
+    expect(unicode.output).toContain('characters omitted')
+    expect(Buffer.from(unicode.output).toString()).toBe(unicode.output)
     await first.close()
     await next.enter(signal)
     expect((await next.read('file', 100)).toString()).toBe('ready')
@@ -117,34 +121,64 @@ unix(
   },
 )
 
-unix('supports stdin, progress, exit status, stop and a cancelable cross-canvas queue', async ({ onTestFinished }) => {
-  const dir = await mkdtemp(join(tmpdir(), 'orbit-'))
-  const controller = new AbortController()
-  const { signal } = controller
-  const a = HostWorkspace.forThread(dir, ['a'], null),
-    b = HostWorkspace.forThread(dir, ['b'], null)
-  onTestFinished(async () => {
+unix(
+  'lets independent canvases work concurrently and cancels only the target process group',
+  async ({ onTestFinished }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'orbit-'))
+    const controller = new AbortController()
+    const { signal } = controller
+    const a = HostWorkspace.forThread(dir, ['a'], null),
+      b = HostWorkspace.forThread(dir, ['b'], null)
+    onTestFinished(async () => {
+      await a.close()
+      await b.close()
+      await rm(dir, { recursive: true, force: true })
+    })
+    await a.enter(signal)
+    const cancel = new AbortController()
+    cancel.abort()
+    await expect(b.enter(cancel.signal)).rejects.toThrow()
+    const other = new AbortController().signal
+    await b.enter(other)
+    await Promise.all([a.write('name', 'a'), b.write('name', 'b')])
+    const input = await a.exec('read answer; echo "got $answer"; exit 7', 0, true, signal)
+    expect(await a.poll(input.id, 2000, 'yes\n')).toMatchObject({ running: false, output: 'got yes\n', exitCode: 7 })
+    const process = await a.exec('sleep 60', 0, false, signal)
+    expect(await a.poll(process.id, 1000, undefined, false, true)).toMatchObject({ running: false, signal: 'SIGTERM' })
+    const live = await a.exec('sleep 60 & wait', 0, false, signal)
+    expect(await b.exec('cat name', 2000, false, other)).toMatchObject({ output: 'b', exitCode: 0 })
+    const background = await b.exec('echo ready; read line; echo "$line"', 100, true, other)
+    controller.abort()
+    expect((await a.poll(live.id, 1000)).running).toBe(false)
     await a.close()
-    await b.close()
-    await rm(dir, { recursive: true, force: true })
-  })
-  await a.enter(signal)
-  const cancel = new AbortController()
-  const queued = b.enter(cancel.signal)
-  cancel.abort()
-  await expect(queued).rejects.toThrow()
-  const input = await a.exec('read answer; echo "got $answer"; exit 7', 0, true, signal)
-  expect(await a.poll(input.id, 2000, 'yes\n')).toMatchObject({ running: false, output: 'got yes\n', exitCode: 7 })
-  const process = await a.exec('sleep 60', 0, false, signal)
-  expect(await a.poll(process.id, 1000, undefined, false, true)).toMatchObject({ running: false, signal: 'SIGTERM' })
-  const live = await a.exec('sleep 60 & wait', 0, false, signal)
-  const waiting = b.enter(new AbortController().signal)
-  controller.abort()
-  expect((await a.poll(live.id, 1000)).running).toBe(false)
-  await a.close()
-  await waiting
-  expect(b.directory).not.toBe(a.directory)
-})
+    let received = background.output
+    await vi.waitFor(async () => {
+      received += (await b.poll(background.id, 0)).output
+      expect(received).toBe('ready\n')
+    })
+    expect(await b.poll(background.id, 1000, 'next\n')).toMatchObject({ running: false, output: 'next\n' })
+    expect(b.directory).not.toBe(a.directory)
+  },
+)
+
+unix(
+  'bounds live commands across workspaces and releases capacity before a session ends',
+  async ({ onTestFinished }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'orbit-limit-'))
+    const a = HostWorkspace.forThread(dir, ['first'], null)
+    const b = HostWorkspace.forThread(dir, ['second'], null)
+    const signal = new AbortController().signal
+    onTestFinished(async () => {
+      await Promise.all([a.close(), b.close()])
+      await rm(dir, { recursive: true, force: true })
+    })
+    await Promise.all([a.enter(signal), b.enter(signal)])
+    const commands = await Promise.all(Array.from({ length: 8 }, () => a.exec('sleep 60', 0, false, signal)))
+    await expect(b.exec('echo blocked', 0, false, signal)).rejects.toThrow('8 host commands')
+    await a.poll(commands[0]!.id, 1000, undefined, false, true)
+    expect(await b.exec('echo ready', 2000, false, signal)).toMatchObject({ output: 'ready\n' })
+  },
+)
 
 unix('drains live process groups before shutdown and refuses new host work', async ({ onTestFinished }) => {
   const dir = await mkdtemp(join(tmpdir(), 'orbit-drain-'))

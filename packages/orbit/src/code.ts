@@ -1,4 +1,6 @@
-import type { Tool } from './index.ts'
+import type { Tool } from './loop.ts'
+
+type ScriptOutput<T = never> = { content: string | T; is_error?: boolean }
 
 /** Only list capabilities that can safely be composed by generated JavaScript. */
 export interface CodeMode {
@@ -9,29 +11,76 @@ export interface CodeMode {
   maxCalls?: number
 }
 
-export const codeTool: Tool = {
-  name: 'code_mode',
-  description:
-    'Run a JavaScript async function body locally. Use await api("tool_name") for signatures, ALL_TOOLS for available names, await tools.name({...}) for calls, store(key, value) and load(key) for session data. Await each call. Host changes take effect immediately. Return a compact JSON result. No imports, filesystem or network.',
-  input_schema: {
-    type: 'object',
-    properties: { code: { type: 'string', maxLength: 32000 } },
-    required: ['code'],
-    additionalProperties: false,
-  },
+/** Each invocation owns its media and any other host-only state. The VM
+ * sees only the values returned by execute. Finish runs after calls settle. */
+export interface ScopedCodeMode<T> extends Omit<CodeMode, 'execute'> {
+  instructions: string
+  begin(): {
+    execute: CodeMode['execute']
+    finish(output: ScriptOutput): ScriptOutput<T>
+  }
+}
+
+function catalogOf(mode: CodeMode) {
+  return mode.tools.map(({ name, description, input_schema }) => ({
+    name,
+    description,
+    inputSchema: input_schema,
+  }))
+}
+
+export function codeTool(mode: CodeMode | ScopedCodeMode<unknown>): Tool {
+  const names = mode.tools.map((tool) => tool.name).join(', ')
+  return {
+    name: 'code_mode',
+    description:
+      'Run a JavaScript async function body. Return compact JSON or use text(value). Use store(key, value) and load(key) for session data. No imports or direct filesystem or network access. ' +
+      (names
+        ? 'Discover signatures with return await api("name", "other_name"), search with return await api({query:"keywords"}), or filter ALL_TOOLS by name and description. ' +
+          'Call await tools.name({...}). Await each call. Changes apply immediately, even before a later error. Other tools require direct calls. ' +
+          ('instructions' in mode ? mode.instructions + ' ' : '') +
+          'Script tools: ' +
+          names
+        : 'No tools are available inside scripts.'),
+    input_schema: {
+      type: 'object',
+      properties: { code: { type: 'string', maxLength: 32000 } },
+      required: ['code'],
+      additionalProperties: false,
+    },
+  }
 }
 
 const MAX_RESULT = 24000
 const MAX_NOTICES = MAX_RESULT / 2
 const TRUNCATED = '\n[Notices truncated]'
 
-export async function runCode(
+export async function runCode<T = never>(
+  mode: CodeMode | ScopedCodeMode<T>,
+  input: unknown,
+  store: Record<string, unknown>,
+  signal: AbortSignal,
+  interruption?: () => string | undefined,
+): Promise<{ output: ScriptOutput<T>; store?: Record<string, unknown> }> {
+  if (!('begin' in mode)) return runProgram(mode, input, store, signal, interruption)
+  const invocation = mode.begin()
+  const result = await runProgram({ ...mode, execute: invocation.execute }, input, store, signal, interruption).catch(
+    (error) => {
+      // A worker failure must also release any provisional receipts.
+      invocation.finish({ is_error: true, content: 'Script execution failed.' })
+      throw error
+    },
+  )
+  return { ...result, output: invocation.finish(result.output) }
+}
+
+async function runProgram(
   mode: CodeMode,
   input: unknown,
   store: Record<string, unknown>,
   signal: AbortSignal,
   interruption: () => string | undefined = () => (signal.aborted ? 'Execution canceled.' : undefined),
-): Promise<{ output: { content: string; is_error?: boolean }; store?: Record<string, unknown> }> {
+): Promise<{ output: ScriptOutput; store?: Record<string, unknown> }> {
   let dispatched = false
   // Keep host notices outside the VM so selecting a field or throwing can't discard them.
   let notices = ''
@@ -48,11 +97,7 @@ export async function runCode(
   const { discover } = await import('@punch-bot/codemode/discovery')
   const stopped = interruption()
   if (stopped) return fail(stopped)
-  const catalog = mode.tools.map(({ name, description, input_schema }) => ({
-    name,
-    description,
-    inputSchema: input_schema,
-  }))
+  const catalog = catalogOf(mode)
   const budgetController = new AbortController()
   let remaining = mode.maxCalls ?? 24
   const budget = () => {
@@ -77,7 +122,9 @@ export async function runCode(
           if (reason) throw new Error(reason)
           ctx.signal.throwIfAborted()
           dispatched = true
-          return mode.execute(tool.name, args, ctx.signal, (text) => {
+          // A background process or tab can outlive its initiating VM call.
+          const callSignal = AbortSignal.any([signal, ctx.signal])
+          return mode.execute(tool.name, args, callSignal, (text) => {
             if (ctx.signal.aborted || notices.length > MAX_NOTICES) return
             notices += `\n[${tool.name}] ${text}`
             if (notices.length > MAX_NOTICES) notices = notices.slice(0, MAX_NOTICES) + TRUNCATED
@@ -107,14 +154,23 @@ export async function runCode(
     // The sandbox includes the caller's abort reason in its error message. Keep it out of tool history.
     const reason = interruption()
     if (reason) return fail(reason)
-    if (!result.ok) return fail(`${result.error.kind}: ${result.error.message}`)
+    // The sandbox separates printed output from the return value.
+    // Keep diagnostics visible without placing binary data in text history.
+    const output = result.output.map((part) =>
+      part.type === 'text' ? part.text : '[Script image omitted. Use a registered image tool.]',
+    )
+    if (!result.ok) return fail([`${result.error.kind}: ${result.error.message}`, ...output].join('\n'))
     if (result.calls.some((call) => call.status === 'cancelled'))
-      return fail('Unfinished calls. Await every tool call.')
+      return fail(['Unfinished calls. Await every tool call.', ...output].join('\n'))
     const value = result.value ?? null
     // Escaping a large notice can otherwise crowd out even a one-character answer.
     while (notices && JSON.stringify(notices).length > MAX_NOTICES)
       notices = notices.slice(0, notices.length / 2) + TRUNCATED
-    const content = JSON.stringify(notices ? { result: value, notices: notices.trim() } : value)
+    const content = JSON.stringify(
+      output.length || notices
+        ? { result: value, ...(output.length && { output }), ...(notices && { notices: notices.trim() }) }
+        : value,
+    )
     if (content.length > MAX_RESULT) return fail('Result too large. Return a smaller summary.')
     const next = { ...store, ...result.storeWrites.set }
     for (const key of result.storeWrites.delete) delete next[key]

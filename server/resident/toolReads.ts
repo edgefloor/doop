@@ -33,5 +33,5 @@ export const CANVAS_READS: ReadonlySet<string> = new Set([
 ])
 
 export function restartableRead(name: string) {
-  return CANVAS_READS.has(name) || name === 'workspace_read' || name === 'workspace_image'
+  return name === 'discover_tools' || CANVAS_READS.has(name) || name === 'workspace_read' || name === 'workspace_image'
 }

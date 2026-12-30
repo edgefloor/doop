@@ -57,13 +57,7 @@ import {
 import { type RunState, createFrameInput, websiteOf, workKey } from './runState.ts'
 import { replyInThread } from './comments.ts'
 import type { residentScreenshotParameters, frameImageParameters } from './toolSchemas.ts'
-import {
-  completeHtml,
-  DOCUMENT_HINT,
-  LARGE_FRAME_HINT,
-  MAX_REWRITE_CHARS,
-  MAX_REWRITE_CHUNK_CHARS,
-} from './frameHtml.ts'
+import { completeHtml, DOCUMENT_HINT, MAX_REWRITE_CHARS, MAX_REWRITE_CHUNK_CHARS } from './frameHtml.ts'
 import { canReadCanvas, canEditCanvas, readerOf, FRAME_NOT_READABLE } from './toolAccess.ts'
 import { frameImageBlocks, previewImageBlocks } from './images.ts'
 
@@ -90,10 +84,8 @@ export async function runResidentTool(
   elsewhere: string | undefined,
   ok: (content: Anthropic.ToolResultBlockParam['content']) => Anthropic.ToolResultBlockParam,
   fail: (msg: string) => Anthropic.ToolResultBlockParam,
-  fromWorkspace = false,
+  notify?: (note: string) => void,
 ): Promise<Anthropic.ToolResultBlockParam> {
-  // File imports arrive in one bounded read, like a completed chunked rewrite.
-  const documentLimit = fromWorkspace ? MAX_REWRITE_CHARS : MAX_REWRITE_CHUNK_CHARS
   /** A frame a read may look at: on the run's canvas, or on the other canvas the call may read. */
   const readableFrame = (frameId: string) => {
     const f = store.getFrame(frameId)
@@ -162,9 +154,9 @@ export async function runResidentTool(
            check reads nothing of the canvas, and the command makes it again where it writes */
         const inline = inlineDataRefusal(html, '', 'resident')
         if (inline) return fail(inline)
-        if (html.length > documentLimit) {
+        if (html.length > MAX_REWRITE_CHARS) {
           return fail(
-            `create_frame HTML must be compact (at most ${documentLimit} characters). No frame was created. ${LARGE_FRAME_HINT}`,
+            `create_frame exceeds the ${MAX_REWRITE_CHARS}-character document limit. No frame was created. Reduce the HTML or move assets out of the document.`,
           )
         }
         const created = await createDocument(canvasId, {
@@ -177,11 +169,16 @@ export async function runResidentTool(
         if (!created.ok) return fail('inline' in created ? created.inline : 'canvas not found')
         const { frame: f, fit, review } = created
         noteFrameChange(runState, f.id)
+        const notes = [...fitNotes(fit), ...(await review).notes]
+        if (notify) {
+          if (notes.length) notify(notes.join('\n'))
+          const { id, name, width, height, updatedAt } = f
+          return ok(JSON.stringify({ id, name, width, height, updatedAt: new Date(updatedAt).toISOString() }))
+        }
         return ok(
           [
             `created frame ${f.id} ("${f.name}", ${Math.round(f.width)}x${Math.round(f.height)}) — it is revealing to viewers now`,
-            ...fitNotes(fit),
-            ...(await review).notes,
+            ...notes,
           ].join('\n'),
         )
       }
@@ -267,9 +264,9 @@ export async function runResidentTool(
             'set_frame_html did not receive a complete HTML document. If output was truncated, use begin_frame_rewrite, append_frame_rewrite chunks, and commit_frame_rewrite.',
           )
         }
-        if (html.length > documentLimit) {
+        if (html.length > MAX_REWRITE_CHARS) {
           return fail(
-            `set_frame_html is limited to ${documentLimit} characters. Use begin_frame_rewrite, append_frame_rewrite chunks, and commit_frame_rewrite.`,
+            `set_frame_html exceeds the ${MAX_REWRITE_CHARS}-character document limit. Reduce the HTML or move assets out of the document.`,
           )
         }
         /* refused there if it adds inline data the frame's stored HTML does not hold */
@@ -713,6 +710,7 @@ export async function runResidentTool(
           finish_animations: finishAnimations,
           delay_ms: delayMs,
           feed_preview: feedPreview,
+          scale,
         } = block.input as z.infer<typeof residentScreenshotParameters>
         /* a text-only model cannot see the render — skip the (paid, slow)
            screenshot entirely and point it at the textual surfaces, while
@@ -726,7 +724,7 @@ export async function runResidentTool(
             ? runState.designProofs
             : undefined
         const blocks = runState.vision
-          ? await frameImageBlocks(f, { finishAnimations, delayMs, feedPreview, designProofs })
+          ? await frameImageBlocks(f, { scale, finishAnimations, delayMs, feedPreview, designProofs })
           : `Screenshot skipped: the selected model cannot view images. Frame "${f.name}" is ${f.width}×${f.height}px. Verify your work with get_frame_html and inspect_frame instead.`
         noteFrameScreenshot(runState, f.id, (componentId) => frameShows(canvasId, f.id, componentId))
         return ok(blocks)

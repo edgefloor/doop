@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { modelCatalogFor } from '../server/modelCatalog.ts'
+import { chatgptCapabilities, modelCatalogFor } from '../server/modelCatalog.ts'
+import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { AGENT_MODELS } from '../server/openaiAgent.ts'
 import type { ModelAccount } from '../server/modelAccounts.ts'
 
@@ -50,7 +51,48 @@ const CATALOG = {
 }
 
 describe('ChatGPT model catalog', () => {
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    unstubAllEnvs()
+  })
+
+  it.each([
+    ['current template', { instructions_template: 'Astra {{literal}}' }, 'Astra {{literal}}'],
+    ['absent template', undefined, 'legacy'],
+    ['null template', { instructions_template: null }, 'legacy'],
+    ['empty template', { instructions_template: '' }, undefined],
+    ['invalid template', { instructions_template: ['bad'] }, undefined],
+    ['oversized template', { instructions_template: 'x'.repeat(65537) }, undefined],
+  ] as const)('resolves only the selected model’s %s and keeps it out of the picker', async (_, messages, expected) => {
+    const slug = 'gpt-6.3-astra'
+    vi.stubGlobal('fetch', async () =>
+      Response.json({
+        models: [
+          { slug: 'gpt-6.2-astra', base_instructions: 'other' },
+          { slug, input_modalities: ['text', 'image'], model_messages: messages, base_instructions: 'legacy' },
+        ],
+      }),
+    )
+    const signal = new AbortController().signal
+    expect((await chatgptCapabilities(account, slug, signal)).modelInstructions).toBe(expected)
+    expect((await chatgptCapabilities(account, 'gpt-6-astra', signal)).modelInstructions).toBeUndefined()
+    const menu = await modelCatalogFor(account, [])
+    expect(menu.live).toBe(true)
+    expect(menu.models).toEqual([{ id: slug, name: 'GPT-6.3 Astra', blurb: '', vision: true }])
+  })
+
+  it.each(['CHATGPT_MODELS_URL', 'CHATGPT_RESPONSES_URL'])(
+    'keeps capabilities but excludes developer instructions when %s is overridden',
+    async (key) => {
+      stubEnv(key, 'https://proxy.example/endpoint')
+      vi.stubGlobal('fetch', async () =>
+        Response.json({ models: [{ slug: 'gpt-6.3-astra', base_instructions: 'proxy', context_window: 200000 }] }),
+      )
+      const profile = await chatgptCapabilities(account, 'gpt-6.3-astra', new AbortController().signal)
+      expect(profile.contextWindow).toBe(200000)
+      expect(profile.modelInstructions).toBeUndefined()
+    },
+  )
 
   it('asks the Codex backend as the CLI would and offers what the plan unlocks, curated first', async () => {
     let seen: { url?: string; headers?: Record<string, string> } = {}
@@ -75,7 +117,7 @@ describe('ChatGPT model catalog', () => {
     expect(catalog.models[1]).toMatchObject({ name: 'GPT-6.2 Sol', recommended: true })
     expect(catalog.models[3]).toMatchObject({ name: 'GPT-6.1 Sol', blurb: 'Near-Astra reasoning', vision: true })
     expect(catalog.models[3]).not.toHaveProperty('recommended')
-    expect(seen.url).toBe('https://chatgpt.com/backend-api/codex/models?client_version=0.171.0')
+    expect(seen.url).toBe('https://chatgpt.com/backend-api/codex/models?client_version=0.180.0')
     expect(seen.headers).toMatchObject({
       Authorization: 'Bearer tok-live',
       originator: 'codex_cli_rs',

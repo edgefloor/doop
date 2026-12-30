@@ -27,6 +27,10 @@ export function parseToolCall(
 }
 
 export interface TurnRequest {
+  /** Run-scoped provider base, kept separate from the application and conversation. */
+  modelInstructions?: string
+  webSearch?: 'text' | 'text_and_image'
+  /** Stable for a conversation, including retries. Omit for one-shot requests. */
   cacheKey?: string
   /** A streamed tool call has begun. Arguments are still incomplete and private. */
   onToolStart?: (name: string) => void

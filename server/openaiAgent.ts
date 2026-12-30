@@ -198,8 +198,15 @@ function fromResponse(body: ResponseBody, replay?: Replay): TurnResult {
   let refused = false
   let toolCalls = 0
   let interim = false
+  let searched = false
   for (const item of output) {
     if (item.type === 'reasoning' && item.encrypted_content) retained.push(item)
+    // Provider-executed searches stay on the original turn. They have no
+    // local tool_call_id and must never be dispatched by the Orbit loop.
+    if (item.type === 'web_search_call') {
+      retained.push(item)
+      searched = true
+    }
     if (item.type === 'message') {
       retained.push(item)
       if (item.phase === 'commentary' || item.phase === 'partial_answer') {
@@ -220,6 +227,7 @@ function fromResponse(body: ResponseBody, replay?: Replay): TurnResult {
       content.push(parseToolCall(item.call_id, item.name, item.arguments))
     }
   }
+  if (searched && !content.length && !hasFinal) interim = true
   const stop: StopReason = refused
     ? 'refusal'
     : toolCalls
@@ -231,7 +239,7 @@ function fromResponse(body: ResponseBody, replay?: Replay): TurnResult {
           : 'end_turn'
   /* a response with nothing in it would end the loop silently; make it a
      visible failure instead */
-  if (content.length === 0 && !refused && !truncated) throw new Error('OpenAI returned an empty response')
+  if (content.length === 0 && !refused && !truncated && !interim) throw new Error('OpenAI returned an empty response')
   if (retained.length) replay?.set(content, retained)
   const usage = turnUsage(body.usage, 'responses')
   return { content, stop_reason: stop, ...(usage && { usage }) }
@@ -280,59 +288,69 @@ export async function readEventStream(
     commentary.set(id, bounded)
     if (bounded) onCommentary?.(id, bounded)
   }
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done && !buffer) break
-    buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true })
-    let cut = buffer.indexOf('\n')
-    for (; cut >= 0; cut = buffer.indexOf('\n')) {
-      const line = buffer.slice(0, cut).trim()
-      buffer = buffer.slice(cut + 1)
-      if (!line.startsWith('data:')) continue
-      const payload = line.slice(5).trim()
-      if (!payload || payload === '[DONE]') continue
-      let event: {
-        type?: string
-        response?: ResponseBody
-        item?: ResponseItem
-        item_id?: string
-        output_index?: number
-        delta?: string
-        error?: { message?: string }
-        message?: string
-      }
-      try {
-        event = JSON.parse(payload)
-      } catch {
-        throw new ModelStreamInterruptedError('Invalid event in OpenAI response stream')
-      }
-      if (onCommentary) {
-        // A delta carries no phase. Only match an open, explicitly announced
-        // message. In particular, never infer its identity from arrival order.
-        const id = event.item?.id ?? event.item_id
-        if (event.type === 'response.output_item.added' && id) {
-          active.delete(id)
-          if (event.item?.type === 'message' && event.item.phase === 'commentary') {
-            active.add(id)
-            show(id, publicText(event.item) ?? '')
+  // The terminal event completes this turn. A proxy can keep the HTTP
+  // stream alive afterwards. Don't spend the run deadline waiting for EOF.
+  try {
+    events: for (;;) {
+      const { done, value } = await reader.read()
+      if (done && !buffer) break
+      buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true })
+      let cut = buffer.indexOf('\n')
+      for (; cut >= 0; cut = buffer.indexOf('\n')) {
+        const line = buffer.slice(0, cut).trim()
+        buffer = buffer.slice(cut + 1)
+        if (!line.startsWith('data:')) continue
+        const payload = line.slice(5).trim()
+        if (!payload || payload === '[DONE]') continue
+        let event: {
+          type?: string
+          response?: ResponseBody
+          item?: ResponseItem
+          item_id?: string
+          output_index?: number
+          delta?: string
+          error?: { message?: string }
+          message?: string
+        }
+        try {
+          event = JSON.parse(payload)
+        } catch {
+          throw new ModelStreamInterruptedError('Invalid event in OpenAI response stream')
+        }
+        if (onCommentary) {
+          // A delta carries no phase. Only match an open, explicitly announced
+          // message. In particular, never infer its identity from arrival order.
+          const id = event.item?.id ?? event.item_id
+          if (event.type === 'response.output_item.added' && id) {
+            active.delete(id)
+            if (event.item?.type === 'message' && event.item.phase === 'commentary') {
+              active.add(id)
+              show(id, publicText(event.item) ?? '')
+            }
+          }
+          if (event.type === 'response.output_text.delta' && id && active.has(id) && typeof event.delta === 'string')
+            show(id, commentary.get(id)! + event.delta)
+          if (event.type === 'response.output_item.done' && event.item) {
+            if (id) active.delete(id)
+            const text = publicText(event.item)
+            if (text) show(id ?? '#' + (event.output_index ?? streamed.length), text)
           }
         }
-        if (event.type === 'response.output_text.delta' && id && active.has(id) && typeof event.delta === 'string')
-          show(id, commentary.get(id)! + event.delta)
-        if (event.type === 'response.output_item.done' && event.item) {
-          if (id) active.delete(id)
-          const text = publicText(event.item)
-          if (text) show(id ?? '#' + (event.output_index ?? streamed.length), text)
-        }
+        if (event.type === 'response.output_item.added' && event.item?.type === 'web_search_call')
+          onToolStart?.('web_search')
+        else if (event.type === 'response.output_item.added' && event.item?.type === 'function_call' && event.item.name)
+          onToolStart?.(event.item.name)
+        else if (event.type === 'response.output_item.done' && event.item) streamed.push(event.item)
+        else if (event.type === 'response.incomplete') final = { ...event.response, status: 'incomplete' }
+        else if (event.type === 'response.completed') final = event.response
+        else if (event.type === 'response.failed') failure = event.response?.error?.message || 'the response failed'
+        else if (event.type === 'error') failure = event.error?.message || event.message || 'stream error'
+        if (final || failure) break events
       }
-      if (event.type === 'response.output_item.added' && event.item?.type === 'function_call' && event.item.name)
-        onToolStart?.(event.item.name)
-      else if (event.type === 'response.output_item.done' && event.item) streamed.push(event.item)
-      else if (event.type === 'response.incomplete') final = { ...event.response, status: 'incomplete' }
-      else if (event.type === 'response.completed') final = event.response
-      else if (event.type === 'response.failed') failure = event.response?.error?.message || 'the response failed'
-      else if (event.type === 'error') failure = event.error?.message || event.message || 'stream error'
     }
+  } finally {
+    void reader.cancel().catch(() => {})
+    reader.releaseLock()
   }
   if (failure) throw isModelUnavailable(failure) ? new ModelUnavailableError(failure) : new Error(failure)
   if (!final) throw new ModelStreamInterruptedError('OpenAI stream ended without a completed response')
@@ -344,29 +362,28 @@ export async function readEventStream(
   return final.output?.length ? final : { ...final, output: streamed }
 }
 
+function developerMessage(text: string, breakpoint = false) {
+  return {
+    type: 'message',
+    role: 'developer',
+    content: [{ type: 'input_text', text, ...(breakpoint && { prompt_cache_breakpoint: { mode: 'explicit' } }) }],
+  }
+}
+
 /** Newer Responses models place top-level instructions after the cacheable
  * input. Put the stable prompt ahead of the transcript. Only send explicit
  * breakpoint fields to supported public API models. Deployment aliases
  * and subscription backends can still use their implicit prefix caching. */
 function responsePrompt(req: TurnRequest, transport: 'chatgpt' | 'openai' | 'azure', model: string, replay: Replay) {
   const input = toInput(req.messages, replay)
-  if (!req.cacheKey) return { instructions: req.system, input }
-  const key = { prompt_cache_key: req.cacheKey }
+  const key = req.cacheKey ? { prompt_cache_key: req.cacheKey } : {}
+  const base = transport === 'chatgpt' && req.modelInstructions
   const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/.exec(model)
   const modern = version && (Number(version[1]) >= 6 || (version[1] === '5' && Number(version[2]) >= 6))
-  const developer = transport === 'azure' ? !AZURE_API_VERSION : modern
-  if (!req.system || !developer) return { ...key, instructions: req.system, input }
-  input.unshift({
-    type: 'message',
-    role: 'developer',
-    content: [
-      {
-        type: 'input_text',
-        text: req.system,
-        ...(transport === 'openai' && { prompt_cache_breakpoint: { mode: 'explicit' } }),
-      },
-    ],
-  })
+  const cacheable = req.cacheKey && req.system && (transport === 'azure' ? !AZURE_API_VERSION : modern)
+  if (!base && !cacheable) return { ...key, instructions: req.system, input }
+  if (req.system) input.unshift(developerMessage(req.system, transport === 'openai'))
+  if (base) input.unshift(developerMessage(base))
   return {
     ...key,
     // Some subscription endpoints require a nonempty instructions field.
@@ -448,13 +465,21 @@ export class ResponsesSession {
   async run(account: ModelAccount | AzureConfig, req: TurnRequest): Promise<TurnResult> {
     const { transport, label, url, model, effort, headers } = endpointFor(account, req.cacheKey)
     const stream = transport === 'chatgpt' || !!req.onCommentary
+    const tools = toTools(req.tools)
+    if (transport === 'chatgpt' && req.webSearch) {
+      tools.push({
+        type: 'web_search',
+        external_web_access: true,
+        ...(req.webSearch === 'text_and_image' && { search_content_types: ['text', 'image'] }),
+      })
+    }
     const res = await fetch(url, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model,
         ...responsePrompt(req, transport, model, this.replay),
-        tools: toTools(req.tools),
+        tools,
         tool_choice: 'auto',
         parallel_tool_calls: transport !== 'azure',
         ...(effort && { reasoning: { effort }, include: ['reasoning.encrypted_content'] }),

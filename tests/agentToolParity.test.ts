@@ -127,12 +127,19 @@ async function mcpToolNames(): Promise<string[]> {
   return (await mcpTools()).map((tool) => tool.name)
 }
 
-it('shows only the resident agent how to create a large frame before it generates the HTML', async () => {
+it('shares screenshot review guidance and pixel density options with MCP', async () => {
+  const native = RESIDENT_TOOLS.find((t) => t.name === 'screenshot_frame')!
+  const external = (await mcpTools()).find((t) => t.name === 'get_frame_screenshot')!
+  expect(native.description).toContain(external.description)
+  for (const schema of [native.input_schema, external.inputSchema])
+    expect(schema.properties).toMatchObject({ scale: { enum: [1, 2] } })
+})
+
+it('shows the native direct HTML limit before generating a frame', async () => {
   const create = RESIDENT_TOOLS.find((tool) => tool.name === 'create_frame')!
-  expect(create.description).toMatch(
-    /12,000.*create_frame.*returned.*begin_frame_rewrite.*append_frame_rewrite.*commit_frame_rewrite/,
-  )
-  expect(create.input_schema.properties).toMatchObject({ html: { description: expect.stringMatching(/80.*12,000/) } })
+  expect(create.description).toMatch(/100,000/)
+  expect(create.description).not.toMatch(/12,000|begin_frame_rewrite/)
+  expect(create.input_schema.properties).toMatchObject({ html: { description: expect.stringMatching(/80.*100,000/) } })
 
   const external = (await mcpTools()).find((tool) => tool.name === 'create_frame')!
   expect(JSON.stringify(external)).not.toMatch(/12,?000|begin_frame_rewrite/)

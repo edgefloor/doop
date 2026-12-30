@@ -23,7 +23,7 @@ function measure<T>(call: Message<T>, reply: Message<T>) {
  * budget, and never reconstruct retained messages carrying provider state. */
 export function toolHistory<T>(limit: ToolHistoryLimit, compact = false) {
   const sizes = new WeakMap<Message<T>, ToolHistoryLimit>()
-  return (messages: Message<T>[], retired: string[], force = false) => {
+  return (messages: Message<T>[], retired: string[], reason?: 'overflow' | 'pressure') => {
     const exchanges: { index: number; size: ToolHistoryLimit }[] = []
     let text = 0,
       images = 0
@@ -38,11 +38,14 @@ export function toolHistory<T>(limit: ToolHistoryLimit, compact = false) {
       images += size.imageBytes
     }
     const removed: Message<T>[] = []
-    if (!force && text <= limit.textBytes && images <= limit.imageBytes) return removed
+    if (!reason && text <= limit.textBytes && images <= limit.imageBytes) return removed
     // Leave room for several more turns after paying for a summary.
-    const target = force ? 0 : compact ? 0.6 : 1
+    const pressure = reason === 'pressure'
+    const target = reason === 'overflow' ? 0 : compact ? 0.6 : 1
+    const maxText = target * (pressure ? Math.min(text, limit.textBytes) : limit.textBytes)
+    const maxImages = target * (pressure ? Math.min(images, limit.imageBytes) : limit.imageBytes)
     for (const { index, size } of exchanges.slice(0, -1)) {
-      if (text <= target * limit.textBytes && images <= target * limit.imageBytes) break
+      if (text <= maxText && images <= maxImages) break
       const start = index - removed.length
       const reply = messages[start + 1]!
       if (reply.role === 'user' && Array.isArray(reply.content))

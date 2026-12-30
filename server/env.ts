@@ -91,6 +91,9 @@ const positiveInt = int(1)
 /* schema                                                              */
 /* ------------------------------------------------------------------ */
 
+export const CHATGPT_MODELS_ENDPOINT = 'https://chatgpt.com/backend-api/codex/models'
+export const CHATGPT_RESPONSES_ENDPOINT = 'https://chatgpt.com/backend-api/codex/responses'
+
 const schema = {
   NODE_ENV: str({ choices: ['development', 'test', 'production'], default: 'development' }),
   PORT: port({ default: 4400 }),
@@ -264,11 +267,11 @@ const schema = {
   MISTRAL_OAUTH_WORKSPACE_ID: str({ default: undefined }),
   MISTRAL_OAUTH_REDIRECT_URI: str({ default: 'http://127.0.0.1:8766/callback' }),
   MISTRAL_OAUTH_CALLBACK_PORT: port({ default: 8766 }),
-  CHATGPT_RESPONSES_URL: str({ default: 'https://chatgpt.com/backend-api/codex/responses' }),
+  CHATGPT_RESPONSES_URL: str({ default: CHATGPT_RESPONSES_ENDPOINT }),
   /* the Codex backend's model catalog; it answers for a Codex CLI version it
      knows, so the pin moves with the CLI releases */
-  CHATGPT_MODELS_URL: str({ default: 'https://chatgpt.com/backend-api/codex/models' }),
-  CHATGPT_CODEX_CLIENT_VERSION: str({ default: '0.171.0' }),
+  CHATGPT_MODELS_URL: str({ default: CHATGPT_MODELS_ENDPOINT }),
+  CHATGPT_CODEX_CLIENT_VERSION: str({ default: '0.180.0' }),
   CHATGPT_ORIGINATOR: str({ default: 'codex_cli_rs' }),
   OPENAI_RESPONSES_URL: str({ default: 'https://api.openai.com/v1/responses' }),
   OPENAI_IMAGES_URL: str({ default: 'https://api.openai.com/v1/images/generations' }),

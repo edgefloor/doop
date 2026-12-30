@@ -168,6 +168,143 @@ it('checks the capture delay before rendering a frame for the agent', async () =
   )
 })
 
+it('supports a high resolution inspection and labels each render for the model', async () => {
+  const state = runState()
+  const result = await exec(state, 'screenshot_frame', { frame_id: notesId, scale: 2 })
+  expect(screenshot.renderFrame).toHaveBeenCalledWith(expect.objectContaining({ id: notesId }), 2, expect.anything())
+  expect(result).toContain(notesId)
+  expect(result).toContain('2×')
+})
+
+it('returns usable frame IDs to scripts, with separate review notices and no extra canvas grants', async () => {
+  const { bindCanvasTools } = await import('../server/resident/execTool.ts')
+  const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
+  const { runCode } = await import('../packages/orbit/src/code.ts')
+  const tools = resident.RESIDENT_TOOLS.filter((t) =>
+    ['create_frame', 'edit_frame_html', 'screenshot_frame'].includes(t.name),
+  )
+  const state = runState()
+  const execute = bindCanvasTools({
+    tools,
+    canvasId,
+    actor: actor(),
+    runState: state,
+    allowed: async () => true,
+    canceled: () => false,
+  })
+  const mode = toolRegistry({ runTools: tools, execute, runState: state, canvasId }, undefined, true).codeMode!
+  const code = `
+    const {id} = await tools.create_frame({name:'Script', width:400, height:300, html:${JSON.stringify(page('<main>First draft from script</main>'))}})
+    await tools.edit_frame_html({frame_id:id, old_str:'First draft', new_str:'Revision'})
+    return id
+  `
+  const { output } = await runCode(mode, { code }, {}, new AbortController().signal)
+  if (typeof output.content !== 'string') throw Error('Expected text')
+  expect(output.is_error, output.content).toBeFalsy()
+  const { result, notices } = JSON.parse(output.content)
+  expect(notices).toContain(STILL_TO_CHECK)
+  expect(store.getFrame(result)?.html).toContain('Revision from script')
+  expect(state.verifiedFrames.has(result)).toBe(false)
+  expect(mode.tools.map((t) => t.name)).toEqual(tools.map((t) => t.name))
+  expect(await exec(state, 'screenshot_frame', { frame_id: result })).toContain(ALL_CHECKED)
+})
+
+it('loads named and searched tools only for the current grant and retained exchange', async () => {
+  const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
+  const runTools = resident.RESIDENT_TOOLS.filter((t) =>
+    [
+      'get_tokens',
+      'screenshot_frame',
+      'set_frame_approval',
+      'finish_without_changes',
+      'generate_image',
+      'import_webpage',
+    ].includes(t.name),
+  )
+  const execute = vi.fn()
+  const registry = toolRegistry({ canvasId, runState: runState(), runTools, execute }, undefined, true, true)
+  const signal = new AbortController().signal
+  const names = (history: AgentTurnRequest['messages']) => registry.visible!(registry.tools, history).map((t) => t.name)
+  const first = names([])
+  expect(first).toContain('discover_tools')
+  expect(first).not.toContain('get_tokens')
+  const script = registry.codeMode!
+  expect(script.tools.map((t) => t.name)).toEqual(expect.arrayContaining(['get_tokens', 'screenshot_frame']))
+  for (const name of [
+    'set_frame_approval',
+    'finish_without_changes',
+    'generate_image',
+    'import_webpage',
+    'workspace_exec',
+    'discover_tools',
+  ]) {
+    await expect(script.begin().execute(name, {}, signal)).rejects.toThrow('unavailable')
+  }
+  expect(execute).not.toHaveBeenCalled()
+  const request = call('discover_tools', { names: ['get_tokens', 'workspace_exec'], query: 'screenshot' })
+  const result = await registry.execute(request, signal)
+  const history: AgentTurnRequest['messages'] = [
+    { role: 'assistant', content: [request] },
+    { role: 'user', content: [result] },
+  ]
+  const active = names(JSON.parse(JSON.stringify(history)))
+  expect(active).toEqual(expect.arrayContaining(['get_tokens', 'screenshot_frame']))
+  expect(active).not.toContain('workspace_exec')
+  expect(names([])).toEqual(first)
+  const denied = await registry.execute(call('discover_tools', { names: ['workspace_exec'] }), signal)
+  expect(denied.is_error).toBe(true)
+  expect(JSON.stringify(registry.tools)).not.toContain('workspace_exec')
+  const disabled = toolRegistry({ canvasId, runState: runState(), runTools, execute }, undefined, false, true)
+  expect(disabled.codeMode).toBeUndefined()
+  expect(disabled.visible!(disabled.tools, []).map((t) => t.name)).toContain('screenshot_frame')
+  expect(disabled.tools.map((t) => t.name)).toContain('discover_tools')
+})
+
+it('preserves edits and requires a fresh capture after a failed program, overflow or subsequent edit', async () => {
+  const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
+  const { runAgent } = await import('../packages/orbit/index.ts')
+  const { bindCanvasTools } = await import('../server/resident/execTool.ts')
+  const state = runState()
+  const tools = resident.RESIDENT_TOOLS.filter((t) => ['edit_frame_html', 'screenshot_frame'].includes(t.name))
+  const execute = bindCanvasTools({
+    canvasId,
+    tools,
+    actor: actor(),
+    runState: state,
+    allowed: async () => true,
+    canceled: () => false,
+  })
+  const registry = toolRegistry({ canvasId, runTools: tools, runState: state, execute }, undefined, true, true)
+  const run = async (code: string) => {
+    const result = await runAgent<Anthropic.ToolResultBlockParam['content']>({
+      ...registry,
+      prompt: 'edit',
+      maxTurns: 1,
+      model: async () => ({ stop_reason: 'tool_use', content: [call('code_mode', { code })] }),
+    })
+    const reply = result.history.messages.at(-1)!
+    if (reply.role !== 'user' || !Array.isArray(reply.content)) throw Error('Missing reply')
+    return reply.content[0]!
+  }
+  const capture = `await tools.screenshot_frame({frame_id:"${notesId}",delay_ms:0});`
+  const edit = `await tools.edit_frame_html({frame_id:"${notesId}",old_str:"Lanes",new_str:"Pools"});`
+  expect((await run(edit + capture + 'throw Error("late error")')).is_error).toBe(true)
+  expect(store.getFrame(notesId)?.html).toContain('Pools')
+  expect(pending(state)).toHaveLength(1)
+  vi.mocked(screenshot.renderFrame).mockResolvedValueOnce(Buffer.alloc(7 * 1024 * 1024))
+  const excess = await run('try{' + capture + '}catch(e){return String(e)}')
+  expect(excess.content).toContain('Image limit')
+  expect(excess.content).not.toContain(ALL_CHECKED)
+  expect(pending(state)).toHaveLength(1)
+  const stale = await run(capture + edit.replace('Pools', 'Water').replace('Lanes', 'Pools'))
+  expect(stale.content).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'image' })]))
+  expect(pending(state)).toHaveLength(1)
+  const verified = await run(capture)
+  expect(pending(state)).toHaveLength(0)
+  expect(verified.content).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'image' })]))
+  expect((await run("return 'next'")).content).toBe('"next"')
+})
+
 it('does not count a render when the frame advances during capture', async () => {
   const state = runState()
   await exec(state, 'edit_frame_html', { frame_id: notesId, old_str: 'Lanes', new_str: 'Pools' })
@@ -415,6 +552,67 @@ async function runCard(model: unknown, given: Partial<AgentTask> = {}, another =
   )
   return (await settled())!
 }
+
+it.each([true, false])(
+  'runs the selected subscription model without a host grant (catalog available: %s)',
+  async (live) => {
+    const { orbitModel } = await import('../server/agentModel.ts')
+    const model = 'gpt-6.3-astra'
+    const runner = await orbitModel(
+      {
+        userId: OWNER,
+        kind: 'chatgpt',
+        enabled: true,
+        connectedAt: 1,
+        model: 'gpt-6.2-astra',
+        accessToken: 'test',
+        refreshToken: 'test',
+        expiresAt: Date.now() + 3600000,
+      },
+      { provider: 'chatgpt', model, effort: 'high' },
+    )
+    let lookups = 0
+    const bodies: { model: string; input: unknown[]; tools: { type: string; name?: string }[] }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('/models?')) {
+        lookups++
+        if (!live) return new Response(null, { status: 503 })
+        return Response.json({
+          models: [
+            { slug: 'gpt-6.2-astra', base_instructions: 'account default' },
+            { slug: model, model_messages: { instructions_template: 'Astra profile' }, web_search_tool_type: 'text' },
+          ],
+        })
+      }
+      bodies.push(JSON.parse(String(init?.body)))
+      const output =
+        bodies.length === 1
+          ? [editNotes(), shot(notesId)].map(({ id, name, input }) => ({
+              type: 'function_call',
+              call_id: id,
+              name,
+              arguments: JSON.stringify(input),
+            }))
+          : [{ type: 'message', content: [{ type: 'output_text', text: 'Updated.' }] }]
+      return Response.json({ output })
+    })
+    const card = await runCard(runner, { status: 'Edit the notes' })
+    expect(card.failureReason).toBeUndefined()
+    expect(lookups).toBe(1)
+    expect(bodies).toHaveLength(2)
+    const first = bodies[0]!
+    expect(first).toMatchObject({ model, reasoning: { effort: 'high' } })
+    expect(first.tools.some((t) => t.type === 'web_search' || t.name?.startsWith('workspace_'))).toBe(false)
+    expect(first.input).toMatchObject([
+      ...(live ? [{ role: 'developer', content: [{ text: 'Astra profile' }] }] : []),
+      { role: 'developer', content: [{ text: expect.stringContaining('shared Tondo canvas') }] },
+      { role: 'user', content: [{ text: expect.stringContaining('Edit the notes') }] },
+    ])
+    expect(bodies[1]!.input.slice(0, first.input.length)).toEqual(first.input)
+    expect(JSON.stringify(bodies[1]!.input).match(/Astra profile/g) ?? []).toHaveLength(live ? 1 : 0)
+    expect(JSON.stringify(card)).not.toContain('Astra profile')
+  },
+)
 
 it('shows live progress before the first tool, during drafting and at inspection, then clears it', async () => {
   const touch = vi.fn()
@@ -1564,7 +1762,7 @@ it.each(['external harness', 'mixed Orbit queue', 'missing answer'])(
 
 it('enforces the same live canvas grant for harness calls and sandbox calls', async () => {
   const { bindCanvasTools } = await import('../server/resident/execTool.ts')
-  const { canvasCodeMode } = await import('../server/resident/session.ts')
+  const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
   const { canEditCanvas } = await import('../server/access.ts')
   const tools = resident.RESIDENT_TOOLS.filter((t) => t.name === 'edit_frame_html')
   const state = runState()
@@ -1576,7 +1774,11 @@ it('enforces the same live canvas grant for harness calls and sandbox calls', as
     allowed: () => canEditCanvas(OWNER, { id: canvasId }),
     canceled: () => false,
   })
-  const script = canvasCodeMode(tools, execute)
+  const script = toolRegistry(
+    { runTools: tools, execute, runState: state, canvasId },
+    undefined,
+    true,
+  ).codeMode!.begin()
   expect((await execute(call('delete_frame', { frame_id: hoursId }))).is_error).toBe(true)
   expect((await execute(editNotes())).is_error).toBeUndefined()
   store.getCanvas(canvasId)!.ownerId = 'other'
@@ -1691,12 +1893,21 @@ it('exports an image and uploads a remote asset as the requester with the canvas
 
 it('uses only the requester for account and workspace files in direct and scripted calls', async () => {
   const files = await import('../server/canvasFiles.ts')
-  const { canvasCodeMode } = await import('../server/resident/session.ts')
+  const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
   const list = vi.spyOn(files, 'listFiles').mockResolvedValue({ files: [], next_offset: null })
   const read = vi.spyOn(files, 'readFile').mockResolvedValue({ encoding: 'utf8', data: '<svg/>', next_offset: null })
   const copy = vi.spyOn(files, 'copyImageToCanvas').mockResolvedValue({ id: 'placed', url: '/a/placed.svg' })
   const state = resident.newRunState({ requesterId: 'requester', payerId: 'payer' })
-  const mode = canvasCodeMode(resident.RESIDENT_TOOLS, (block) => resident.execTool(block, canvasId, actor(), state))
+  const mode = toolRegistry(
+    {
+      runTools: resident.RESIDENT_TOOLS,
+      execute: (block) => resident.execTool(block, canvasId, actor(), state),
+      runState: state,
+      canvasId,
+    },
+    undefined,
+    true,
+  ).codeMode!.begin()
   const signal = new AbortController().signal
   await exec(state, 'list_files', { scope: 'account', user_id: OWNER, canvas_id: 'other' })
   expect(list).toHaveBeenCalledWith({ canvasId, userId: 'requester', scope: 'account' }, undefined)
@@ -1789,14 +2000,106 @@ async function enableHost(onTestFinished: (cleanup: () => Promise<void>) => void
 }
 
 hostTest(
-  'stops a running host command when the card is stopped',
+  'discovers and combines workspace, canvas and pixel results in one native program',
   async ({ onTestFinished }) => {
+    await enableHost(onTestFinished)
+    const { stubEnv } = await import('./envStub.ts')
+    stubEnv('TONDO_ORBIT_CODE_MODE', 'true')
+    const { default: sharp } = await import('sharp')
+    const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'blue' } })
+      .png()
+      .toBuffer()
+    vi.spyOn(await import('../server/canvasFiles.ts'), 'readFileBytes').mockResolvedValue({
+      file: {
+        id: 'sample',
+        ext: 'png',
+        canvasId,
+        mime: 'image/png',
+        size: png.length,
+        createdAt: 1,
+        description: null,
+      },
+      bytes: png,
+    })
+    const code = `
+    const signature = await api("workspace_create_frame", "screenshot_frame")
+    const found = await api({query:"shell command"})
+    const command = await tools.workspace_exec({command:"printf Orbit"})
+    await tools.workspace_download({scope:"account",id:"sample",path:"sample.png"})
+    const image = await tools.workspace_image({path:"sample.png"})
+    await tools.workspace_write({path:"index.html",text:${JSON.stringify(page('<main>Saved from disk</main>'))}})
+    const {id} = await tools.workspace_create_frame({path:"index.html",name:"Draft",width:400,height:300})
+    const caption = await tools.screenshot_frame({frame_id:id})
+    return {id,caption,image,command,signature,found,restricted:ALL_TOOLS.filter(t=>["finish_without_changes","import_webpage","generate_image","set_frame_approval"].includes(t.name))}
+  `
+    const requests: AgentTurnRequest[] = []
+    const run = async (req: AgentTurnRequest) => {
+      requests.push(req)
+      return requests.length === 1
+        ? { stop_reason: 'tool_use', content: [call('code_mode', { code })] }
+        : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Finished.' }] }
+    }
+    mocks.pickRunner.mockResolvedValue({
+      provider: 'chatgpt',
+      userId: OWNER,
+      label: 'Fake',
+      run,
+      capabilities: async () => ({ scriptOnly: true }),
+    })
+    const input = { title: 'Create from a local document', userId: OWNER }
+    const plan = await actions.planSubmission(canvasId, 'Ann', input)
+    if (plan?.action !== 'queue') throw Error('Expected card')
+    const { card } = (await actions.startSubmission(canvasId, 'Ann', input, plan, OWNER))!
+    await vi.waitFor(() => expect(card.endedAt ?? card.failedAt).toBeDefined(), { timeout: 5000 })
+    const tools = requests[0]!.tools
+    const names = tools.map((t) => t.name)
+    expect(names).not.toContain('workspace_exec')
+    expect(names).not.toContain('get_canvas')
+    expect(names).toContain('finish_without_changes')
+    expect(tools.find((t) => t.name === 'code_mode')?.description).toContain('workspace_exec')
+    const result = requests[1]!.messages.at(-1)!.content
+    if (!Array.isArray(result) || result[0]?.type !== 'tool_result') throw Error('Missing results')
+    const parts = result[0].content
+    if (!Array.isArray(parts) || parts[0]?.type !== 'text') throw Error(String(parts))
+    const { result: data } = JSON.parse(parts[0].text)
+    expect(data.command.output).toContain('Orbit')
+    expect(data.signature).toContain('frame_id')
+    expect(data.found).toContain('workspace_exec')
+    expect(data.restricted).toEqual([])
+    expect(data.caption).toContain(data.id)
+    expect(data.image).toBe('sample.png')
+    expect(store.getFrame(data.id)?.html).toContain('Saved from disk')
+    const images = parts.filter((b) => b.type === 'image')
+    expect(images).toHaveLength(2)
+    expect(images[1]).toMatchObject({ source: { data: Buffer.from('image').toString('base64') } })
+    expect(parts[0].text).not.toContain(Buffer.from('image').toString('base64'))
+    expect(card.failureReason).toBeUndefined()
+    expect(requests).toHaveLength(2)
+  },
+)
+
+hostTest.for([false, true])(
+  'stops a running host command when the card is stopped (scripted: %s)',
+  { timeout: 10000 },
+  async (scripted, { onTestFinished }) => {
     const root = await enableHost(onTestFinished)
+    const { stubEnv } = await import('./envStub.ts')
+    stubEnv('TONDO_ORBIT_CODE_MODE', String(scripted))
     const { readFile, readdir } = await import('node:fs/promises')
     const { join } = await import('node:path')
     const run = vi.fn(async () => ({
       stop_reason: 'tool_use',
-      content: [call('workspace_exec', { command: 'echo $$ > pid; exec sleep 60', wait_ms: 30000 })],
+      content: [
+        scripted
+          ? call('code_mode', {
+              code: `
+          const p=await tools.workspace_exec({ command: 'echo $$ > pid; exec sleep 60', wait_ms: 1 })
+          await tools.workspace_process({id:p.id, wait_ms:30000})
+          await tools.workspace_exec({command:'touch unsafe'})
+        `,
+            })
+          : call('workspace_exec', { command: 'echo $$ > pid; exec sleep 60', wait_ms: 30000 }),
+      ],
     }))
     mocks.pickRunner.mockResolvedValue({ provider: 'chatgpt', userId: OWNER, label: 'Fake', run })
     const input = { title: 'Start a command', userId: OWNER }
@@ -1814,16 +2117,21 @@ hostTest(
     )
     await actions.stopCard(canvasId, started!.card.id, 'Ann')
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/), { timeout: 2000 })
+    const [folder] = await readdir(root)
+    expect(await readdir(join(root, folder!))).not.toContain('unsafe')
     expect(started!.card.failureReason).toBe('Stopped by Ann.')
     expect(run).toHaveBeenCalledTimes(1)
   },
-  10000,
 )
 
 hostTest(
   'uses the owner workspace through native Orbit, imports HTML through the verification gate and reuses the directory on reply',
   async ({ onTestFinished }) => {
     await enableHost(onTestFinished)
+    const { stubEnv } = await import('./envStub.ts')
+    stubEnv('TONDO_ORBIT_CODE_MODE', 'true')
+    const fontLibrary = await import('../server/canvasFontUpload.ts')
+    const addFont = vi.spyOn(fontLibrary, 'addCanvasFont').mockRejectedValue(new Error('Invalid font file'))
     const files = await import('../server/canvasFiles.ts')
     const assets = await import('../server/assets.ts')
     const bytes = Buffer.from([0, 0xff, 0x80, 0x20])
@@ -1848,9 +2156,14 @@ hostTest(
       [
         call('workspace_download', { scope: 'account', id: 'logo', path: 'input.png' }),
         call('workspace_exec', { command: 'cp input.png output.png' }),
+        call('workspace_upload', { path: 'output.png', kind: 'font' }),
+        call('workspace_exec', { command: 'echo missing; exit 1' }),
         call('workspace_upload', { path: 'output.png' }),
         call('workspace_get_frame', { path: 'source.html', frame_id: notesId }),
         call('workspace_write', { path: 'draft.html', text: html }),
+        call('code_mode', {
+          code: 'return JSON.stringify(await tools.get_canvas({})).includes(' + JSON.stringify(notesId) + ')',
+        }),
       ],
       [
         call('workspace_set_frame_html', {
@@ -1885,7 +2198,13 @@ hostTest(
         ? { stop_reason: 'tool_use', content: batch }
         : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Finished.' }] }
     }
-    mocks.pickRunner.mockResolvedValue({ provider: 'chatgpt', userId: OWNER, label: 'Fake', run })
+    const capabilities = vi.fn(async () => ({
+      webSearch: 'text',
+      scriptOnly: false,
+      contextWindow: 100000,
+      modelInstructions: 'Host profile',
+    }))
+    mocks.pickRunner.mockResolvedValue({ provider: 'chatgpt', userId: OWNER, label: 'Fake', run, capabilities })
     const input = { title: 'Update notes', userId: OWNER }
     const plan = await actions.planSubmission(canvasId, 'Ann', input)
     if (!plan || plan.action !== 'queue') throw new Error('expected new card')
@@ -1893,7 +2212,26 @@ hostTest(
     const card = started!.card
     await vi.waitFor(() => expect(card.endedAt ?? card.failedAt).toBeDefined(), { timeout: 5000 })
     expect(card.failureReason).toBeUndefined()
-    expect(responses[0]!.tools.map((t) => t.name)).toContain('workspace_exec')
+    expect(capabilities).toHaveBeenCalledOnce()
+    expect(responses[0]?.webSearch).toBe('text')
+    expect(responses.every((req) => req.modelInstructions === 'Host profile')).toBe(true)
+    expect(responses[0]?.system[0]?.text).toContain('workspace tools')
+    const catalog = responses[0]!.tools
+    expect(catalog.some((t) => t.name === 'get_tokens')).toBe(false)
+    const script = catalog.find((t) => t.name === 'code_mode')?.description
+    expect(script).toContain('get_tokens')
+    expect(script).toContain('get_markup_guide')
+    expect(script).toContain('workspace_exec')
+    expect(catalog.map((t) => t.name)).toEqual(
+      expect.arrayContaining(['screenshot_frame', 'create_frame', 'workspace_exec']),
+    )
+    expect(addFont).toHaveBeenCalledWith(canvasId, expect.objectContaining({ id: OWNER }), bytes, 'output.png')
+    const results = responses[1]!.messages.at(-1)!.content
+    if (!Array.isArray(results)) throw new Error('Missing tool results')
+    expect(results.at(-1)).toMatchObject({ content: 'true' })
+    expect(results[2]).toMatchObject({ is_error: true, content: 'Invalid font file' })
+    expect(results[3]).not.toHaveProperty('is_error')
+    expect(results[3]).toMatchObject({ content: expect.stringContaining('"exitCode":1') })
     expect(store.getFrame(notesId)?.html).toContain('Saved from disk')
     expect(responses[3]?.messages.at(-1)?.content).toContain(REMINDER)
     expect(responses[6]?.messages.at(-1)?.content).toContain('Failed edits')

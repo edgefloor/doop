@@ -184,39 +184,47 @@ describe('large documents in the resident agent', () => {
     const state = newRunState()
     const run = (name: string, input: unknown) => execTool(call(name, input), canvasId, actor(), state)
     const create = (html: string) => run('create_frame', { name: 'Dashboard', width: 800, height: 600, html })
-    const large = documentOfSize(12_001)
+    const large = documentOfSize(100_001)
     const original = store.getFrame(frameId)!.html
     const refused =
       kind === 'new' ? await create(large) : await run('set_frame_html', { frame_id: frameId, html: large })
     expect(refused.is_error).toBe(true)
-    expect(refused.content).toMatch(/12,?000.*begin_frame_rewrite.*append_frame_rewrite.*commit_frame_rewrite/)
+    expect(refused.content).toMatch(/100,?000.*document limit/)
     expect(canvas().frames).toHaveLength(1)
     expect(store.getFrame(frameId)!.html).toBe(original)
 
     if (kind === 'new') {
       expect(refused.content).toContain('No frame was created')
-      expect(refused.content).toMatch(/create_frame.*returned/)
       expect((await create(documentOfSize(80))).is_error).toBeUndefined()
     } else {
       expect(refused.content).not.toContain('create_frame')
     }
     const target = kind === 'new' ? canvas().frames.find((f) => f.name === 'Dashboard')!.id : frameId
     const before = store.getFrame(target)!.html
+    const draft = documentOfSize(12_001)
     const rewrite = (name: string, chunk?: string) => run(name, { frame_id: target, chunk })
     expect((await rewrite('begin_frame_rewrite')).is_error).toBeUndefined()
-    expect((await rewrite('append_frame_rewrite', large.slice(0, 12_000))).is_error).toBeUndefined()
+    expect((await rewrite('append_frame_rewrite', draft.slice(0, 12_000))).is_error).toBeUndefined()
     expect((await rewrite('commit_frame_rewrite')).is_error).toBe(true)
     expect(store.getFrame(target)!.html).toBe(before)
-    expect((await rewrite('append_frame_rewrite', large.slice(12_000))).is_error).toBeUndefined()
+    expect((await rewrite('append_frame_rewrite', draft.slice(12_000))).is_error).toBeUndefined()
     expect((await rewrite('commit_frame_rewrite')).is_error).toBeUndefined()
     expect(store.getFrame(target)!.html).toContain('Dashboard of 12001 characters')
     expect(canvas().frames).toHaveLength(kind === 'new' ? 2 : 1)
   })
 
-  it('accepts exactly 12,000 characters in create_frame after trimming', async () => {
-    const input = { name: 'Dashboard', width: 800, height: 600, html: ` ${documentOfSize(12_000)} ` }
+  it('accepts a full 100,000-character document after trimming on either direct write', async () => {
+    const input = { name: 'Dashboard', width: 800, height: 600, html: ` ${documentOfSize(100_000)} ` }
     const result = await execTool(call('create_frame', input), canvasId, actor(), newRunState())
     expect(result.is_error).toBeUndefined()
+    const replace = await execTool(
+      call('set_frame_html', { frame_id: frameId, html: input.html }),
+      canvasId,
+      actor(),
+      newRunState(),
+    )
+    expect(replace.is_error).toBeUndefined()
+    expect(store.getFrame(frameId)?.html).toContain('Dashboard of 100000 characters')
   })
 })
 

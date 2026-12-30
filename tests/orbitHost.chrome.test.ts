@@ -45,3 +45,28 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   },
   30000,
 )
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'shares browser capacity across canvases and releases it on close',
+  async ({ onTestFinished }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'orbit-browsers-'))
+    const open = (id: string) => HostWorkspace.forThread(dir, [id], findBrowserPath())
+    const first = open('first')
+    const second = open('second')
+    const third = open('third')
+    const workspaces = [first, second, third]
+    onTestFinished(async () => {
+      await Promise.all(workspaces.map((w) => w.close()))
+      await rm(dir, { recursive: true, force: true })
+    })
+    const signal = new AbortController().signal
+    for (const w of workspaces) await w.enter(signal)
+    const browse = (w: HostWorkspace) => w.browse({ script: 'document.title = "ready"' }, signal, env.CHROME_NO_SANDBOX)
+    await browse(first)
+    await browse(second)
+    await expect(browse(third)).rejects.toThrow('Both host browsers are in use')
+    await first.close()
+    expect((await browse(third)).text).toContain('ready')
+  },
+  30000,
+)

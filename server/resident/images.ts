@@ -75,21 +75,27 @@ export async function compareDesigns(
 export async function frameImageBlocks(
   f: Frame,
   {
+    scale: requestedScale = 1,
     feedPreview,
     designProofs,
     ...options
-  }: { designProofs?: Map<string, DesignProof>; finishAnimations?: boolean; delayMs?: number; feedPreview?: boolean },
+  }: {
+    designProofs?: Map<string, DesignProof>
+    finishAnimations?: boolean
+    delayMs?: number
+    feedPreview?: boolean
+    scale?: number
+  },
 ): Promise<ImageBlocks> {
   const width = designPx(f.width)
   const height = designPx(f.height)
-  const scale = Math.min(1, 7000 / width, MAX_SHOT_HEIGHT / height)
+  const scale = Math.min(requestedScale, 7000 / width, MAX_SHOT_HEIGHT / height)
   const tracked = !!store.getFrame(f.id)
   const stamp = stampRender(renderStamp(f), f)
   const image = await frameScreenshot(f, scale, options)
   const note =
-    scale < 1
-      ? `Full ${width}×${height}px frame scaled down. Use inspect_frame for exact geometry, clipping and small text.`
-      : ''
+    `Frame ${f.id} · ${width}×${height}px at ${Number(scale.toFixed(3))}×` +
+    (scale < 1 ? '. Full frame scaled down. Use inspect_frame for exact geometry, clipping and small text.' : '')
   const blocks = imageBlocks(image, true, note)
   const shown = !!feedPreview && width * scale > 360
   let proof: DesignProof | undefined

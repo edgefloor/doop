@@ -1,5 +1,5 @@
 import { runChatCompletionsTurn, type ChatCompletionsConfig } from '../../model/chat.ts'
-import { runAgent, type AgentOptions, type History, type RunResult } from './loop.ts'
+import { runAgent, type AgentOptions, type CodeMode, type History, type RunResult } from './loop.ts'
 
 export type Media = (
   | { type: 'text'; text: string }
@@ -22,7 +22,7 @@ export interface OrbitOptions extends Omit<
   system?: string
   maxTokens?: number
   vision?: boolean
-  codeMode?: AgentOptions['codeMode'] | false
+  codeMode?: CodeMode | false
 }
 
 const instructions =

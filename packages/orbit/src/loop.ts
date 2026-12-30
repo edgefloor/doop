@@ -5,11 +5,11 @@ import type { TurnUsage } from '../../model/usage.ts'
 import { toolHistory, type ToolHistoryLimit } from './toolHistory.ts'
 import { executeGuardedBatch } from './batch.ts'
 import { retryModelTurn } from './retry.ts'
-import { codeTool, runCode, type CodeMode } from './code.ts'
+import { codeTool, runCode, type CodeMode, type ScopedCodeMode } from './code.ts'
 
 export { ModelStreamInterruptedError } from './retry.ts'
 export type { TurnUsage } from '../../model/usage.ts'
-export type { CodeMode } from './code.ts'
+export type { CodeMode, ScopedCodeMode } from './code.ts'
 
 export interface Tool {
   name: string
@@ -64,10 +64,12 @@ export interface AgentOptions<T = string> {
   }): Promise<Turn>
   tools?: Tool[]
   execute?(call: Call, signal: AbortSignal): Promise<ToolOutput<T>>
-  codeMode?: CodeMode
+  codeMode?: CodeMode | ScopedCodeMode<T>
   maxTurns?: number
   /** Budget for past tool exchanges, independent of user and assistant text. */
   toolHistoryLimit?: ToolHistoryLimit
+  /** Optional provider-advertised window, in tokens including cached input. */
+  contextWindow?: number
   /** Reduce evicted exchanges to a rolling, private record of work. */
   compact?(previous: string, removed: Message<T>[], signal: AbortSignal): Promise<string>
   /** A provider explicitly rejected the request for exceeding its context window. */
@@ -153,9 +155,10 @@ async function runLoop<T>(
   const names = new Set(tools.map((tool) => tool.name))
   if (names.size !== tools.length) throw new Error('Duplicate tool name')
   if (tools.length && !execute) throw new Error('Tools require an execute callback')
-  if (codeMode) {
-    if (names.has(codeTool.name)) throw new Error('code_mode is reserved when Code Mode is enabled')
-    tools.push(codeTool)
+  const script = codeMode && codeTool(codeMode)
+  if (script) {
+    if (names.has(script.name)) throw new Error('code_mode is reserved when Code Mode is enabled')
+    tools.push(script)
   }
   if (
     !(Number.isSafeInteger(maxTurns) && maxTurns > 0) &&
@@ -217,7 +220,7 @@ async function runLoop<T>(
         removed = []
       }
       if (generation.aborted) continue
-      await options.beforeModel?.(history(), turns)
+      if (options.beforeModel) await options.beforeModel(history(), turns)
       if (generation.aborted) continue
       const input: Message<T>[] = summary
         ? [
@@ -248,7 +251,7 @@ async function runLoop<T>(
       // An explicit context rejection produced no tool calls. Keep the latest
       // exchange, compact the rest, and retry only if this shrank the request.
       if (generating && options.compact && trim && options.contextExceeded?.(error)) {
-        removed = trim(messages, retired, true)
+        removed = trim(messages, retired, 'overflow')
         if (removed.length) continue
       }
       throw error
@@ -303,7 +306,7 @@ async function runLoop<T>(
         skipped: (call, reason) => failed(`Skipped ${call.name}. ${reason}`),
         execute: async (call) => {
           try {
-            if (codeMode && call.name === codeTool.name) {
+            if (codeMode && call.name === script?.name) {
               const result = await runCode(codeMode, call.input, store, signal, interruption)
               if (result.store) store = result.store
               return result.output
@@ -330,7 +333,12 @@ async function runLoop<T>(
       // Compaction can itself be a long model request. Save the completed
       // batch first so a crash there can re-trim it without redoing the tools.
       const complete = options.beforeModel && options.compact && trim ? history() : undefined
-      removed = trim?.(messages, retired) ?? []
+      // Usage includes the provider prefix, prior reasoning, and images
+      // whose token cost cannot be inferred from compressed file sizes.
+      const window = options.contextWindow
+      const usage = response.usage
+      const pressure = !!(window && usage && options.compact && usage.inputTokens + usage.outputTokens >= window * 0.85)
+      removed = trim?.(messages, retired, pressure ? 'pressure' : undefined) ?? []
       if (complete && removed.length) await options.beforeModel!(complete, turns)
     } else {
       const next = options.followUp?.(response)

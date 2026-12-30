@@ -1,5 +1,6 @@
 import { hostExecutablePath } from '../env.ts'
 import { spawn } from 'node:child_process'
+import { toUSVString } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createWriteStream } from 'node:fs'
 import { mkdir, open, realpath } from 'node:fs/promises'
@@ -8,37 +9,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Page } from 'puppeteer-core'
 import { setTimeout as delay } from 'node:timers/promises'
 
-// The resident queue serializes a canvas. This slot covers simultaneous
-// requests on different canvases and is acquired only on actual workspace use.
-let busy = false
-const waiting = new Set<() => void>()
-
-function release() {
-  const next = waiting.values().next().value
-  if (next) next()
-  else busy = false
-}
-
-async function acquire(signal: AbortSignal) {
-  signal.throwIfAborted()
-  if (!busy) {
-    busy = true
-    return
-  }
-  await new Promise<void>((ready, reject) => {
-    const start = () => {
-      waiting.delete(start)
-      signal.removeEventListener('abort', cancel)
-      ready()
-    }
-    const cancel = () => {
-      waiting.delete(start)
-      reject(signal.reason)
-    }
-    waiting.add(start)
-    signal.addEventListener('abort', cancel, { once: true })
-  })
-}
+// The resident already orders work on a canvas. Bound live OS resources
+// across canvases, never hold capacity for a conversation or a model turn.
+// Waiting for another slot can deadlock a batch that needs to poll or stop
+// an existing process, so report saturation before starting any work.
+let runningCommands = 0
+let openBrowsers = 0
 
 const OUTPUT = 16_000
 const MAX_LOG = 4 * 1024 * 1024
@@ -58,11 +34,19 @@ function command(cwd: string, script: string, interactive: boolean, env: NodeJS.
     logError = true
   })
   let size = 0
-  let tail = ''
+  let pending = ''
+  let omitted = 0
   const collect = (chunk: string) => {
-    tail = (tail + chunk).slice(-OUTPUT)
-    if (size < MAX_LOG && !logError) stream.write(chunk)
-    size += Buffer.byteLength(chunk)
+    pending += chunk
+    if (pending.length > OUTPUT) {
+      // Preserve the command header and latest diagnostics across chunks.
+      omitted += pending.length - OUTPUT
+      pending = pending.slice(0, OUTPUT / 2) + pending.slice(-OUTPUT / 2)
+    }
+    const bytes = Buffer.byteLength(chunk)
+    if (size < MAX_LOG && !logError)
+      stream.write(size + bytes <= MAX_LOG ? chunk : Buffer.from(chunk).subarray(0, MAX_LOG - size))
+    size += bytes
   }
   child.stdout.setEncoding('utf8').on('data', collect)
   child.stderr.setEncoding('utf8').on('data', collect)
@@ -108,16 +92,16 @@ function command(cwd: string, script: string, interactive: boolean, env: NodeJS.
       killedBy = sig
       signal.removeEventListener('abort', abort)
       stream.end(() => {
+        runningCommands--
         finished = true
         resolve()
       })
     })
   })
+  runningCommands++
+
   return {
     id,
-    get running() {
-      return !finished
-    },
     async close() {
       await stop()
       await done
@@ -131,12 +115,18 @@ function command(cwd: string, script: string, interactive: boolean, env: NodeJS.
         await Promise.race([done, delay(wait, undefined, { signal: timer.signal })])
         timer.abort()
       }
+      const output = omitted
+        ? pending.slice(0, OUTPUT / 2) + '\n[… ' + omitted + ' characters omitted …]\n' + pending.slice(OUTPUT / 2)
+        : pending
+      pending = ''
+      omitted = 0
       return {
         id,
         running: !finished,
         exitCode,
         signal: killedBy,
-        output: tail,
+        // A truncation boundary can bisect a UTF-16 surrogate pair.
+        output: toUSVString(output),
         log: logError ? undefined : log,
         logTruncated: size > MAX_LOG,
       }
@@ -148,7 +138,7 @@ function command(cwd: string, script: string, interactive: boolean, env: NodeJS.
 export class HostWorkspace {
   readonly directory: string
   private page?: Page
-  private held = false
+  private opened = false
   private processes = new Map<string, ReturnType<typeof command>>()
   private readonly env: NodeJS.ProcessEnv
   private constructor(directory: string, env: NodeJS.ProcessEnv) {
@@ -174,40 +164,30 @@ export class HostWorkspace {
   }
 
   get active() {
-    return this.held
+    return this.opened
   }
 
   async enter(signal: AbortSignal) {
     if (process.platform === 'win32' || process.getuid?.() === 0)
       throw new Error('Host workspaces require a non-root Unix service account.')
-    if (!this.held) {
-      await acquire(signal)
-      try {
-        signal.throwIfAborted()
-        await mkdir(this.directory, { recursive: true, mode: 0o700 })
-        this.held = true
-      } catch (error) {
-        release()
-        throw error
-      }
-    }
     signal.throwIfAborted()
+    if (this.opened) return
+    await mkdir(this.directory, { recursive: true, mode: 0o700 })
+    signal.throwIfAborted()
+    this.opened = true
   }
 
   async close() {
-    try {
-      await Promise.all([
-        this.page
-          ?.browser()
-          .close()
-          .catch(() => {}),
-        ...[...this.processes.values()].map((p) => p.close()),
-      ])
-    } finally {
-      this.processes.clear()
-      if (this.held) release()
-      this.held = false
-    }
+    this.opened = false
+    await Promise.all([
+      this.page
+        ?.browser()
+        .close()
+        .catch(() => {}),
+      ...[...this.processes.values()].map((p) => p.close()),
+    ])
+    this.page = undefined
+    this.processes.clear()
   }
 
   async browse(
@@ -216,7 +196,8 @@ export class HostWorkspace {
     noSandbox: boolean,
   ) {
     const { url, path, script, width, height } = options
-    if (!this.page || this.page.isClosed()) {
+    signal.throwIfAborted()
+    if (!this.page || this.page.isClosed() || !this.page.browser().connected) {
       if (!this.env.CHROME_PATH) throw new Error('Set CHROME_PATH to a local Chromium executable.')
       await this.page
         ?.browser()
@@ -224,16 +205,31 @@ export class HostWorkspace {
         .catch(() => {})
       const { default: puppeteer } = await import('puppeteer-core')
       signal.throwIfAborted()
-      const browser = await puppeteer.launch({
-        executablePath: this.env.CHROME_PATH,
-        env: this.env,
-        signal,
-        timeout: 15000,
-        protocolTimeout: 30000,
-        handleSIGINT: false,
-        handleSIGTERM: false,
-        handleSIGHUP: false,
-        args: noSandbox ? ['--no-sandbox', '--disable-dev-shm-usage'] : [],
+      if (openBrowsers >= 2) throw new Error('Both host browsers are in use. No browser started. Try again later.')
+      openBrowsers++
+      let browser
+      try {
+        browser = await puppeteer.launch({
+          executablePath: this.env.CHROME_PATH,
+          env: this.env,
+          signal,
+          timeout: 15000,
+          protocolTimeout: 30000,
+          handleSIGINT: false,
+          handleSIGTERM: false,
+          handleSIGHUP: false,
+          args: noSandbox ? ['--no-sandbox', '--disable-dev-shm-usage'] : [],
+        })
+      } catch (error) {
+        openBrowsers--
+        throw error
+      }
+      if (!browser.connected) {
+        openBrowsers--
+        throw new Error('Host browser disconnected during launch.')
+      }
+      browser.once('disconnected', () => {
+        openBrowsers--
       })
       try {
         this.page = await browser.newPage()
@@ -262,8 +258,8 @@ export class HostWorkspace {
 
   async exec(script: string, wait: number, interactive: boolean, signal: AbortSignal) {
     signal.throwIfAborted()
-    if ([...this.processes.values()].filter((p) => p.running).length >= 8)
-      throw new Error('Stop a running command first (8 active).')
+    if (runningCommands >= 8) throw new Error('8 host commands active. Poll or stop a command before starting another.')
+    if (this.processes.size >= 64) throw new Error('Collect pending command results with workspace_process first.')
     const p = command(this.directory, script, interactive, this.env, signal)
     this.processes.set(p.id, p)
     return this.poll(p.id, wait)

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { turnUsage, type TurnUsage } from '../packages/model/usage.ts'
+import { chatgptCapabilities } from './modelCatalog.ts'
 import { orbitAvailable } from './orbitRuntime.ts'
 import { env } from './env.ts'
 import { DESCRIBER_ANTHROPIC_MODEL, DESCRIBER_MISTRAL_MODEL, DESCRIBER_MODELS } from '../shared/modelMenu.ts'
@@ -25,7 +26,7 @@ import {
   effortFor,
   ResponsesSession,
 } from './openaiAgent.ts'
-import type { StopReason, TurnBlock } from './openaiAgent.ts'
+import type { StopReason, TurnBlock, TurnRequest } from './openaiAgent.ts'
 import {
   IMAGE_OMITTED_NOTE,
   deepseekConfig,
@@ -63,20 +64,9 @@ import {
 export type ServerProvider = 'anthropic' | 'azure' | 'mistral'
 type Provider = ServerProvider | AccountKind
 
-export interface AgentTurnRequest {
-  /** Stable for a conversation, including retries. Omit for one-shot requests. */
-  cacheKey?: string
-  /** A streamed tool call has begun. Arguments are still incomplete and private. */
-  onToolStart?: (name: string) => void
-  /** Public commentary only. Each update replaces the same item in this turn. */
-  onCommentary?: (id: string, text: string) => void
+export interface AgentTurnRequest extends Omit<TurnRequest, 'system'> {
   /** ordered system blocks; `cache` marks an Anthropic cache breakpoint */
   system: { text: string; cache?: boolean }[]
-  tools: Anthropic.Tool[]
-  messages: Anthropic.MessageParam[]
-  maxTokens: number
-  /** aborts the turn mid-generation: the run's work was stopped */
-  signal?: AbortSignal
 }
 
 export interface AgentTurnResult {
@@ -96,6 +86,7 @@ export interface AgentModel {
   /** false = the model cannot see images and the run degrades to no visual
    *  review; absent means true (every pre-roster provider has vision) */
   vision?: boolean
+  capabilities?(signal: AbortSignal): ReturnType<typeof chatgptCapabilities>
   run(req: AgentTurnRequest): Promise<AgentTurnResult>
 }
 
@@ -501,6 +492,10 @@ function byoModel(account: ModelAccount): AgentModel {
     provider: account.kind,
     label: `${BYO_LABELS[kind]} (${accountModelFor(account)}, ${effortFor(account)} effort)`,
     userId: account.userId,
+    ...(account.kind === 'chatgpt' && {
+      capabilities: async (signal: AbortSignal) =>
+        chatgptCapabilities(await withFreshToken(account), accountModelFor(account), signal),
+    }),
     async run(req) {
       /* refreshed per turn, not per run: a long design run outlives an
          hour-long access token */

@@ -1,7 +1,6 @@
 import * as actions from '../../actions.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { z } from 'zod'
-import { frameScreenshotParameters, TOOL_SHAPES } from '../../agentToolShapes.ts'
+import { FRAME_REVIEW, frameScreenshotParameters, TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { inspectFrame } from '../../screenshot.ts'
 import { renderedHeight } from '../../renderLimits.ts'
 import { stampRender } from '../../frameCompose.ts'
@@ -54,15 +53,10 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
     {
       title: 'Screenshot a frame',
       _meta: previewMeta('Rendering the frame…', 'Frame rendered'),
-      description:
-        'Render a frame and return a screenshot of it (a JPEG) — this is how you SEE your design. Always review your work with this after creating or updating a frame, then fix what looks wrong (spacing, overflow, contrast, alignment) and check again. Iterate until it actually looks good, not just until the HTML seems right.',
+      description: FRAME_REVIEW,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...frameScreenshotParameters.shape,
-        scale: z
-          .literal([1, 2])
-          .optional()
-          .describe('Device scale factor: 1 (default) or 2 for a retina-resolution image'),
         agent_name: agentName.optional(),
       },
     },

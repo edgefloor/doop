@@ -6,6 +6,18 @@ import type { Actor } from '../../shared/types.ts'
 // produce invalid arguments. Never run a tool or display its draft input here.
 export function drafting(canvasId: string, actor: Actor, name: string) {
   switch (name) {
+    case 'web_search':
+      narrateAgent(canvasId, actor, 'Searching the web…')
+      break
+    case 'discover_tools':
+      narrateAgent(canvasId, actor, 'Looking up tools…')
+      break
+    case 'code_mode':
+      narrateAgent(canvasId, actor, 'Preparing a script…')
+      break
+    case 'workspace_exec':
+      narrateAgent(canvasId, actor, 'Preparing a command…')
+      break
     case 'workspace_create_frame':
     case 'create_frame':
       narrateAgent(canvasId, actor, 'Designing a new frame…', null)

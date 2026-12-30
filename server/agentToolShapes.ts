@@ -25,8 +25,10 @@ import { insightsInput, pagesInput } from './posthog/insights.ts'
 /** A tool's parameters by name: what MCP registers and the Orbit turns into an object schema. */
 export type ToolShape = Record<string, z.ZodType>
 
-/** get_frame_screenshot also takes a scale. The resident picks its own. */
+export const FRAME_REVIEW =
+  'Render a frame and return a screenshot of it (a JPEG) — this is how you SEE your design. Always review your work with this after creating or updating a frame, then fix what looks wrong (spacing, overflow, contrast, alignment) and check again. Iterate until it actually looks good, not just until the HTML seems right.'
 export const frameScreenshotParameters = z.object({
+  scale: z.literal([1, 2]).optional().describe('Device scale factor: 1 (default) or 2 for a retina-resolution image'),
   frame_id: z.string(),
   delay_ms: z
     .number()

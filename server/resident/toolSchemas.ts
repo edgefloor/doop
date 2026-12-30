@@ -5,7 +5,7 @@ import { inspectInstances } from '../agentPropertyEdits.ts'
 import { MAX_DECISION_CHARS } from '../../shared/designDecisions.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { FIT_ON } from '../frameFit.ts'
-import { CHUNK_HINT, DOCUMENT_HINT, LARGE_FRAME_HINT } from './frameHtml.ts'
+import { CHUNK_HINT, DOCUMENT_HINT } from './frameHtml.ts'
 import * as imageGen from '../imageGen.ts'
 import { frameListDescription, frameListParameters } from '../residentFrames.ts'
 import {
@@ -14,7 +14,13 @@ import {
   WEBSITE_DESCRIPTION,
   INSPIRATION_DESCRIPTION,
 } from '../guide.ts'
-import { frameScreenshotParameters, TOOL_SHAPES, type SharedToolName, type ToolShape } from '../agentToolShapes.ts'
+import {
+  FRAME_REVIEW,
+  frameScreenshotParameters,
+  TOOL_SHAPES,
+  type SharedToolName,
+  type ToolShape,
+} from '../agentToolShapes.ts'
 import { z } from 'zod'
 import { plainWording } from '../zodWording.ts'
 import { COMPONENT_TOOLS } from '../componentTools.ts'
@@ -262,7 +268,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'create_frame',
-    description: `Add a new frame for a new design only. Viewers see it immediately. ${DOCUMENT_HINT} ${LARGE_FRAME_HINT}`,
+    description: `Add a new frame for a new design only. Viewers see it immediately. ${DOCUMENT_HINT}`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.create_frame),
   },
   {
@@ -298,7 +304,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'set_frame_html',
-    description: `Replace an existing frame in one call. ${DOCUMENT_HINT} For larger documents, use the staged rewrite tools on the existing frame ID.`,
+    description: `Replace an existing frame in one call. ${DOCUMENT_HINT} If the output is interrupted, use the staged rewrite tools on the existing frame ID.`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_frame_html),
   },
   {
@@ -515,7 +521,8 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'screenshot_frame',
     description:
-      'Render a frame and SEE it as an image. Call this after every visual change to verify the feedback is actually addressed. It also shows a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).',
+      FRAME_REVIEW +
+      ' Large frames are scaled to fit. You can also inspect a frame on another accessible canvas using the ID from get_canvas.',
     input_schema: jsonSchemaOf(residentScreenshotParameters),
   },
   {

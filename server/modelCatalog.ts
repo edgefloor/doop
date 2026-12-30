@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { z } from 'zod'
-import { env } from './env.ts'
+import { CHATGPT_MODELS_ENDPOINT, CHATGPT_RESPONSES_ENDPOINT, env } from './env.ts'
 import type { BuiltinAccountKind, ModelAccount } from './modelAccounts.ts'
 import {
   ACCOUNT_KIND_LABELS,
@@ -160,7 +160,7 @@ const codexPage = z.object({
  *  account's plan unlocks, and says which models take images. The same
  *  reasoning-family filter applies: the transport always sends a reasoning
  *  block. The catalog's own order is kept; it carries no release date. */
-async function chatgptModels(account: ModelAccount, signal: AbortSignal): Promise<ModelOption[]> {
+async function chatgptCatalog(account: ModelAccount, signal: AbortSignal) {
   if (!account.accessToken) throw new CatalogAccessError()
   const url = new URL(env.CHATGPT_MODELS_URL)
   url.searchParams.set('client_version', env.CHATGPT_CODEX_CLIENT_VERSION)
@@ -177,6 +177,37 @@ async function chatgptModels(account: ModelAccount, signal: AbortSignal): Promis
     ),
   )
   return page.models
+}
+
+// Only the built-in Codex service supplies developer instructions for its
+// own models. A mirror can still advertise tools without gaining that trust.
+const modelMessages = z.object({ instructions_template: z.string().nullish() }).nullish()
+
+function modelInstructions(entry: z.infer<typeof codexPage>['models'][number]): string | undefined {
+  if (env.CHATGPT_MODELS_URL !== CHATGPT_MODELS_ENDPOINT || env.CHATGPT_RESPONSES_URL !== CHATGPT_RESPONSES_ENDPOINT)
+    return
+  const messages = modelMessages.safeParse(entry.model_messages)
+  if (!messages.success) return
+  // An explicit empty template suppresses the legacy field. Never truncate
+  // an oversized instruction or substitute variables from the canvas.
+  const template = messages.data?.instructions_template ?? entry.base_instructions
+  if (typeof template === 'string' && template.length <= 64 * 1024 && template.trim()) return template
+}
+
+export async function chatgptCapabilities(account: ModelAccount, model: string, signal: AbortSignal) {
+  const entry = (await chatgptCatalog(account, signal)).find((m) => m.slug === model)
+  const search = entry?.web_search_tool_type
+  const window = entry?.context_window
+  return {
+    modelInstructions: entry && modelInstructions(entry),
+    scriptOnly: entry?.tool_mode === 'code_mode_only',
+    webSearch: search === 'text' || search === 'text_and_image' ? search : undefined,
+    contextWindow: typeof window === 'number' && Number.isSafeInteger(window) && window > 0 ? window : undefined,
+  } as const
+}
+
+async function chatgptModels(account: ModelAccount, signal: AbortSignal): Promise<ModelOption[]> {
+  return (await chatgptCatalog(account, signal))
     .filter(
       (model) =>
         (model.visibility ?? 'list') === 'list' &&

@@ -13,6 +13,8 @@ The composer and Settings group connections by who runs the conversation.
 
 Choose a connection in the composer before sending. The selection applies to that task and its feedback. Comments and automations use the Settings default. A task queued for a disconnected desktop agent waits for that connection. The operator-managed Gemini cloud pilot always runs Gemini CLI.
 
+With a ChatGPT subscription, native Orbit automatically loads the selected model’s base instructions from the built-in Codex service. Tondo supplies the canvas role, rules and available tools separately. If the profile is unavailable, Orbit keeps your chosen model and reasoning effort and proceeds with Tondo’s instructions. See [model capabilities](architecture/orbit-sandboxes.md#model-capabilities) for endpoint overrides and recovery.
+
 On a single-operator self-host, you can [enable direct host tools](self-hosting.md#direct-host-tools-for-orbit) for one account. Native Orbit can then run scripts, inspect local or LAN pages in Chromium and reuse working files across replies.
 
 ## Start a task with Orbit
@@ -109,11 +111,17 @@ Results show up to 20 matches, newest first. Compare the upload time, source can
 
 Only files on this canvas include a URL for use in HTML. To use an image from elsewhere, pass its ID and scope to `copy_image_to_canvas` and use the returned URL. MCP also requires the destination `canvas_id` and your `agent_name` for the copy. The copy is visible to people on the destination canvas and counts against its upload limits. The original stays in place. Listing and reading never create copies.
 
+## Tool discovery
+
+Native Orbit starts with a small set of tools and a list of the other names available to this run. It calls `discover_tools` with exact names or a keyword search to load direct tool definitions on the next turn. It can rediscover them after context compaction. Provider-hosted search, desktop agents and external MCP clients keep their own tool interfaces.
+
 ## Self-hosted Code Mode
 
-Set `TONDO_ORBIT_CODE_MODE=true` in the server environment and restart Tondo to let API models combine reads and edits in a local QuickJS worker. Docker Compose passes this setting through. For example, Orbit can find frames with a particular heading, update the matching HTML and check the results. Each edit takes effect individually, including when a later call fails.
+Set `TONDO_ORBIT_CODE_MODE=true` in the server environment and restart Tondo to let Orbit combine calls in a local QuickJS worker. Docker Compose passes this setting through. Code Mode is off by default. Models that request Code Mode only start with a smaller set of direct tools. Scripts use `ALL_TOOLS` and `await api("name")` to discover their own available operations.
 
-Code Mode is off by default in Tondo. Direct tools remain available, including screenshots, imports and completion. Desktop and cloud harnesses keep their own tool loops. See the [Orbit package](../packages/orbit/README.md) for standalone operation, execution limits and the session API.
+For example, one script can create a frame, read its ID and capture the saved frame. The model receives the actual image alongside the script result. On an [authorized host run](self-hosting.md#direct-host-tools-for-orbit), the same script can also run commands and inspect files through the workspace tools. Enabling Code Mode alone gives no host access.
+
+Each edit takes effect individually. If a program fails, its edits remain and Orbit requires a fresh check for discarded captures. Approval, paid image generation, website import and task completion require direct calls. See [execution limits](architecture/orbit-sandboxes.md#tool-discovery-and-scripts) and the [standalone Orbit package](../packages/orbit/README.md).
 
 ## Course reference runs
 

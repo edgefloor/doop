@@ -260,6 +260,76 @@ describe('OpenAI API-key transport', () => {
   }
   const account = { userId: 'u', kind: 'openai-key' as const, apiKey: 'sk-test', enabled: true, connectedAt: 0 }
 
+  it('uses the selected subscription model’s live capabilities and carries hosted searches across tool turns', async () => {
+    const target = await orbitModel({
+      ...account,
+      kind: 'chatgpt',
+      model: 'gpt-6.3-astra',
+      effort: 'high',
+      accessToken: 'test',
+      refreshToken: 'test',
+      expiresAt: Date.now() + 3600000,
+    })
+    if (!target?.capabilities) throw new Error('Missing subscription model capabilities')
+    const requests: { tools: unknown[]; input: unknown[] }[] = []
+    const search = {
+      type: 'web_search_call',
+      id: 'ws',
+      status: 'completed',
+      action: { type: 'search', query: 'example' },
+    }
+    const started: string[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (String(url).includes('/models?'))
+        return Response.json({
+          models: [
+            { slug: 'other', web_search_tool_type: 'text' },
+            {
+              slug: 'gpt-6.3-astra',
+              web_search_tool_type: 'text_and_image',
+              context_window: 272000,
+              tool_mode: 'code_mode_only',
+            },
+          ],
+        })
+      requests.push(JSON.parse(String(init.body)))
+      if (requests.length === 4) return done()
+      const output =
+        requests.length === 1
+          ? [search]
+          : [{ type: 'message', phase: 'final_answer', content: [{ type: 'output_text', text: 'Done' }] }]
+      const events = [
+        ...output.flatMap((item) => ['added', 'done'].map((step) => ({ type: 'response.output_item.' + step, item }))),
+        { type: 'response.completed', response: { status: 'completed' } },
+      ]
+      return new Response(events.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join(''))
+    })
+    const caps = await target.capabilities(new AbortController().signal)
+    expect(caps).toEqual({ webSearch: 'text_and_image', contextWindow: 272000, scriptOnly: true })
+    const result = await runSession({
+      prompt: 'Check the source',
+      model: (req) =>
+        target.run({
+          ...req,
+          system: [],
+          maxTokens: 16000,
+          webSearch: caps.webSearch,
+          onToolStart: (name) => started.push(name),
+        }),
+    })
+    expect(result.text).toBe('Done')
+    expect(requests[0]?.tools).toEqual([
+      { type: 'web_search', external_web_access: true, search_content_types: ['text', 'image'] },
+    ])
+    expect(requests[1]?.input.at(-1)).toEqual(search)
+    expect(started).toEqual(['web_search'])
+    expect(JSON.stringify(result.history)).not.toContain('web_search_call')
+    await target.run({ ...turn, system: [] })
+    expect(requests.at(-1)?.tools).toEqual([])
+    await new ResponsesSession().run(account, { ...turn, webSearch: 'text' })
+    expect(requests.at(-1)?.tools).toEqual([])
+  })
+
   it('caches the developer prefix on Astra and keeps the next tool turn append-only', async () => {
     const bodies: { input: unknown[] }[] = []
     vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
@@ -623,6 +693,21 @@ describe('Codex-backend SSE stream', () => {
     )
     expect(seen).toEqual(['Checking', 'Checking sizes'])
     expect(fromResponse(body).content).toEqual([{ type: 'text', text: 'Ready' }])
+  })
+
+  it('releases the response stream as soon as the terminal event arrives', async () => {
+    const cancel = vi.fn()
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode('data: {"type":"response.completed","response":{"status":"completed"}}\n\n'),
+        )
+      },
+      cancel,
+    })
+    expect(await _internal.readEventStream(new Response(stream))).toMatchObject({ status: 'completed' })
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(stream.locked).toBe(false)
   })
 
   it('announces only the incoming tool name while the document is still being written', async () => {

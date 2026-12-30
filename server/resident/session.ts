@@ -16,73 +16,11 @@ import { openRun } from './liveRun.ts'
 import { compact } from './compact.ts'
 import { PARALLEL_READS } from './toolReads.ts'
 import { conversation } from './conversation.ts'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
-import type { CodeMode } from '../../packages/orbit/index.ts'
+import { IMAGE_BUDGET, toolRegistry } from './toolRegistry.ts'
 import type { Actor, AgentTask, TaskFeedback } from '../../shared/types.ts'
 import * as actions from '../actions.ts'
-
-// Keep screenshots, completion, approvals, paid generation and imports on the
-// direct path. Each permitted script call goes through the same dispatcher.
-const SCRIPT_TOOLS = new Set([
-  'list_files',
-  'read_file',
-  'copy_image_to_canvas',
-  'list_fonts',
-  'get_frame_images',
-  'create_frame',
-  'edit_frame_html',
-  'set_frame_html',
-  'update_frame',
-  'create_canvas_page',
-  'set_page_background',
-  'export_frame',
-  'set_prototype_start',
-  'create_tokens',
-  'set_tokens',
-  'set_token_themes',
-  'get_component',
-  'create_component',
-  'create_components',
-  'update_component',
-  'update_instances',
-  'list_frames',
-  'get_canvas',
-  'get_frame_html',
-  'inspect_frame',
-  'get_tokens',
-  'list_components',
-  'list_guidelines',
-  'get_guidelines',
-  'get_prototype',
-])
-
-export function canvasCodeMode(
-  tools: readonly Anthropic.Tool[],
-  execute: (block: Anthropic.ToolUseBlockParam) => Promise<Anthropic.ToolResultBlockParam>,
-): CodeMode {
-  const granted = tools.filter((tool) => SCRIPT_TOOLS.has(tool.name))
-  return {
-    tools: granted,
-    async execute(name, input, signal) {
-      if (!granted.some((tool) => tool.name === name)) throw new Error('Tool unavailable in Code Mode.')
-      if (!input || typeof input !== 'object' || Array.isArray(input))
-        throw new Error('Expected tool arguments as an object.')
-      if (name === 'list_frames' && 'previews' in input && input.previews)
-        throw new Error('Use list_frames directly for visual previews.')
-      signal.throwIfAborted()
-      const result = await execute({ type: 'tool_use', id: randomUUID(), name, input })
-      const content = result.content
-      if (typeof content !== 'string') throw new Error('Use the direct tool for this result.')
-      if (result.is_error) throw new Error(content)
-      try {
-        return JSON.parse(content)
-      } catch {
-        return content
-      }
-    },
-  }
-}
 
 /* A run on the person's own connection has no turn limit: a cap of 60 stopped
    runs that had written up to 34 frames mid-work. What stops one that never
@@ -125,7 +63,7 @@ export interface OrbitTask {
   abort: AbortController
   missingWork(): boolean
   connectionErrors: WeakSet<object>
-  execute(block: Anthropic.ToolUseBlockParam, fromWorkspace?: boolean): Promise<Anthropic.ToolResultBlockParam>
+  execute(block: Anthropic.ToolUseBlockParam, notify?: (note: string) => void): Promise<Anthropic.ToolResultBlockParam>
 }
 
 /** Keyed API providers can reuse the common tools and instructions across
@@ -186,7 +124,6 @@ async function driveSession(
     cards,
     workText,
     system,
-    runTools,
     kickoff,
     runState,
     allowed,
@@ -194,7 +131,6 @@ async function driveSession(
     abort,
     missingWork,
     connectionErrors,
-    execute: direct,
   } = task
   let mutationNudgeSent = false
   let checkReminders = 0
@@ -222,12 +158,35 @@ async function driveSession(
   let interruptedStatus: string | undefined
   let importFailure: string | undefined
   if (live?.saved) actions.narrateAgent(canvasId, actor, 'Resuming saved work…')
-  const codeMode = env.TONDO_ORBIT_CODE_MODE ? canvasCodeMode(runTools, direct) : undefined
-  if (codeMode)
-    system.push({
-      text: 'Use code_mode to combine canvas reads and edits, including list_files and read_file for canvas, account or workspace files. Use copy_image_to_canvas before placing an image from elsewhere. Await each operation. Edits take effect immediately, even if the script later fails. Check the current state before retrying. Verify changed designs with the direct screenshot tools.',
-      cache: true,
-    })
+  // Resolve once per attempt, including recovery. A profile describes the
+  // model, never the caller's authority to use host or provider tools.
+  const capabilities = await target
+    .capabilities?.(AbortSignal.any([abort.signal, AbortSignal.timeout(2500)]))
+    .catch(() => undefined)
+  const modelInstructions = capabilities?.modelInstructions
+  if (target.capabilities) {
+    // Distinguish changed profiles from a failed lookup without logging the prompt.
+    const profile = modelInstructions
+      ? createHash('sha256').update(modelInstructions).digest('hex').slice(0, 12)
+      : capabilities
+        ? 'none'
+        : 'unavailable'
+    console.log(`[resident] profile canvas=${canvasId} provider=${target.provider} modelInstructions=${profile}`)
+  }
+  const registry = toolRegistry(task, workspace, env.TONDO_ORBIT_CODE_MODE, capabilities?.scriptOnly)
+  const runtime = modelInstructions
+    ? [
+        {
+          text:
+            'You are Orbit in Tondo. These runtime and canvas instructions take precedence over the model defaults. ' +
+            'Use only tools and skills supplied in this run. The model defaults confer no permissions. ' +
+            (workspace
+              ? 'The workspace tools operate in this conversation’s directory on the Tondo host.'
+              : 'This run has no host workspace or shell.'),
+        },
+      ]
+    : []
+  const contextWindow = capabilities?.contextWindow
   return runSession<Anthropic.ToolResultBlockParam['content']>({
     prompt: kickoff,
     resume: live?.saved?.history,
@@ -246,42 +205,64 @@ async function driveSession(
       ),
     promptWithHistory: task.kickoffWithHistory,
     session: thread && conversation(thread),
-    tools: workspace ? [...runTools, ...workspace.tools] : runTools,
-    toolHistoryLimit: { textBytes: 256 * 1024, imageBytes: 8 * 1024 * 1024 },
+    tools: registry.tools,
+    contextWindow,
+    // Keep an independent byte ceiling, even for models with long windows.
+    toolHistoryLimit: {
+      textBytes: contextWindow ? Math.min(contextWindow * 2, 1024 * 1024) : 256 * 1024,
+      imageBytes: IMAGE_BUDGET,
+    },
     maxTurns: maxTurns - (live?.saved?.turns ?? 0),
     deadline,
     signal: abort.signal,
-    codeMode,
+    codeMode: registry.codeMode,
     model: async ({ messages, tools, signal, cacheKey, historyTrimmed }) => {
       if (canceled()) abort.abort()
       signal.throwIfAborted()
       importFailure = undefined
       const started = Date.now()
-      return runModel({
-        onCommentary: live?.activity.turn(signal),
-        onToolStart(name) {
-          if (!signal.aborted && !canceled()) drafting(canvasId, actor, name)
-        },
-        cacheKey: group ?? cacheKey,
-        maxTokens: 16000,
-        system: [
-          ...system,
-          ...noVisionBlock,
-          ...(historyTrimmed
-            ? [
-                {
-                  text: 'Earlier tool exchanges were omitted for space. Their side effects still apply. Check current canvas state before repeating an operation.',
-                },
-              ]
-            : []),
-        ],
-        tools,
-        messages,
-        signal,
-      }).then((response) => {
+      const commentary = live?.activity.turn(signal)
+      const pending =
+        live &&
+        setTimeout(() => {
+          if (!signal.aborted && !canceled()) actions.narrateAgent(canvasId, actor, 'Waiting for the model…')
+        }, 8000)
+      try {
+        return await runModel({
+          modelInstructions,
+          webSearch: workspace && capabilities?.webSearch,
+          onCommentary:
+            commentary &&
+            ((id, text) => {
+              clearTimeout(pending)
+              commentary(id, text)
+            }),
+          onToolStart(name) {
+            clearTimeout(pending)
+            if (!signal.aborted && !canceled()) drafting(canvasId, actor, name)
+          },
+          cacheKey: group ?? cacheKey,
+          maxTokens: 16000,
+          system: [
+            ...runtime,
+            ...system,
+            ...noVisionBlock,
+            ...(historyTrimmed
+              ? [
+                  {
+                    text: 'Earlier tool exchanges were omitted for space. Their side effects still apply. Check current canvas state before repeating an operation.',
+                  },
+                ]
+              : []),
+          ],
+          tools: registry.visible?.(tools, messages) ?? tools,
+          messages,
+          signal,
+        })
+      } finally {
+        clearTimeout(pending)
         console.log(`[resident] model canvas=${canvasId} durationMs=${Date.now() - started}`)
-        return response
-      })
+      }
     },
     async onTurn(response, turn) {
       if (interruptedStatus !== undefined) {
@@ -314,18 +295,11 @@ async function driveSession(
         return 'The website import must be inspected before any design changes. Continue on the next turn by calling screenshot_frame on the imported source.'
     },
     async execute(block, signal) {
-      runState.signal = signal
-      const frameId = (block.input as { frame_id?: unknown } | null)?.frame_id
-      const started = Date.now()
-      const answer = workspace?.has(block.name) ? await workspace.execute(block, signal) : await direct(block)
-      const frame = typeof frameId === 'string' && /^[\w-]{1,100}$/.test(frameId) ? ` frame=${frameId}` : ''
-      console.log(
-        `[resident] tool canvas=${canvasId} name=${block.name}${frame} outcome=${answer.is_error ? 'error' : 'ok'} durationMs=${Date.now() - started}`,
-      )
-      if (block.name === 'import_webpage' && answer.is_error && !runState.blockedWebsites.has(websiteOf(block)))
+      const result = await registry.execute(block, signal)
+      if (block.name === 'import_webpage' && result.is_error && !runState.blockedWebsites.has(websiteOf(block)))
         importFailure =
           'The website import failed. Correct the tool error and retry the import before making design changes.'
-      return answer
+      return result
     },
     followUp(response) {
       if (response.stop_reason === 'max_tokens' && !outputLimitNudgeSent) {

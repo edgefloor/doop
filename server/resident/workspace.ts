@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import { stat } from 'node:fs/promises'
 import { RecoveryError } from '../orbit/recovery.ts'
 import sharp from 'sharp'
@@ -10,6 +11,8 @@ import { narrateAgent } from '../actions.ts'
 import { TOOL_SHAPES } from '../agentToolShapes.ts'
 import { readFileBytes } from '../canvasFiles.ts'
 import { uploadImage } from '../agentAssets.ts'
+import { addCanvasFont, uploadedFontResult } from '../canvasFontUpload.ts'
+import { MAX_FONT_BYTES } from '../../shared/fonts.ts'
 import { takeUploadSlot } from '../mcp/rateLimits.ts'
 import { uploadCap } from '../entitlements.ts'
 import { findBrowserPath } from '../screenshot.ts'
@@ -39,7 +42,11 @@ export const browserOptions = z.object({
 })
 
 type Reply = Anthropic.ToolResultBlockParam
-type WorkspaceCall = (call: Anthropic.ToolUseBlockParam, signal: AbortSignal) => Promise<Reply['content']>
+type WorkspaceCall = (
+  call: Anthropic.ToolUseBlockParam,
+  signal: AbortSignal,
+  notify?: (note: string) => void,
+) => Promise<Reply['content']>
 export type WorkspaceTools = ReturnType<typeof workspaceTools>
 
 export function workspaceTools(task: OrbitTask, user: string, root: string) {
@@ -74,24 +81,20 @@ export function workspaceTools(task: OrbitTask, user: string, root: string) {
     tools.push({ name, description, input_schema: jsonSchemaOf(schema) })
     calls.set(name, (block, signal) => run(schema.parse(block.input), signal))
   }
-  function processResult(result: Awaited<ReturnType<HostWorkspace['poll']>>) {
-    if (!result.running && result.exitCode !== 0) throw new Error(JSON.stringify(result))
-    return JSON.stringify(result)
-  }
   tool(
     'workspace_exec',
-    'Run a shell command directly on the operator’s server with its filesystem and network access. The working directory persists across replies. Processes end with the run. Node require can load puppeteer-core and sharp. Use workspace_process for long commands. Output is the combined tail and a workspace log path.',
+    'Run a shell command directly on the operator’s server with its filesystem and network access. The working directory persists across replies. Processes end with the run. Node require can load puppeteer-core and sharp. Use workspace_process for long commands. Returns combined output, exitCode, signal and a log path. Only poll an ID while running is true.',
     z.object({
       command: z.string().min(1).max(64000),
       wait_ms,
       stdin_open: z.boolean().optional(),
     }),
     async ({ command, wait_ms, stdin_open }, signal) =>
-      processResult(await workspace.exec(command, wait_ms ?? 10000, !!stdin_open, signal)),
+      JSON.stringify(await workspace.exec(command, wait_ms ?? 10000, !!stdin_open, signal)),
   )
   tool(
     'workspace_process',
-    'Get more output from a running command, write stdin, send EOF or terminate its process group.',
+    'Collect only new output since the previous poll of a running command, write stdin, send EOF or terminate its process group.',
     z.object({
       id: z.string(),
       wait_ms,
@@ -100,7 +103,7 @@ export function workspaceTools(task: OrbitTask, user: string, root: string) {
       stop: z.boolean().optional(),
     }),
     async ({ id, wait_ms, stdin, eof, stop }) =>
-      processResult(await workspace.poll(id, wait_ms ?? 10000, stdin, eof, stop)),
+      JSON.stringify(await workspace.poll(id, wait_ms ?? 10000, stdin, eof, stop)),
   )
   tool(
     'workspace_write',
@@ -167,13 +170,20 @@ export function workspaceTools(task: OrbitTask, user: string, root: string) {
   )
   tool(
     'workspace_upload',
-    'Upload a chosen workspace asset to this canvas and get its permanent public URL.',
-    file,
-    async ({ path }, signal) => {
-      const bytes = await workspace.read(path, uploadCap({ canvasId, userId: user }).bytes)
+    'Upload a workspace image to this canvas and get its public URL, or use kind=font to add one font face to the canvas font library and get its CSS family.',
+    file.extend({ kind: z.enum(['image', 'font']).optional() }),
+    async ({ path, kind }, signal) => {
+      const font = kind === 'font'
+      const required = font ? 'upload_font' : 'upload_asset'
+      if (!task.runTools.some((t) => t.name === required)) throw new Error('Tool unavailable for this run.')
+      const bytes = await workspace.read(path, font ? MAX_FONT_BYTES : uploadCap({ canvasId, userId: user }).bytes)
       await access(signal)
       const limited = takeUploadSlot(user)
       if (limited) throw new Error(limited)
+      if (font) {
+        const face = await addCanvasFont(canvasId, { id: user, name: actor.name }, bytes, basename(path))
+        return JSON.stringify(uploadedFontResult(face))
+      }
       const result = await uploadImage(canvasId, user, actor.name, { bytes })
       if (!result.ok) throw new Error(result.error)
       runState.importedImages.add(result.data.asset_id)
@@ -205,7 +215,7 @@ export function workspaceTools(task: OrbitTask, user: string, root: string) {
         ' characters), then check the actual frame with screenshot_frame.',
       input_schema: jsonSchemaOf(schema),
     })
-    calls.set(alias, async (block, signal) => {
+    calls.set(alias, async (block, signal, notify) => {
       // A malformed path or unreadable file is still an attempted frame edit.
       // The canvas dispatcher clears this target only on a successful write.
       delete runState.noChange
@@ -213,7 +223,7 @@ export function workspaceTools(task: OrbitTask, user: string, root: string) {
       const { path, ...input } = schema.parse(block.input)
       const html = (await workspace.read(path, 4 * MAX_REWRITE_CHARS)).toString()
       await access(signal)
-      const out = await task.execute({ ...block, name, input: { ...input, html } }, true)
+      const out = await task.execute({ ...block, name, input: { ...input, html } }, notify)
       if (out.is_error) throw new Error(String(out.content))
       return out.content
     })
@@ -231,9 +241,12 @@ export function workspaceTools(task: OrbitTask, user: string, root: string) {
     get pendingProcesses() {
       return workspace.pendingProcesses
     },
-    has: (name: string) => calls.has(name),
     close: () => workspace.close(),
-    async execute(block: Anthropic.ToolUseBlockParam, signal: AbortSignal): Promise<Reply> {
+    async execute(
+      block: Anthropic.ToolUseBlockParam,
+      signal: AbortSignal,
+      notify?: (note: string) => void,
+    ): Promise<Reply> {
       const result = { type: 'tool_result' as const, tool_use_id: block.id }
       try {
         if (runState.noChange?.answer) throw new Error('Already answered without changes.')
@@ -244,7 +257,7 @@ export function workspaceTools(task: OrbitTask, user: string, root: string) {
           await access(signal)
         }
         showOperation(canvasId, actor, block.name, undefined, runState.importedImages.size)
-        return { ...result, content: await calls.get(block.name)!(block, signal) }
+        return { ...result, content: await calls.get(block.name)!(block, signal, notify) }
       } catch (err) {
         return { ...result, is_error: true, content: err instanceof Error ? err.message : 'Workspace operation failed' }
       }

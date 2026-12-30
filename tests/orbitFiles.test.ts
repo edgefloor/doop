@@ -426,7 +426,7 @@ it('finds, inspects and copies a matching image over MCP', async ({ onTestFinish
 it('offers the same filtered selection to Orbit directly and through Code Mode discovery, read and copy', async () => {
   const { RESIDENT_TOOLS, execTool, newRunState } = await import('../server/resident.ts')
   const { resolveActor } = await import('../server/actions.ts')
-  const { canvasCodeMode } = await import('../server/resident/session.ts')
+  const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
   const { runCode } = await import('../packages/orbit/src/code.ts')
   await seedLibrary()
   const actor = resolveActor({ name: 'Orbit', kind: 'agent' })
@@ -445,7 +445,11 @@ it('offers the same filtered selection to Orbit directly and through Code Mode d
   const listed = JSON.parse(String(direct.content)).files
   expect(listed).toMatchObject([{ id: 'art' }])
   expect(listed[0]).not.toHaveProperty('url')
-  const mode = canvasCodeMode(RESIDENT_TOOLS, execute)
+  const mode = toolRegistry(
+    { runTools: RESIDENT_TOOLS, execute, runState: state, canvasId: 'here' },
+    undefined,
+    true,
+  ).codeMode!
   const code = `
     const signature = await api('list_files')
     const filters = ${JSON.stringify(filters)}
@@ -456,6 +460,7 @@ it('offers the same filtered selection to Orbit directly and through Code Mode d
     return {signature, files, data, copy}
   `
   const { output } = await runCode(mode, { code }, {}, new AbortController().signal)
+  if (typeof output.content !== 'string') throw Error('Expected text')
   expect(output.is_error, output.content).toBeFalsy()
   const { signature, files, data, copy } = JSON.parse(output.content)
   for (const field of Object.keys(filters)) expect(signature).toContain(field)

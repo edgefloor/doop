@@ -141,6 +141,38 @@ it('uses a real WASM worker for scoped discovery, nested reads and persisted scr
   expect(fresh.history.messages.at(-1)).toMatchObject({ content: [{ content: 'null' }] })
 })
 
+it('exposes only the script grant and preserves printed output alongside a returned result', async () => {
+  const result = await runAgent({
+    prompt: 'check',
+    tools: [{ ...tool, name: 'direct_only' }],
+    execute: vi.fn(),
+    codeMode: mode,
+    maxTurns: 1,
+    model: async ({ tools }) => {
+      const description = tools.find((t) => t.name === 'code_mode')?.description
+      expect(description).toContain('lookup')
+      expect(description).not.toContain('direct_only')
+      return code("text('ready'); console.log('detail'); return await tools.lookup({id:'a'})")
+    },
+  })
+  expect(result.history.messages.at(-1)).toMatchObject({
+    content: [{ content: JSON.stringify({ result: { id: 'a' }, output: ['ready', 'detail'] }) }],
+  })
+})
+
+it('keeps printed diagnostics when a script throws and discards its pending store writes', async () => {
+  const result = await runAgent({
+    prompt: 'check',
+    codeMode: mode,
+    maxTurns: 1,
+    model: async () => code("store('lost', true); text('found record 14'); throw Error('cannot edit')"),
+  })
+  expect(result.history.store).toBeUndefined()
+  expect(result.history.messages.at(-1)).toMatchObject({
+    content: [{ is_error: true, content: expect.stringMatching(/cannot edit[\s\S]*found record 14/) }],
+  })
+})
+
 it('limits host calls, drops failed scratch writes and reports a timeout back to the model', async () => {
   const execute = vi.fn(mode.execute)
   const result = await runAgent({
@@ -521,6 +553,32 @@ it('uses a tool-free summary request without thinking blocks or pixels and falls
   expect(JSON.stringify(run.mock.calls)).not.toContain('private')
   run.mockRejectedValueOnce(new Error('unavailable'))
   expect(await compact('Previous', history, signal, run)).toContain('created frame hero')
+})
+
+it('uses provider token pressure including cached input before the local byte cap', async () => {
+  const compact = vi.fn(async () => 'saved result')
+  const result = await runAgent({
+    prompt: 'Original',
+    tools: [tool],
+    contextWindow: 10000,
+    toolHistoryLimit: { textBytes: 64000, imageBytes: 4096 },
+    compact,
+    execute: async () => ({ content: 'ok' }),
+    model: async ({ turn }) =>
+      turn < 3
+        ? {
+            ...calls(lookup('call-' + turn)),
+            usage: {
+              inputTokens: turn === 1 ? 200 : 8300,
+              outputTokens: 300,
+              cachedInputTokens: turn === 1 ? 0 : 8100,
+            },
+          }
+        : answer('Done'),
+  })
+  expect(compact).toHaveBeenCalledOnce()
+  expect(result.history.retiredCallIds).toEqual(['call-1'])
+  expect(result.history.messages.at(-2)?.content).toMatchObject([{ tool_use_id: 'call-2' }])
 })
 
 it('compacts after a provider context refusal without replaying successful tools', async () => {

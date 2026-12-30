@@ -12,8 +12,21 @@ const pg = await migratedPglite()
 const db = drizzle(pg, { schema })
 vi.mock('../server/db/index.ts', () => ({ db }))
 const run = vi.fn<AgentModel['run']>()
+const profile = (modelInstructions?: string) => ({
+  modelInstructions,
+  scriptOnly: false,
+  contextWindow: undefined,
+  webSearch: undefined,
+})
+const capabilities = vi.fn<NonNullable<AgentModel['capabilities']>>(async () => profile())
 vi.mock('../server/taskRunner.ts', () => ({
-  pickRunner: async (userId: string): Promise<AgentModel> => ({ provider: 'chatgpt', label: 'Fake', userId, run }),
+  pickRunner: async (userId: string): Promise<AgentModel> => ({
+    provider: 'chatgpt',
+    label: 'Fake',
+    userId,
+    run,
+    capabilities,
+  }),
 }))
 
 const actions = await import('../server/actions.ts')
@@ -277,6 +290,7 @@ it('recovers the exact tool exchange from Postgres after eviction and pauses amb
   const { onFeedback } = await import('../server/resident.ts')
   const { id, card } = await review()
   let during: typeof schema.feedback.$inferSelect | undefined
+  capabilities.mockResolvedValueOnce(profile('Initial model base'))
   run
     .mockReset()
     .mockResolvedValueOnce({
@@ -291,6 +305,8 @@ it('recovers the exact tool exchange from Postgres after eviction and pauses amb
   await vi.waitFor(() => expect(item.completedAt).toBeDefined(), { timeout: 5000 })
   expect(during!.orbitPhase).toBe('ready')
   expect(during!.orbitCheckpoint).toContain('look')
+  expect(run.mock.calls.map(([req]) => req.modelInstructions)).toEqual(['Initial model base', 'Initial model base'])
+  expect(during!.orbitCheckpoint).not.toContain('Initial model base')
   await settle()
   store.evictIdle(0)
   // Recreate the database at the instant the second request was in flight.
@@ -307,12 +323,14 @@ it('recovers the exact tool exchange from Postgres after eviction and pauses amb
   expect(rows.filter((r) => r.failedAt).length).toBe(2)
   expect(rows.find((r) => r.id === item.id)).toMatchObject({ deliveredAt: null, claimedBy: null, failedAt: null })
   run.mockReset().mockResolvedValueOnce(end('Recovered.'))
+  capabilities.mockResolvedValueOnce(profile('Current model base'))
   onFeedback(id)
   await vi.waitFor(
     async () => expect((await actions.feedback(id)).find((f) => f.id === item.id)?.reply).toBe('Recovered.'),
     { timeout: 5000 },
   )
   expect(run).toHaveBeenCalledTimes(1)
+  expect(run.mock.calls[0]![0].modelInstructions).toBe('Current model base')
   const messages = run.mock.calls[0]![0].messages
   expect(JSON.stringify(messages)).toContain('"tool_use_id":"look"')
   expect(messages.at(-1)?.content).toBe('Use the compact version')

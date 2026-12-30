@@ -58,7 +58,7 @@ export async function execTool(
   canvasId: string,
   actor: ReturnType<typeof actions.resolveActor>,
   runState: RunState,
-  fromWorkspace = false,
+  notify?: (note: string) => void,
 ): Promise<Anthropic.ToolResultBlockParam> {
   const checked = checkedInput(given.name, given.input)
   const block = checked.ok ? { ...given, input: checked.input } : given
@@ -109,7 +109,7 @@ export async function execTool(
           block.name,
           () =>
             runOperation(`resident ${block.name}`, canvasId, () =>
-              runResidentTool(canvasId, block, actor, runState, input, elsewhere, ok, fail, fromWorkspace),
+              runResidentTool(canvasId, block, actor, runState, input, elsewhere, ok, fail, notify),
             ).catch((error: unknown) => {
               if (error instanceof WriteRefusedError || error instanceof RetryLaterError) return fail(error.message)
               throw error
@@ -122,7 +122,7 @@ export async function execTool(
   const toCheckAfter = uncheckedKey(uncheckedChanges(runState, canvasId))
   const result =
     !answered.is_error && toCheckAfter !== toCheckBefore
-      ? withNote(answered, stillToCheckOn(runState, canvasId))
+      ? withNote(answered, stillToCheckOn(runState, canvasId), notify)
       : answered
   if (
     toCheckBefore &&
@@ -150,7 +150,17 @@ export async function execTool(
 }
 
 /** A tool result with a line of text after what it answered. */
-function withNote(result: Anthropic.ToolResultBlockParam, note: string): Anthropic.ToolResultBlockParam {
+function withNote(
+  result: Anthropic.ToolResultBlockParam,
+  note: string,
+  notify?: (note: string) => void,
+): Anthropic.ToolResultBlockParam {
+  // Script consumers need a stable JSON value even when an edit adds a
+  // verification requirement. Send the reminder to the model separately.
+  if (notify) {
+    notify(note)
+    return result
+  }
   const content = result.content
   if (typeof content === 'string' || content === undefined)
     return { ...result, content: content ? `${content}\n${note}` : note }
@@ -179,7 +189,10 @@ export function bindCanvasTools(options: {
   canceled(): boolean
 }) {
   const names = new Set(options.tools.map((tool) => tool.name))
-  return async (block: Anthropic.ToolUseBlockParam, fromWorkspace = false): Promise<Anthropic.ToolResultBlockParam> => {
+  return async (
+    block: Anthropic.ToolUseBlockParam,
+    notify?: (note: string) => void,
+  ): Promise<Anthropic.ToolResultBlockParam> => {
     const fail = (content: string): Anthropic.ToolResultBlockParam => ({
       type: 'tool_result',
       tool_use_id: block.id,
@@ -188,7 +201,7 @@ export function bindCanvasTools(options: {
     })
     if (!names.has(block.name)) return fail('Tool unavailable for this run.')
     if (!(await options.allowed())) return fail('Canvas editor access required.')
-    if (options.canceled()) return fail('This task has been stopped.')
-    return execTool(block, options.canvasId, options.actor, options.runState, fromWorkspace)
+    if (options.canceled() || options.runState.signal?.aborted) return fail('This task has been stopped.')
+    return execTool(block, options.canvasId, options.actor, options.runState, notify)
   }
 }
