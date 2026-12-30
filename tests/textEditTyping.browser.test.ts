@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
-import { editingFrame, frameBarrier, pagePerTest } from './browser'
+import { editingFrame, frameBarrier, pagePerTest, waitForFrameZoom } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 
 /* A double-click on text opens it for editing with all of it selected, and
@@ -48,6 +48,8 @@ describe.skipIf(!findBrowserPath())('typing into text opened by a double-click',
       }
     })
     await openCanvasPage(page, [FRAME, SHAPE])
+    // Let the initial fit and its density transition finish before hit testing.
+    await waitForFrameZoom(page, 2)
   })
 
   /** the screen point of design point (dx, dy) in the frame named `name` */
@@ -105,10 +107,12 @@ describe.skipIf(!findBrowserPath())('typing into text opened by a double-click',
       const first = await textPoint('Card', box.left + 5, box.top + 10)
       const last = await textPoint('Card', box.right - 5, box.bottom - 10)
       const clip = { ...first, width: last.x - first.x, height: last.y - first.y }
-      const sample = async () =>
-        sharp(await page.screenshot({ clip }))
+      const sample = async () => {
+        await frameBarrier(page, 'iframe[title="Card"]')
+        return sharp(await page.screenshot({ clip }))
           .removeAlpha()
           .stats()
+      }
       const selected = await sample()
       expect(Math.max(...selected.channels.map((c) => c.stdev))).toBeGreaterThan(30)
       await page.keyboard.press('Escape')

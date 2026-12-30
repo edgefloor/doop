@@ -25,6 +25,7 @@ declare global {
       patchFrame: (id: string, patch: Partial<Frame>) => void
       /** the frame's HTML as the store holds it */
       frameHtml: (id: string) => string
+      frameIds: () => string[]
       /** the canvas tool in use */
       tool: () => string
       selectedIds: () => string[]
@@ -104,6 +105,6 @@ export async function showCanvasPage(
   await page.goto(fixtureUrl(`canvasPage.html${search}`))
   await page.waitForFunction(() => !!window.canvasPageHarness && !!document.querySelector('.stage'))
   await page.evaluate((frames, canvas) => window.canvasPageHarness.seed(frames, canvas), frames, canvas)
-  /* an empty canvas has no frame title to wait for: its Layers rail is what shows */
-  await page.waitForSelector(frames.length ? '[data-frame-title]' : '[data-slot="pages-panel"]')
+  /* Phone overviews can consist entirely of previews. */
+  await page.waitForSelector(frames.length ? '[data-frame-title], [data-frame-preview]' : '[data-slot="pages-panel"]')
 }

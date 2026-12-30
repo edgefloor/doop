@@ -218,5 +218,13 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
     const el = stage.current
     if (enabled && el) refresh(el.clientWidth, el.clientHeight)
   }, [enabled, stage, frames, mobile, selected, thread, recovering, streams])
-  return enabled ? shown : null
+  // Crossing into the phone layout enables windowing before the layout
+  // effect measures the stage. Preserve the active documents in that
+  // first commit too, or React destroys the open editor and its selection.
+  if (!enabled) return null
+  if ((!selected || shown.get(selected) === 'live') && (!thread || shown.get(thread) === 'live')) return shown
+  const pinned = new Map(shown)
+  if (selected) pinned.set(selected, 'live')
+  if (thread) pinned.set(thread, 'live')
+  return pinned
 }

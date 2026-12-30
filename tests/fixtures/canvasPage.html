@@ -39,6 +39,7 @@
         /* a frame changed as a peer's drag step or an agent's streamed chunk changes it */
         patchFrame: (id, patch) => useStore.getState().patchFrameLocal(id, patch),
         frameHtml: (id) => useStore.getState().canvas.frames.find((frame) => frame.id === id).html,
+        frameIds: () => useStore.getState().canvas.frames.map((frame) => frame.id),
         tool: () => useStore.getState().tool,
         selectedIds: () => useStore.getState().selectedIds,
         pan: (x) => {

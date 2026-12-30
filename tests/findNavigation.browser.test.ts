@@ -151,6 +151,7 @@ describe.skipIf(!findBrowserPath())('Find on a tall board', () => {
   it('taps a result directly through the phone sheet and reopens Layers at the chosen branch', async () => {
     await page.setViewport({ width: 375, height: 760, hasTouch: true, isMobile: true })
     await openCanvasPage(page, [frame], '?page=shop', { pages })
+    await page.waitForSelector('[data-frame-preview="products"]')
     await page.tap('[aria-label="Layers"]')
     await page.waitForSelector('[aria-label="Find"]', { visible: true })
     await page.locator('[aria-label="Find"]').click()
