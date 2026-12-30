@@ -15,7 +15,7 @@ struct ContentView: View {
             ServerSetup { selection in
                 if pendingLink?.serverOrigin != selection.origin.absoluteString { pendingLink = nil }
                 UserDefaults.standard.set(selection.origin.absoluteString, forKey: "serverOrigin")
-                server = selection
+                withAnimation(StudioMotion.fade) { server = selection }
             }
             .onOpenURL { url in
                 // A link may point to a canvas, but it cannot choose where credentials go.
@@ -86,7 +86,7 @@ private struct ServerSetup: View {
                             .foregroundStyle(Color(uiColor: .systemBackground))
                             .background(ComposerColors.action, in: RoundedRectangle(cornerRadius: 16))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                     .accessibilityIdentifier("setup.continue")
                 }
                 .padding(24)
@@ -113,7 +113,7 @@ private struct ConnectedWorkspace: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        Group {
+        ZStack {
             if app.loading {
                 VStack(spacing: 20) { TondoWordmark(); ProgressView("Opening your workspace…") }
             } else if app.user == nil {
@@ -122,6 +122,8 @@ private struct ConnectedWorkspace: View {
                 LibraryView(app: app, settings: $settings, pendingLink: $pendingLink)
             }
         }
+        .animation(StudioMotion.fade, value: app.loading)
+        .animation(StudioMotion.fade, value: app.user == nil)
         .tint(.primary)
         .onOpenURL { url in
             guard let link = CanvasLink.parse(url), link.serverOrigin == app.client.server.origin.absoluteString else { return }
@@ -160,6 +162,7 @@ private struct SignInView: View {
     /// The raw nonce behind the Apple request in flight; its hash is in the identity token.
     @State private var appleNonce = ""
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Field { case name, email, password }
     @FocusState private var focused: Field?
@@ -226,7 +229,7 @@ private struct SignInView: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                             .frame(minHeight: 44).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudioPressStyle())
                         .disabled(submitting)
                         .accessibilityLabel("Server settings")
                         .accessibilityValue(app.client.server.origin.absoluteString)
@@ -263,7 +266,7 @@ private struct SignInView: View {
                                     .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
                                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                                 .disabled(submitting)
                                 .accessibilityIdentifier("login.\(provider.rawValue)")
                             }
@@ -308,11 +311,11 @@ private struct SignInView: View {
                         .background(Color.primary, in: RoundedRectangle(cornerRadius: 15))
                         .opacity(canSubmit || submitting ? 1 : 0.55)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                     .disabled(!canSubmit)
                     .accessibilityIdentifier("login.submit")
                     Button(registering ? "Already have an account? Sign in" : "New to Tondo? Create an account") {
-                        registering.toggle()
+                        withAnimation(reduceMotion ? nil : StudioMotion.fade) { registering.toggle() }
                         error = nil
                         focused = registering ? .name : .email
                     }
@@ -366,6 +369,9 @@ private struct LibraryView: View {
     // Searches open as compact results without changing the saved browsing view.
     @State private var searchListMode = true
     @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Namespace private var tabSelection
     @State private var showingAgents = false
     @State private var agentDraft = AgentDraft()
     @FocusState private var writingTask: Bool
@@ -408,20 +414,29 @@ private struct LibraryView: View {
                 HStack(spacing: 0) {
                     if wide && !sidebarHidden { sidebar }
                     VStack(spacing: 0) {
-                        if (!searching || wide) && (!writingTask || wide) { libraryHeader(wide: wide) }
-                        if showingAgents {
-                            WorkingAgentsView(client: app.client, draft: $agentDraft, writing: $writingTask,
-                                              createCanvas: { title = ""; creating = true }) { canvas in
-                                path.append(CanvasDestination(canvas))
-                            }
-                            .analyticsScreen("Agents")
-                        } else {
-                            library(wide: wide)
+                        if (!searching || wide) && (!writingTask || wide) {
+                            libraryHeader(wide: wide)
+                                .animation(StudioMotion.fade, value: showingAgents)
                         }
+                        ZStack {
+                            if showingAgents {
+                                WorkingAgentsView(client: app.client, draft: $agentDraft, writing: $writingTask,
+                                                  createCanvas: { title = ""; creating = true }, openCanvas: pushCanvas)
+                                    .analyticsScreen("Agents")
+                            } else {
+                                library(wide: wide)
+                            }
+                        }
+                        .animation(StudioMotion.fade, value: showingAgents)
+                        .animation(StudioMotion.fade, value: libraryID)
                         if !wide && !writingTask {
-                            if searching {
-                                librarySearchBar.padding(.horizontal, 18).padding(.vertical, 8)
-                            } else { libraryDock }
+                            ZStack {
+                                if searching {
+                                    librarySearchBar.padding(.horizontal, 18).padding(.vertical, 8)
+                                        .transition(StudioMotion.panel(reduceMotion: reduceMotion))
+                                } else { libraryDock }
+                            }
+                            .animation(StudioMotion.fade, value: searching)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -436,7 +451,7 @@ private struct LibraryView: View {
                 // -openCanvas <id> jumps straight to a canvas (simulator automation).
                 if !openedLaunchCanvas, path.isEmpty, let id = UserDefaults.standard.string(forKey: "openCanvas"), let canvas = app.canvases.first(where: { $0.id == id }) {
                     openedLaunchCanvas = true
-                    path.append(CanvasDestination(canvas))
+                    pushCanvas(canvas)
                 }
                 #endif
             }
@@ -480,7 +495,7 @@ private struct LibraryView: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain).accessibilityLabel("Account and settings")
+        .buttonStyle(StudioPressStyle()).accessibilityLabel("Account and settings")
     }
 
     private var newCanvas: some View {
@@ -495,7 +510,7 @@ private struct LibraryView: View {
             .foregroundStyle(Color(uiColor: .systemBackground))
             .background(ComposerColors.action, in: Capsule())
         }
-        .buttonStyle(.plain).disabled(busy)
+        .buttonStyle(StudioPressStyle()).disabled(busy)
         .accessibilityLabel("New canvas")
         .keyboardShortcut("n", modifiers: .command)
     }
@@ -503,7 +518,7 @@ private struct LibraryView: View {
     private func libraryHeader(wide: Bool) -> some View {
         HStack(spacing: 10) {
             if wide {
-                Button { sidebarHidden.toggle() } label: {
+                Button { withAnimation(reduceMotion ? nil : StudioMotion.fade) { sidebarHidden.toggle() } } label: {
                     Image(systemName: "sidebar.left").frame(width: 44, height: 44)
                 }.accessibilityLabel(sidebarHidden ? "Show sidebar" : "Hide sidebar")
                 if !showingAgents {
@@ -552,7 +567,10 @@ private struct LibraryView: View {
             .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
             .background(selected ? ComposerColors.action : .clear, in: RoundedRectangle(cornerRadius: 13))
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            .animation(StudioMotion.fade, value: selected)
+        }
+        .buttonStyle(StudioPressStyle(pressedScale: 0.985))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var sidebar: some View {
@@ -578,7 +596,7 @@ private struct LibraryView: View {
                     Spacer()
                     Image(systemName: "gearshape").foregroundStyle(.secondary)
                 }.padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Account and settings")
+            }.buttonStyle(StudioPressStyle()).accessibilityLabel("Account and settings")
         }
         .padding(14).frame(width: 242)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -609,6 +627,7 @@ private struct LibraryView: View {
     }
 
     private var showingList: Bool { searching ? searchListMode : listMode }
+    private var libraryID: String { workspace + (searching ? ":search" : ":library") }
 
     private var viewOptions: some View {
         Menu {
@@ -692,7 +711,7 @@ private struct LibraryView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .id(workspace + (searching ? ":search" : ":library"))
+        .id(libraryID)
         .onChange(of: app.workspaces.map(\.id)) { ids in
             if workspace != "all", workspace != "personal", !ids.contains(workspace) { workspace = "all" }
         }
@@ -718,7 +737,8 @@ private struct LibraryView: View {
             Button(action: endSearch) {
                 Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle())
             }
-                .accessibilityLabel("Close search").keyboardShortcut(.cancelAction)
+            .buttonStyle(StudioPressStyle())
+            .accessibilityLabel("Close search").keyboardShortcut(.cancelAction)
         }.padding(.leading, 18).padding(.trailing, 5).padding(.vertical, 4).modifier(FloatingGlass()).frame(maxWidth: 600)
             .frame(maxWidth: .infinity)
     }
@@ -733,17 +753,26 @@ private struct LibraryView: View {
         let selected = showingAgents == agents
         return Button { showingAgents = agents } label: {
             HStack(spacing: 7) {
-                if agents { AgentsSymbol().fill(selected ? Color(uiColor: .systemBackground) : ComposerColors.action)
+                if agents { AgentsSymbol().fill(ComposerColors.action)
                     .frame(width: 19, height: 19).drawingGroup() }
                 else { Image(systemName: "square.grid.2x2.fill") }
                 if !typeSize.isAccessibilitySize && (selected || typeSize <= .large) { Text(label).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8) }
             }
-            .padding(.horizontal, selected ? 15 : 10).frame(minWidth: 48, minHeight: 44)
-            .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
-            .background(selected ? ComposerColors.action : .clear, in: Capsule())
+            .padding(.horizontal, 12).frame(minWidth: 48, minHeight: 44)
+            .foregroundStyle(ComposerColors.action)
+            .background {
+                if selected {
+                    let indicator = Capsule().fill(ComposerColors.action.opacity(0.14))
+                        .overlay(Capsule().strokeBorder(ComposerColors.action.opacity(contrast == .increased ? 0.65 : 0.16)))
+                    if reduceMotion { indicator }
+                    else { indicator.matchedGeometryEffect(id: "selection", in: tabSelection) }
+                }
+            }
             .contentShape(Capsule())
-        }.buttonStyle(.plain).accessibilityLabel(label)
-            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
+        .buttonStyle(StudioPressStyle())
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var libraryDock: some View {
@@ -752,6 +781,7 @@ private struct LibraryView: View {
                 tab("Canvases", agents: false)
                 tab("Agents", agents: true)
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: showingAgents)
             GlassDock {
                 GlassDockButton(label: "Search canvases", symbol: "magnifyingglass") {
                     showingAgents = false
@@ -760,6 +790,12 @@ private struct LibraryView: View {
             }
         }
         .frame(maxWidth: .infinity).padding(.vertical, 8)
+    }
+
+    private func pushCanvas(_ canvas: CanvasSummary) {
+        withAnimation(reduceMotion ? nil : .default) {
+            path.append(CanvasDestination(canvas))
+        }
     }
 
     private func open(_ link: CanvasLink) async {
@@ -780,7 +816,7 @@ private struct LibraryView: View {
             guard !Task.isCancelled, pendingLink == link, app.client === client, app.user?.id == userID else { return }
             showingAgents = false
             linkError = nil
-            path = [destination]
+            withAnimation(reduceMotion ? nil : .default) { path = [destination] }
         } catch {
             guard !Task.isCancelled, pendingLink == link, app.client === client, app.user?.id == userID else { return }
             linkError = error.localizedDescription
@@ -800,7 +836,7 @@ private struct LibraryView: View {
                     agentDraft.receipt = nil
                     agentDraft.issue = nil
                 } else {
-                    path.append(CanvasDestination(canvas))
+                    pushCanvas(canvas)
                 }
             } catch {
                 if forTask { agentDraft.issue = error.localizedDescription }
@@ -853,7 +889,7 @@ private struct CanvasCard<Actions: View>: View {
                         .clipShape(shape).overlay(shape.strokeBorder(.primary.opacity(0.09)))
                         .contentShape([.interaction, .contextMenuPreview], shape)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                 .contextMenu(menuItems: actions)
                 // The caption is the single spoken link to the same canvas.
                 .accessibilityHidden(true)
@@ -874,7 +910,7 @@ private struct CanvasCard<Actions: View>: View {
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioPressStyle(pressedScale: 0.985))
             .contextMenu(menuItems: actions)
             Menu(content: actions) {
                 Image(systemName: "ellipsis").font(.subheadline.weight(.semibold)).foregroundStyle(ComposerColors.muted)

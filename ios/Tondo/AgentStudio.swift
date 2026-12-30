@@ -107,6 +107,7 @@ struct WorkingAgentsView: View {
                 .frame(maxWidth: 940).frame(maxWidth: .infinity)
                 .padding(.bottom, 18)
             }
+            .animation(StudioMotion.fade, value: loading)
             .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .bottom) {
                 if shortWindow && !writing {
@@ -173,7 +174,6 @@ struct WorkingAgentsView: View {
         ZStack {
             if draft.assignment == .automatic {
                 OrbitArtwork(paused: writing || choosingCanvas || browsingStarters || selectedStarter != nil)
-                    .shadow(color: Color.indigo.opacity(0.16), radius: 16, y: 8)
             } else {
                 Image(systemName: draft.assignment.symbol)
                     .font(.system(size: size * 0.41, weight: .medium))
@@ -185,9 +185,11 @@ struct WorkingAgentsView: View {
         }
         .frame(width: size, height: size)
         .background {
-            RadialGradient(colors: [.indigo.opacity(scheme == .dark ? 0.17 : 0.11), .clear],
-                           center: .center, startRadius: size * 0.12, endRadius: size * 0.67)
-                .frame(width: size * 2, height: size * 2)
+            if draft.assignment != .automatic {
+                RadialGradient(colors: [.indigo.opacity(scheme == .dark ? 0.17 : 0.11), .clear],
+                               center: .center, startRadius: size * 0.12, endRadius: size * 0.67)
+                    .frame(width: size * 2, height: size * 2)
+            }
         }
         .accessibilityHidden(true)
     }
@@ -208,6 +210,7 @@ struct WorkingAgentsView: View {
             .foregroundStyle(ComposerColors.action)
             .padding(.horizontal, 6).frame(minHeight: 44).contentShape(Rectangle())
         }
+        .buttonStyle(StudioPressStyle())
         .accessibilityLabel("Choose agent").accessibilityValue(agent)
     }
 
@@ -249,7 +252,7 @@ struct WorkingAgentsView: View {
                 .accessibilityLabel("Remove canvas from brief")
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioPressStyle())
         .background {
             Capsule().fill(Color.primary.opacity(0.055))
                 .overlay { if needsCanvas { Capsule().strokeBorder(ComposerColors.action.opacity(0.45)) } }
@@ -267,7 +270,7 @@ struct WorkingAgentsView: View {
             Text("Done").font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioPressStyle())
         .accessibilityLabel("Dismiss keyboard")
     }
 
@@ -355,7 +358,7 @@ struct WorkingAgentsView: View {
                         }
                         .frame(minHeight: 64).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                     .accessibilityAddTraits(draft.canvasID == canvas.id ? [.isSelected] : [])
                     .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14))
                 }
@@ -372,6 +375,7 @@ struct WorkingAgentsView: View {
                 .font(.subheadline.weight(.medium))
                 .frame(minHeight: 44).contentShape(Rectangle())
         }
+        .buttonStyle(StudioPressStyle())
         .disabled(draft.sending)
     }
 
@@ -410,7 +414,7 @@ struct WorkingAgentsView: View {
                         Text(starter.rawValue).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                 .accessibilityHint("Fill in an editable design brief")
             }
         }
@@ -468,7 +472,7 @@ struct WorkingAgentsView: View {
                     Button { openCanvas(canvas) } label: {
                         activityCard(canvas)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                     .multilineTextAlignment(.leading)
                     .accessibilityHint("Opens the canvas")
                 }

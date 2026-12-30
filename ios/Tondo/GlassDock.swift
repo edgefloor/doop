@@ -1,5 +1,30 @@
 import SwiftUI
 
+/// Keep glass passive, especially when several independent actions share a capsule.
+/// SwiftUI owns tracking, cancellation and activation for each individual button.
+struct StudioPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+    var pressedScale: CGFloat = 0.97
+    var disabledOpacity = 0.45
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = enabled && configuration.isPressed
+        return configuration.label
+            .scaleEffect(pressed && !reduceMotion ? pressedScale : 1)
+            .opacity(enabled ? (pressed ? 0.82 : 1) : disabledOpacity)
+            .animation(.easeOut(duration: pressed ? 0.10 : 0.16), value: pressed)
+    }
+}
+
+enum StudioMotion {
+    static let fade = Animation.easeOut(duration: 0.18)
+
+    static func panel(reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .opacity : .offset(y: 12).combined(with: .opacity)
+    }
+}
+
 /// Native Liquid Glass on iOS 26, with an accessible material fallback on older systems.
 struct FloatingGlass: ViewModifier {
     /// False when built with an SDK older than iOS 26, so those builds use the material fallback.
@@ -15,7 +40,7 @@ struct FloatingGlass: ViewModifier {
                 .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
         } else if #available(iOS 26.0, *), Self.liquidGlassAvailable {
             #if compiler(>=6.2) // needs the iOS 26 SDK; CI still builds with Xcode 16
-            content.glassEffect(.regular.interactive(), in: Capsule())
+            content.glassEffect(.regular, in: Capsule())
             #else
             content
             #endif
@@ -65,17 +90,16 @@ struct GlassDock<Content: View>: View {
 struct GlassDockButton: View {
     let label: String
     let symbol: String
-    var selected = false
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 19, weight: .regular))
                 .frame(width: 44, height: 44)
-                .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
-                .background(selected ? ComposerColors.action : .clear, in: Capsule())
+                .foregroundStyle(Color.primary)
                 .contentShape(Capsule())
-        }.buttonStyle(.plain).accessibilityLabel(label).help(label)
-            .accessibilityAddTraits(selected ? [.isSelected] : [])
+        }
+        .buttonStyle(StudioPressStyle())
+        .accessibilityLabel(label).help(label)
     }
 }
 
@@ -98,24 +122,14 @@ struct ComposerSendButton: View {
                 .padding(.vertical, 7)
                 .frame(minHeight: 36)
                 .background(active ? ComposerColors.action : Color.primary.opacity(0.07), in: Capsule())
+                .animation(.easeOut(duration: 0.16), value: active)
                 .overlay { if sending { ProgressView().tint(ink) } }
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(SendPressStyle())
+        .buttonStyle(StudioPressStyle(disabledOpacity: 1))
         .disabled(!enabled || sending)
         .accessibilityLabel(label)
         .accessibilityValue(sending ? "Sending" : "")
-    }
-
-    private struct SendPressStyle: ButtonStyle {
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
-                .opacity(configuration.isPressed ? 0.8 : 1)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
-        }
     }
 }

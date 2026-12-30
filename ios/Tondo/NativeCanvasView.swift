@@ -77,11 +77,11 @@ struct NativeCanvasView: View {
             ZStack(alignment: .bottom) {
                 VStack(spacing: 10) {
                     if peoplePickerOpen {
-                        peoplePicker
+                        peoplePicker.transition(StudioMotion.panel(reduceMotion: reduceMotion))
                     } else if modelPickerOpen {
-                        modelPicker
+                        modelPicker.transition(StudioMotion.panel(reduceMotion: reduceMotion))
                     } else if showContextPicker {
-                        contextPicker
+                        contextPicker.transition(StudioMotion.panel(reduceMotion: reduceMotion))
                     } else if let frame = model.selected, !frame.editableDocument && !commentCardOpen && !composing {
                         Text(frame.unavailable ? "Preview unavailable" : (frame.hasPreview ? "Read-only preview" : "Loading preview…"))
                             .font(.caption).padding(8).background(.regularMaterial, in: Capsule())
@@ -90,12 +90,21 @@ struct NativeCanvasView: View {
                         selectionDock
                     }
                     if composing || sideRailWidth > 0 {
-                        if !pickerReplacesDraft { composer }
+                        if !pickerReplacesDraft {
+                            composer.transition(StudioMotion.panel(reduceMotion: reduceMotion))
+                        }
                     } else if !peoplePickerOpen {
-                        canvasDock
+                        canvasDock.transition(StudioMotion.panel(reduceMotion: reduceMotion))
                     }
                 }
                 .frame(maxWidth: 620).padding(12)
+                // Animate the controls independently of the live canvas and its camera.
+                .animation(StudioMotion.fade, value: composing)
+                .animation(StudioMotion.fade, value: peoplePickerOpen)
+                .animation(StudioMotion.fade, value: modelPickerOpen)
+                .animation(StudioMotion.fade, value: showContextPicker)
+                .opacity(sheet != nil && sideRailWidth == 0 ? 0 : 1)
+                .animation(StudioMotion.fade, value: sheet != nil && sideRailWidth == 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .overlay {
@@ -183,7 +192,7 @@ struct NativeCanvasView: View {
                             WorkingAgentLabel(agent: agent, others: model.workingAgents.count - 1)
                                 .padding(.horizontal, 14).frame(minHeight: 44).modifier(FloatingGlass())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudioPressStyle())
                     }
                 }
                 .frame(maxWidth: 420)
@@ -208,7 +217,7 @@ struct NativeCanvasView: View {
                                     .modifier(FloatingGlass())
                                     .contentShape(Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(StudioPressStyle())
                             .layoutPriority(1)
                             .accessibilityLabel(canvasTitleAccessibilityLabel)
                             .accessibilityIdentifier("canvas.name")
@@ -222,7 +231,7 @@ struct NativeCanvasView: View {
                                             .modifier(ComposerGlass(cornerRadius: 20))
                                             .contentShape(Capsule())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(StudioPressStyle())
                                     .accessibilityIdentifier("canvas.workingAgent")
                                     Spacer(minLength: 0)
                                 }
@@ -372,7 +381,7 @@ struct NativeCanvasView: View {
                         .foregroundStyle(ComposerColors.action)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioPressStyle())
                 .accessibilityLabel("Mention agents or context")
                 .accessibilityIdentifier("canvas.addContext")
                 if sideRailWidth == 0 {
@@ -386,7 +395,7 @@ struct NativeCanvasView: View {
                             .foregroundStyle(ComposerColors.muted)
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).accessibilityLabel("Minimize Orbit")
+                    .buttonStyle(StudioPressStyle()).accessibilityLabel("Minimize Orbit")
                 }
                 Spacer(minLength: 0)
                 Button {
@@ -406,7 +415,7 @@ struct NativeCanvasView: View {
                     .foregroundStyle(ComposerColors.muted).padding(.horizontal, 6).frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).disabled(sending)
+                .buttonStyle(StudioPressStyle()).disabled(sending)
                 .accessibilityLabel("Choose model")
                 .accessibilityValue(runnerLabel)
                 .accessibilityIdentifier("canvas.modelPicker")
@@ -457,7 +466,7 @@ struct NativeCanvasView: View {
                         .foregroundStyle(ComposerColors.action)
                         .frame(width: 32, height: 32).background(Color.primary.opacity(0.055), in: Circle())
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Close people")
+                }.buttonStyle(StudioPressStyle()).accessibilityLabel("Close people")
             }.padding(.leading, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
@@ -538,7 +547,7 @@ struct NativeCanvasView: View {
                         .foregroundStyle(ComposerColors.action)
                         .frame(width: 32, height: 32).background(Color.primary.opacity(0.055), in: Circle())
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Close model picker")
+                }.buttonStyle(StudioPressStyle()).accessibilityLabel("Close model picker")
             }.padding(.leading, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
@@ -574,7 +583,7 @@ struct NativeCanvasView: View {
                                 }
                                 .padding(12).frame(minHeight: 48).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                             .accessibilityLabel("Use " + option.name + " on " + runner.name)
                             .accessibilityAddTraits(chosen ? [.isSelected] : [])
                         }
@@ -649,7 +658,7 @@ struct NativeCanvasView: View {
                         .foregroundStyle(ComposerColors.action)
                         .frame(width: 32, height: 32).background(Color.primary.opacity(0.055), in: Circle())
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Close context picker")
+                }.buttonStyle(StudioPressStyle()).accessibilityLabel("Close context picker")
             }.padding(.leading, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -669,7 +678,7 @@ struct NativeCanvasView: View {
                                     .padding(.horizontal, 12).padding(.vertical, 8)
                                     .frame(minHeight: 48).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain).disabled(sending)
+                                .buttonStyle(StudioPressStyle(pressedScale: 0.985)).disabled(sending)
                                 .accessibilityLabel("Assign to " + (assignment == .automatic ? "Orbit" : assignment.label))
                             }
                         }
@@ -700,7 +709,7 @@ struct NativeCanvasView: View {
                                         .padding(.horizontal, 12).padding(.vertical, 8)
                                         .frame(minHeight: 48).contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                                     .accessibilityLabel("Add \(kind.rawValue) \(item.name)")
                                 }
                             }
@@ -777,14 +786,14 @@ struct NativeCanvasView: View {
                 Button { openPeoplePicker() } label: {
                     Image(systemName: "person.2").frame(width: 52, height: 48).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioPressStyle())
                 .accessibilityLabel(presenceLabel)
                 .accessibilityIdentifier("canvas.presence")
             }
             Menu { canvasActions } label: {
                 Image(systemName: "ellipsis").frame(width: model.presences.isEmpty ? 48 : 52, height: 48).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioPressStyle())
             .accessibilityLabel("Canvas actions")
         }
         .font(.system(size: 22, weight: .regular))
@@ -843,7 +852,7 @@ struct NativeCanvasView: View {
     private var canvasHeader: some View {
         HStack(spacing: 12) {
             HStack(spacing: 0) {
-                Button { dismiss() } label: {
+                Button { withAnimation(reduceMotion ? nil : .default) { dismiss() } } label: {
                     Image(systemName: "chevron.backward")
                         .font(.system(size: 18, weight: .semibold))
                         .frame(width: 46, height: 48).contentShape(Rectangle())
@@ -857,7 +866,7 @@ struct NativeCanvasView: View {
                 .accessibilityLabel(canvasTitleAccessibilityLabel)
                 .accessibilityIdentifier("canvas.title")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioPressStyle())
             .modifier(FloatingGlass())
             Spacer(minLength: 0)
             railActions
@@ -907,7 +916,7 @@ struct NativeCanvasView: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19))
                         .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(.primary.opacity(0.1)))
                         .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(StudioPressStyle())
                 }
             }
         }
@@ -929,6 +938,7 @@ struct NativeCanvasView: View {
             Image(systemName: "plus").font(.system(size: 19))
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
+        .buttonStyle(StudioPressStyle())
         .accessibilityLabel("Add frame").disabled(!model.canEdit)
     }
 
@@ -981,10 +991,11 @@ struct NativeCanvasView: View {
                 .foregroundStyle(Color(uiColor: .systemBackground))
                 .background(ComposerColors.action, in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioPressStyle())
             .accessibilityLabel(prompt.isEmpty ? "Ask Orbit" : "Resume draft")
             .accessibilityIdentifier("canvas.askOrbit")
         }
+        .animation(reduceMotion ? nil : StudioMotion.fade, value: model.selected != nil && !commentCardOpen)
         .onAppear { composerHeight = 52; model.composerHeight = 52 }
     }
 
@@ -1110,6 +1121,7 @@ struct NativeCanvasView: View {
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
             }
+            .buttonStyle(StudioPressStyle())
             .accessibilityLabel("Selection actions").accessibilityIdentifier("canvas.selectionActions")
         }
         .fixedSize()
@@ -1168,7 +1180,7 @@ private struct ComposerContextChip: View {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
                     .foregroundStyle(ComposerColors.muted).frame(width: 32, height: 44)
                     .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Remove \(label) context")
+            }.buttonStyle(StudioPressStyle()).accessibilityLabel("Remove \(label) context")
         }
         .font(.subheadline)
         .padding(.leading, 10)
@@ -1253,7 +1265,7 @@ struct PanelNavigation<Confirm: View, Content: View>: View {
                         Image(systemName: "xmark").font(.body.weight(.medium))
                             .frame(width: 40, height: 40)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioPressStyle())
                     .modifier(FloatingGlass())
                     .disabled(doneDisabled)
                     .accessibilityLabel("Close panel")
@@ -1486,6 +1498,7 @@ private struct CommentsPanel: View {
     @ObservedObject var model: CanvasModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeCanvasPanel) private var closePanel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showResolved = false
 
     struct Thread: Identifiable {
@@ -1541,7 +1554,7 @@ private struct CommentsPanel: View {
                     }
                     groupList(groups(open))
                     if !resolved.isEmpty {
-                        Button { withAnimation(.snappy) { showResolved.toggle() } } label: {
+                        Button { withAnimation(reduceMotion ? nil : .snappy) { showResolved.toggle() } } label: {
                             HStack(spacing: 6) {
                                 Text("Resolved (\(resolved.count))")
                                 Image(systemName: "chevron.right").rotationEffect(.degrees(showResolved ? 90 : 0))
@@ -1550,7 +1563,7 @@ private struct CommentsPanel: View {
                             .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                             .padding(.vertical, 14).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                         if showResolved { groupList(groups(resolved)).opacity(0.6) }
                     }
                     if !open.isEmpty {
@@ -1571,7 +1584,7 @@ private struct CommentsPanel: View {
                 .padding(.top, 16).padding(.bottom, 2)
             ForEach(group.threads) { thread in
                 Button { show(thread) } label: { ThreadRow(thread: thread) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioPressStyle(pressedScale: 0.985))
                     .accessibilityHint("Shows the comment on the canvas")
             }
         }
@@ -1776,7 +1789,7 @@ private struct NewCommentCard: View {
                 Label(model.commentDraft?.label ?? "", systemImage: "mappin").lineLimit(1)
                 Spacer(minLength: 0)
                 Button { model.commentDraft = nil } label: { Image(systemName: "xmark").font(.caption.weight(.semibold)) }
-                    .buttonStyle(.plain).frame(width: 28, height: 28).contentShape(Rectangle())
+                    .buttonStyle(StudioPressStyle()).frame(width: 28, height: 28).contentShape(Rectangle())
                     .accessibilityLabel("Cancel comment")
             }
             .font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -1837,7 +1850,7 @@ private struct PinnedThreadCard: View {
             .fixedSize(horizontal: false, vertical: true)
             .overlay(alignment: .topTrailing) {
                 Button { model.focusedCommentID = nil } label: { Image(systemName: "xmark").font(.caption.weight(.semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .buttonStyle(StudioPressStyle()).foregroundStyle(.secondary)
                     .frame(width: 28, height: 28).contentShape(Rectangle())
                     .accessibilityLabel("Close thread")
             }
