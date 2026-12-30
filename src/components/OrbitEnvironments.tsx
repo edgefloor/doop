@@ -14,6 +14,9 @@ function activity(t: Translate, action: string) {
   const limits = /^limits (\d+)\/(\d+)$/.exec(action)
   if (limits) return t('connections.activity_limits', { runs: limits[1]!, workspaces: limits[2]! })
   switch (action) {
+    case 'drain':
+    case 'resume':
+      return t(`connections.activity_${action}`)
     case 'running':
     case 'starting':
     case 'queued':
@@ -104,6 +107,13 @@ export function OrbitEnvironments() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>{t('connections.environments')}</CardTitle>
           <div className="flex flex-wrap gap-2">
+            {data?.admin && all && (
+              <Button size="sm" variant="bare" asChild>
+                <a href="/api/orbit/diagnostics" download>
+                  {t('connections.downloadDiagnostics')}
+                </a>
+              </Button>
+            )}
             {data?.admin && (
               <Button
                 size="sm"
@@ -154,6 +164,16 @@ export function OrbitEnvironments() {
                 )}
               </p>
             )}
+            {status?.draining && <p role="status">{t('connections.draining')}</p>}
+            {status && all && typeof status.draining === 'boolean' && (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => update(url + '/' + id + '/drain', 'PUT', { draining: !status.draining })}
+              >
+                {t(status.draining ? 'connections.resumeWorker' : 'connections.drainWorker')}
+              </Button>
+            )}
             {status && all && status.capacity && (
               <WorkerLimits
                 status={status}
@@ -180,6 +200,12 @@ export function OrbitEnvironments() {
                         {' · '}
                         {activity(t, entry.action)}
                         {entry.duration !== null && <> · {Math.ceil(entry.duration / 1000)} s</>}
+                        {all && entry.attempt && (
+                          <>
+                            {' '}
+                            · <code title={entry.attempt}>{entry.attempt.slice(0, 8)}</code>
+                          </>
+                        )}
                         {entry.actor && <> · {t('connections.environmentActor', { name: entry.actor })}</>}
                       </li>
                     )

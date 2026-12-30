@@ -1,3 +1,4 @@
+import type { beginAttempt } from '../orbit/diagnostics.ts'
 import type { DesignProof } from './images.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from '../store.ts'
@@ -11,6 +12,8 @@ import type { ToolFailures } from '../glassray.ts'
  *  before finishing is the CheckState (server/changeChecks.ts); with `vision`
  *  false screenshots are skipped and nothing has to be looked at. */
 export interface RunState extends CheckState {
+  discovered?: Set<string>
+  trace?: ReturnType<typeof beginAttempt>
   signal?: AbortSignal
   /** One standalone prompt can ask for an answer alone. A write attempt removes that option. */
   noChange?: { answer?: string }

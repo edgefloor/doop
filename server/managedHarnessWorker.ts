@@ -10,11 +10,18 @@ import {
   managedHarnessJobSchema,
   httpOrigin,
   type ManagedHarnessJob,
+  type HarnessProgress,
+  harnessStream,
 } from '../shared/managedHarness.ts'
 
 const cliResultSchema = z.object({ response: z.string().max(100_000), error: z.unknown().optional() })
 type Result = { success: boolean; text: string }
-type Runner = (job: ManagedHarnessJob, origin: string, signal: AbortSignal) => Promise<Result>
+type Runner = (
+  job: ManagedHarnessJob,
+  origin: string,
+  signal: AbortSignal,
+  progress: (event: HarnessProgress) => void,
+) => Promise<Result>
 
 /** Highest-precedence CLI settings. Only the run's Tondo tools are available. */
 export function geminiWorkerSettings(job: ManagedHarnessJob, origin: string) {
@@ -147,23 +154,63 @@ async function cliSpec(job: ManagedHarnessJob, origin: string, directory: string
   }
 }
 
+// Keep only the unfinished line and last candidate answer. Codex MCP
+// events can include the entire encoded screenshot. Limit each record,
+// independently of how many successful tools a long session has used.
+function codexOutput(progress: (event: HarnessProgress) => void) {
+  let fragments: string[] = []
+  let length = 0
+  let last: string | undefined
+  let completed = false
+  let events = 0
+  function line(raw: string) {
+    if (!raw.trim()) return
+    if (completed || ++events > 10000 || raw.length > 16_000_000) throw new Error('Invalid event stream')
+    const event = JSON.parse(raw)
+    if (event.type === 'error' || event.type === 'turn.failed') throw new Error('CLI error')
+    if (event.type === 'turn.started') progress({ type: 'started' })
+    if (event.type === 'turn.completed') completed = true
+    if (event.type !== 'item.completed') return
+    const item = event.item
+    if (item?.type === 'mcp_tool_call') {
+      last = undefined
+      progress({ type: 'waiting' })
+    }
+    if (item?.type === 'agent_message') {
+      const text = z.string().max(100_000).parse(item.text)
+      if (item.phase === 'commentary') {
+        if (text.trim()) progress({ type: 'commentary', text: text.slice(0, 1600) })
+      } else if (item.phase == null || item.phase === 'final_answer') last = text
+    }
+  }
+  return {
+    push(chunk: string) {
+      // Large screenshots arrive in many pipe chunks. Join each line once.
+      const lines = chunk.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const part = lines[i]!
+        length += part.length
+        if (length > 16_000_000) throw new Error('Oversized CLI event')
+        if (part) fragments.push(part)
+        if (i === lines.length - 1) break
+        line(fragments.join(''))
+        fragments = []
+        length = 0
+      }
+    },
+    finish() {
+      line(fragments.join(''))
+      if (!completed || last === undefined) throw new Error('Incomplete turn')
+      return last
+    },
+  }
+}
+
 function finalMessage(job: ManagedHarnessJob, output: string) {
   const text = z.string().max(100_000)
   if (job.provider === 'claude-cloud')
     return z.object({ type: z.literal('result'), is_error: z.literal(false), result: text }).parse(JSON.parse(output))
       .result
-  if (job.provider === 'codex-cloud') {
-    let last: string | undefined
-    let completed = false
-    for (const line of output.trim().split('\n')) {
-      const event = JSON.parse(line)
-      if (event.type === 'error' || event.type === 'turn.failed') throw new Error('CLI error')
-      if (event.type === 'item.completed' && event.item?.type === 'agent_message') last = text.parse(event.item.text)
-      if (event.type === 'turn.completed') completed = true
-    }
-    if (!completed || last === undefined) throw new Error('Incomplete turn')
-    return last
-  }
   const result = cliResultSchema.parse(JSON.parse(output))
   if (result.error) throw new Error('CLI error')
   return result.response
@@ -175,6 +222,7 @@ export async function runManagedCli(
   origin: string,
   signal: AbortSignal,
   command?: { executable: string; args: string[] },
+  progress: (event: HarnessProgress) => void = () => {},
 ): Promise<Result> {
   const directory = await mkdtemp(join(tmpdir(), 'tondo-harness-'))
   try {
@@ -187,6 +235,7 @@ export async function runManagedCli(
         detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe'],
       })
+      const codex = job.provider === 'codex-cloud' ? codexOutput(progress) : undefined
       let output = ''
       let bytes = 0
       let stopped = false
@@ -206,8 +255,16 @@ export async function runManagedCli(
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', (chunk: string) => {
         bytes += Buffer.byteLength(chunk)
-        if (bytes > 1_000_000) stop()
-        else output += chunk
+        if (stopped) return
+        if (bytes > (codex ? 64_000_000 : 1_000_000)) return stop()
+        if (!codex) output += chunk
+        else {
+          try {
+            codex.push(chunk)
+          } catch {
+            stop()
+          }
+        }
       })
       // Drain diagnostics without leaking auth links, prompts or tokens
       // into the shared application logs or a canvas summary.
@@ -234,7 +291,7 @@ export async function runManagedCli(
           return
         }
         try {
-          resolve({ success: true, text: finalMessage(job, output) })
+          resolve({ success: true, text: codex?.finish() ?? finalMessage(job, output) })
         } catch {
           resolve({ success: false, text: 'CLI returned an invalid result.' })
         }
@@ -254,7 +311,8 @@ export function createManagedHarnessWorker(options: {
 }) {
   if (options.token.length < 32) throw new Error('Worker token must contain at least 32 characters')
   const origin = httpOrigin(options.origin)
-  const runner = options.runner ?? runManagedCli
+  const runner: Runner =
+    options.runner ?? ((job, origin, signal, progress) => runManagedCli(job, origin, signal, undefined, progress))
   const app = express()
   let active: AbortController | undefined
   app.get('/healthz', (_req, res) => res.json({ ok: true }))
@@ -281,14 +339,35 @@ export function createManagedHarnessWorker(options: {
     active = controller
     const cancel = () => controller.abort()
     res.on('close', cancel)
-    void runner(parsed.data, origin, controller.signal)
+    const stream = req.headers.accept === harnessStream
+    if (stream) {
+      res.set({ 'Content-Type': harnessStream, 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' })
+      res.flushHeaders()
+    }
+    const progress = (event: HarnessProgress) => {
+      if (stream && !res.destroyed && !controller.signal.aborted) {
+        if (res.writableLength > 256_000) return controller.abort()
+        res.write(JSON.stringify(event) + '\n')
+      }
+    }
+    // Keep an idle reverse proxy connected without inventing agent activity.
+    const heartbeat = stream
+      ? setInterval(() => {
+          if (!res.destroyed && !controller.signal.aborted && !res.writableLength) res.write('\n')
+        }, 15000)
+      : undefined
+    void runner(parsed.data, origin, controller.signal, progress)
       .then((result) => {
-        if (!res.destroyed) res.json(result)
+        if (res.destroyed) return
+        if (stream) res.end(JSON.stringify({ type: 'result', result }) + '\n')
+        else res.json(result)
       })
       .catch(() => {
-        if (!res.destroyed) res.status(500).json({ error: 'Managed worker failed' })
+        if (stream) res.destroy()
+        else if (!res.destroyed) res.status(500).json({ error: 'Managed worker failed' })
       })
       .finally(() => {
+        clearInterval(heartbeat)
         res.off('close', cancel)
         active = undefined
       })

@@ -1,3 +1,4 @@
+import { beginAttempt } from './orbit/diagnostics.ts'
 import { runHarnessTask } from './resident/harness.ts'
 import { pendingRecovery, RecoveryError } from './orbit/recovery.ts'
 import { resolveOrbitContext, staleContext } from './orbit/context.ts'
@@ -283,6 +284,7 @@ async function runQueuedTask(
   const focus = cards[0]?.scope?.frameId ?? comments[0]?.frameId
   const checks = stopChecks.get(canvasId) ?? new Set()
   stopChecks.set(canvasId, checks.add(stopCheck))
+  const trace = beginAttempt(target.provider)
   /* set once the run has a state: what it tells Glassray on its way out, however it ends */
   let sendSignals = () => {}
   try {
@@ -405,12 +407,13 @@ async function runQueuedTask(
         : '')
 
     console.log(
-      `[resident] run start canvas=${canvasId} agent=${role.name} model=${target.label}${target.userId ? ` on=${target.userId}` : ''} feedback=${claimed.length} comments=${comments.length} cards=${cards.length}`,
+      `[resident] run start attempt=${trace.id} canvas=${canvasId} agent=${role.name} model=${target.label}${target.userId ? ` on=${target.userId}` : ''} feedback=${claimed.length} comments=${comments.length} cards=${cards.length}`,
     )
     let closingText = ''
     const request = cards[0] ?? tasks.find((task) => task.id === claimed[0]?.taskId)
     const pageId = canvas && request && cardPageId(canvas, request)
     const runState = newRunState({
+      trace,
       signal: abort.signal,
       noChange: allowNoChange ? {} : undefined,
       vision: target.vision !== false,
@@ -484,6 +487,17 @@ async function runQueuedTask(
       // A CLI subscription never implies permission to use a paid image account.
       const granted = target.runHarness ? runTools.filter((tool) => tool.name !== 'generate_image') : runTools
       const execute = bindCanvasTools({ tools: granted, canvasId, actor, runState, allowed, canceled })
+      // Orbit can omit the task quote only after loading the accepted conversation.
+      const reply = claimed[0]
+      const kickoffWithHistory = reply
+        ? (correction ? `1. ${reply.from}: "${reply.text}"${correction}` : reply.text) +
+          followUpFrames(
+            canvasId,
+            tasks.find((task) => task.id === reply.taskId),
+          ) +
+          canvasContext +
+          (websiteContext ? `\n\n${websiteContext}` : '')
+        : undefined
       if (target.runHarness) {
         const work = cards[0] ?? claimed[0]
         if (work && pendingRecovery.has(work)) throw new RecoveryError()
@@ -491,6 +505,7 @@ async function runQueuedTask(
           target,
           {
             prompt: kickoff,
+            promptWithHistory: kickoffWithHistory,
             system: system.map((block) => block.text).join('\n\n'),
             maxTurns: HARNESS_MAX_TURNS,
           },
@@ -510,6 +525,9 @@ async function runQueuedTask(
           },
         )
         if (canceled()) return 'ran'
+        if (!(await allowed())) throw new Error('Canvas editor access required')
+        if (canceled()) return 'ran'
+        commitSession = result.commit
         finished = result.success
         crashed = !result.success && !result.limitReached
         if (crashed && result.fromTondo) tondoReason = result.text
@@ -517,17 +535,6 @@ async function runQueuedTask(
         closingText = result.text
         if (crashed) actions.agentSummary(canvasId, actor, result.text)
       } else {
-        // Orbit can omit the task quote only after loading the accepted conversation.
-        const reply = claimed[0]
-        const kickoffWithHistory = reply
-          ? (correction ? `1. ${reply.from}: "${reply.text}"${correction}` : reply.text) +
-            followUpFrames(
-              canvasId,
-              tasks.find((task) => task.id === reply.taskId),
-            ) +
-            canvasContext +
-            (websiteContext ? `\n\n${websiteContext}` : '')
-          : undefined
         const result = await runOrbitTask({
           target,
           canvasId,
@@ -628,7 +635,7 @@ async function runQueuedTask(
     else if (unverifiedMutation)
       await actions.setAgentStatus(canvasId, actor, 'Change not verified — waiting for a retry', { failed: true })
     console.log(
-      `[resident] run end canvas=${canvasId} agent=${role.name} turns=${turnsUsed} finished=${finished} capped=${exhausted} refused=${refused} crashed=${crashed} mutations=${runState.mutatedFrames.size} sources=${runState.sourceFrames.size} componentMains=${changed.length - designs.length} deliverables=${designs.length} verifiedDeliverables=${verifiedDesigns.length} imagesGenerated=${runState.imagesGenerated} tokenWrites=${runState.tokenWrites} arrangeWrites=${runState.arrangeWrites} componentWrites=${runState.componentWrites} verified=${runState.verifiedFrames.size}`,
+      `[resident] run end attempt=${trace.id} canvas=${canvasId} agent=${role.name} turns=${turnsUsed} finished=${finished} capped=${exhausted} refused=${refused} crashed=${crashed} mutations=${runState.mutatedFrames.size} sources=${runState.sourceFrames.size} componentMains=${changed.length - designs.length} deliverables=${designs.length} verifiedDeliverables=${verifiedDesigns.length} imagesGenerated=${runState.imagesGenerated} tokenWrites=${runState.tokenWrites} arrangeWrites=${runState.arrangeWrites} componentWrites=${runState.componentWrites} verified=${runState.verifiedFrames.size}`,
     )
     let summary = ''
     const accepted = finished && !blockedWebsiteAccess && !incompleteWork && !unverifiedMutation
@@ -640,7 +647,6 @@ async function runQueuedTask(
           .filter(Boolean)
           .join('\n\n')
       }
-      console.log(`[resident] summary canvas=${canvasId} ${summary.replace(/\s+/g, ' ').trim().slice(0, 500)}`)
       actions.agentSummary(canvasId, actor, summary)
       /* the agent's answer in the Agents tab's chat, beside the prompt */
       await actions.recordWorkReply(
@@ -694,7 +700,12 @@ async function runQueuedTask(
         await actions.failCard(canvasId, c.id, reason)
       }
     }
+    trace.record(accepted ? 'completed' : 'failed', {
+      changed: runState.mutatedFrames.size,
+      verified: runState.verifiedFrames.size,
+    })
   } finally {
+    trace.record('interrupted')
     sendSignals()
     checks.delete(stopCheck)
     if (checks.size === 0) stopChecks.delete(canvasId)

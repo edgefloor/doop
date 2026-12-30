@@ -2,7 +2,14 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { Agent, fetch } from 'undici'
 import { env } from './env.ts'
-import { matchesSecret, HARNESS_TIMEOUT_MS, managedHarnessResultSchema, httpOrigin } from '../shared/managedHarness.ts'
+import {
+  matchesSecret,
+  harnessEventSchema,
+  harnessStream,
+  HARNESS_TIMEOUT_MS,
+  managedHarnessResultSchema,
+  httpOrigin,
+} from '../shared/managedHarness.ts'
 import type { LocalHarnessRequest } from './localAgentRuns.ts'
 
 const workerSchema = z.strictObject({
@@ -47,6 +54,28 @@ export function managedHarnessWorkerFor(userId: string): ManagedHarnessWorker | 
   }
 }
 
+async function readStream(body: AsyncIterable<Uint8Array>, request: LocalHarnessRequest) {
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let partial = ''
+  let bytes = 0
+  let result: z.infer<typeof managedHarnessResultSchema> | undefined
+  for await (const chunk of body) {
+    bytes += chunk.byteLength
+    if (bytes > 2_000_000) throw new Error('Worker stream too large')
+    const lines = (partial + decoder.decode(chunk, { stream: true })).split('\n')
+    partial = lines.pop()!
+    for (const raw of lines) {
+      if (!raw) continue
+      if (result) throw new Error('Unexpected worker event')
+      const event = harnessEventSchema.parse(JSON.parse(raw))
+      if (event.type === 'result') result = event.result
+      else if (!request.signal?.aborted && !request.isCanceled?.()) request.progress?.(event)
+    }
+  }
+  if (!result || partial + decoder.decode()) throw new Error('Incomplete worker response')
+  return result
+}
+
 interface Run {
   userId: string
   worker: ManagedHarnessWorker
@@ -86,14 +115,14 @@ class ManagedHarnessRuns {
     }
     this.runs.set(id, run)
     // Node's default fetch header timeout is shorter than a design run. The
-    // worker returns its JSON only when the CLI exits.
+    // worker may have no public events until the CLI exits.
     const dispatcher = new Agent({ headersTimeout: HARNESS_TIMEOUT_MS, bodyTimeout: HARNESS_TIMEOUT_MS })
     try {
       const response = await fetch(worker.url + (worker.provider === 'gemini-cloud' ? '/runs' : '/v1/runs'), {
         dispatcher,
         method: 'POST',
         redirect: 'error',
-        headers: { Authorization: `Bearer ${worker.token}`, 'Content-Type': 'application/json' },
+        headers: { Accept: harnessStream, Authorization: `Bearer ${worker.token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id,
           provider: worker.provider,
@@ -115,6 +144,8 @@ class ManagedHarnessRuns {
           fromTondo: true,
         }
       }
+      if (response.body && response.headers.get('content-type')?.split(';')[0] === harnessStream)
+        return await readStream(response.body, request)
       return managedHarnessResultSchema.parse(await response.json())
     } catch {
       return {

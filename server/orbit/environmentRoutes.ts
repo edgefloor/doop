@@ -1,3 +1,4 @@
+import { recentAttempts } from './diagnostics.ts'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type express from 'express'
@@ -26,6 +27,13 @@ async function view(w: Worker, owner?: string) {
 // Session middleware runs first. An administrator may revoke leases and
 // see usage, but only the original author with current edit access gets files.
 export function mountEnvironments(app: express.Express) {
+  app.get('/api/orbit/diagnostics', (req, res) => {
+    if (!isAdmin(req.user)) return res.sendStatus(403)
+    res
+      .set('Cache-Control', 'private, no-store')
+      .attachment('orbit-diagnostics.json')
+      .json({ attempts: recentAttempts() })
+  })
   app.get('/api/orbit/environments', async (req, res) => {
     const admin = isAdmin(req.user)
     const owner = admin && req.query.all === '1' ? undefined : req.user!.id
@@ -36,6 +44,17 @@ export function mountEnvironments(app: express.Express) {
     res
       .set('Cache-Control', 'private, no-store')
       .json({ admin: admin && env.TONDO_ORBIT_WORKERS.length > 0, workers } satisfies ExecutionOverview)
+  })
+  app.put('/api/orbit/environments/:worker/drain', async (req, res) => {
+    const worker = env.TONDO_ORBIT_WORKERS.find((w) => w.id === req.params.worker)
+    if (!isAdmin(req.user) || !worker) return res.sendStatus(403)
+    if (typeof req.body?.draining !== 'boolean') return res.sendStatus(400)
+    try {
+      await workerCall(worker, 'drain', { draining: req.body.draining, actor: req.user!.id }, AbortSignal.timeout(6000))
+      res.json({ ok: true })
+    } catch {
+      res.status(409).json({ error: 'Workspace worker unavailable' })
+    }
   })
   const route = '/api/orbit/environments/:worker/:id'
   app.put('/api/orbit/environments/:worker/:id/quota', async (req, res) => {

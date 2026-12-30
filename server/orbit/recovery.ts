@@ -15,3 +15,13 @@ export class RecoveryError extends Error {
     super(message)
   }
 }
+
+// A lost lease aborts generation immediately, but it is not a user Stop.
+// The result of any outstanding operation is unknown until reconciled.
+export class WorkspaceLost extends RecoveryError {
+  constructor() {
+    super(
+      'Orbit lost its workspace connection. Check the latest canvas edits and saved files before retrying. Unfinished commands may have taken effect.',
+    )
+  }
+}

@@ -12,6 +12,7 @@ function progress(state: RunState) {
   return {
     frames: [...state.mutatedFrames].map((id) => ({ id, version: store.getFrame(id)?.updatedAt })),
     sources: [...state.sourceFrames],
+    discovered: [...(state.discovered ?? [])],
     checks: [...state.verificationFrames],
     components: [...state.componentChecks].map(([id, c]) => ({ id, name: c.name, frames: [...c.frameIds] })),
     drafts: [...state.rewriteDrafts],
@@ -77,6 +78,7 @@ export function restoreCheckpoint(raw: string, scope: string, state: RunState, p
   const s = saved.state
   Object.assign(state, s.counts)
   state.noChange = s.noChange
+  state.discovered = new Set(s.discovered)
   state.sourceFrames = new Set(s.sources)
   state.verificationFrames = new Set(s.checks)
   state.failedFrameWrites = new Set(s.failed)

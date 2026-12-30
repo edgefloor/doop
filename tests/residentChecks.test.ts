@@ -214,7 +214,7 @@ it('returns usable frame IDs to scripts, with separate review notices and no ext
   expect(await exec(state, 'screenshot_frame', { frame_id: result })).toContain(ALL_CHECKED)
 })
 
-it('loads named and searched tools only for the current grant and retained exchange', async () => {
+it('retains named and searched tools after compaction and filters them against the current grant', async () => {
   const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
   const runTools = resident.RESIDENT_TOOLS.filter((t) =>
     [
@@ -227,10 +227,11 @@ it('loads named and searched tools only for the current grant and retained excha
     ].includes(t.name),
   )
   const execute = vi.fn()
-  const registry = toolRegistry({ canvasId, runState: runState(), runTools, execute }, undefined, true, true)
+  const state = runState()
+  const registry = toolRegistry({ canvasId, runState: state, runTools, execute }, undefined, true, true)
   const signal = new AbortController().signal
-  const names = (history: AgentTurnRequest['messages']) => registry.visible!(registry.tools, history).map((t) => t.name)
-  const first = names([])
+  const names = () => registry.visible!(registry.tools).map((t) => t.name)
+  const first = names()
   expect(first).toContain('discover_tools')
   expect(first).not.toContain('get_tokens')
   const script = registry.codeMode!
@@ -248,20 +249,30 @@ it('loads named and searched tools only for the current grant and retained excha
   expect(execute).not.toHaveBeenCalled()
   const request = call('discover_tools', { names: ['get_tokens', 'workspace_exec'], query: 'screenshot' })
   const result = await registry.execute(request, signal)
-  const history: AgentTurnRequest['messages'] = [
-    { role: 'assistant', content: [request] },
-    { role: 'user', content: [result] },
-  ]
-  const active = names(JSON.parse(JSON.stringify(history)))
+  expect(result.is_error).toBeFalsy()
+  const active = names()
   expect(active).toEqual(expect.arrayContaining(['get_tokens', 'screenshot_frame']))
   expect(active).not.toContain('workspace_exec')
-  expect(names([])).toEqual(first)
+  expect(names()).toEqual(active)
+  const { checkpoint, restoreCheckpoint } = await import('../server/resident/checkpoint.ts')
+  const saved = checkpoint('scope', { messages: [] }, state, 0, 1, false)
+  const next = runState()
+  restoreCheckpoint(JSON.stringify(saved), 'scope', next, 'ready')
+  const resumed = toolRegistry(
+    { canvasId, runState: next, runTools: runTools.filter((t) => t.name !== 'get_tokens'), execute },
+    undefined,
+    true,
+    true,
+  )
+  const visible = resumed.visible!(resumed.tools).map((t) => t.name)
+  expect(visible).toContain('screenshot_frame')
+  expect(visible).not.toContain('get_tokens')
   const denied = await registry.execute(call('discover_tools', { names: ['workspace_exec'] }), signal)
   expect(denied.is_error).toBe(true)
   expect(JSON.stringify(registry.tools)).not.toContain('workspace_exec')
   const disabled = toolRegistry({ canvasId, runState: runState(), runTools, execute }, undefined, false, true)
   expect(disabled.codeMode).toBeUndefined()
-  expect(disabled.visible!(disabled.tools, []).map((t) => t.name)).toContain('screenshot_frame')
+  expect(disabled.visible!(disabled.tools).map((t) => t.name)).toContain('screenshot_frame')
   expect(disabled.tools.map((t) => t.name)).toContain('discover_tools')
 })
 
@@ -2254,3 +2265,45 @@ hostTest(
     expect(batches).toHaveLength(0)
   },
 )
+
+it('resumes a managed CLI with accepted conversation and current frames only at user authority', async () => {
+  const { task, reply } = replyToCard('cloud', 'Choose a headline', 'Use that one')
+  const earlier = {
+    ...reply,
+    id: 'previous',
+    at: 10,
+    deliveredAt: 12,
+    completedAt: 20,
+    text: 'Which color?',
+    reply: 'Indigo',
+  }
+  actions.hydrateLogs({
+    tasks: new Map([[canvasId, [task]]]),
+    feedback: new Map([
+      [
+        canvasId,
+        [
+          reply,
+          earlier,
+          { ...earlier, id: 'other', fromUserId: 'different', reply: 'Another account' },
+          { ...earlier, id: 'bad', failedAt: 15, reply: 'Unaccepted output' },
+          { ...earlier, id: 'elsewhere', runner: { provider: 'chatgpt' as const }, reply: 'Different provider' },
+        ],
+      ],
+    ]),
+    decisions: new Map(),
+    proposals: new Map(),
+  })
+  const runHarness = vi.fn(async (_req: LocalHarnessRequest) => ({ success: true, text: 'Ready' }))
+  mocks.pickRunner.mockResolvedValue({ provider: 'codex-cloud', label: 'Managed Codex', userId: OWNER, runHarness })
+  resident.onFeedback(canvasId)
+  await vi.waitFor(() => expect(runHarness).toHaveBeenCalledOnce())
+  const req = runHarness.mock.calls[0]![0]
+  for (const text of [task.status, task.reply!, earlier.text, earlier.reply, reply.text, notesId]) {
+    expect(req.prompt).toContain(text)
+    expect(req.system).not.toContain(text)
+  }
+  expect(req.prompt.split(task.status)).toHaveLength(2)
+  for (const text of ['Another account', 'Unaccepted output', 'Different provider'])
+    expect(req.prompt).not.toContain(text)
+})

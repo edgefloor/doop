@@ -70,6 +70,24 @@ For the first migration, keep the current server available for rollback. Pause i
 
 To roll back, stop new work, drain or stop active leases, back up worker data and Tondo together, remove the mapping or overlay, then restart Tondo. Preserve the worker volume. Existing direct-host directories remain separate. Changing the backend will pause recovery of affected tasks.
 
+### Maintaining a worker
+
+In the administrator view under **Manage all**, use **Download run diagnostics** to match a slow or interrupted run to the short attempt ID in recent worker activity. The export is also available to signed-in administrators at `GET /api/orbit/diagnostics`. It covers the current server process. Save it before a restart. See [operational data](architecture/orbit-sandboxes.md#operational-data) for the recorded fields and limits.
+
+1. Pause incoming jobs at the application during maintenance. Select **Pause new workspaces** on the worker. Already admitted leases and queued work can finish. A new lease, including an idle run trying to reopen its files, will be rejected during the pause. The pause applies to this worker process until resumed or restarted.
+2. Wait until all workspaces are suspended. Stop the worker and keep the original volume intact. Back up Tondo's database and uploads at the same maintenance point. Keep provider home volumes private and separate.
+3. With Node 26 and read access to the stopped worker store, use the [snapshot utility](../workers/orbit/snapshot.ts) to copy the database and its referenced archives into a **new** directory. Run it again to restore into another new directory. Use paths on a protected filesystem with enough free space for both copies.
+
+```sh
+node workers/orbit/snapshot.ts /srv/orbit/data /srv/backups/orbit-before-upgrade
+node workers/orbit/snapshot.ts /srv/backups/orbit-before-upgrade /srv/orbit/restored
+```
+
+The utility checks SQLite integrity, archive sizes and existing checksums. It assigns checksums to legacy archives in the copy. Never extract guest files on the host. A failed check means the copy cannot be used. Keep the original data and check disk capacity and the last known good backup.
+
+4. Start one controller against the restored directory with the original worker identity, runtime and guest image. Verify account assignments, blocked users, quotas and a known file in a disposable conversation before accepting traffic. A backup does not restore running processes or browser tabs.
+5. For rollback to a worker predating checksum-based archives, use the untouched pre-upgrade volume and matching application backup. The old binary cannot locate the new archive generations.
+
 ## Managed CLI accounts
 
 Native Orbit can use a managed workspace with its existing model connection. A separate CLI worker is optional. For a self-hosted CLI, build one provider per image using `workers/harness/Dockerfile`. Give each person a dedicated container, unique token, private home volume and their own official CLI sign-in. Keep these credential-bearing containers separate from the workspace worker and guests.

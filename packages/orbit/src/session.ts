@@ -76,38 +76,49 @@ function archive(previous: string | undefined, all: Exchange[], kept: Exchange[]
     .slice(-8000)
 }
 
-/** Run a turn sequence and let the host accept the final answer after verification. */
-export async function runSession<T = string>({ session, promptWithHistory, resume, ...options }: SessionOptions<T>) {
+/** Share only accepted public exchanges with hosts that run their own tool loop. */
+export async function openTranscript(session: SessionOptions<string>['session'], compact = true) {
   const snapshot = await session?.store.load()
   const saved = snapshot === undefined ? undefined : restore(snapshot)
   const all = saved?.exchanges ?? (await session?.seed?.()) ?? []
-  const exchanges = recent(all)
-  const earlier = options.compact ? archive(saved?.earlier, all, exchanges) : undefined
-  const prompt = exchanges.length ? (promptWithHistory ?? options.prompt) : options.prompt
-  const result = await runAgent({
-    ...options,
-    prompt: resume ? undefined : prompt,
-    history: resume ?? { ...transcript<T>(exchanges), cacheKey: saved?.cacheKey, summary: earlier },
-  })
+  // Legacy stores may carry attachments and host metadata alongside a reply.
+  const exchanges = recent(all).map(({ prompt, reply }) => ({ prompt, reply }))
+  const earlier = compact ? archive(saved?.earlier, all, exchanges) : undefined
   return {
-    ...result,
-    async commit(reply: string) {
-      if (!session || options.signal?.aborted || result.stop !== 'complete') return
-      // Imported exchanges may carry extra host fields. Keep only the public text.
+    exchanges,
+    earlier,
+    cacheKey: saved?.cacheKey,
+    async commit(reply: string, cacheKey?: string) {
+      if (!session) return
       const accepted = [...exchanges, { prompt: session.prompt, reply }]
-      const next = recent(accepted).map(({ prompt, reply }) => ({
-        prompt,
-        reply,
-      }))
-      const record = options.compact && archive(earlier, accepted, next)
+      const next = recent(accepted)
+      const record = compact && archive(earlier, accepted, next)
       await session.store.save(
         JSON.stringify({
           version: 1,
-          cacheKey: result.history.cacheKey,
+          cacheKey,
           exchanges: next,
           ...(record && { earlier: record }),
         }),
       )
+    },
+  }
+}
+
+/** Run a turn sequence and let the host accept the final answer after verification. */
+export async function runSession<T = string>({ session, promptWithHistory, resume, ...options }: SessionOptions<T>) {
+  const thread = await openTranscript(session, !!options.compact)
+  const { exchanges, earlier } = thread
+  const prompt = exchanges.length ? (promptWithHistory ?? options.prompt) : options.prompt
+  const result = await runAgent({
+    ...options,
+    prompt: resume ? undefined : prompt,
+    history: resume ?? { ...transcript<T>(exchanges), cacheKey: thread.cacheKey, summary: earlier },
+  })
+  return {
+    ...result,
+    async commit(reply: string) {
+      if (!options.signal?.aborted && result.stop === 'complete') await thread.commit(reply, result.history.cacheKey)
     },
   }
 }

@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/pglite'
 import { eq } from 'drizzle-orm'
 import { migratedPglite } from './support/pgliteSnapshot.ts'
 import { canvases, orbitSessions } from '../server/db/schema.ts'
-import { runSession } from '../packages/orbit/index.ts'
+import { openTranscript, runSession } from '../packages/orbit/index.ts'
 import type { AgentTask, TaskFeedback } from '../shared/types.ts'
 
 const pg = await migratedPglite()
@@ -25,6 +25,8 @@ it('adds a routing key to older snapshots without losing the conversation', asyn
   const exchange = { prompt: 'Color?', reply: 'Blue.' }
   const legacy = { version: 1, exchanges: [{ ...exchange, attachments: ['private'] }] }
   const save = vi.fn()
+  const transcript = await openTranscript({ prompt: 'Why?', store: { load: async () => JSON.stringify(legacy), save } })
+  expect(transcript.exchanges).toEqual([exchange])
   const result = await runSession({
     session: { prompt: 'Why?', store: { load: async () => JSON.stringify(legacy), save } },
     prompt: 'Why?',

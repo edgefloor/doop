@@ -1,3 +1,4 @@
+import { WorkspaceLost } from './recovery.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import type { ExecutionScope, WorkspaceOperation } from '../../shared/orbitExecution.ts'
@@ -88,7 +89,7 @@ export class RemoteWorkspace implements WorkspaceBackend {
       this.active = true
       this.heartbeat = setInterval(() => {
         void this.renew(lease).catch(() => {
-          if (this.lease === lease) this.controller.abort()
+          if (this.lease === lease) this.controller.abort(new WorkspaceLost())
         })
       }, 15000)
       this.heartbeat.unref()
@@ -107,7 +108,7 @@ export class RemoteWorkspace implements WorkspaceBackend {
     try {
       result = reply.parse(await workerCall(this.worker, 'call', { ...this.lease, op }, signal))
     } catch (error) {
-      this.controller.abort()
+      this.controller.abort(new WorkspaceLost())
       throw error
     }
     this.pendingProcesses = result.pending
@@ -147,7 +148,7 @@ export class RemoteWorkspace implements WorkspaceBackend {
       this.idle = setTimeout(() => void this.release(), 5 * 60000)
       this.idle.unref()
     } catch (error) {
-      this.controller.abort()
+      this.controller.abort(new WorkspaceLost())
       throw error
     }
   }

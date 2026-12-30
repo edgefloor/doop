@@ -1,5 +1,4 @@
 import type Anthropic from '@anthropic-ai/sdk'
-import type { AgentTurnRequest } from '../agentModel.ts'
 
 const DISCOVER = 'discover_tools'
 const CORE = new Set(['code_mode', DISCOVER, 'finish_without_changes', 'set_status', 'import_webpage'])
@@ -16,10 +15,14 @@ const FREQUENT = new Set([
   'workspace_process',
 ])
 
-/** Discovery changes what the model sees, never what the host authorizes.
- * Rebuild the active set from successful discoveries in retained history so
- * retries and resumed sessions see the same schemas without a second store. */
-export function toolDiscovery(tools: readonly Anthropic.Tool[], codeEnabled: boolean, scriptOnly: boolean) {
+/** Retain only successful discoveries across compaction. A restored name
+ * cannot authorize a tool outside this attempt's actual grant. */
+export function toolDiscovery(
+  tools: readonly Anthropic.Tool[],
+  codeEnabled: boolean,
+  scriptOnly: boolean,
+  loaded: Set<string>,
+) {
   const initial = (name: string) => CORE.has(name) || (!(codeEnabled && scriptOnly) && FREQUENT.has(name))
   const deferred = tools.filter((tool) => !initial(tool.name))
   if (!deferred.length) return
@@ -63,28 +66,12 @@ export function toolDiscovery(tools: readonly Anthropic.Tool[], codeEnabled: boo
     }
     if (!selected.size)
       return { ...reply, is_error: true, content: 'No matching deferred tools. Use listed names or a different query.' }
+    for (const name of selected) loaded.add(name)
     return { ...reply, content: JSON.stringify({ loaded: [...selected] }) }
   }
-  function visible(all: Anthropic.Tool[], messages: AgentTurnRequest['messages']) {
-    const active = new Set<string>()
-    const calls = new Set<string>()
-    for (const message of messages) {
-      if (!Array.isArray(message.content)) continue
-      for (const block of message.content) {
-        if (block.type === 'tool_use' && block.name === DISCOVER) calls.add(block.id)
-        if (
-          block.type !== 'tool_result' ||
-          !calls.has(block.tool_use_id) ||
-          block.is_error ||
-          typeof block.content !== 'string'
-        )
-          continue
-        const { loaded } = JSON.parse(block.content)
-        for (const name of loaded) if (byName.has(name)) active.add(name)
-      }
-    }
-    // Append new definitions without reordering an existing prefix.
-    return [...all.filter((t) => initial(t.name)), ...Array.from(active, (name) => byName.get(name)!)]
+  function visible(all: Anthropic.Tool[]) {
+    const active = [...loaded].flatMap((name) => byName.get(name) ?? [])
+    return [...all.filter((t) => initial(t.name)), ...active]
   }
   return { tool, execute, visible }
 }

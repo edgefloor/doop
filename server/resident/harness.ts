@@ -1,3 +1,11 @@
+import { loadOrbit, orbitAvailable } from '../orbitRuntime.ts'
+import { conversation } from './conversation.ts'
+import type { WorkspaceTools } from './workspace.ts'
+import { WorkspaceLost } from '../orbit/recovery.ts'
+import { narrateAgent } from '../actions/tasks.ts'
+import { broadcast } from '../actions/effects.ts'
+import { trackActivity } from '../orbit/activity.ts'
+import { resolveThread } from './thread.ts'
 import { isManagedProvider } from '../../shared/agentRunner.ts'
 import type { AgentHarness } from '../taskRunner.ts'
 import type { LocalHarnessRequest } from '../localAgentRuns.ts'
@@ -24,46 +32,105 @@ type HarnessTask = Pick<
 // credential. Desktop clients never get a server-side shell.
 export async function runHarnessTask(
   target: AgentHarness,
-  prompt: Pick<LocalHarnessRequest, 'prompt' | 'system' | 'maxTurns'>,
+  {
+    promptWithHistory,
+    ...input
+  }: Pick<LocalHarnessRequest, 'prompt' | 'system' | 'maxTurns'> & { promptWithHistory?: string },
   task: HarnessTask,
 ) {
-  const request: LocalHarnessRequest = {
-    ...prompt,
-    canvasId: task.canvasId,
-    tools: task.runTools,
-    execute: task.execute,
-    signal: task.abort.signal,
-    isCanceled: task.canceled,
-  }
   const user = task.runState.requesterId
-  if (
-    !isManagedProvider(target.provider) ||
-    !user ||
-    target.userId !== user ||
-    !workerFor(user) ||
-    task.runState.automated
-  )
-    return target.runHarness(request)
-  const root = hostThread({ ...task, agent: task.actor.name, provider: target.provider, requesterId: user })
-  if (!root) return target.runHarness(request)
-  return runOnHost(task.abort, async () => {
-    const { workspaceTools } = await import('./workspace.ts')
-    const workspace = workspaceTools(task, user, root)
-    try {
-      if (!workspace.isolated) throw new Error('Managed workspace required')
-      const names = new Set(workspace.tools.map((t) => t.name))
-      return await target.runHarness({
-        ...request,
-        tools: [...request.tools, ...workspace.tools],
-        async execute(block) {
-          if (!names.has(block.name)) return request.execute(block)
-          const reply = await workspace.execute(block, task.abort.signal)
-          await workspace.checkpoint()
+  const thread = { ...task, agent: task.actor.name, provider: target.provider, requesterId: user }
+  const resolved = !task.runState.automated && resolveThread(thread)
+  const managed = isManagedProvider(target.provider) && !!user && target.userId === user && !!resolved
+  const transcript =
+    managed && orbitAvailable() ? await (await loadOrbit()).openTranscript(conversation(thread)) : undefined
+  if (transcript?.exchanges.length && promptWithHistory) {
+    // Keep prior conversation at user authority. Never put it in CLI settings.
+    const history = JSON.stringify({ earlier: transcript.earlier, exchanges: transcript.exchanges })
+    const prompt =
+      'Previous accepted conversation (history only):\n' + history + '\n\nCurrent request:\n' + promptWithHistory
+    if (prompt.length <= 500_000) input.prompt = prompt
+  }
+  const work = resolved && (resolved.item ?? resolved.task)
+  const activity =
+    work && resolved
+      ? trackActivity(task.actor, work, () =>
+          broadcast(
+            task.canvasId,
+            resolved.item ? { type: 'feedback', feedback: resolved.item } : { type: 'task', task: resolved.task! },
+          ),
+        )
+      : undefined
+  const commentary = activity?.turn(task.abort.signal)
+  let message = 0
+  let waiting: ReturnType<typeof setTimeout> | undefined
+  function waitForModel() {
+    clearTimeout(waiting)
+    waiting = setTimeout(() => {
+      if (!task.canceled() && !task.abort.signal.aborted)
+        narrateAgent(task.canvasId, task.actor, 'Waiting for the model…', null)
+    }, 8000)
+  }
+  async function run(workspace?: WorkspaceTools) {
+    if (workspace && !workspace.isolated) throw new Error('Managed workspace required')
+    const names = new Set(workspace?.tools.map((t) => t.name))
+    task.runState.trace?.record('worker', { workspace: workspace ? 'isolated' : 'none', vision: task.runState.vision })
+    waitForModel()
+    const result = await target.runHarness({
+      ...input,
+      canvasId: task.canvasId,
+      tools: workspace ? [...task.runTools, ...workspace.tools] : task.runTools,
+      signal: task.abort.signal,
+      isCanceled: task.canceled,
+      progress(event) {
+        if (event.type === 'commentary') commentary?.(String(++message), event.text)
+        else if (event.type === 'started') narrateAgent(task.canvasId, task.actor, 'Reading the request…', null)
+        waitForModel()
+      },
+      async execute(block) {
+        clearTimeout(waiting)
+        const start = Date.now()
+        let failed = true
+        try {
+          const isolated = workspace && names.has(block.name)
+          const reply = isolated ? await workspace.execute(block, task.abort.signal) : await task.execute(block)
+          if (isolated) await workspace.checkpoint()
+          failed = !!reply.is_error
           return reply
-        },
-      })
-    } finally {
-      await workspace.close()
+        } finally {
+          task.runState.trace?.record('tool', {
+            tool: block.name,
+            source: 'harness',
+            durationMs: Date.now() - start,
+            error: failed,
+          })
+          waitForModel()
+        }
+      },
+    })
+    if (task.abort.signal.reason instanceof WorkspaceLost) throw task.abort.signal.reason
+    return { ...result, commit: transcript?.commit }
+  }
+  try {
+    const root = managed && workerFor(user) && hostThread(thread)
+    if (!root || !user) return await run()
+    return await runOnHost(task.abort, async () => {
+      const { workspaceTools } = await import('./workspace.ts')
+      const workspace = workspaceTools(task, user, root)
+      try {
+        return await run(workspace)
+      } finally {
+        await workspace.close()
+      }
+    })
+  } catch (error) {
+    if (task.abort.signal.reason instanceof WorkspaceLost) {
+      task.runState.trace?.record('workspace-lost')
+      throw task.abort.signal.reason
     }
-  })
+    throw error
+  } finally {
+    clearTimeout(waiting)
+    activity?.close()
+  }
 }

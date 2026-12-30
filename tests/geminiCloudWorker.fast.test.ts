@@ -249,3 +249,69 @@ it.each(['claude-cloud', 'codex-cloud'] as const)(
     await expect(access(answer.text)).rejects.toThrow()
   },
 )
+
+it('streams only public Codex activity before completion and accepts a large MCP image result', async () => {
+  const { managedHarnessRuns } = await import('../server/managedHarnessRuns.ts')
+  const dir = await mkdtemp(join(tmpdir(), 'codex-stream-'))
+  directories.push(dir)
+  const script = join(dir, 'fixture.cjs')
+  const gate = join(dir, 'finish')
+  await writeFile(
+    script,
+    `
+    const fs=require('node:fs')
+    const send=(event)=>console.log(JSON.stringify(event))
+    send({type:'turn.started'})
+    send({type:'item.completed',item:{type:'reasoning',text:'private reasoning'}})
+    send({type:'item.completed',item:{type:'mcp_tool_call',arguments:{secret:'private input'},result:'a'.repeat(1200000)}})
+    process.stdout.write('{"type":"item.comple')
+    setTimeout(()=>{
+      process.stdout.write('ted","item":{"type":"agent_message","phase":"commentary","text":"Checking the layout"}}\\n')
+      const timer=setInterval(()=>{
+        if (!fs.existsSync(${JSON.stringify(gate)})) return
+        clearInterval(timer)
+        send({type:'item.completed',item:{type:'agent_message',text:'Done'}})
+        process.stdout.write(JSON.stringify({type:'turn.completed'}))
+      },10)
+    },10)
+  `,
+  )
+  const worker = createManagedHarnessWorker({
+    provider: 'codex-cloud',
+    token: secret,
+    origin: 'https://tondo.example',
+    runner: (job, origin, signal, progress) =>
+      runManagedCli(job, origin, signal, { executable: process.execPath, args: [script] }, progress),
+  })
+  const url = await listen(worker.app)
+  const assigned = { provider: 'codex-cloud' as const, token: secret, url }
+  stubEnv('TONDO_MANAGED_HARNESSES', JSON.stringify({ alice: assigned }))
+  const seen: unknown[] = []
+  const controller = new AbortController()
+  const running = managedHarnessRuns.start('alice', assigned, {
+    canvasId: 'test',
+    prompt: job.prompt,
+    system: job.system,
+    maxTurns: 2,
+    tools: [],
+    execute: vi.fn(),
+    signal: controller.signal,
+    progress: (event) => seen.push(event),
+  })
+  try {
+    await vi.waitFor(
+      () =>
+        expect(seen).toEqual([
+          { type: 'started' },
+          { type: 'waiting' },
+          { type: 'commentary', text: 'Checking the layout' },
+        ]),
+      { timeout: 5000 },
+    )
+    await writeFile(gate, 'ok')
+    expect(await running).toEqual({ success: true, text: 'Done' })
+  } finally {
+    controller.abort()
+    await running
+  }
+})

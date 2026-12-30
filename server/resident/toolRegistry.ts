@@ -136,7 +136,7 @@ export function toolRegistry(
 
   const tools = [...entries.values()].map(({ tool }) => tool)
   const scripts = [...entries.values()].filter((entry) => entry.scripted).map(({ tool }) => tool)
-  const discovery = toolDiscovery(tools, codeEnabled, scriptOnly)
+  const discovery = toolDiscovery(tools, codeEnabled, scriptOnly, (task.runState.discovered ??= new Set()))
   if (discovery) {
     register(discovery.tool, discovery.execute, false)
     tools.push(discovery.tool)
@@ -149,7 +149,17 @@ export function toolRegistry(
     const started = Date.now()
     const frameId = (block.input as { frame_id?: unknown } | null)?.frame_id
     const frame = typeof frameId === 'string' && /^[\w-]{1,100}$/.test(frameId) ? ' frame=' + frameId : ''
-    const result = await entry.run(block, signal, notify)
+    let result: Reply | undefined
+    try {
+      result = await entry.run(block, signal, notify)
+    } finally {
+      task.runState.trace?.record('tool', {
+        tool: entry.tool.name,
+        source: notify ? 'script' : 'direct',
+        error: !result || !!result.is_error,
+        durationMs: Date.now() - started,
+      })
+    }
     console.log(
       `[resident] tool canvas=${task.canvasId} name=${block.name}${frame} outcome=${result.is_error ? 'error' : 'ok'} durationMs=${Date.now() - started} source=${notify ? 'code_mode' : 'direct'}`,
     )

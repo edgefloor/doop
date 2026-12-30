@@ -1,3 +1,4 @@
+import type { HarnessProgress } from '../shared/managedHarness.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
 import {
@@ -8,6 +9,7 @@ import {
 } from '../shared/localAgent.ts'
 
 export interface LocalHarnessRequest {
+  progress?: (event: HarnessProgress) => void
   canvasId: string
   prompt: string
   system: string

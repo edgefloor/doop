@@ -1,4 +1,4 @@
-import { pendingRecovery, RecoveryError } from '../orbit/recovery.ts'
+import { pendingRecovery, RecoveryError, WorkspaceLost } from '../orbit/recovery.ts'
 import type { WorkspaceTools } from './workspace.ts'
 import { restartableRead } from './toolReads.ts'
 import { resolve } from 'node:path'
@@ -113,6 +113,7 @@ export async function openRun(thread: Thread, task: OrbitTask) {
         return false
       const guidance = [...previous, input]
       await write({ guidance })
+      state.trace?.record('steered')
       work.guidance = guidance
       activity.archive()
       narrateAgent(canvasId, task.actor, 'Adjusting to your message…')
@@ -180,12 +181,19 @@ export async function openRun(thread: Thread, task: OrbitTask) {
                 : 'managed'
               : 'ready',
       })
+      state.trace?.record('checkpoint')
       pendingRecovery.delete(work)
     },
-    // A generation failure precedes tool dispatch. Keep the last durable
+    // A model interruption or lost workspace requires an explicit retry. Keep the last durable
     // exchange for an explicit retry, without granting automatic host access.
     preserveForRetry() {
-      if (!db || !current || task.canceled() || task.abort.signal.aborted) return false
+      if (
+        !db ||
+        !current ||
+        task.canceled() ||
+        (task.abort.signal.aborted && !(task.abort.signal.reason instanceof WorkspaceLost))
+      )
+        return false
       pendingRecovery.set(work, { automaticHost: false })
       return true
     },

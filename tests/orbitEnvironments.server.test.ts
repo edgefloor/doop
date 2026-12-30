@@ -41,7 +41,9 @@ it('protects management and downloads with the signed-in owner and current canva
     provider: 'codex-cloud',
     token: secret,
     origin: server.base,
-    runner: async (job, origin) => {
+    runner: async (job, origin, _signal, progress) => {
+      progress({ type: 'started' })
+      progress({ type: 'commentary', text: 'Preparing workspace files' })
       const client = new McpClient({ name: 'managed-cli-test', version: '1' })
       try {
         expect(job.provider).toBe('codex-cloud')
@@ -102,6 +104,12 @@ it('protects management and downloads with the signed-in owner and current canva
     expect((await alice.put(quotaPath, limits)).status).toBe(403)
     const admin = await new Client(server).signUp('worker-admin@example.test', 'Admin')
     await server.sql(`update "user" set role = 'admin' where email = 'worker-admin@example.test'`)
+    const drainPath = route + '/default/drain'
+    expect((await alice.put(drainPath, { draining: true })).status).toBe(403)
+    expect((await admin.put(drainPath, { draining: 'yes' })).status).toBe(400)
+    expect((await admin.put(drainPath, { draining: true })).status).toBe(200)
+    expect(() => manager.open(scope, false)).toThrow('draining')
+    expect((await admin.put(drainPath, { draining: false })).status).toBe(200)
     expect((await admin.put(quotaPath, limits)).status).toBe(200)
     expect((await admin.put(route + '/default/outsider/quota', limits)).status).toBe(403)
     const account = route + '/default/' + other
@@ -127,6 +135,21 @@ it('protects management and downloads with the signed-in owner and current canva
     await until(() => outcome)
     expect(outcome).toBe('ok')
     expect(commands).toEqual(['proof.txt'])
+    const diagnostics = '/api/orbit/diagnostics'
+    expect((await alice.get(diagnostics)).status).toBe(403)
+    const trace = await until(async () => {
+      const res = await admin.get(diagnostics)
+      const json = await res.json()
+      return json.attempts.find(
+        (attempt: { provider: string; events: { phase: string }[] }) =>
+          attempt.provider === 'codex-cloud' && attempt.events.some((e) => e.phase === 'tool'),
+      )
+    })
+    expect(JSON.stringify(trace)).not.toContain('proof.txt')
+    expect(JSON.stringify(trace)).not.toContain('Preparing workspace files')
+    expect(JSON.stringify(trace)).toContain('workspace_write')
+    expect(manager.status().history.some((e) => e.attempt === trace.id)).toBe(true)
+    expect(manager.status(user).history.every((e) => !e.attempt)).toBe(true)
     await until(() => manager.status(user).environments.every((e) => e.state === 'suspended'))
     expect(manager.status(user).environments.some((e) => e.team === '' && e.bytes === 7)).toBe(true)
   } finally {

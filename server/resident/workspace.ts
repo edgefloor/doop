@@ -84,10 +84,13 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
   const workspace: WorkspaceBackend = worker
     ? new RemoteWorkspace(
         worker,
-        { user, team: workspaceId ?? '', canvas: canvasId, thread: root },
+        { attempt: runState.trace?.id, user, team: workspaceId ?? '', canvas: canvasId, thread: root },
         task.abort,
         () => access(task.abort.signal),
-        () => narrateAgent(canvasId, actor, 'Waiting for workspace capacity…'),
+        () => {
+          runState.trace?.record('workspace-queued')
+          narrateAgent(canvasId, actor, 'Waiting for workspace capacity…', null)
+        },
       )
     : HostWorkspace.forThread(env.TONDO_ORBIT_HOST_DIR, [user, workspaceId ?? '', canvasId, root], findBrowserPath())
   function tool<S extends z.ZodObject>(
@@ -278,7 +281,9 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
         await access(signal)
         if (!workspace.active) {
           narrateAgent(canvasId, actor, 'Opening workspace…')
+          const started = Date.now()
           await workspace.enter(signal)
+          runState.trace?.record('workspace-ready', { durationMs: Date.now() - started })
           await access(signal)
         }
         showOperation(canvasId, actor, block.name, undefined, runState.importedImages.size)

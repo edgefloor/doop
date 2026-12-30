@@ -184,6 +184,7 @@ it('manages account limits and revocation before the first workspace is created'
           capacity: { cpus: 4, freeMemory: 1048576, freeDisk: 1073741824, maxWorkspaces: 50 },
           assignedUsers: ['alice'],
           blockedUsers: [],
+          draining: false,
           history: [],
           environments: [],
         },
@@ -196,6 +197,12 @@ it('manages account limits and revocation before the first workspace is created'
   await click('Manage all')
   expect(api.req).toHaveBeenCalledWith('/api/orbit/environments?all=1', expect.anything())
   expect(container.textContent).toContain('Account limits')
+  expect(container.querySelector('a[href="/api/orbit/diagnostics"]')).toBeTruthy()
+  await click('Pause new workspaces')
+  expect(api.req).toHaveBeenCalledWith('/api/orbit/environments/linux/drain', {
+    method: 'PUT',
+    body: JSON.stringify({ draining: true }),
+  })
   const runs = container.querySelector<HTMLInputElement>('input[name=runs]')!
   expect(runs.max).toBe('2')
   runs.value = '2'

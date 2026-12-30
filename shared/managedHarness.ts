@@ -38,3 +38,14 @@ export function matchesSecret(actual: string, expected: string): boolean {
   const b = Buffer.from(expected)
   return a.length === b.length && timingSafeEqual(a, b)
 }
+
+// No CLI event objects cross the worker boundary. Tool results, credentials
+// and private reasoning are deliberately absent from the wire format.
+export const harnessStream = 'application/x-ndjson'
+export const harnessEventSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('started') }),
+  z.strictObject({ type: z.literal('waiting') }),
+  z.strictObject({ type: z.literal('commentary'), text: z.string().min(1).max(1600) }),
+  z.strictObject({ type: z.literal('result'), result: managedHarnessResultSchema }),
+])
+export type HarnessProgress = Exclude<z.infer<typeof harnessEventSchema>, { type: 'result' }>

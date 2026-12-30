@@ -1,4 +1,4 @@
-import { pendingRecovery, RecoveryError } from '../orbit/recovery.ts'
+import { pendingRecovery, RecoveryError, WorkspaceLost } from '../orbit/recovery.ts'
 import { isInterruptedModelTurn } from '../../packages/model/stream.ts'
 import { loadOrbit } from '../orbitRuntime.ts'
 import { env } from '../env.ts'
@@ -95,7 +95,7 @@ export async function runOrbitTask(task: OrbitTask) {
   try {
     const root = live?.hostRoot
     if (!root || !user) return await driveSession(task, thread, undefined, live)
-    return await runOnHost(task.abort, async () => {
+    const result = await runOnHost(task.abort, async () => {
       const { workspaceTools } = await import('./workspace.ts')
       const workspace = workspaceTools(task, user, root)
       try {
@@ -105,7 +105,14 @@ export async function runOrbitTask(task: OrbitTask) {
         await workspace.close()
       }
     })
+    if (task.abort.signal.reason instanceof WorkspaceLost) throw task.abort.signal.reason
+    return result
   } catch (error) {
+    if (task.abort.signal.reason instanceof WorkspaceLost) {
+      task.runState.trace?.record('workspace-lost')
+      live?.preserveForRetry()
+      throw task.abort.signal.reason
+    }
     if (error instanceof Error && task.connectionErrors.has(error) && isInterruptedModelTurn(error)) {
       const saved = live?.preserveForRetry()
       console.warn(`[resident] model connection lost canvas=${task.canvasId} checkpoint=${!!saved}`)
@@ -184,6 +191,12 @@ async function driveSession(
         : 'unavailable'
     console.log(`[resident] profile canvas=${canvasId} provider=${target.provider} modelInstructions=${profile}`)
   }
+  runState.trace?.record('model', {
+    workspace: workspace ? (workspace.isolated ? 'isolated' : 'host') : 'none',
+    vision: runState.vision,
+    providerInstructions: !!modelInstructions,
+    search: !!(workspace && capabilities?.webSearch),
+  })
   const registry = toolRegistry(task, workspace, env.TONDO_ORBIT_CODE_MODE, capabilities?.scriptOnly)
   const runtime = modelInstructions
     ? [
@@ -208,6 +221,7 @@ async function driveSession(
     compact: async (previous, removed, signal) => {
       actions.narrateAgent(canvasId, actor, 'Summarizing earlier work…')
       const summary = await compact(previous, removed, signal, runModel)
+      runState.trace?.record('compacted')
       if (!signal.aborted) actions.narrateAgent(canvasId, actor, 'Continuing with saved context…')
       return summary
     },
@@ -276,12 +290,13 @@ async function driveSession(
                 ]
               : []),
           ],
-          tools: registry.visible?.(tools, messages) ?? tools,
+          tools: registry.visible?.(tools) ?? tools,
           messages,
           signal,
         })
       } finally {
         clearTimeout(pending)
+        runState.trace?.record('model', { durationMs: Date.now() - started })
         console.log(`[resident] model canvas=${canvasId} durationMs=${Date.now() - started}`)
       }
     },
@@ -302,6 +317,7 @@ async function driveSession(
       )
     },
     async onRetry(attempt, turn) {
+      runState.trace?.record('retry')
       live?.activity.archive()
       console.warn(`[resident] model connection interrupted canvas=${canvasId} turn=${turn} retry=${attempt}`)
       interruptedStatus ??= await currentStatus(canvasId, actor)
