@@ -146,6 +146,29 @@ it('keeps a follow-up alive after its parent ends and sends only current operati
   expect(send.mock.calls[1]?.[2]).toMatchObject({ aps: { event: 'end', 'content-state': { status: 'Finished' } } })
   expect(JSON.stringify(send.mock.calls)).not.toMatch(/private/i)
 })
+it('keeps failure details of a reply off the Lock Screen', async () => {
+  const reply = replyActivity({
+    id: 'reply',
+    taskId: 'parent',
+    canvasId: 'c',
+    from: 'Private author',
+    agentName: 'Doop',
+    text: 'Private question',
+    at: 1,
+    claimedBy: 'Doop',
+    claimedByResident: true,
+    deliveredAt: 2,
+    failedAt: 3,
+    failureReason: 'Private error',
+  })
+  rig.getTasks.mockReturnValue([reply])
+  const send = vi.fn(async (_token: string, _environment: string, _payload: object) => 200)
+  await deliverLiveActivities(send)
+  expect(send.mock.calls[0]?.[2]).toMatchObject({
+    aps: { event: 'end', 'content-state': { phase: 'failed', status: 'Failed' } },
+  })
+  expect(JSON.stringify(send.mock.calls)).not.toContain('Private')
+})
 it('ends revoked subscriptions without leaking private content', async () => {
   rig.allowed.mockReturnValue(false)
   const send = vi.fn(async (_token: string, _environment: string, _payload: object) => 200)

@@ -57,13 +57,17 @@ describe('agent badge state', () => {
     const card = task({
       queuedBy: 'Ada',
       status: 'Private prompt',
-      orbitActivity: [{ seq: 1, kind: 'commentary', text: 'Private narration' }],
+      orbitActivity: [
+        { seq: 1, kind: 'commentary', text: 'Private narration' },
+        { seq: 2, kind: 'status', text: 'Private archived step', previous: true },
+        { seq: 3, kind: 'status', text: '  ' },
+      ],
     })
     for (const [work, label] of [
       [{ ...card, agentName: '' }, 'Queued'],
       [card, 'Working'],
       [{ ...card, endedAt: 2000 }, 'Finished'],
-      [{ ...card, failedAt: 2000 }, 'Failed'],
+      [{ ...card, failedAt: 2000, failureReason: 'Private error' }, 'Failed'],
     ] as const) {
       const state = agentActivityState('Canvas', [work])
       expect(state?.status).toBe(label)

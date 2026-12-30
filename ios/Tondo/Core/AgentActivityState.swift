@@ -25,15 +25,18 @@ public struct AgentActivityState: Codable, Hashable {
         let phase = !running.isEmpty ? "working" : !unfinished.isEmpty ? "queued" : task.failedAt != nil ? "failed" : "finished"
         let count = task.pipeline?.count ?? 0
         let step = task.stage ?? 0
-        // Only operational status belongs on the Lock Screen. Keep guidance,
-        // model commentary and archived activity in the authenticated panel.
-        let statuses = task.orbitActivity?.filter { $0.kind == "status" && $0.previous != true && !$0.text.isEmpty } ?? []
+        // A board card's status is the prompt. Never use it or a free-form
+        // failure reason as Lock Screen copy, even before the first live step.
+        let statuses = task.orbitActivity?.filter {
+            $0.kind == "status" && $0.previous != true && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } ?? []
         let status: String
-        switch phase {
-        case "failed": status = task.failureReason ?? task.status
-        case "finished": status = task.orbitActivity == nil ? task.status : "Finished"
-        case "working": status = statuses.last?.text ?? task.status
-        default: status = task.status
+        if phase == "working", let current = statuses.last {
+            status = current.text
+        } else if task.queuedBy != nil {
+            status = phase.capitalized
+        } else {
+            status = phase == "failed" ? task.failureReason ?? task.status : task.status
         }
         let history = statuses.isEmpty ? run.dropFirst().prefix(recentSteps).reversed().map(\.status)
             : statuses.dropLast().suffix(recentSteps).map(\.text)

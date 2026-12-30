@@ -18,6 +18,7 @@ struct ServerAddressChecks {
         try checks.testContextPeople()
         try checks.testAgentRunners()
         try checks.testAgentActivityStates()
+        try checks.testLockScreenPrivacy()
         FrameSnappingChecks.run()
         try FrameWorkersChecks.run()
         try WorkingAgentsChecks.run()
@@ -212,6 +213,39 @@ struct ServerAddressChecks {
         checkEqual(first.steps, [])
         let data = try JSONEncoder().encode(state)
         checkEqual(try JSONDecoder().decode(AgentActivityState.self, from: data), state)
+    }
+
+    func testLockScreenPrivacy() throws {
+        let json = """
+        {"id":"card","agentName":"","status":"Private prompt","startedAt":1,"queuedBy":"Author",
+         "guidance":[{"id":"direction","text":"Private guidance"}],
+         "orbitActivity":[{"kind":"status","seq":1,"previous":true,"text":"Private earlier attempt"},
+                          {"kind":"commentary","seq":2,"text":"Private commentary"}]}
+        """
+        var card = try JSONDecoder().decode(CanvasTask.self, from: Data(json.utf8))
+        func checkCard(_ expected: String) throws {
+            let state = AgentActivityState.summarize(canvasName: "Board", tasks: [card])!
+            checkEqual(state.status, expected)
+            let payload = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+            checkFalse(payload.contains("Private"), "Lock Screen content must omit private card text")
+        }
+        try checkCard("Queued")
+        card.agentName = "Orbit"
+        try checkCard("Working")
+        let current = #"[{"seq":3,"kind":"status","text":"Drawing"},{"seq":4,"kind":"commentary","text":"Private notes"}]"#
+        card.orbitActivity = try JSONDecoder().decode([OrbitStep].self, from: Data(current.utf8))
+        try checkCard("Drawing")
+        card.endedAt = 2
+        try checkCard("Finished")
+        card.endedAt = nil
+        card.failedAt = 3
+        card.failureReason = "Private error details"
+        try checkCard("Failed")
+        card.queuedBy = nil
+        card.failedAt = nil
+        card.orbitActivity = nil
+        card.status = "Rendering"
+        checkEqual(AgentActivityState.summarize(canvasName: "Board", tasks: [card])?.status, "Rendering")
     }
 
     func testSelfHostedPortIsPreserved() {

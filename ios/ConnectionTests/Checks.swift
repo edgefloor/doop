@@ -72,10 +72,18 @@ struct ConnectionChecks {
         precondition(!large.connected && !large.connecting && large.connectionError == nil)
 
         let retry = CanvasModel(id: "retry", client: client)
+        // Seed the last known room before the fixture drops its first connection.
+        try apply(["type": "init", "canvas": ["id": "retry", "name": "Old", "frames": []],
+                   "tasks": [["id": "task", "agentName": "Orbit", "status": "Drawing", "startedAt": 1]],
+                   "presences": [["clientId": "a", "kind": "agent", "name": "Orbit", "color": "blue", "status": "Drawing"]],
+                   "streams": ["art": ["name": "Orbit", "color": "blue"]]], to: retry)
+        precondition(!retry.presences.isEmpty && !retry.frameWorkers.isEmpty && !retry.workingAgents.isEmpty)
         retry.start()
         try await wait { retry.connectionError != nil }
+        precondition(!retry.connected && retry.connecting && retry.turns.first?.phase == "Connection lost")
+        precondition(retry.presences.isEmpty && retry.streams.isEmpty && retry.frameWorkers.isEmpty && retry.workingAgents.isEmpty)
         try await wait { retry.connected }
-        precondition(retry.canvas?.name == "Attempt 2" && retry.connectionError == nil)
+        precondition(retry.canvas?.name == "Attempt 2" && retry.connectionError == nil && retry.tasks.isEmpty)
         retry.stop()
 
         let malformed = CanvasModel(id: "malformed", client: client)
@@ -219,6 +227,18 @@ struct ConnectionChecks {
         precondition(!model.visitFrame("gone"))
         model.beginReply(reply)
         model.editReply("Direction")
+        let camera = CanvasModel.PageCamera(pageID: "second", zoom: 2, offset: CGPoint(x: 28, y: 30),
+                                            size: CGSize(width: 400, height: 800))
+        model.updateCamera(camera)
+        defer { UserDefaults.standard.removeObject(forKey: "canvasViews:\(client.server.origin.absoluteString):me:orbit") }
+        let pending = model.draftReply?.requestID
+        model.stop()
+        precondition(model.workingAgents.isEmpty && model.streams.isEmpty && model.frameWorkers.isEmpty)
+        precondition(model.turns.map(\.phase) == ["Connection lost", "Finished"])
+        precondition(!model.draftAvailable && model.draftReply?.text == "Direction" && model.savedCamera == camera)
+        try join(completed, [live])
+        precondition(model.turns.map(\.phase) == ["Working", "Finished"] && !model.frameWorkers.isEmpty)
+        precondition(model.draftAvailable && model.draftReply?.requestID == pending && model.savedCamera == camera)
         try apply(["type": "role", "role": "comment"], to: model)
         precondition(!model.canPrompt && !model.draftAvailable && !model.canEdit)
         try apply(["type": "role", "role": "edit"], to: model)

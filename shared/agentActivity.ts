@@ -23,7 +23,7 @@ export function replyActivity(item: TaskFeedback): AgentTask | undefined {
     runStartedAt: startedAt,
     endedAt: item.completedAt,
     failedAt: item.failedAt,
-    failureReason: item.failureReason,
+    queuedBy: item.from,
     orbitAttempt: item.orbitAttempt,
     orbitActivity: item.orbitActivity,
   }
@@ -32,16 +32,18 @@ export function replyActivity(item: TaskFeedback): AgentTask | undefined {
 function operations(task: AgentTask) {
   return (
     task.orbitActivity
-      ?.filter((step) => step.kind === 'status' && !step.previous && step.text)
+      ?.filter((step) => step.kind === 'status' && !step.previous && step.text.trim())
       .map((step) => step.text) ?? []
   )
 }
 
-// Never fall back to a person's prompt on the Lock Screen or dashboard.
+// Cards and replies keep prompts and free-form error details inside chat.
 function currentStatus(task: AgentTask, steps: string[]) {
-  if (task.failedAt != null) return task.failureReason ?? (task.queuedBy ? 'Failed' : task.status)
-  if (task.endedAt != null) return task.queuedBy || task.orbitActivity ? 'Finished' : task.status
-  return steps.at(-1) ?? (task.queuedBy ? (task.agentName ? 'Working' : 'Queued') : task.status)
+  const card = task.queuedBy != null
+  if (task.failedAt != null) return card ? 'Failed' : (task.failureReason ?? task.status)
+  if (task.endedAt != null) return card ? 'Finished' : task.status
+  if (!task.agentName) return card ? 'Queued' : task.status
+  return steps.at(-1) ?? (card ? 'Working' : task.status)
 }
 
 /** Wire format shared with AgentActivityState in the iOS app/widget. Under APNs' 4 KB limit. */
@@ -94,7 +96,7 @@ function runOf(task: AgentTask, sorted: AgentTask[]): AgentTask[] {
   for (const earlier of sorted.slice(sorted.indexOf(task) + 1)) {
     const next = run[run.length - 1]!
     if (taskAgentKey(earlier) !== taskAgentKey(task) || earlier.owner !== task.owner) continue
-    if (earlier.queuedBy || earlier.failedAt != null || earlier.endedAt == null) break
+    if (earlier.queuedBy != null || earlier.failedAt != null || earlier.endedAt == null) break
     if (Math.abs(next.startedAt - earlier.endedAt) > HANDOFF_MS) break
     run.push(earlier)
   }

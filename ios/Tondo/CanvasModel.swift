@@ -28,6 +28,7 @@ struct AgentTurn: Identifiable, Equatable {
     let task: CanvasTask
     let feedback: TaskFeedback?
     let userID: String?
+    let connected: Bool
     var id: ID { ID(task: task.id, feedback: feedback?.id) }
     var prompt: String { feedback?.text ?? task.status }
     var author: String? { feedback?.from ?? task.queuedBy }
@@ -44,6 +45,7 @@ struct AgentTurn: Identifiable, Equatable {
         if failed { return "Failed" }
         if ended { return "Finished" }
         if let feedback, feedback.claimedByResident == false, feedback.deliveredAt != nil { return "Delivered" }
+        guard connected else { return "Connection lost" }
         return agent.isEmpty ? "Queued" : "Working"
     }
 
@@ -335,6 +337,7 @@ final class CanvasModel: ObservableObject {
     }
     /// The agents at work on the canvas, for the pills at its top.
     var workingAgents: [WorkingAgent] {
+        guard connected else { return [] }
         let work = tasks + AgentActivityState.replyTasks(feedback)
         return WorkingAgents.list(presences: presences, tasks: work, now: Date().timeIntervalSince1970 * 1000)
     }
@@ -410,8 +413,6 @@ final class CanvasModel: ObservableObject {
         connectionID = generation
         connecting = true
         connectionError = nil
-        // stop() cancelled the wake-up: the cards still shown need theirs before the room answers.
-        scheduleStartingExpiry()
         #if DEBUG
         startFakeCollaborators()
         #endif
@@ -456,15 +457,16 @@ final class CanvasModel: ObservableObject {
                         case .string(let value): data = Data(value.utf8)
                         @unknown default: continue
                         }
-                        apply(try JSONDecoder().decode(CanvasEvent.self, from: data))
+                        let event = try JSONDecoder().decode(CanvasEvent.self, from: data)
+                        // A replacement socket needs its own snapshot before any live updates.
+                        if connected || event.type == "init" { apply(event) }
                     }
                 } catch {
                     let code = attempt?.closeCode.rawValue ?? 0
                     attempt?.cancel(with: .goingAway, reason: nil)
                     guard connectionID == generation, !Task.isCancelled else { return }
                     socket = nil
-                    viewTask?.cancel()
-                    connected = false
+                    clearLiveState()
                     let failure = CanvasSocket.failure(for: error, closeCode: code)
                     connecting = failure.shouldRetry
                     let nsError = error as NSError
@@ -483,18 +485,26 @@ final class CanvasModel: ObservableObject {
         }
     }
 
+    /// Presence and stream badges belong to the socket. Keep the last
+    /// transcript, drafts and camera while waiting for an authoritative join.
+    private func clearLiveState() {
+        connected = false
+        presences = []
+        streams = [:]
+        viewTask?.cancel()
+        startingExpiry?.cancel()
+        startingExpiry = nil
+    }
+
     func stop() {
         saveCamera()
-        viewTask?.cancel()
         // Revoke ownership before cancellation wakes the old task's catch.
         connectionID = nil
         connection?.cancel()
         connection = nil
-        startingExpiry?.cancel()
-        startingExpiry = nil
+        clearLiveState()
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
-        connected = false
         connecting = false
         connectionError = nil
     }
@@ -806,10 +816,10 @@ final class CanvasModel: ObservableObject {
     var turns: [AgentTurn] {
         let replies = Dictionary(grouping: feedback, by: \.taskId)
         return tasks.flatMap { task -> [AgentTurn] in
-            var result = [AgentTurn(task: task, feedback: nil, userID: userID)]
+            var result = [AgentTurn(task: task, feedback: nil, userID: userID, connected: connected)]
             if task.queuedBy != nil, task.kind == nil {
                 for item in replies[task.id] ?? [] {
-                    result.append(AgentTurn(task: task, feedback: item, userID: userID))
+                    result.append(AgentTurn(task: task, feedback: item, userID: userID, connected: connected))
                 }
             }
             return result
@@ -820,7 +830,7 @@ final class CanvasModel: ObservableObject {
         guard let task = tasks.first(where: { $0.id == key.task }) else { return nil }
         let item = feedback.first { $0.id == key.feedback && $0.taskId == key.task }
         guard key.feedback == nil || item != nil else { return nil }
-        return AgentTurn(task: task, feedback: item, userID: userID)
+        return AgentTurn(task: task, feedback: item, userID: userID, connected: connected)
     }
 
     func beginReply(_ target: AgentTurn) {
