@@ -42,6 +42,7 @@ import {
 } from './hit'
 import { setCropEditing } from './cropVisibility'
 import { imageCropTarget, replaceImage } from './images'
+import { imagesLoading } from './imageQueue'
 import { handoff } from './handoff'
 import { inspect, rootFill } from './inspect'
 import { repeatStyle } from './repeatStyle'
@@ -227,6 +228,23 @@ function answer<K extends FrameRequestType>(
   postToEditor({ type, reqId, ...fields } as EditorReply)
 }
 type EditorReply = Parameters<typeof postToEditor>[0]
+
+// Only a transition from a preview needs this wait. Leave the HTML
+// acknowledgement, hit testing and the image queue independent of it.
+function previewReady({ reqId }: EditorMessageOf<'tondo:preview-ready'>) {
+  const started = performance.now()
+  let settled = false
+  function sample() {
+    const loading = imagesLoading() || document.fonts.status === 'loading'
+    if ((settled && !loading) || performance.now() - started > 1000) {
+      answer('tondo:preview-ready-result', reqId, {})
+      return
+    }
+    settled = !loading
+    requestAnimationFrame(sample)
+  }
+  requestAnimationFrame(sample)
+}
 
 /* A frame-updated message only means the DOM changed. Wait for two
    animation callbacks with recent timestamps, ignoring older ticks queued
@@ -475,6 +493,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     }
   },
   'tondo:locate': locate,
+  'tondo:preview-ready': previewReady,
   'tondo:zoom-ready': zoomReady,
 }
 

@@ -18,6 +18,7 @@ import { editorViews } from '../lib/editorSession'
 import { usePaper, type Paper } from '../lib/paper'
 import { onViewCommand } from '../lib/viewMenu'
 import type { Frame } from '../../shared/types'
+import type { StageEdge } from '../../shared/stagePreview'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
 import { currentPageCanvas, usePageCanvas, usePageLoading } from '../lib/pages'
 import { sendWs } from '../lib/ws'
@@ -1543,49 +1544,73 @@ const FrameStack = memo(function FrameStack({
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
   return (
     <div className="absolute top-0 left-0 isolate">
-      {mounted.map((f) => {
-        const mode = shown?.get(f.id)
-        return f.hidden ? (
+      {mounted.map((f) =>
+        f.hidden ? (
           <HiddenFrameView key={f.id} frame={f} stack={rank.get(f.id)} />
-        ) : (pending[f.id] && !f.html) || typeof mode === 'number' ? (
-          <Pressable
-            type="button"
-            key={f.id}
-            data-frame-pending={pending[f.id] ? f.id : undefined}
-            data-frame-preview={typeof mode === 'number' ? f.id : undefined}
-            aria-label={f.name}
-            className="absolute overflow-hidden bg-paper-deep/40 text-ink-faint"
-            style={{
-              left: f.x,
-              top: f.y,
-              width: f.width,
-              height: f.height,
-              zIndex: rank.get(f.id),
-              transform: f.rotation ? 'rotate(' + f.rotation + 'deg)' : undefined,
-            }}
-            onClick={() => useStore.getState().select(f.id)}
-          >
-            {typeof mode === 'number' ? <StagePreview frame={f} edge={mode} cache={previews} /> : f.name}
-          </Pressable>
         ) : (
-          /* one frame that fails to draw shows in its own box; the rest of
-             the page keeps working. A new version of it gets a fresh try. */
-          <ErrorBoundary
+          <StageFrame
             key={f.id}
-            resetKey={f}
-            fallback={(retry) => <FrameFailed frame={f} stack={rank.get(f.id)} retry={retry} />}
-          >
-            <FrameView
-              frame={f}
-              firstEdit={firstEdit === f.id}
-              mobile={mobile}
-              stack={rank.get(f.id)}
-              layoutZoom={layoutZoom}
-              onFollowLink={onFollowLink}
-            />
-          </ErrorBoundary>
-        )
-      })}
+            frame={f}
+            mode={shown?.get(f.id)}
+            pending={!!pending[f.id]}
+            previews={previews}
+            stack={rank.get(f.id)}
+            firstEdit={firstEdit === f.id}
+            mobile={mobile}
+            layoutZoom={layoutZoom}
+            onFollowLink={onFollowLink}
+          />
+        ),
+      )}
     </div>
+  )
+})
+
+const StageFrame = memo(function StageFrame({
+  frame,
+  mode,
+  pending,
+  previews,
+  stack,
+  ...view
+}: Omit<React.ComponentProps<typeof FrameView>, 'previewRef'> & {
+  mode?: 'live' | StageEdge
+  pending: boolean
+  previews: ReturnType<typeof useStagePreviewCache>
+}) {
+  // The same slot owns the preview and live document. Pass the decoded
+  // image directly, even if it has already fallen out of the LRU.
+  const previewRef = useRef<HTMLImageElement | null>(null)
+  if ((pending && !frame.html) || typeof mode === 'number') {
+    return (
+      <Pressable
+        type="button"
+        data-frame-pending={pending ? frame.id : undefined}
+        data-frame-preview={typeof mode === 'number' ? frame.id : undefined}
+        aria-label={frame.name}
+        className="absolute overflow-hidden bg-paper-deep/40 text-ink-faint"
+        style={{
+          left: frame.x,
+          top: frame.y,
+          width: frame.width,
+          height: frame.height,
+          zIndex: stack,
+          transform: frame.rotation ? 'rotate(' + frame.rotation + 'deg)' : undefined,
+        }}
+        onClick={() => useStore.getState().select(frame.id)}
+      >
+        <StagePreview
+          frame={frame}
+          edge={typeof mode === 'number' ? mode : undefined}
+          cache={previews}
+          previewRef={previewRef}
+        />
+      </Pressable>
+    )
+  }
+  return (
+    <ErrorBoundary resetKey={frame} fallback={(retry) => <FrameFailed frame={frame} stack={stack} retry={retry} />}>
+      <FrameView {...view} frame={frame} stack={stack} previewRef={view.mobile ? previewRef : undefined} />
+    </ErrorBoundary>
   )
 })

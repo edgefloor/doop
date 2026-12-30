@@ -1,4 +1,4 @@
-import type { StageEdge } from '../shared/stagePreview.ts'
+import { stageScale, type StageEdge } from '../shared/stagePreview.ts'
 import { PREVIEW_MAX_HEIGHT, type Frame } from '../shared/types.ts'
 import * as storage from './storage.ts'
 import { store } from './store.ts'
@@ -64,13 +64,13 @@ export async function render(
     // Only the dashboard and export cards crop tall documents.
     const scale =
       typeof purpose === 'number'
-        ? Math.min(1, purpose / Math.max(1, source.width, source.height))
+        ? stageScale(source, purpose)
         : purpose === 'export'
           ? Math.min(1, 320 / source.width, 480 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
           : Math.min(3, 1200 / source.width, 1800 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
     return await renderFrame(source, scale, {
       type: 'jpeg',
-      quality: 85,
+      quality: typeof purpose === 'number' ? 93 : 85,
       finishAnimations: purpose !== 'dashboard',
       maxHeight: typeof purpose === 'number' ? undefined : PREVIEW_MAX_HEIGHT,
       /* a dashboard tile can wait; an agent's screenshot should not */

@@ -96,3 +96,7 @@ export function restoreImageSources(root: HTMLElement) {
 export function imagesQueued() {
   return waiting.size > 0
 }
+
+export function imagesLoading() {
+  return active > 0 || imagesQueued()
+}

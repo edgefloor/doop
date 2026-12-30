@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { StageEdge } from '../../shared/stagePreview'
 import type { Frame } from '../../shared/types'
+import { requestFrame } from '../lib/frameBridge'
 import { StagePreviewCache } from '../lib/stagePreviewCache'
 import { useStore } from '../lib/store'
 
@@ -92,17 +93,34 @@ function loadPreview(host: HTMLElement, url: string, cache: StagePreviewCache) {
 
 /** Keep an existing preview during a stream. Only the settled revision
  * requests a new render, even when many chunks arrive in the meantime. */
-export function StagePreview({ frame, edge, cache }: { frame: Frame; edge: StageEdge; cache: StagePreviewCache }) {
+export function StagePreview({
+  frame,
+  edge,
+  cache,
+  previewRef,
+}: {
+  frame: Frame
+  edge?: StageEdge
+  cache: StagePreviewCache
+  previewRef: React.RefObject<HTMLImageElement | null>
+}) {
   const host = useRef<HTMLSpanElement>(null)
   // A cached image must never retain the detached stage through its parent.
   useLayoutEffect(() => {
     const el = host.current
-    return () => el?.replaceChildren()
-  }, [])
+    return () => {
+      const image = el?.firstElementChild
+      previewRef.current = image instanceof HTMLImageElement ? image : null
+      el?.replaceChildren()
+    }
+  }, [previewRef])
   const streaming = useStore((s) => !!s.streams[frame.id])
-  const url = streaming
-    ? null
-    : `/i/${frame.id}.jpg?preview=stage&edge=${edge}&v=${frame.updatedAt}&r=${frame.rendered ?? 0}`
+  // A tap can promote a preview before its source HTML arrives. Leave
+  // the existing image in place until the live surface can mount.
+  const url =
+    streaming || !edge
+      ? null
+      : `/i/${frame.id}.jpg?preview=stage&edge=${edge}&v=${frame.updatedAt}&r=${frame.rendered ?? 0}`
   useLayoutEffect(() => {
     const el = host.current
     if (!url || !el) return
@@ -120,5 +138,51 @@ export function StagePreview({ frame, edge, cache }: { frame: Frame; edge: Stage
         {frame.name}
       </span>
     </>
+  )
+}
+
+// The bootstrap and even the HTML acknowledgement can precede the first
+// painted document. Keep the same pixels over it while its assets settle.
+export function PreviewCover({
+  frameId,
+  previewRef,
+  ready,
+}: {
+  frameId: string
+  previewRef: React.RefObject<HTMLImageElement | null>
+  ready: boolean
+}) {
+  const host = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const el = host.current
+    const image = previewRef.current
+    previewRef.current = null
+    if (!el || !image) return
+    el.replaceChildren(image)
+    // Also release the cover if the bootstrap never acknowledges its HTML.
+    const deadline = window.setTimeout(() => el.replaceChildren(), 3500)
+    return () => {
+      clearTimeout(deadline)
+      el.replaceChildren()
+    }
+  }, [previewRef])
+  useLayoutEffect(() => {
+    const el = host.current
+    if (!ready || !el?.firstChild) return
+    let cancelled = false
+    void requestFrame(frameId, 'tondo:preview-ready', {}, 1200).then(() => {
+      if (!cancelled) el.replaceChildren()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [frameId, ready])
+  return (
+    <span
+      ref={host}
+      data-preview-cover=""
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 empty:hidden"
+    />
   )
 }

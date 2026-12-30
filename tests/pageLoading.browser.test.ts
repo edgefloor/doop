@@ -264,6 +264,60 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(await page.$eval('[data-frame-title]', (el) => el.getBoundingClientRect().height)).toBe(0)
   })
 
+  it('keeps a phone-density preview over the newly selected document until its image loads', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
+    const photo = fixtureUrl('hero.jpg')
+    const site = { ...home, width: 2400, height: 3200, html: `<img src="${photo}" width="2400" height="3200">` }
+    const tile = await sharp({ create: { width: 1152, height: 1536, channels: 3, background: '#ad5' } })
+      .jpeg()
+      .toBuffer()
+    let release!: () => void
+    const blocked = new Promise<void>((done) => {
+      release = done
+    })
+    let requested = false
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const url = new URL(request.url())
+      if (url.href === photo) {
+        requested = true
+        await blocked
+      } else if (url.pathname !== '/i/home.jpg') return request.continue()
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: tile })
+    })
+    await open('', ['first'], [site])
+    await page.waitForSelector('[data-frame-preview="home"]')
+    const response = page.waitForResponse(
+      (res) => res.url().includes('/i/home.jpg?') && res.url().includes('edge=1536&'),
+    )
+    await page.evaluate(() => window.setTestCamera({ x: 15, y: 120, zoom: 0.15 }))
+    await response
+    await page.waitForSelector('[data-frame-preview] img')
+    const original = await page.$eval('[data-frame-preview] img', (img) => (img as HTMLImageElement).src)
+    // A connected image behind an opaque iframe would still have the same src.
+    const sample = async () => {
+      const shot = await page.screenshot({ clip: { x: 190, y: 350, width: 10, height: 10 } })
+      return sharp(shot).removeAlpha().raw().toBuffer()
+    }
+    const before = await sample()
+    expect(before[1]).toBeGreaterThan(200)
+    expect(before[2]).toBeLessThan(110)
+    await page.tap('[data-frame-preview="home"]')
+    const cover = '[data-frame-surface] [data-preview-cover] img'
+    try {
+      await expect.poll(() => requested).toBe(true)
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      expect(await page.$eval(cover, (img) => (img as HTMLImageElement).src)).toBe(original)
+      expect(await sample()).toEqual(before)
+      expect(await page.$$('iframe')).toHaveLength(1)
+    } finally {
+      release()
+    }
+    await page.waitForSelector(cover, { hidden: true, timeout: 3000 })
+    expect(await sample()).toEqual(before)
+    expect(await page.$$('iframe')).toHaveLength(1)
+  })
+
   it('discards obsolete mobile previews when rapidly crossing a 100-frame page', async () => {
     await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
     const frames = Array.from({ length: 100 }, (_, i) => ({

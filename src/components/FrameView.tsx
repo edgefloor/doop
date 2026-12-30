@@ -29,6 +29,7 @@ export { FrameFailed, HiddenFrameView } from './frame/FrameFallbacks'
    this component — memo holds as long as the frame and layout zoom are unchanged. */
 export const FrameView = memo(function FrameView({
   frame,
+  previewRef,
   firstEdit,
   mobile = false,
   stack,
@@ -36,6 +37,7 @@ export const FrameView = memo(function FrameView({
   onFollowLink,
 }: {
   frame: Frame
+  previewRef?: React.RefObject<HTMLImageElement | null>
   firstEdit?: boolean
   mobile?: boolean
   /** its place in the page's paint order (the Stage's z-index), front highest */
@@ -277,6 +279,7 @@ export const FrameView = memo(function FrameView({
 
       <FrameSurface
         {...layerProps}
+        previewRef={previewRef}
         layoutZoom={layoutZoom}
         stack={lifted ? stack : undefined}
         surfaceRef={surfaceRef}

@@ -7,6 +7,7 @@ import { isCanvasElement } from '../../lib/drawing'
 import { FRAME_BOOTSTRAP } from '../../lib/frameRuntime'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, layoutZoomFor, MAX_ZOOM } from '../../lib/layoutZoom'
 import { imageBoxStyle } from '../../lib/imageCrop'
+import { PreviewCover } from '../StagePreview'
 import { PixelGrid } from '../PixelGrid'
 import { cn } from '@/lib/utils'
 import { DUP_CURSOR } from './frameDuplicate'
@@ -19,6 +20,7 @@ import type { useFrameLinks } from './useFrameLinks'
 import type { useFrameHover } from './useFrameHover'
 
 interface SurfaceProps extends FrameLayerProps {
+  previewRef?: React.RefObject<HTMLImageElement | null>
   layoutZoom: number
   stack?: number
   surfaceRef: React.RefObject<HTMLDivElement | null>
@@ -36,6 +38,7 @@ interface SurfaceProps extends FrameLayerProps {
 /** Keep the iframe and its parking slot mounted across selection, zoom and document changes. */
 export function FrameSurface({
   frame,
+  previewRef,
   layoutZoom,
   stack,
   surfaceRef,
@@ -244,6 +247,9 @@ export function FrameSurface({
             }}
           />
         </div>
+        {previewRef && !editing && (
+          <PreviewCover frameId={frame.id} previewRef={previewRef} ready={shownHtml !== null} />
+        )}
         {/* a standalone element is see-through: the paper's grid shows */}
         {!standalone && <PixelGrid />}
         {!frame.html && (

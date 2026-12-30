@@ -250,7 +250,10 @@ page: [INDEX.md](INDEX.md).
   budget also gets a preview. Tapping one opens the live document.
   `src/components/StagePreview.tsx` loads and decodes up to three previews at once. It keeps the last
   image during streaming and swaps it once the settled revision decodes. `shared/stagePreview.ts`
-  sizes previews by screen pixels and density with a four-megapixel target across the view.
+  budgets by projected area and aspect ratio across preview frames only. Both the planner and server
+  support up to 3× density and a 4096 px long edge within a four-megapixel target. On promotion the
+  same decoded image covers the live surface until HTML, queued images and fonts settle for two
+  animation ticks. The cover accepts no input and has a timeout for stalled assets or a failed boot.
   The stage reuses decoded images across pans and zooms within 256 entries, 2 MiB of JPEGs and
   four megapixels. Frame versions and preview sizes have separate keys. A page, canvas, token,
   theme or component change starts a fresh cache. Unmounting detaches images from old stage nodes.

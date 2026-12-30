@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useState, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { stageEdge, type StageEdge } from '../../shared/stagePreview'
+import { stageEdges, type StageEdge } from '../../shared/stagePreview'
 import type { Frame } from '../../shared/types'
 import { useCamera, type Viewport } from '../lib/camera'
 import { viewportOrder } from '../lib/frameWindow'
@@ -122,6 +122,7 @@ function frameWindow(
   // zoom even a frame with no images can cost an entire iframe and backing
   // surface to display a few dozen pixels. Never drop a visible design.
   if (streaming.size) ordered.sort((a, b) => Number(streaming.has(b)) - Number(streaming.has(a)))
+  const previews: Frame[] = []
   for (const id of ordered) {
     const f = visible.get(id)!
     const area = f.width * f.height
@@ -136,9 +137,11 @@ function frameWindow(
       (area >= 500_000 && large >= MAX_LARGE) ||
       images + imageCount(f) > MAX_IMAGES
     ) {
-      result.set(id, stageEdge(edge, density, visible.size))
+      previews.push(f)
     } else mount(f)
   }
+  const edges = stageEdges(previews, viewport.zoom * density)
+  previews.forEach((f, index) => result.set(f.id, edges[index]!))
   return result
 }
 

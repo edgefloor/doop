@@ -35,6 +35,16 @@ it('refuses a malformed layer name before rendering', async () => {
 })
 
 describe.skipIf(!findBrowserPath())('with a renderer', () => {
+  it('renders stage artwork above 1x without changing its layout viewport', async () => {
+    const result = await owner.get(`/i/${frame.id}.jpg?preview=stage&edge=1024`)
+    expect(result.status).toBe(200)
+    const img = sharp(Buffer.from(await result.arrayBuffer()))
+    expect(await img.metadata()).toMatchObject({ width: 900, height: 600 })
+    const pixel = await img.extract({ left: 156, top: 78, width: 1, height: 1 }).raw().toBuffer()
+    expect(pixel[0]).toBeGreaterThan(220)
+    expect(pixel[1]).toBeLessThan(30)
+  }, 60000)
+
   it('serves an uncropped stage thumbnail with a bounded long edge', async () => {
     const tall: Frame = await (
       await owner.post(`/api/canvases/${frame.canvasId}/frames`, {
