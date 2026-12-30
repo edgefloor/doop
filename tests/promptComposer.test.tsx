@@ -124,6 +124,7 @@ beforeEach(() => {
   mocks.agentRunners.mockImplementation(() => Promise.resolve({ runners: [] }))
   useStore.setState({
     canvas,
+    connected: true,
     panelTab: 'tasks',
     activePageId: null,
     tasks: [],
@@ -1025,6 +1026,10 @@ describe('the Agents tab composer', () => {
       await render()
       await type(card.status)
       await press('Enter')
+      expect(container.textContent).toContain('Waiting for an agent')
+      await act(async () => useStore.getState().setConnected(false))
+      expect(container.textContent).toContain('Reconnecting to the canvas')
+      await act(async () => useStore.getState().setConnected(true))
       expect(container.textContent).toContain('Waiting for an agent')
       await act(async () => useStore.getState().upsertTask({ ...card, [field]: 2 }))
       await act(async () => useStore.getState().upsertFrame(frameOn(canvas.id, 'someone-else')))

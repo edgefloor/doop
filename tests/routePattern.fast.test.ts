@@ -43,6 +43,10 @@ describe('routePattern', () => {
     ['a template source', '/api/tondo/templates/source/review?workspaceId=secret', '/api/tondo/templates/source/:id'],
     ['brand artwork', '/api/tondo/brands/assets/4/assets/preview?key=secret', '/api/tondo/brands/:id/:id/assets/:id'],
     ['an agent handle', '/api/agents/reviewer', '/api/agents/:id'],
+    ['a steering handle', '/api/canvases/private/orbit/secret/steer', '/api/canvases/:id/orbit/:id/steer'],
+    ['a worker', '/api/orbit/environments/private/drain', '/api/orbit/environments/:id/drain'],
+    ['a workspace', '/api/orbit/environments/main/project/download', '/api/orbit/environments/:id/:id/download'],
+    ['an account', '/api/orbit/environments/main/ada/quota', '/api/orbit/environments/:id/:id/quota'],
     ['a built-in agent', '/api/agents/builtin/designer', '/api/agents/builtin/:id'],
     ['a token name', '/api/canvases/Ab3_xY-9kQ/tokens/brand-primary', '/api/canvases/:id/tokens/:id'],
     [
