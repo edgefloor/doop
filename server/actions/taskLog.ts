@@ -2,6 +2,7 @@ import { detached, recordUndo, transaction } from '../journal.ts'
 import { store } from '../store.ts'
 import * as persist from '../db/persist.ts'
 import type { AgentTask, TaskFeedback } from '../../shared/types.ts'
+import { replyActivity } from '../../shared/agentActivity.ts'
 import { db } from '../db/index.ts'
 import { tasks as taskTable } from '../db/schema.ts'
 import { inRowOrder } from '../db/writes/rowQueue.ts'
@@ -13,6 +14,9 @@ export async function canvasesWithOpenTasks(): Promise<Set<string>> {
   const open = await persist.canvasesWithOpenTasks()
   for (const [canvasId, list] of taskLog)
     if (list.some((t) => t.endedAt == null && t.failedAt == null)) open.add(canvasId)
+  for (const [canvasId, items] of feedbackLog)
+    if (items.some((item) => item.completedAt == null && item.failedAt == null && replyActivity(item)))
+      open.add(canvasId)
   return open
 }
 
@@ -147,15 +151,22 @@ export async function agentWorkOf(
       if (task.agentName && !agents.some((seen) => seen.name === task.agentName))
         agents.push({ name: task.agentName, owner: task.owner, lastAt: task.startedAt })
     }
-    work.set(id, { agents, active: tasks })
+    work.set(id, { agents, active: activityTasks(tasks, feedbackNow(id)) })
   }
   return work
 }
 
-/** A canvas's tasks, newest first, read from the table when the canvas is not open, without
- *  opening it: for a look from outside the canvas (a Live Activity). */
-export async function tasksOf(canvasId: string): Promise<AgentTask[]> {
-  return tasksIfLoaded(canvasId) ?? (await persist.readTasks(canvasId)).tasks
+function activityTasks(tasks: AgentTask[], feedback: TaskFeedback[]) {
+  const replies = feedback.flatMap((item) => replyActivity(item) ?? [])
+  return replies.length ? [...tasks, ...replies] : tasks
+}
+
+/** Display only. Never put the projected replies back into the board or open a canvas for a push. */
+export async function activityTasksOf(canvasId: string): Promise<AgentTask[]> {
+  const loaded = tasksIfLoaded(canvasId)
+  if (loaded) return activityTasks(loaded, feedbackNow(canvasId))
+  const { tasks, feedback } = await persist.readTasks(canvasId)
+  return activityTasks(tasks, feedback)
 }
 
 /* ------------------------------------------------------------------ */

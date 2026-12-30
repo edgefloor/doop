@@ -53,6 +53,23 @@ function task(overrides: Partial<AgentTask> = {}): AgentTask {
   return { id: 't', agentName: 'Doop', color: '#2743ee', status: 'Designing', startedAt: 1000, ...overrides }
 }
 describe('agent badge state', () => {
+  it('keeps prompts out of dashboard and Lock Screen fallbacks before an operational status arrives', () => {
+    const card = task({
+      queuedBy: 'Ada',
+      status: 'Private prompt',
+      orbitActivity: [{ seq: 1, kind: 'commentary', text: 'Private narration' }],
+    })
+    for (const [work, label] of [
+      [{ ...card, agentName: '' }, 'Queued'],
+      [card, 'Working'],
+      [{ ...card, endedAt: 2000 }, 'Finished'],
+      [{ ...card, failedAt: 2000 }, 'Failed'],
+    ] as const) {
+      const state = agentActivityState('Canvas', [work])
+      expect(state?.status).toBe(label)
+      expect(JSON.stringify([state, activeAgentTasks([work])])).not.toContain('Private')
+    }
+  })
   it('does not invent progress and excludes completed/failed work from the active count', () => {
     expect(agentActivityState('Canvas', [])).toBeNull()
     const state = agentActivityState('Canvas', [

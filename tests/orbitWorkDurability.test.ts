@@ -112,6 +112,22 @@ it('publishes neither half of a refused reply, then commits the reply and final 
   expect(stored.feedback[0]).toMatchObject({ reply: 'Done', ranOn: 'Model', completedAt: item.completedAt })
 })
 
+it('discovers a running resident reply for Live Activities after the card closes, then retires it', async () => {
+  const { id, card, item } = await board()
+  await actions.takeQueuedCardsFor(id, DEFAULT_ROLE_NAME)
+  await actions.completeCard(id, card.id)
+  expect((await persist.canvasesWithOpenTasks()).has(id)).toBe(false)
+  await actions.takeResidentFeedbackFor(id, DEFAULT_ROLE_NAME)
+  expect((await persist.canvasesWithOpenTasks()).has(id)).toBe(true)
+  expect((await actions.canvasesWithOpenTasks()).has(id)).toBe(true)
+  expect(await actions.activityTasksOf(id)).toContainEqual(
+    expect.objectContaining({ id: item.id, startedAt: item.deliveredAt, status: 'Working on a reply' }),
+  )
+  expect(await actions.tasks(id)).toEqual([card])
+  await actions.completeTaskFeedback(id, item.id)
+  expect((await actions.canvasesWithOpenTasks()).has(id)).toBe(false)
+})
+
 it('keeps refused claims available, then reopens failed items for a fresh claim only after retry', async () => {
   const { id, card, item } = await board()
   const takeCard = () => actions.takeQueuedCardsFor(id, DEFAULT_ROLE_NAME)

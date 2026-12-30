@@ -1,4 +1,5 @@
 import { hydrated, pendingRecovery } from '../orbit/recovery.ts'
+import { replyActivity } from '../../shared/agentActivity.ts'
 import { env } from '../env.ts'
 import { awaited, swallow, stopRetryDelays, writeCounts, waitForWrites } from './writes/lifecycle.ts'
 import { componentCount, componentWritePending, pendingComponentWrites } from './writes/componentQueue.ts'
@@ -1326,6 +1327,15 @@ export function lostTaskWrites(canvasId: string): { tasks: string[]; feedback: s
   return { tasks: lostRowIds(canvasId, t.tasks), feedback: lostRowIds(canvasId, t.feedback) }
 }
 
+function runningReply() {
+  return and(
+    sql`${t.feedback.claimedByResident} is true`,
+    isNotNull(t.feedback.deliveredAt),
+    isNull(t.feedback.completedAt),
+    isNull(t.feedback.failedAt),
+  )
+}
+
 /** For the home list, of canvases whose tasks are not in memory: the agents that worked on
  *  each among its newest tasks (one entry per name and owner, with when it last started), and
  *  its unfinished tasks. */
@@ -1339,7 +1349,7 @@ export async function readTaskSummaries(canvasIds: readonly string[]): Promise<{
     canvasIds.map((id) => sql`${id}`),
     sql`, `,
   )
-  const [agentRows, openRows] = await Promise.all([
+  const [agentRows, openRows, replies] = await Promise.all([
     /* each canvas's newest tasks through (canvas_id, started_at): never its whole history */
     db.execute(sql`
       select n.canvas_id, n.agent_name, n.owner, max(n.started_at) as last_at
@@ -1356,8 +1366,16 @@ export async function readTaskSummaries(canvasIds: readonly string[]): Promise<{
       .from(t.tasks)
       .where(and(inArray(t.tasks.canvasId, [...canvasIds]), isNull(t.tasks.endedAt), isNull(t.tasks.failedAt)))
       .orderBy(desc(t.tasks.startedAt)),
+    db
+      .select(feedbackColumns)
+      .from(t.feedback)
+      .where(and(inArray(t.feedback.canvasId, [...canvasIds]), runningReply())),
   ])
   for (const row of openRows) open.set(row.canvasId, [...(open.get(row.canvasId) ?? []), taskFromRow(row)])
+  for (const row of replies) {
+    const task = replyActivity(feedbackFromRow(row))
+    if (task) open.set(row.canvasId, [...(open.get(row.canvasId) ?? []), task])
+  }
   const rows = (agentRows as unknown as { rows: Record<string, unknown>[] }).rows
   const agents = rows.map((row) => ({
     canvasId: String(row.canvas_id),
@@ -1371,9 +1389,10 @@ export async function readTaskSummaries(canvasIds: readonly string[]): Promise<{
 /** Canvases with an unfinished task: the ones a Live Activity can follow. */
 export async function canvasesWithOpenTasks(): Promise<Set<string>> {
   const rows = await db
-    .selectDistinct({ canvasId: t.tasks.canvasId })
+    .select({ canvasId: t.tasks.canvasId })
     .from(t.tasks)
     .where(and(isNull(t.tasks.endedAt), isNull(t.tasks.failedAt)))
+    .union(db.select({ canvasId: t.feedback.canvasId }).from(t.feedback).where(runningReply()))
   return new Set(rows.map((row) => row.canvasId))
 }
 

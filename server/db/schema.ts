@@ -657,7 +657,15 @@ export const feedback = pgTable(
     /** the label of the model that run ran on */
     ranOn: text('ran_on'),
   },
-  (t) => [index('feedback_canvas_idx').on(t.canvasId, t.at)],
+  (t) => [
+    index('feedback_canvas_idx').on(t.canvasId, t.at),
+    // The Live Activity timer looks across canvases every 15 seconds.
+    index('feedback_running_idx')
+      .on(t.canvasId)
+      .where(
+        sql`${t.claimedByResident} is true and ${t.deliveredAt} is not null and ${t.completedAt} is null and ${t.failedAt} is null`,
+      ),
+  ],
 )
 
 export const comments = pgTable(

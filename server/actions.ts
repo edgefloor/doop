@@ -42,7 +42,7 @@ export {
   tasksInMemory,
   type CanvasAgent,
   agentWorkOf,
-  tasksOf,
+  activityTasksOf,
   trimTaskLog,
   tasks,
   feedback,

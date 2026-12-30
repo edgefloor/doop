@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import express from 'express'
 import * as schema from '../server/db/schema.ts'
+import { replyActivity } from '../shared/agentActivity.ts'
+import type { TaskFeedback } from '../shared/types.ts'
 
 const rig = vi.hoisted(() => ({
   db: undefined as unknown as NodePgDatabase<typeof schema>,
@@ -39,7 +41,7 @@ vi.mock('../server/accessReads.ts', () => ({
     ),
 }))
 vi.mock('../server/actions.ts', () => ({
-  tasksOf: async (canvasId: string) => rig.getTasks(canvasId),
+  activityTasksOf: async (canvasId: string) => rig.getTasks(canvasId),
   canvasesWithOpenTasks: async () => new Set(rig.allCanvases().map((c) => c.id)),
 }))
 vi.mock('../server/access.ts', () => ({
@@ -99,6 +101,50 @@ it('delivers updates once, then sends a terminal event and removes the token', a
   await deliverLiveActivities(send)
   expect(send.mock.calls.at(-1)?.[2]).toMatchObject({ aps: { event: 'end', 'content-state': { phase: 'finished' } } })
   expect(await rig.db.select().from(schema.liveActivities)).toHaveLength(0)
+})
+it('keeps a follow-up alive after its parent ends and sends only current operational steps', async () => {
+  const reply: TaskFeedback = {
+    id: 'reply',
+    taskId: 'parent',
+    canvasId: 'c',
+    from: 'Ada',
+    agentName: 'Doop',
+    text: 'Private prompt',
+    at: 2000,
+    claimedBy: 'Doop',
+    claimedByResident: true,
+    deliveredAt: 3000,
+    orbitAttempt: 'private-handle',
+    orbitActivity: [
+      { seq: 1, kind: 'status', text: 'Private old step', previous: true },
+      { seq: 2, kind: 'status', text: 'Reading' },
+      { seq: 3, kind: 'commentary', text: 'Private commentary' },
+      { seq: 4, kind: 'status', text: 'Editing' },
+      { seq: 5, kind: 'status', text: 'Checking' },
+      { seq: 6, kind: 'changes', text: '' },
+    ],
+  }
+  const parent = {
+    id: 'parent',
+    agentName: 'Doop',
+    status: 'Private card',
+    queuedBy: 'Ada',
+    startedAt: 1000,
+    endedAt: 1500,
+  }
+  const send = vi.fn(async (_token: string, _environment: string, _payload: object) => 200)
+  rig.getTasks.mockReturnValue([parent, replyActivity(reply)])
+  await deliverLiveActivities(send)
+  expect(send.mock.calls[0]?.[2]).toMatchObject({
+    aps: {
+      event: 'update',
+      'content-state': { phase: 'working', startedAt: 3, status: 'Checking', steps: ['Reading', 'Editing'] },
+    },
+  })
+  rig.getTasks.mockReturnValue([parent, replyActivity({ ...reply, orbitAttempt: undefined, completedAt: 4000 })])
+  await deliverLiveActivities(send)
+  expect(send.mock.calls[1]?.[2]).toMatchObject({ aps: { event: 'end', 'content-state': { status: 'Finished' } } })
+  expect(JSON.stringify(send.mock.calls)).not.toMatch(/private/i)
 })
 it('ends revoked subscriptions without leaking private content', async () => {
   rig.allowed.mockReturnValue(false)

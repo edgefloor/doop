@@ -99,4 +99,27 @@ describe('agent tasks, read when a canvas opens', () => {
     room.ws.close()
     expect(room.feedback.map((feedback) => feedback.text)).toEqual(['Try again, calmer', 'Bluer'])
   })
+
+  it('keeps resident replies visible on the dashboard for closed and open canvases without exposing chat', async () => {
+    const id = (await (await owner.post('/api/canvases', { name: 'Follow-up' })).json()).id
+    await server.sql(`insert into tasks (id, canvas_id, agent_name, color, status, started_at, ended_at)
+      values ('done-card', '${id}', 'Doop', '#000', 'Private prompt', 1, 2)`)
+    await server.sql(`insert into feedback (id, task_id, canvas_id, agent_name, from_name, text, at, delivered_at, claimed_by, claimed_by_resident, orbit_activity)
+      values ('active-reply', 'done-card', '${id}', 'Doop', 'Owner', 'Private question', 3, 4, 'Doop', true,
+        '[{"seq":1,"kind":"status","text":"Checking a frame"},{"seq":2,"kind":"commentary","text":"Private explanation"}]'),
+        ('external-reply', 'done-card', '${id}', 'Doop', 'Owner', 'Private receipt', 5, 6, 'Other', false, null)`)
+    const dashboard = async () => {
+      const home = await (await owner.get('/api/canvases')).json()
+      return home.find((c: { id: string }) => c.id === id).activeTasks
+    }
+    const expected = [{ id: 'active-reply', agentName: 'Doop', startedAt: 4, status: 'Checking a frame' }]
+    expect(await dashboard()).toEqual(expected)
+    const room = await join(server, owner, id)
+    try {
+      expect(room.tasks.map((t) => t.id)).toEqual(['done-card'])
+      expect(await dashboard()).toEqual(expected)
+    } finally {
+      room.ws.close()
+    }
+  })
 })

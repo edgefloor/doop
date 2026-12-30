@@ -1,13 +1,55 @@
 import { agentDisplayName, DEFAULT_ROLE_NAME } from './agents.ts'
-import type { AgentTask } from './types.ts'
+import type { AgentTask, TaskFeedback } from './types.ts'
 import { taskAgentKey } from './agentIdentity.ts'
+
+// Matches AgentActivityState.replyTasks in the app. A claimed reply can
+// outlive the card it answers. External delivery alone isn't a running job.
+export function replyActivity(item: TaskFeedback): AgentTask | undefined {
+  if (!item.claimedByResident && !item.orbitAttempt && !item.orbitActivity) return
+  if (
+    !item.orbitAttempt &&
+    item.completedAt == null &&
+    item.failedAt == null &&
+    !(item.claimedByResident && item.deliveredAt != null)
+  )
+    return
+  const startedAt = item.deliveredAt ?? item.at
+  return {
+    id: item.id,
+    agentName: item.claimedBy ?? DEFAULT_ROLE_NAME,
+    color: '',
+    status: item.completedAt == null ? 'Working on a reply' : 'Finished',
+    startedAt,
+    runStartedAt: startedAt,
+    endedAt: item.completedAt,
+    failedAt: item.failedAt,
+    failureReason: item.failureReason,
+    orbitAttempt: item.orbitAttempt,
+    orbitActivity: item.orbitActivity,
+  }
+}
+
+function operations(task: AgentTask) {
+  return (
+    task.orbitActivity
+      ?.filter((step) => step.kind === 'status' && !step.previous && step.text)
+      .map((step) => step.text) ?? []
+  )
+}
+
+// Never fall back to a person's prompt on the Lock Screen or dashboard.
+function currentStatus(task: AgentTask, steps: string[]) {
+  if (task.failedAt != null) return task.failureReason ?? (task.queuedBy ? 'Failed' : task.status)
+  if (task.endedAt != null) return task.queuedBy || task.orbitActivity ? 'Finished' : task.status
+  return steps.at(-1) ?? (task.queuedBy ? (task.agentName ? 'Working' : 'Queued') : task.status)
+}
 
 /** Wire format shared with AgentActivityState in the iOS app/widget. Under APNs' 4 KB limit. */
 export function agentActivityState(canvasName: string, tasks: AgentTask[]) {
   const sorted = [...tasks].sort((a, b) => b.startedAt - a.startedAt)
   const unfinished = sorted.filter((t) => t.endedAt == null && t.failedAt == null)
   const running = unfinished.filter((t) => !!t.agentName)
-  const task = running[0] ?? unfinished[0] ?? sorted[0]
+  const task = running.find((t) => t.orbitAttempt) ?? running[0] ?? unfinished[0] ?? sorted[0]
   if (!task) return null
   const phase = running.length
     ? 'working'
@@ -17,20 +59,24 @@ export function agentActivityState(canvasName: string, tasks: AgentTask[]) {
         ? 'failed'
         : 'finished'
   const run = runOf(task, sorted)
+  const statuses = operations(task)
+  const history = statuses.length
+    ? statuses.slice(-1 - RECENT_STEPS, -1)
+    : run
+        .slice(1, 1 + RECENT_STEPS)
+        .reverse()
+        .map((t) => t.status)
   const count = task.pipeline?.length ?? 0
   const step = task.stage ?? 0
   const pipeline = count > 0 && step >= 0 && step < count
   return {
     canvasName: [...canvasName].slice(0, 80).join(''),
     agentName: [...agentDisplayName(task.agentName || DEFAULT_ROLE_NAME)].slice(0, 60).join(''),
-    status: [...(phase === 'failed' ? (task.failureReason ?? task.status) : task.status)].slice(0, 200).join(''),
+    status: [...currentStatus(task, statuses)].slice(0, 200).join(''),
     phase,
     activeCount: running.length,
     startedAt: (task.runStartedAt ?? run[run.length - 1]!.startedAt) / 1000,
-    steps: run
-      .slice(1, 1 + RECENT_STEPS)
-      .reverse()
-      .map((t) => [...t.status].slice(0, 80).join('')),
+    steps: history.map((text) => [...text].slice(0, 80).join('')),
     ...(pipeline ? { stage: step + 1, stageCount: count } : {}),
   }
 }
@@ -59,12 +105,12 @@ function runOf(task: AgentTask, sorted: AgentTask[]): AgentTask[] {
 export function activeAgentTasks(tasks: AgentTask[]) {
   return tasks
     .filter((task) => task.endedAt == null && task.failedAt == null)
-    .map(({ id, agentName, status, startedAt, pipeline, stage }) => ({
-      id,
-      agentName,
-      status,
-      startedAt,
-      pipeline,
-      stage,
+    .map((task) => ({
+      id: task.id,
+      agentName: task.agentName,
+      status: currentStatus(task, operations(task)),
+      startedAt: task.startedAt,
+      pipeline: task.pipeline,
+      stage: task.stage,
     }))
 }

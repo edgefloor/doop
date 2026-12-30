@@ -11,6 +11,11 @@ Verify the deployed revisions and enabled execution paths before attributing liv
 - **Activity.** Managed Codex streams public commentary. Native and managed runs share activity and tool
   reporting. The editor clears disconnected cursors and distinguishes reconnecting from waiting for a model.
   The operator can inspect recent attempt timings in memory. Restarting the process clears that history.
+- **iOS.** The app reads activity, guidance and frame links from both cards and replies. It preserves
+  drafts and checks the current attempt before sending a correction. The dashboard and Live Activity
+  delivery include running resident replies even after the original card closes. The server sends
+  operational status to the Lock Screen and keeps commentary and guidance in chat. The on-device
+  push, background, keyboard and gesture checks are still open. Frame comparison and restore are on web.
 - **Durability and review.** Critical card and feedback transitions await storage. Claims use conditional
   writes. Chat keeps up to three reviews with up to 32 affected frames each. A versioned change can be
   compared and restored while its revision is current. Creation, deletion, metadata-only changes and
