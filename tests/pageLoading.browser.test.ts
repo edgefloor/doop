@@ -207,13 +207,23 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
       await page.evaluate(
         (frame, actor, top) => {
           const html = `<body style="margin:0"><div style="position:absolute;width:60px;height:40px;left:20px;top:${top}px">New</div></body>`
-          window.room.deliver({ type: 'frame:updated', frame: { ...frame, updatedAt: top, html }, actor })
+          window.room.deliver({
+            type: 'frame:updated',
+            frame: { ...frame, updatedAt: top, html },
+            actor,
+            receipt: 'edit-' + top,
+          })
         },
         home,
         agent,
         top,
       )
       await expect.poll(marker).toBe(`36px ${top + 16}px`)
+      await page.waitForFunction(
+        (top) => window.room.sent.some((m) => m.type === 'frame:rendered' && m.receipt === 'edit-' + top),
+        {},
+        top,
+      )
     }
     await page.evaluate((clientId) => {
       window.room.deliver({ type: 'editing', clientId, frameId: null })
@@ -689,7 +699,12 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(await shown()).toBe(previous)
     await page.evaluate(
       (frame, actor) => {
-        window.room.deliver({ type: 'frame:updated', frame: { ...frame, updatedAt: 2, html: '<p>Final</p>' }, actor })
+        window.room.deliver({
+          type: 'frame:updated',
+          frame: { ...frame, updatedAt: 2, html: '<p>Final</p>' },
+          actor,
+          receipt: 'settled',
+        })
         window.room.deliver({ type: 'frame:streaming', frameId: frame.id, active: false, actor })
       },
       site,
@@ -697,8 +712,12 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     )
     await expect.poll(() => requests).toEqual(['0', '2'])
     expect(await shown()).toBe(previous)
+    expect(await page.evaluate(() => window.room.sent.some((m) => m.type === 'frame:rendered'))).toBe(false)
     release()
     await expect.poll(shown, { timeout: 3500 }).not.toBe(previous)
+    await page.waitForFunction(() =>
+      window.room.sent.some((m) => m.type === 'frame:rendered' && m.receipt === 'settled'),
+    )
     expect(requests).toEqual(['0', '2', '2'])
   })
 

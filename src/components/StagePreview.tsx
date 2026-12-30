@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { stageEdges, stageScale, type StageEdge } from '../../shared/stagePreview'
 import type { Frame } from '../../shared/types'
+import { renderedFrame } from '../lib/frameDelivery'
 import { requestFrame } from '../lib/frameBridge'
 import { StagePreviewCache } from '../lib/stagePreviewCache'
 import { useT } from '../lib/i18n'
@@ -47,6 +48,7 @@ function loadPreview(
   edge: StageEdge,
   width: number,
   height: number,
+  revision: Pick<Frame, 'id' | 'updatedAt' | 'rendered'>,
 ) {
   let stopWaiting: (() => void) | undefined
   let cancelled = false
@@ -129,6 +131,7 @@ function loadPreview(
         if (previous) host.append(previous)
         throw new Error('Unexpected preview dimensions')
       }
+      renderedFrame(revision, img)
     } catch {
       if (!cancelled && !retried) {
         retried = true
@@ -205,17 +208,19 @@ export function StagePreview({
     streaming || !edge
       ? null
       : `/i/${frame.id}.jpg?preview=stage&edge=${edge}&v=${frame.updatedAt}&r=${frame.rendered ?? 0}`
-  const { width, height } = frame
+  const { width, height, id, updatedAt, rendered } = frame
   useLayoutEffect(() => {
     const el = host.current
     if (!url || !el || !edge) return
     const cached = cache.pool.get(url, cache, el)
-    if (!cached) return loadPreview(el, url, cache, edge, width, height)
+    const revision = { id, updatedAt, rendered }
+    if (!cached) return loadPreview(el, url, cache, edge, width, height, revision)
     if (cached.parentNode !== el) {
       el.replaceChildren(cached)
       cache.pool.changed()
     }
-  }, [url, cache, edge, width, height, host])
+    renderedFrame(revision, cached)
+  }, [url, cache, edge, width, height, host, id, updatedAt, rendered])
   return (
     <>
       <span ref={host} className="peer absolute inset-0" />

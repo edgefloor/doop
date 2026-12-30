@@ -21,6 +21,7 @@ import {
 } from './actorReads'
 import { canEditOpenCanvas, useStore } from './store'
 import { readCanvasLayout } from '../hooks/use-mobile'
+import { trackFrameDelivery } from './frameDelivery'
 import { noteTheirSave } from './theirSaves'
 
 let views: ReturnType<typeof startViewportReads> | undefined
@@ -149,6 +150,10 @@ function open() {
     } catch {
       return
     }
+    if ((msg.type === 'frame:updated' || msg.type === 'frame:created') && msg.receipt)
+      trackFrameDelivery(msg.frame, msg.receipt, (reply) => {
+        if (socket === s) sendWs(reply)
+      })
     if (
       msg.type === 'frame:updated' &&
       msg.frame.html !== undefined &&

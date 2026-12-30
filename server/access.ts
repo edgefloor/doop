@@ -558,6 +558,7 @@ export function roomMessageNeeds(msg: ClientMessage): CanvasRole {
   switch (msg.type) {
     case 'join':
     case 'page:load':
+    case 'frame:rendered':
     case 'cursor':
     case 'viewport':
       return 'view'

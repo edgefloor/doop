@@ -1,13 +1,14 @@
 import type Anthropic from '@anthropic-ai/sdk'
 
 const DISCOVER = 'discover_tools'
-const CORE = new Set(['code_mode', DISCOVER, 'finish_without_changes', 'set_status', 'import_webpage'])
-const FREQUENT = new Set([
+const CORE = new Set(['code_mode', 'wait', DISCOVER, 'finish_without_changes', 'set_status', 'import_webpage'])
+export const FREQUENT = new Set([
   'get_canvas',
   'list_frames',
   'get_frame_html',
   'inspect_frame',
   'create_frame',
+  'append_frame_html',
   'edit_frame_html',
   'set_frame_html',
   'screenshot_frame',
@@ -20,12 +21,12 @@ const FREQUENT = new Set([
 export function toolDiscovery(
   tools: readonly Anthropic.Tool[],
   codeEnabled: boolean,
-  scriptOnly: boolean,
+  nested: ReadonlySet<string>,
   loaded: Set<string>,
 ) {
-  const initial = (name: string) => CORE.has(name) || (!(codeEnabled && scriptOnly) && FREQUENT.has(name))
-  const deferred = tools.filter((tool) => !initial(tool.name))
-  if (!deferred.length) return
+  const initial = (name: string) => CORE.has(name) || (!nested.has(name) && FREQUENT.has(name))
+  const deferred = tools.filter((tool) => !initial(tool.name) && !nested.has(tool.name))
+  if (!deferred.length && !nested.size) return
   const byName = new Map(deferred.map((tool) => [tool.name, tool]))
   const catalog = {
     tools: deferred.map(({ name, description, input_schema }) => ({ name, description, inputSchema: input_schema })),
@@ -35,7 +36,7 @@ export function toolDiscovery(
     name: DISCOVER,
     description:
       'Load direct tool definitions for subsequent turns. Supply up to eight exact names or search by keyword.' +
-      (codeEnabled ? ' Use api() inside code_mode for script signatures.' : ''),
+      (codeEnabled ? ' Use ALL_TOOLS inside JavaScript for script tools.' : ''),
     input_schema: {
       type: 'object',
       properties: {
@@ -73,5 +74,5 @@ export function toolDiscovery(
     const active = [...loaded].flatMap((name) => byName.get(name) ?? [])
     return [...all.filter((t) => initial(t.name)), ...active]
   }
-  return { tool, execute, visible }
+  return { tool: deferred.length ? tool : undefined, execute, visible }
 }

@@ -21,9 +21,9 @@ function measure<T>(call: Message<T>, reply: Message<T>) {
 
 /** Trim whole tool exchanges. Keep the latest even if it alone exceeds the
  * budget, and never reconstruct retained messages carrying provider state. */
-export function toolHistory<T>(limit: ToolHistoryLimit, compact = false) {
+export function toolHistory<T>(limit: ToolHistoryLimit, compact = false, omitMedia?: (content: T) => T) {
   const sizes = new WeakMap<Message<T>, ToolHistoryLimit>()
-  return (messages: Message<T>[], retired: string[], reason?: 'overflow' | 'pressure') => {
+  return (messages: Message<T>[], retired: string[], reason?: 'overflow' | 'pressure', live?: ReadonlySet<string>) => {
     const exchanges: { index: number; size: ToolHistoryLimit }[] = []
     let text = 0,
       images = 0
@@ -38,6 +38,36 @@ export function toolHistory<T>(limit: ToolHistoryLimit, compact = false) {
       images += size.imageBytes
     }
     const removed: Message<T>[] = []
+    if (omitMedia && images > limit.imageBytes) {
+      for (const exchange of exchanges.slice(0, -1)) {
+        const { index, size } = exchange
+        if (images <= limit.imageBytes) break
+        const reply = messages[index + 1]!
+        if (!size.imageBytes || reply.role !== 'user' || !Array.isArray(reply.content)) continue
+        const next = {
+          ...reply,
+          content: reply.content.map((result) =>
+            typeof result.content === 'string' || result.content === undefined
+              ? result
+              : { ...result, content: omitMedia(result.content as T) },
+          ),
+        }
+        messages[index + 1] = next
+        const updated = measure(messages[index]!, next)
+        text += updated.textBytes - size.textBytes
+        images += updated.imageBytes - size.imageBytes
+        sizes.set(next, updated)
+        exchange.size = updated
+      }
+      // The newest result must reach the model even when oversized.
+      if (
+        images === exchanges.at(-1)?.size.imageBytes &&
+        images > limit.imageBytes &&
+        !reason &&
+        text <= limit.textBytes
+      )
+        return removed
+    }
     if (!reason && text <= limit.textBytes && images <= limit.imageBytes) return removed
     // Leave room for several more turns after paying for a summary.
     const pressure = reason === 'pressure'
@@ -46,6 +76,14 @@ export function toolHistory<T>(limit: ToolHistoryLimit, compact = false) {
     const maxImages = target * (pressure ? Math.min(images, limit.imageBytes) : limit.imageBytes)
     for (const { index, size } of exchanges.slice(0, -1)) {
       if (text <= maxText && images <= maxImages) break
+      const result = messages[index + 1 - removed.length]
+      if (
+        live &&
+        result?.role === 'user' &&
+        Array.isArray(result.content) &&
+        result.content.some((r) => live.has(r.tool_use_id))
+      )
+        continue
       const start = index - removed.length
       const reply = messages[start + 1]!
       if (reply.role === 'user' && Array.isArray(reply.content))

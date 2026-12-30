@@ -9,9 +9,11 @@ const drafts: Record<string, string> = {
   web_search: 'Searching the web',
   discover_tools: 'Looking up tools',
   code_mode: 'Writing a script',
+  wait: 'Waiting for script output',
   workspace_exec: 'Preparing a command',
   workspace_create_frame: 'Designing a new frame',
   create_frame: 'Designing a new frame',
+  append_frame_html: 'Composing changes',
   workspace_write: 'Writing a file',
   workspace_set_frame_html: 'Composing changes',
   set_frame_html: 'Composing changes',
@@ -23,7 +25,7 @@ const drafts: Record<string, string> = {
 }
 
 export function drafting(canvasId: string, actor: Actor, name: string) {
-  if (Object.hasOwn(drafts, name)) narrateAgent(canvasId, actor, drafts[name] + '…', null)
+  if (Object.hasOwn(drafts, name)) narrateAgent(canvasId, actor, drafts[name] + '…')
 }
 
 // Refresh only the presence line. A long draft must not evict real actions
@@ -82,6 +84,7 @@ const frameActions: Record<string, string> = {
   edit_frame_html: 'Editing',
   set_frame_html: 'Updating',
   update_frame: 'Updating',
+  append_frame_html: 'Streaming into',
   append_frame_rewrite: 'Rewriting',
   commit_frame_rewrite: 'Updating',
   export_frame: 'Exporting',
@@ -93,10 +96,17 @@ export function showOperation(canvasId: string, actor: Actor, name: string, fram
     const frame = frameId && store.getFrame(frameId)
     if (!frame || frame.canvasId !== canvasId) return
     const title = frame.name.replace(/\s+/g, ' ').trim().slice(0, 80)
-    narrateAgent(canvasId, actor, frameActions[name] + (title ? ' “' + title + '”' : ' the frame') + '…', frame.id)
+    // Keep the activity link. Only a write should move presence to the frame.
+    narrateAgent(
+      canvasId,
+      actor,
+      frameActions[name] + (title ? ' “' + title + '”' : ' the frame') + '…',
+      undefined,
+      frame.id,
+    )
   } else if (name === 'workspace_upload' || name === 'upload_asset') {
     narrateAgent(canvasId, actor, imageCount ? `Preparing assets · ${imageCount} imported` : 'Preparing assets…', null)
   } else if (Object.hasOwn(operations, name)) {
-    narrateAgent(canvasId, actor, operations[name] + '…', null)
+    narrateAgent(canvasId, actor, operations[name] + '…')
   }
 }

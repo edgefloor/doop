@@ -1,6 +1,6 @@
 # @edgefloor/orbit
 
-Orbit is a standalone Node.js agent. It talks to a Chat Completions endpoint, runs JavaScript in a local QuickJS WASM worker, calls authorized tools and keeps session history. The model can run locally or on a provider. No Cloudflare account or Tondo server is required.
+Orbit is a standalone Node.js agent harness. It supports authorized tools, resumable history, optional JavaScript execution and a choice of model adapters. The built-in Chat Completions client uses QuickJS for scripts. The model can run locally or on a provider. No Cloudflare account or Tondo server is required.
 
 ## Try the CLI
 
@@ -9,7 +9,7 @@ Run `bun run pack:orbit` from the Tondo checkout, then install the tarball in a 
 ```sh
 export ORBIT_URL=http://127.0.0.1:8080/v1/chat/completions
 export ORBIT_MODEL=local-model
-npx orbit --session planning "Use JavaScript to calculate the area of a 390 by 844 frame."
+npx orbit --session planning "Calculate the area of a 390 by 844 frame."
 npx orbit --session planning "How much smaller is that than a 430 by 932 frame?"
 ```
 
@@ -45,7 +45,7 @@ console.log((await agent.run('Pick a name for a small design studio.')).text)
 console.log((await agent.run('Use that name in a tagline.')).text)
 ```
 
-Use `new Orbit({ ...connection, url, model })` with `connection = await connectMcp({ url: mcpUrl, token, tools })` for MCP. Close it in a `finally` block with `await connection.close()`. You can also supply your own tools, system prompt, history and checkpoint callback. Set `codeMode: false` to disable JavaScript.
+Use `new Orbit({ ...connection, url, model })` with `connection = await connectMcp({ url: mcpUrl, token, tools })` for MCP. Close it in a `finally` block with `await connection.close()`. You can also supply your own tools, system prompt, history and checkpoint callback. The standalone client uses direct tools by default. Supply `codeMode` to enable JavaScript. The MCP connection supplies it automatically and `codeMode: false` disables it.
 
 ## Prompt caching
 
@@ -103,11 +103,24 @@ console.log(run.stop, run.text) // complete 2
 Replace `model` with a callback that sends `messages` and `tools` to your provider and forwards the abort `signal`. Set the system prompt and provider options there. Return a `Turn` with ordered content blocks and a stop reason. The message format follows the Messages API. No provider SDK is required. The loop preserves extra fields such as signed tool metadata.
 
 - Direct calls use top-level `tools` and `execute(call, signal)`. Return `{ content }` or `{ is_error: true, content }` for a recoverable failure. Thrown errors end the run. Use the generic result type for multimodal tool content.
-- Code Mode has a separate tool list and `execute(name, input, signal)` returning JSON values. Scripts call `await tools.name(args)`, inspect `ALL_TOOLS` or `await api('name')`, and return a compact JSON value. Scripts can print with `text(value)` or `console.log(value)`. When there is printed output or a host notice, Orbit returns an object with `result` and the applicable `output` and `notices` fields. Otherwise it returns the JSON value directly. Only a successful program commits `store(key, value)` changes for later `load(key)` calls.
-- Hosts using `runAgent` or `runSession` can supply `ScopedCodeMode<T>` for per-program state. Its `begin()` returns an `execute` callback and a `finish` callback. After calls settle, `finish` can attach host-managed media to the result or discard it on failure. Only values returned by `execute` enter the VM.
+- Code Mode has a separate tool list and `execute(name, input, signal)` returning JSON values. QuickJS scripts call `await tools.name(args)`, inspect `ALL_TOOLS` or `await api('name')`, and return a compact JSON value. Scripts can print with `text(value)` or `console.log(value)`. When there is printed output or a host notice, Orbit returns an object with `result` and the applicable `output` and `notices` fields. Otherwise it returns the JSON value directly. Only a successful program commits `store(key, value)` changes for later `load(key)` calls.
+- Hosts using `runAgent` or `runSession` can supply `ScopedCodeMode<T>` for per-program state. Its `begin()` returns an `execute` callback and a `finish` callback. After calls settle, `finish` can attach host-managed media to the result or discard it on failure. A scoped `media(kind, url)` callback can accept images and audio emitted by V8 for inclusion at the next drain or finish. Only values returned by `execute` enter the VM.
 - Validate arguments and enforce permissions in both callbacks. Schemas describe tools to the model. The host owns validation and concurrency across sessions. Await each operation. Host writes take effect immediately and survive a script failure.
-- A script defaults to 15 seconds, a 32 MiB QuickJS heap and 24 serialized host calls including discovery. The source and JSON result limits are 32,000 and 24,000 characters. These limits apply per script. Worker threads run within the host process.
-- `priority` and `blocked` control direct calls and the outer Code Mode call. `followUp` can return a reminder after a tool-free response. A refusal always stops. `maxTurns` defaults to 32 per invocation.
+- A QuickJS script defaults to 15 seconds, a 32 MiB QuickJS heap and 24 host calls including discovery. The same read and write ordering applies across scripts and direct calls. The source and JSON result limits are 32,000 and 24,000 characters. These limits apply per script. Worker threads run within the host process.
+- A script can call `yield_control()` to return output while work continues. Set the first line to `// @exec: {"yield_time_ms": 1000}` to limit the initial wait. The model collects new output with `wait({cell_id})` and can pass `terminate: true`. In QuickJS the time limit continues across waits and up to four cells can be open in a run.
+- Streaming adapters call `onToolCall(call, prefix)` once per completed item. The prefix contains the ordered response through that call. Orbit awaits `beforeTools` before dispatch. `blocked` sees the prefix. Set `bufferTools: true` for policies that need the entire batch or depend on `priority` ordering. `followUp` can return a reminder after a tool-free response. A refusal always stops. `maxTurns` defaults to 32 per invocation.
+
+## Codex Code Mode
+
+For `runAgent` or `runSession` with a Responses adapter, install the optional peer `@openai/codex@0.180.0` including the package for your platform. Set `codeMode.runtime` to `'codex'`. The adapter must map `code_mode` to raw `exec` input and preserve additional `custom_tool_call_output` items with the original call ID. The V8 host runs over private stdio and needs no provider credentials. It supplies its own execution limits. Use a run deadline and enforce permissions in your dispatcher.
+
+Scripts discover tools through `ALL_TOOLS`, call `await tools.name(args)` and print with `text(value)`. `notify(value)` sends additional output. Steering can yield an observation while the cell continues. The V8 session store lasts for one run. A restart loses live cells in both runtimes. Checkpoints retain their identifiers so the next run can report the interruption without replaying the source.
+
+The generated bindings in `src/generated` come from the [Codex protocol at the pinned revision](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/code-mode-protocol/src/grpc/codex.code_mode.v1.proto). To regenerate, place the proto in a temporary directory with `@bufbuild/buf@1.76.0` and `@bufbuild/protoc-gen-es@2.17.0` installed there. Run the following and copy the resulting JS and declaration files into `src/generated` with the upstream LICENSE and NOTICE.
+
+```sh
+./node_modules/.bin/buf generate codex.code_mode.v1.proto --template '{"version":"v2","plugins":[{"local":"./node_modules/.bin/protoc-gen-es","out":".","opt":["target=js+dts"]}]}'
+```
 
 ## Deadlines and cancellation
 
@@ -119,7 +132,8 @@ Forward the supplied signal to model and tool requests. A stop interrupts retry 
 active requests, including host calls from Code Mode. Orbit waits for started operations to settle.
 An adapter that ignores cancellation can delay the result, so give it its own timeout.
 
-Orbit retries only interrupted model generation, at most twice, after one and two seconds. If a batch
+Before admitting a call, Orbit retries interrupted generation at most twice, after one and two seconds.
+After admission, a disconnect starts a new request with settled results. If a batch
 stops, Orbit keeps completed results, marks undispatched calls as skipped and checkpoints every call
 ID in the original order. A started write may have taken effect even if it reported an error. Inspect
 the current state before retrying. Resuming the checkpoint sends the results to the model without
@@ -134,13 +148,13 @@ twice in a row before the run fails.
 
 Supply `steering` to interrupt model generation independently of Stop. Abort its current signal when a direction arrives. In `drain()`, return the accepted messages in order and rotate to a fresh signal. The loop gives each skipped call a result and waits for active operations. Use `seal()` to close intake before accepting the answer. Close intake on failure and cancellation in the caller's cleanup too.
 
-With `toolHistoryLimit`, a `compact(previous, removed, signal)` callback can replace retired exchanges with a rolling summary. Supply `contextWindow` in tokens and report turn usage to trigger compaction at 85% of the window, counting cached input once. `contextExceeded(error)` can identify a provider context rejection so the loop can shrink the request and retry generation. `beforeModel(history, turns)` sees the resulting checkpoint. Pass a private checkpoint as `resume` to `runSession` to continue without duplicating the current prompt.
+With `toolHistoryLimit`, a `compact(previous, removed, signal)` callback can replace retired exchanges with a rolling summary. Report turn usage and supply `contextWindow` in tokens. The threshold is the lower of `autoCompactTokenLimit` and 90% of the window, counting cached input once and adding estimates for pending output and corrections. The effective full window defaults to 95% and applies even when the automatic threshold excludes the prefix. Provider adapters can supply `compactContext` and replay its opaque `context` in subsequent requests. Optional `asyncCompaction` starts a candidate at 65% of the window. An `omitMedia` callback can replace older images while preserving text and tool IDs. `contextExceeded(error)` can identify a provider context rejection so the loop can shrink the request and retry generation. `beforeModel(history, turns)` sees the resulting checkpoint. Pass a private checkpoint as `resume` to `runSession` to continue without duplicating the current prompt.
 
 ## Continue a session
 
 Pass `history: run.history` with the next `prompt`. To persist a session, save the JSON from `onCheckpoint(history)` under a conversation ID scoped to the requester. Orbit awaits the callback after a complete exchange. Restore a checkpoint ending in a user message or tool results by passing `history` without a new prompt. Reattach the model, authorized tools and any host verification state on every invocation.
 
-Checkpoints include tool inputs, outputs, provider metadata and script storage. Treat them as private, set retention limits and avoid forwarding them to a different model account. The host decides where to save them. A checkpoint does not make external writes atomic. Use idempotent writes if the host can crash between a tool call and its checkpoint.
+Checkpoints include tool inputs, outputs, provider metadata and committed QuickJS storage. Treat them as private, set retention limits and avoid forwarding them to a different model account. The host decides where to save them. A checkpoint does not make external writes atomic. Use idempotent writes if the host can crash between a tool call and its checkpoint.
 
 Set `toolHistoryLimit: { textBytes, imageBytes }` to discard the oldest complete tool exchanges
 from memory and checkpoints. Orbit preserves the latest batch, user instructions and retired call IDs.

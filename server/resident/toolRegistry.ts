@@ -4,14 +4,15 @@ import type { ScopedCodeMode } from '../../packages/orbit/index.ts'
 import type { OrbitTask } from './session.ts'
 import type { WorkspaceTools } from './workspace.ts'
 import type { RunState } from './runState.ts'
-import { toolDiscovery } from './toolDiscovery.ts'
-import { CANVAS_READS } from './toolReads.ts'
+import { FREQUENT, toolDiscovery } from './toolDiscovery.ts'
+import { CANVAS_READS, PARALLEL_READS } from './toolReads.ts'
 
 // New mutations default to direct-only. In particular, scripts cannot finish,
 // approve, spend quota, send feedback or cross the website import barrier.
 const SCRIPT_WRITES = new Set([
   'copy_image_to_canvas',
   'create_frame',
+  'append_frame_html',
   'edit_frame_html',
   'set_frame_html',
   'update_frame',
@@ -59,7 +60,23 @@ function scriptInvocation(state: RunState, dispatch: Dispatch): ReturnType<Scope
   const undo: (() => void)[] = []
   let bytes = 0
   let count = 0
+  function reserve(images: number, size: number) {
+    if (count + images > IMAGE_LIMIT || bytes + size > IMAGE_BUDGET) return false
+    bytes += size
+    count += images
+    return true
+  }
   return {
+    media(kind, url) {
+      if (kind !== 'image' || !state.vision || url.length > IMAGE_BUDGET + 32) return false
+      const match = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url)
+      if (!match) return false
+      const data = match[2]!
+      if (data.length % 4 || !reserve(1, data.length)) return false
+      const media_type = match[1] as 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
+      media.push({ type: 'image', source: { type: 'base64', media_type, data } })
+      return true
+    },
     async execute(name, input, signal, notify = () => {}) {
       if (!input || typeof input !== 'object' || Array.isArray(input))
         throw new Error('Expected tool arguments as an object.')
@@ -77,18 +94,17 @@ function scriptInvocation(state: RunState, dispatch: Dispatch): ReturnType<Scope
             ? blocks
             : (blocks ?? []).flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n')
         if (result.is_error) throw new Error(text || 'Tool failed.')
-        // Keep the original bytes and captions outside QuickJS and store().
+        // Keep the original bytes and captions outside the script and store().
         const images = Array.isArray(blocks) ? blocks.filter((b) => b.type === 'image') : []
         if (capture && state.vision && !images.length) throw new Error('No image returned. Capture the render again.')
         if (Array.isArray(blocks) && images.length && state.vision) {
           const size = images.reduce((n, b) => n + (b.source.type === 'base64' ? b.source.data.length : Infinity), 0)
-          if (count + images.length > IMAGE_LIMIT || bytes + size > IMAGE_BUDGET)
+          const first = count + 1
+          if (!reserve(images.length, size))
             throw new Error(
               'Image limit reached. Capture fewer images in a fresh call or use the direct screenshot tool.',
             )
-          media.push({ type: 'text', text: name + ' · image ' + (count + 1) })
-          bytes += size
-          count += images.length
+          media.push({ type: 'text', text: name + ' · image ' + first })
           // Long browser evaluations and listings are for the program to filter.
           for (const block of blocks) {
             if (block.type === 'image') media.push(block)
@@ -102,6 +118,11 @@ function scriptInvocation(state: RunState, dispatch: Dispatch): ReturnType<Scope
         rollback?.()
         throw error
       }
+    },
+    drain(output) {
+      if (!media.length) return output
+      undo.length = 0
+      return { content: [{ type: 'text', text: output.content }, ...media.splice(0)] }
     },
     finish(output) {
       if (output.is_error && undo.length) {
@@ -124,20 +145,26 @@ export function toolRegistry(
   workspace: WorkspaceTools | undefined,
   codeEnabled: boolean,
   scriptOnly = false,
+  nested?: (call: { id: string; name: string }) => Promise<undefined | ((error: boolean) => Promise<void>)>,
 ) {
   const entries = new Map<string, Entry>()
   const register = (tool: Anthropic.Tool, run: Dispatch, scripted: boolean) => {
     if (entries.has(tool.name)) throw new Error('Duplicate tool: ' + tool.name)
     entries.set(tool.name, { tool, run, scripted })
   }
-  const canvas: Dispatch = (block, _signal, notify) => task.execute(block, notify)
+  const canvas: Dispatch = (block, signal, notify) => task.execute(block, notify, signal)
   for (const tool of task.runTools) register(tool, canvas, CANVAS_READS.has(tool.name) || SCRIPT_WRITES.has(tool.name))
   if (workspace) for (const tool of workspace.tools) register(tool, workspace.execute, true)
 
   const tools = [...entries.values()].map(({ tool }) => tool)
   const scripts = [...entries.values()].filter((entry) => entry.scripted).map(({ tool }) => tool)
-  const discovery = toolDiscovery(tools, codeEnabled, scriptOnly, (task.runState.discovered ??= new Set()))
-  if (discovery) {
+  const discovery = toolDiscovery(
+    tools,
+    codeEnabled,
+    codeEnabled && scriptOnly ? new Set(scripts.map((t) => t.name)) : new Set(),
+    (task.runState.discovered ??= new Set()),
+  )
+  if (discovery?.tool) {
     register(discovery.tool, discovery.execute, false)
     tools.push(discovery.tool)
   }
@@ -145,14 +172,17 @@ export function toolRegistry(
     const entry = entries.get(block.name)
     if (!entry || (notify && !entry.scripted)) throw new Error('Tool unavailable for this run.')
     signal.throwIfAborted()
-    task.runState.signal = signal
     const started = Date.now()
     const frameId = (block.input as { frame_id?: unknown } | null)?.frame_id
     const frame = typeof frameId === 'string' && /^[\w-]{1,100}$/.test(frameId) ? ' frame=' + frameId : ''
+    task.runState.trace?.record('tool-start', { tool: entry.tool.name, source: notify ? 'script' : 'direct' })
+    const settled = notify && (await nested?.(block))
     let result: Reply | undefined
     try {
+      signal.throwIfAborted()
       result = await entry.run(block, signal, notify)
     } finally {
+      await settled?.(!result || !!result.is_error)
       task.runState.trace?.record('tool', {
         tool: entry.tool.name,
         source: notify ? 'script' : 'direct',
@@ -168,6 +198,8 @@ export function toolRegistry(
   const codeMode: ScopedCodeMode<Blocks> | undefined = codeEnabled
     ? {
         tools: scripts,
+        inlineTools: FREQUENT,
+        parallelRead: (name) => PARALLEL_READS.has(name),
         instructions:
           'Frame creation returns {id, name, width, height, updatedAt}. ' +
           (task.runState.vision

@@ -112,7 +112,7 @@ it('uses a real WASM worker for scoped discovery, nested reads and persisted scr
     maxTurns: 1,
     codeMode: { ...mode, execute },
     model: async ({ tools }) => {
-      expect(tools.map((t) => t.name)).toEqual(['code_mode'])
+      expect(tools.map((t) => t.name)).toEqual(['code_mode', 'wait'])
       return code(`
         const a = await tools.lookup({id:'a'})
         const b = await tools.lookup({id:'b'})
@@ -569,7 +569,7 @@ it('uses provider token pressure including cached input before the local byte ca
         ? {
             ...calls(lookup('call-' + turn)),
             usage: {
-              inputTokens: turn === 1 ? 200 : 8300,
+              inputTokens: turn === 1 ? 200 : 8800,
               outputTokens: 300,
               cachedInputTokens: turn === 1 ? 0 : 8100,
             },

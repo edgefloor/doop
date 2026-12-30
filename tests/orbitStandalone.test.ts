@@ -47,7 +47,11 @@ it('runs a standalone conversation against Chat Completions and only the selecte
     expect(req.headers.get('authorization')).toBe('Bearer model-key')
     const body = await req.json()
     expect(body.model).toBe('local')
-    expect(body.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(['edit', 'code_mode'])
+    expect(body.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual([
+      'edit',
+      'code_mode',
+      'wait',
+    ])
     turns.push(body.messages)
     const message =
       turns.length === 1

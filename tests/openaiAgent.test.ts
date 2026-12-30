@@ -305,7 +305,7 @@ describe('OpenAI API-key transport', () => {
       return new Response(events.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join(''))
     })
     const caps = await target.capabilities(new AbortController().signal)
-    expect(caps).toEqual({ webSearch: 'text_and_image', contextWindow: 272000, scriptOnly: true })
+    expect(caps).toEqual({ webSearch: 'text_and_image', contextWindow: 272000, toolMode: 'code_mode_only' })
     const result = await runSession({
       prompt: 'Check the source',
       model: (req) =>
@@ -783,5 +783,107 @@ describe('Codex-backend SSE stream', () => {
       ]),
     )
     expect(fromResponse(body).content).toEqual([{ type: 'text', text: 'split' }])
+  })
+})
+
+describe('Codex Responses protocol', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const account = {
+    kind: 'chatgpt' as const,
+    userId: 'u',
+    enabled: true,
+    connectedAt: 0,
+    accessToken: 'test',
+    model: 'gpt-6.3-astra',
+  }
+  const event = (item: unknown) => 'data: ' + JSON.stringify({ type: 'response.output_item.done', item }) + '\n\n'
+  const completed = 'data: {"type":"response.completed","response":{"status":"completed"}}\n\n'
+
+  it.each(['disconnect', 'complete'])(
+    'dispatches completed exec before the stream ends and drains exactly once on %s',
+    async (end) => {
+      const session = new ResponsesSession()
+      const requests: { input: Item[]; tools: Item[] }[] = []
+      const reasoning = { type: 'reasoning', encrypted_content: 'opaque' }
+      const item = {
+        type: 'custom_tool_call',
+        call_id: 'abc',
+        name: 'exec',
+        status: 'completed',
+        input: 'notify("started");text(await tools.save({}))',
+      }
+      let controller!: ReadableStreamDefaultController<Uint8Array>
+      const order: string[] = []
+      vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(String(init.body)))
+        if (requests.length > 1)
+          return new Response(event({ type: 'message', content: [{ type: 'output_text', text: 'Done' }] }) + completed)
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              controller = c
+              c.enqueue(new TextEncoder().encode(event(reasoning) + event(item)))
+            },
+          }),
+        )
+      })
+      const execute = vi.fn(async () => {
+        order.push('save')
+        if (end === 'complete') controller.enqueue(new TextEncoder().encode(completed))
+        controller.close()
+        return 'persisted'
+      })
+      const result = await runSession({
+        prompt: 'go',
+        maxTurns: 3,
+        codeMode: { runtime: 'codex', tools: [{ name: 'save', input_schema: { type: 'object' } }], execute },
+        beforeTools: async () => {
+          order.push('admitted')
+        },
+        model: (req) => session.run(account, { ...req, rawCode: true, system: '', maxTokens: 2000 }),
+      })
+      expect(result.text).toBe('Done')
+      expect(order).toEqual(['admitted', 'save'])
+      expect(execute).toHaveBeenCalledOnce()
+      expect(requests[0]?.tools).toMatchObject([
+        { type: 'custom', name: 'exec', format: { syntax: 'lark' } },
+        { name: 'wait' },
+      ])
+      expect(requests[1]?.input.slice(-4)).toEqual([
+        reasoning,
+        item,
+        {
+          type: 'custom_tool_call_output',
+          call_id: 'abc',
+          output: expect.stringMatching(/^Script completed\nWall time .+ seconds\nOutput:\npersisted$/),
+        },
+        { type: 'custom_tool_call_output', call_id: 'abc', output: 'started' },
+      ])
+      expect(JSON.stringify(result.history)).not.toContain('opaque')
+    },
+  )
+
+  it('uses the Responses compaction trigger, accepts one encrypted item and replays it at its boundary', async () => {
+    const session = new ResponsesSession()
+    const req = { system: 'sys', messages: [{ role: 'user' as const, content: 'go' }], tools: [], maxTokens: 1000 }
+    const item = { type: 'compaction', encrypted_content: 'checkpoint' }
+    const requests: { input: unknown[] }[] = []
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)))
+      return new Response(
+        (requests.length === 2
+          ? event({ type: 'message', content: [{ type: 'output_text', text: 'ok' }] })
+          : event(item).repeat(requests.length)) + completed,
+      )
+    })
+    const data = await session.compact(account, req)
+    expect(requests[0]?.input.at(-1)).toEqual({ type: 'compaction_trigger' })
+    await session.run(account, {
+      ...req,
+      context: { data, after: 1 },
+      messages: [...req.messages, { role: 'user', content: 'next' }],
+    })
+    expect(requests[1]?.input[1]).toEqual(item)
+    await expect(session.compact(account, req)).rejects.toThrow('one completed')
   })
 })

@@ -751,6 +751,7 @@ export type ClientCanvas = Omit<Canvas, 'components'> & {
 }
 
 export type ClientMessage =
+  | { type: 'frame:rendered'; receipt: string; clientMs: number }
   /** `pagesOnDemand`: the browser reads pages as it opens them (`page:load`),
    *  so the server sends the HTML of the page the canvas opens on alone: the
    *  page of `frameId` (a frame the URL links), else `pageId` (the page the
@@ -850,10 +851,10 @@ export type ServerMessage =
   /** the server let the page's frame HTML go: this browser's copy is no longer
    *  kept current, so it reads the page again (`page:load`) before it shows it */
   | { type: 'page:dropped'; pageId: string }
-  | { type: 'frame:created'; frame: WireFrame; actor: Actor }
+  | { type: 'frame:created'; frame: WireFrame; actor: Actor; receipt?: string }
   /** `rerender`: the frame was not written. A component it uses changed its markup and the
    *  server rendered it again (`frame.rendered` moved, `updatedAt` did not) */
-  | { type: 'frame:updated'; frame: WireFrame; actor: Actor; rerender?: true }
+  | { type: 'frame:updated'; frame: WireFrame; actor: Actor; rerender?: true; receipt?: string }
   | { type: 'frame:deleted'; frameId: string; actor: Actor }
   | { type: 'frame:streaming'; frameId: string; active: boolean; actor: Actor }
   | { type: 'canvas:renamed'; name: string; actor: Actor }

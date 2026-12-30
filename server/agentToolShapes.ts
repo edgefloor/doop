@@ -72,6 +72,17 @@ const fileUploadTime = z
   .pipe(z.union([z.iso.date(), z.iso.datetime({ offset: true }), z.iso.datetime({ offset: true, precision: -1 })]))
   .optional()
 
+export const FRAME_STREAM_DESCRIPTION =
+  'Stream a design into a frame section by section — every chunk renders for viewers the moment it arrives, so they watch the design build up live. Send the HTML in document order, ONE complete section per call (head+styles first, then the hero, then each following section), roughly 1–4 KB per chunk. Set start=true on the FIRST chunk (replaces any existing content and shows a live "designing…" badge) and done=true on the LAST chunk. End chunks at element boundaries — partial HTML is healed, but a complete section paints cleanly. When reworking, keep data-tondo-* attributes on elements you carry over (comments and links point at data-tondo-id).'
+export const frameStreamParameters = z.object({
+  frame_id: z.string(),
+  html_chunk: z
+    .string()
+    .describe('The next piece of HTML, appended to what has been sent so far. Raw markup — never escaped.'),
+  start: z.boolean().optional().describe('true on the first chunk — clears the frame and starts the live stream'),
+  done: z.boolean().optional().describe('true on the final chunk — ends the live stream'),
+})
+
 export const TOOL_SHAPES = {
   delete_frame: { frame_id: z.string() },
   set_page_background: {
@@ -276,6 +287,7 @@ export const TOOL_SHAPES = {
     pageId: pageId("Page ID from get_canvas; defaults to the start frame's page"),
     frame_id: z.string().nullable().describe("The start frame, or null to clear the page's start"),
   },
+  append_frame_html: frameStreamParameters.shape,
   create_frame: {
     pageId: pageId('Target page ID from get_canvas; defaults to the first page'),
     name: z.string().describe('Frame title, e.g. "Landing hero" or "Pricing card"'),

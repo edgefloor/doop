@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { turnUsage, type TurnUsage } from '../packages/model/usage.ts'
 import { chatgptCapabilities } from './modelCatalog.ts'
 import { orbitAvailable } from './orbitRuntime.ts'
-import { env } from './env.ts'
+import { env, CHATGPT_RESPONSES_ENDPOINT } from './env.ts'
 import { DESCRIBER_ANTHROPIC_MODEL, DESCRIBER_MISTRAL_MODEL, DESCRIBER_MODELS } from '../shared/modelMenu.ts'
 import type { RunnerPick } from '../shared/agentRunner.ts'
 import Anthropic from '@anthropic-ai/sdk'
@@ -86,6 +86,7 @@ export interface AgentModel {
   /** false = the model cannot see images and the run degrades to no visual
    *  review; absent means true (every pre-roster provider has vision) */
   vision?: boolean
+  compact?(req: AgentTurnRequest): Promise<string>
   capabilities?(signal: AbortSignal): ReturnType<typeof chatgptCapabilities>
   run(req: AgentTurnRequest): Promise<AgentTurnResult>
 }
@@ -493,6 +494,9 @@ function byoModel(account: ModelAccount): AgentModel {
     label: `${BYO_LABELS[kind]} (${accountModelFor(account)}, ${effortFor(account)} effort)`,
     userId: account.userId,
     ...(account.kind === 'chatgpt' && {
+      ...(env.CHATGPT_RESPONSES_URL === CHATGPT_RESPONSES_ENDPOINT && {
+        compact: async (req: AgentTurnRequest) => responses.compact(await withFreshToken(account), flatTurn(req)),
+      }),
       capabilities: async (signal: AbortSignal) =>
         chatgptCapabilities(await withFreshToken(account), accountModelFor(account), signal),
     }),

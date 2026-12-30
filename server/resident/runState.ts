@@ -14,12 +14,13 @@ import type { ToolFailures } from '../glassray.ts'
 export interface RunState extends CheckState {
   discovered?: Set<string>
   trace?: ReturnType<typeof beginAttempt>
-  signal?: AbortSignal
+  readonly signal?: AbortSignal
   /** One standalone prompt can ask for an answer alone. A write attempt removes that option. */
   noChange?: { answer?: string }
   /** A rejected design edit cannot count as a successful text-only reply. */
   failedFrameWrites: Set<string>
   sourceFrames: Set<string>
+  streams: Map<string, number>
   rewriteDrafts: Map<string, { html: string; updatedAt: number }>
   /** the websites the run could not reach, by URL, each with why and the run's work then
    *  (`workKey`): work delivered after it, or that website reached on a later call, gets past it */
@@ -78,6 +79,7 @@ export function newRunState(overrides: Partial<RunState> = {}): RunState {
     componentChecks: new Map(),
     componentWrites: 0,
     propertyWrites: new Set(),
+    streams: new Map(),
     rewriteDrafts: new Map(),
     vision: false,
     imagesGenerated: 0,

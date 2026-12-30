@@ -35,8 +35,8 @@ export * from '../packages/model/provider.ts'
  *    account: a user-supplied endpoint would be a server-side fetch target,
  *    i.e. an SSRF into whatever network Tondo runs on.
  *
- * Each run keeps its provider output items in memory. The Orbit transcript
- * and persisted conversation contain only the portable messages.
+ * Provider output items live in memory. Private restart checkpoints can
+ * also carry an encrypted compaction item. Published chat excludes both.
  */
 
 export const CHATGPT_URL = env.CHATGPT_RESPONSES_URL
@@ -98,7 +98,8 @@ function toolOutput(block: Anthropic.ToolResultBlockParam): string | Part[] {
   return parts
 }
 
-function toInput(messages: Anthropic.MessageParam[], replay?: Replay): unknown[] {
+function toInput(messages: Anthropic.MessageParam[], replay?: Replay, rawCode = false): unknown[] {
+  const custom = new Set<string>()
   const items: unknown[] = []
   for (const message of messages) {
     if (typeof message.content === 'string') {
@@ -115,6 +116,7 @@ function toInput(messages: Anthropic.MessageParam[], replay?: Replay): unknown[]
     }
     const original = message.role === 'assistant' && replay?.get(message.content)
     if (original) {
+      for (const item of original) if (item.type === 'custom_tool_call' && item.call_id) custom.add(item.call_id)
       items.push(...original)
       continue
     }
@@ -129,6 +131,16 @@ function toInput(messages: Anthropic.MessageParam[], replay?: Replay): unknown[]
           }
           break
         case 'tool_use':
+          if (rawCode && block.name === 'code_mode') {
+            custom.add(block.id)
+            items.push({
+              type: 'custom_tool_call',
+              call_id: block.id,
+              name: 'exec',
+              input: (block.input as { code: string }).code,
+            })
+            break
+          }
           items.push({
             type: 'function_call',
             call_id: block.id,
@@ -137,7 +149,11 @@ function toInput(messages: Anthropic.MessageParam[], replay?: Replay): unknown[]
           })
           break
         case 'tool_result':
-          items.push({ type: 'function_call_output', call_id: block.tool_use_id, output: toolOutput(block) })
+          items.push({
+            type: custom.has(block.tool_use_id) ? 'custom_tool_call_output' : 'function_call_output',
+            call_id: block.tool_use_id,
+            output: toolOutput(block),
+          })
           break
         case 'image': {
           const image = imagePart(block.source)
@@ -153,14 +169,31 @@ function toInput(messages: Anthropic.MessageParam[], replay?: Replay): unknown[]
   return items
 }
 
-function toTools(tools: Anthropic.Tool[]): unknown[] {
-  return tools.map((tool) => ({
-    type: 'function',
-    name: tool.name,
-    description: tool.description ?? '',
-    parameters: tool.input_schema,
-    strict: false,
-  }))
+// Codex 0.180.0 core/src/tools/code_mode/execute_spec.rs
+const execGrammar = String.raw`start: pragma_source | plain_source
+pragma_source: PRAGMA_LINE NEWLINE SOURCE
+plain_source: SOURCE
+PRAGMA_LINE: /[ \t]*\/\/ @exec:[^\r\n]*/
+NEWLINE: /\r?\n/
+SOURCE: /[\s\S]+/`
+
+function toTools(tools: Anthropic.Tool[], rawCode = false): unknown[] {
+  return tools.map((tool) =>
+    rawCode && tool.name === 'code_mode'
+      ? {
+          type: 'custom',
+          name: 'exec',
+          description: tool.description,
+          format: { type: 'grammar', syntax: 'lark', definition: execGrammar },
+        }
+      : {
+          type: 'function',
+          name: tool.name,
+          description: tool.description ?? '',
+          parameters: tool.input_schema,
+          strict: false,
+        },
+  )
 }
 
 /* ---------------------------------------------------------------- */
@@ -180,6 +213,7 @@ interface ResponseBody {
     id?: string
     name?: string
     arguments?: string
+    input?: string
     content?: { type: string; text?: string; refusal?: string }[]
     /** image_generation_call items: the finished image, base64 */
     result?: string | null
@@ -217,14 +251,18 @@ function fromResponse(body: ResponseBody, replay?: Replay): TurnResult {
         if (part.type === 'output_text' && part.text) content.push({ type: 'text', text: part.text })
         else if (part.type === 'refusal') refused = true
       }
-    } else if (item.type === 'function_call') {
+    } else if (item.type === 'function_call' || item.type === 'custom_tool_call') {
       // A complete sibling may survive a token limit. Never dispatch a partial
       // write, even if its truncated argument string happens to parse.
       if (truncated && item.status !== 'completed') continue
       if (item.status && item.status !== 'completed') throw new Error('Incomplete OpenAI tool call')
       toolCalls++
       retained.push(item)
-      content.push(parseToolCall(item.call_id, item.name, item.arguments))
+      if (item.type === 'custom_tool_call') {
+        if (item.name !== 'exec' || typeof item.input !== 'string' || !item.call_id)
+          throw new Error('Invalid custom tool call')
+        content.push({ type: 'tool_use', name: 'code_mode', id: item.call_id, input: { code: item.input } })
+      } else content.push(parseToolCall(item.call_id, item.name, item.arguments))
     }
   }
   if (searched && !content.length && !hasFinal) interim = true
@@ -277,6 +315,8 @@ export async function readEventStream(
   onToolStart?: (name: string) => void,
   onCommentary?: TurnRequest['onCommentary'],
   onToolProgress?: TurnRequest['onToolProgress'],
+  onItem?: (items: Output) => void,
+  onFirstItem?: () => void,
 ): Promise<ResponseBody> {
   if (!res.body) throw new ModelStreamInterruptedError('OpenAI returned no response body')
   const reader = res.body.getReader()
@@ -333,12 +373,26 @@ export async function readEventStream(
           throw new ModelStreamInterruptedError('Invalid event in OpenAI response stream')
         }
         if (event.type?.startsWith('response.') && event.type !== 'response.in_progress') watchdog.refresh()
+        if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
+          onFirstItem?.()
+          onFirstItem = undefined
+        }
+        const name =
+          event.item?.type === 'custom_tool_call' && event.item.name === 'exec'
+            ? 'code_mode'
+            : event.item?.type === 'function_call'
+              ? event.item.name
+              : undefined
         if (onToolProgress && event.output_index !== undefined) {
           const index = event.output_index
-          if (event.type === 'response.output_item.added' && event.item?.type === 'function_call' && event.item.name)
-            drafts.set(index, { name: event.item.name, bytes: 0, reportedAt: Date.now() })
+          if (event.type === 'response.output_item.added' && name)
+            drafts.set(index, { name, bytes: 0, reportedAt: Date.now() })
           if (event.type === 'response.output_item.done') drafts.delete(index)
-          if (event.type === 'response.function_call_arguments.delta' && typeof event.delta === 'string') {
+          if (
+            (event.type === 'response.function_call_arguments.delta' ||
+              event.type === 'response.custom_tool_call_input.delta') &&
+            typeof event.delta === 'string'
+          ) {
             const draft = drafts.get(index)
             if (draft) {
               draft.bytes += Buffer.byteLength(event.delta)
@@ -370,10 +424,19 @@ export async function readEventStream(
         }
         if (event.type === 'response.output_item.added' && event.item?.type === 'web_search_call')
           onToolStart?.('web_search')
-        else if (event.type === 'response.output_item.added' && event.item?.type === 'function_call' && event.item.name)
-          onToolStart?.(event.item.name)
-        else if (event.type === 'response.output_item.done' && event.item) streamed.push(event.item)
-        else if (event.type === 'response.incomplete') final = { ...event.response, status: 'incomplete' }
+        else if (event.type === 'response.output_item.added' && name) onToolStart?.(name)
+        else if (event.type === 'response.output_item.done' && event.item) {
+          streamed.push(event.item)
+          if (
+            onItem &&
+            name &&
+            streamed.every(
+              (item) =>
+                (item.type !== 'function_call' && item.type !== 'custom_tool_call') || item.status === 'completed',
+            )
+          )
+            onItem(streamed)
+        } else if (event.type === 'response.incomplete') final = { ...event.response, status: 'incomplete' }
         else if (event.type === 'response.completed') final = event.response
         else if (event.type === 'response.failed') failure = event.response?.error?.message || 'the response failed'
         else if (event.type === 'error') failure = event.error?.message || event.message || 'stream error'
@@ -408,7 +471,11 @@ function developerMessage(text: string, breakpoint = false) {
  * breakpoint fields to supported public API models. Deployment aliases
  * and subscription backends can still use their implicit prefix caching. */
 function responsePrompt(req: TurnRequest, transport: 'chatgpt' | 'openai' | 'azure', model: string, replay: Replay) {
-  const input = toInput(req.messages, replay)
+  const input = toInput(req.messages, replay, req.rawCode)
+  if (req.context) {
+    if (transport !== 'chatgpt') throw new Error('Unsupported provider checkpoint')
+    input.splice(req.context.after, 0, { type: 'compaction', encrypted_content: req.context.data })
+  }
   const key = req.cacheKey ? { prompt_cache_key: req.cacheKey } : {}
   const base = transport === 'chatgpt' && req.modelInstructions
   const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/.exec(model)
@@ -496,9 +563,26 @@ export class ResponsesSession {
   private readonly replay: Replay = new WeakMap()
 
   async run(account: ModelAccount | AzureConfig, req: TurnRequest): Promise<TurnResult> {
+    return fromResponse(await this.request(account, req, false), this.replay)
+  }
+
+  async compact(account: ModelAccount, req: TurnRequest): Promise<string> {
+    const body = await this.request(account, req, true)
+    const outputs = body.output?.filter((item) => item.type === 'compaction' || item.type === 'compaction_summary')
+    const data = outputs?.[0]?.encrypted_content
+    if ((body.status && body.status !== 'completed') || outputs?.length !== 1 || !data)
+      throw new Error('Expected one completed provider compaction item')
+    return data
+  }
+
+  private async request(
+    account: ModelAccount | AzureConfig,
+    req: TurnRequest,
+    compact: boolean,
+  ): Promise<ResponseBody> {
     const { transport, label, url, model, effort, headers } = endpointFor(account, req.cacheKey)
     const stream = transport === 'chatgpt' || !!req.onCommentary
-    const tools = toTools(req.tools)
+    const tools = toTools(req.tools, req.rawCode)
     if (transport === 'chatgpt' && req.webSearch) {
       tools.push({
         type: 'web_search',
@@ -506,12 +590,17 @@ export class ResponsesSession {
         ...(req.webSearch === 'text_and_image' && { search_content_types: ['text', 'image'] }),
       })
     }
+    const prompt = responsePrompt(req, transport, model, this.replay)
+    if (compact) {
+      if (transport !== 'chatgpt') throw new Error('Unsupported provider compaction')
+      prompt.input.push({ type: 'compaction_trigger' })
+    }
     const res = await fetch(url, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model,
-        ...responsePrompt(req, transport, model, this.replay),
+        ...prompt,
         tools,
         tool_choice: 'auto',
         parallel_tool_calls: transport !== 'azure',
@@ -524,15 +613,29 @@ export class ResponsesSession {
     })
     if (!res.ok) throw await responseError(res, label)
     const sse = stream && !res.headers.get('content-type')?.includes('application/json')
+    const admit = !compact && req.onToolCall
     const body: ResponseBody = sse
-      ? await readEventStream(res, req.onToolStart, req.onCommentary, req.onToolProgress)
+      ? await readEventStream(
+          res,
+          req.onToolStart,
+          req.onCommentary,
+          req.onToolProgress,
+          admit
+            ? (items) => {
+                const { content, stop_reason } = fromResponse({ output: items }, this.replay)
+                const call = content.at(-1)
+                if (stop_reason === 'tool_use' && call?.type === 'tool_use') admit(call, content)
+              }
+            : undefined,
+          req.onFirstItem,
+        )
       : await res.json()
     if (!sse && req.onCommentary)
       body.output?.forEach((item, index) => {
         const text = publicText(item)
         if (text) req.onCommentary?.(item.id ?? String(index), text)
       })
-    return fromResponse(body, this.replay)
+    return body
   }
 }
 

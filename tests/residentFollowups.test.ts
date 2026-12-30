@@ -14,7 +14,9 @@ vi.mock('../server/db/index.ts', () => ({ db }))
 const run = vi.fn<AgentModel['run']>()
 const profile = (modelInstructions?: string) => ({
   modelInstructions,
-  scriptOnly: false,
+  toolMode: undefined,
+  autoCompactTokenLimit: undefined,
+  effectiveContextWindowPercent: undefined,
   contextWindow: undefined,
   webSearch: undefined,
 })
@@ -542,3 +544,56 @@ it('retains the last settled exchange after exhausted stream retries and resumes
   await settle()
   expect((await row())[0]?.orbitCheckpoint).toBeNull()
 }, 15000)
+
+it('checkpoints the actual nested edit and the open Codex cell before collecting wait', async ({ onTestFinished }) => {
+  const { stubEnv, unstubAllEnvs } = await import('./envStub.ts')
+  stubEnv('TONDO_ORBIT_CODE_MODE', 'true')
+  onTestFinished(unstubAllEnvs)
+  const { id } = store.createCanvas('Live cell', 'ann')
+  const frame = store.createFrame(id, { name: 'Draft', html: '<main>Before</main>' }, 'Ann')!
+  await settle()
+  const render = vi
+    .spyOn(await import('../server/previews.ts'), 'frameScreenshot')
+    .mockResolvedValue(Buffer.from('private pixels'))
+  onTestFinished(() => render.mockRestore())
+  const code =
+    'await tools.edit_frame_html(' +
+    JSON.stringify({ frame_id: frame.id, old_str: 'Before', new_str: 'After' }) +
+    '); text("saved");yield_control();text("finished")'
+  const row = async () =>
+    (await db.select().from(schema.tasks).where(eq(schema.tasks.canvasId, id))).find((r) => r.queuedBy)
+  let pending: Awaited<ReturnType<typeof row>>, collected: Awaited<ReturnType<typeof row>>
+  run
+    .mockReset()
+    .mockResolvedValueOnce({
+      stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', id: 'script', name: 'code_mode', input: { code } }],
+    })
+    .mockImplementationOnce(async () => {
+      pending = await row()
+      return {
+        stop_reason: 'tool_use',
+        content: [{ type: 'tool_use', id: 'wait', name: 'wait', input: { cell_id: '1' } }],
+      }
+    })
+    .mockImplementationOnce(async () => {
+      collected = await row()
+      return {
+        stop_reason: 'tool_use',
+        content: [{ type: 'tool_use', id: 'shot', name: 'screenshot_frame', input: { frame_id: frame.id } }],
+      }
+    })
+    .mockResolvedValueOnce(end('Edited.'))
+  const card = (await actions.addQueuedCard(id, 'Replace Before with After', 'Ann', undefined, undefined, 'ann'))!
+  await vi.waitFor(() => expect(card.endedAt ?? card.failedAt).toBeDefined(), { timeout: 5000 })
+  expect(card.failureReason).toBeUndefined()
+  expect(pending?.orbitPhase).toBe('executing')
+  const snapshot = JSON.parse(pending!.orbitCheckpoint!)
+  expect(snapshot.history.cells).toEqual([{ id: '1', callId: 'script' }])
+  expect(snapshot.pending).toContainEqual({ name: 'edit_frame_html', id: expect.any(String), outcome: 'returned' })
+  expect(snapshot.state.frames).toContainEqual({ id: frame.id, version: expect.any(Number) })
+  expect(collected?.orbitPhase).toBe('ready')
+  expect(collected?.orbitCheckpoint).toContain('finished')
+  expect(JSON.parse(collected!.orbitCheckpoint!).history.cells).toBeUndefined()
+  expect(store.getFrame(frame.id)?.html).toContain('After')
+})

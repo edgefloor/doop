@@ -1,3 +1,4 @@
+import { acknowledgeRender } from '../orbit/diagnostics.ts'
 import type http from 'node:http'
 import { WebSocketServer, WebSocket } from 'ws'
 import { store } from '../store.ts'
@@ -108,6 +109,9 @@ export function attachRealtime(server: http.Server): WebSocketServer {
       if (!roleAllows(role, roomMessageNeeds(msg))) return
 
       switch (msg.type) {
+        case 'frame:rendered':
+          acknowledgeRender(conn, msg.receipt, msg.clientMs)
+          break
         case 'cursor':
           presence.cursor = { x: msg.x, y: msg.y }
           broadcast(canvasId, { type: 'cursor', clientId: presence.clientId, x: msg.x, y: msg.y }, presence.clientId)

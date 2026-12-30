@@ -29,10 +29,15 @@ export function parseToolCall(
 export interface TurnRequest {
   /** Run-scoped provider base, kept separate from the application and conversation. */
   modelInstructions?: string
+  rawCode?: boolean
+  context?: { data: string; after: number }
   webSearch?: 'text' | 'text_and_image'
   /** Stable for a conversation, including retries. Omit for one-shot requests. */
   cacheKey?: string
+  /** Only a fully decoded, completed provider item may be admitted. */
+  onToolCall?: (call: Anthropic.ToolUseBlockParam, prefix: TurnBlock[]) => void
   /** A streamed tool call has begun. Arguments are still incomplete and private. */
+  onFirstItem?: () => void
   onToolStart?: (name: string) => void
   /** Public progress carries only the tool name and accumulated argument size. */
   onToolProgress?: (name: string, bytes: number) => void

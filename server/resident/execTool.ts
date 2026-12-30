@@ -31,6 +31,7 @@ const BEFORE_ANSWER = new Set([
 const FRAME_WRITES = new Set([
   'update_frame',
   'create_frame',
+  'append_frame_html',
   'edit_frame_html',
   'set_frame_html',
   'begin_frame_rewrite',
@@ -45,7 +46,7 @@ export function recordFrameWrite(runState: RunState, canvasId: string, name: str
     const frame = typeof input?.frame_id === 'string' && store.getFrame(input.frame_id)
     const target =
       frame && frame.canvasId === canvasId ? (name === 'update_frame' ? `update_frame(${frame.id})` : frame.id) : name
-    if (failed) runState.failedFrameWrites.add(target)
+    if (failed || (name === 'append_frame_html' && runState.streams.has(target))) runState.failedFrameWrites.add(target)
     else {
       runState.failedFrameWrites.delete(target)
       runState.failedFrameWrites.delete(name)
@@ -59,6 +60,7 @@ export async function execTool(
   actor: ReturnType<typeof actions.resolveActor>,
   runState: RunState,
   notify?: (note: string) => void,
+  signal: AbortSignal | undefined = runState.signal,
 ): Promise<Anthropic.ToolResultBlockParam> {
   const checked = checkedInput(given.name, given.input)
   const block = checked.ok ? { ...given, input: checked.input } : given
@@ -109,7 +111,7 @@ export async function execTool(
           block.name,
           () =>
             runOperation(`resident ${block.name}`, canvasId, () =>
-              runResidentTool(canvasId, block, actor, runState, input, elsewhere, ok, fail, notify),
+              runResidentTool(canvasId, block, actor, runState, input, elsewhere, ok, fail, notify, signal),
             ).catch((error: unknown) => {
               if (error instanceof WriteRefusedError || error instanceof RetryLaterError) return fail(error.message)
               throw error
@@ -192,6 +194,7 @@ export function bindCanvasTools(options: {
   return async (
     block: Anthropic.ToolUseBlockParam,
     notify?: (note: string) => void,
+    signal: AbortSignal | undefined = options.runState.signal,
   ): Promise<Anthropic.ToolResultBlockParam> => {
     const fail = (content: string): Anthropic.ToolResultBlockParam => ({
       type: 'tool_result',
@@ -201,7 +204,7 @@ export function bindCanvasTools(options: {
     })
     if (!names.has(block.name)) return fail('Tool unavailable for this run.')
     if (!(await options.allowed())) return fail('Canvas editor access required.')
-    if (options.canceled() || options.runState.signal?.aborted) return fail('This task has been stopped.')
-    return execTool(block, options.canvasId, options.actor, options.runState, notify)
+    if (options.canceled() || signal?.aborted) return fail('This task has been stopped.')
+    return execTool(block, options.canvasId, options.actor, options.runState, notify, signal)
   }
 }

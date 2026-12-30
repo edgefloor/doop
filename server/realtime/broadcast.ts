@@ -1,3 +1,4 @@
+import { frameDelivery } from '../orbit/diagnostics.ts'
 import { WebSocket } from 'ws'
 import { withWireComponents } from '../../shared/components.ts'
 import { canvasPages, framePageId } from '../../shared/pages.ts'
@@ -46,10 +47,15 @@ export function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?
   /* composed once for the connections that cannot compose, however many they are */
   let legacy: LegacyFrame | undefined
   const composed = (frame: WireFrame) => (legacy ??= legacyFrameOf(canvasId, frame))
+  const delivery = msg.type === 'frame:created' || msg.type === 'frame:updated' ? frameDelivery(msg.actor) : undefined
   for (const c of room(canvasId)) {
     if (excludeClientId && c.presence.clientId === excludeClientId) continue
     const shown = c.userId ? msg : forGuest(msg)
-    if (shown) send(c.ws, forPages(c, shown, composed))
+    if (!shown) continue
+    const wire = forPages(c, shown, composed)
+    if (delivery && c.userId && !c.silent && (wire.type === 'frame:created' || wire.type === 'frame:updated'))
+      send(c.ws, { ...wire, receipt: delivery(c) })
+    else send(c.ws, wire)
   }
   if (msg.type === 'tokens' || msg.type === 'component')
     sharedChanges.set(canvasId, (sharedChanges.get(canvasId) ?? 0) + 1)

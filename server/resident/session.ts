@@ -64,7 +64,11 @@ export interface OrbitTask {
   abort: AbortController
   missingWork(): boolean
   connectionErrors: WeakSet<object>
-  execute(block: Anthropic.ToolUseBlockParam, notify?: (note: string) => void): Promise<Anthropic.ToolResultBlockParam>
+  execute(
+    block: Anthropic.ToolUseBlockParam,
+    notify?: (note: string) => void,
+    signal?: AbortSignal,
+  ): Promise<Anthropic.ToolResultBlockParam>
 }
 
 /** Keyed API providers can reuse the common tools and instructions across
@@ -112,6 +116,14 @@ export async function runOrbitTask(task: OrbitTask) {
       task.runState.trace?.record('workspace-lost')
       live?.preserveForRetry()
       throw task.abort.signal.reason
+    }
+    if (error instanceof (await loadOrbit()).CellHostError) {
+      const saved = live?.preserveForRetry()
+      throw new RecoveryError(
+        saved
+          ? 'The script host closed. Retry to reconcile saved work before continuing.'
+          : 'The script host closed. Inspect the canvas before retrying.',
+      )
     }
     if (error instanceof Error && task.connectionErrors.has(error) && isInterruptedModelTurn(error)) {
       const saved = live?.preserveForRetry()
@@ -197,7 +209,20 @@ async function driveSession(
     providerInstructions: !!modelInstructions,
     search: !!(workspace && capabilities?.webSearch),
   })
-  const registry = toolRegistry(task, workspace, env.TONDO_ORBIT_CODE_MODE, capabilities?.scriptOnly)
+  const mode = capabilities?.toolMode
+  const registry = toolRegistry(
+    task,
+    workspace,
+    env.TONDO_ORBIT_CODE_MODE && mode !== 'direct',
+    mode === 'code_mode_only',
+    live?.nested,
+  )
+  const rawCode = !!registry.codeMode && target.provider === 'chatgpt'
+  if (rawCode && registry.codeMode) {
+    registry.codeMode.runtime = 'codex'
+    if (runState.vision)
+      registry.codeMode.instructions += ' Use image(dataUrl) for your own base64 PNG, JPEG, GIF or WebP.'
+  }
   const runtime = modelInstructions
     ? [
         {
@@ -218,10 +243,55 @@ async function driveSession(
     resume: live?.saved?.history,
     steering: live?.steering,
     beforeModel: live && ((history, turns) => live.beforeModel(history, turns, workspace)),
-    compact: async (previous, removed, signal) => {
+    autoCompactTokenLimit: capabilities?.autoCompactTokenLimit,
+    effectiveContextWindowPercent: capabilities?.effectiveContextWindowPercent,
+    compactContext:
+      target.compact &&
+      (async ({ messages, context, tools, signal, cacheKey, background, reason, tokens }) => {
+        if (!(await allowed())) throw new Error('Organization access required')
+        signal.throwIfAborted()
+        const started = Date.now()
+        let success = false
+        if (!background) actions.narrateAgent(canvasId, actor, 'Summarizing earlier work…')
+        try {
+          const data = await target.compact!({
+            messages,
+            context,
+            modelInstructions,
+            rawCode,
+            signal,
+            cacheKey,
+            webSearch: workspace && capabilities?.webSearch,
+            system: [...runtime, ...system, ...noVisionBlock],
+            tools: registry.visible?.(tools) ?? tools,
+            maxTokens: 16000,
+          })
+          success = true
+          return data
+        } finally {
+          runState.trace?.record('compacted', {
+            durationMs: Date.now() - started,
+            error: !success,
+            background,
+            reason,
+            tokens,
+          })
+          if (!background && !signal.aborted) actions.narrateAgent(canvasId, actor, 'Continuing with saved context…')
+        }
+      }),
+    omitMedia: (content) =>
+      Array.isArray(content)
+        ? content.map((b) =>
+            b.type === 'image'
+              ? { type: 'text' as const, text: '[Earlier image omitted. Inspect again if needed.]' }
+              : b,
+          )
+        : content,
+    compact: async (previous, removed, signal, details) => {
+      const started = Date.now()
       actions.narrateAgent(canvasId, actor, 'Summarizing earlier work…')
       const summary = await compact(previous, removed, signal, runModel)
-      runState.trace?.record('compacted')
+      runState.trace?.record('compacted', { durationMs: Date.now() - started, ...details })
       if (!signal.aborted) actions.narrateAgent(canvasId, actor, 'Continuing with saved context…')
       return summary
     },
@@ -243,11 +313,17 @@ async function driveSession(
     deadline,
     signal: abort.signal,
     codeMode: registry.codeMode,
-    model: async ({ messages, tools, signal, cacheKey, historyTrimmed }) => {
+    beforeTools: async (calls) => {
+      await live?.executing(calls)
+      if (calls.at(-1)?.name === 'code_mode') actions.narrateAgent(canvasId, actor, 'Running the script…')
+    },
+    onCell: (event) => runState.trace?.record('cell', event),
+    model: async ({ messages, tools, signal, turn, cacheKey, historyTrimmed, context, onToolCall }) => {
       if (canceled()) abort.abort()
       signal.throwIfAborted()
       importFailure = undefined
       const started = Date.now()
+      runState.trace?.record('model-start', { turn })
       const commentary = live?.activity.turn(signal)
       const waiting = () => {
         if (!signal.aborted && !canceled()) actions.narrateAgent(canvasId, actor, 'Waiting for the model…', null)
@@ -260,6 +336,13 @@ async function driveSession(
       try {
         return await runModel({
           modelInstructions,
+          rawCode,
+          context,
+          onFirstItem: () => runState.trace?.record('model-first-item', { turn, durationMs: Date.now() - started }),
+          onToolCall(call, prefix) {
+            runState.trace?.record('tool-ready', { turn })
+            onToolCall(call, prefix)
+          },
           webSearch: workspace && capabilities?.webSearch,
           onCommentary:
             commentary &&
@@ -268,6 +351,7 @@ async function driveSession(
               commentary(id, text)
             }),
           onToolStart(name) {
+            runState.trace?.record('tool-draft', { turn })
             resetWaitingTimer()
             if (!signal.aborted && !canceled()) drafting(canvasId, actor, name)
           },
@@ -296,7 +380,7 @@ async function driveSession(
         })
       } finally {
         clearTimeout(pending)
-        runState.trace?.record('model', { durationMs: Date.now() - started })
+        runState.trace?.record('model', { turn, durationMs: Date.now() - started })
         console.log(`[resident] model canvas=${canvasId} durationMs=${Date.now() - started}`)
       }
     },
@@ -310,8 +394,6 @@ async function driveSession(
       }
       const calls = response.content.filter((block) => block.type === 'tool_use')
       const names = calls.map((c) => c.name)
-      if (calls.length) await live?.executing(calls)
-      if (calls[0]?.name === 'code_mode') actions.narrateAgent(canvasId, actor, 'Running the script…', null)
       console.log(
         `[resident] response canvas=${canvasId} turn=${turn} stop=${response.stop_reason} tools=${names.join(',') || 'none'}`,
       )

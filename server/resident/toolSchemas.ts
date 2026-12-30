@@ -16,6 +16,8 @@ import {
 } from '../guide.ts'
 import {
   FRAME_REVIEW,
+  FRAME_STREAM_DESCRIPTION,
+  frameStreamParameters,
   frameScreenshotParameters,
   TOOL_SHAPES,
   type SharedToolName,
@@ -93,17 +95,17 @@ const SHARED_PARAMETERS = {
   copy_image_to_canvas: residentParameters(TOOL_SHAPES.copy_image_to_canvas),
   set_status: residentParameters(TOOL_SHAPES.set_status),
   get_canvas: residentParameters(TOOL_SHAPES.get_canvas, { extend: { canvas_id: OTHER_CANVAS } }),
+  append_frame_html: frameStreamParameters,
   create_frame: residentParameters(TOOL_SHAPES.create_frame, {
     required: ['width', 'height'],
     describe: {
       pageId:
         'The page to create it on, from the page list (create_canvas_page returns a new one). Optional: left out, the frame lands on the page the request is about, else the first page.',
-      html: DOCUMENT_HINT,
+      html: DOCUMENT_HINT + ' For live streaming, pass an empty string and follow with append_frame_html.',
       width: 'px, e.g. 1200',
       height: 'px, e.g. 630',
       x: 'Canvas position in px. Optional: left out, the frame lands beside the pin of a canvas comment on that page, else to the right of the existing frames.',
       y: 'Canvas position in px. Optional, see x.',
-      /* a run streams a rewrite with begin/append/commit_frame_rewrite, not append_frame_html */
       fit_to_content: FIT_ON.create,
     },
   }),
@@ -268,7 +270,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'create_frame',
-    description: `Add a new frame for a new design only. Viewers see it immediately. ${DOCUMENT_HINT}`,
+    description: `Add a new frame for a new design only. Viewers see it immediately. For a live build, start with empty HTML and send sections with append_frame_html. Otherwise use a complete document. ${DOCUMENT_HINT}`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.create_frame),
   },
   {
@@ -306,6 +308,11 @@ const TOOLS: Anthropic.Tool[] = [
     name: 'set_frame_html',
     description: `Replace an existing frame in one call. ${DOCUMENT_HINT} If the output is interrupted, use the staged rewrite tools on the existing frame ID.`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_frame_html),
+  },
+  {
+    name: 'append_frame_html',
+    description: FRAME_STREAM_DESCRIPTION,
+    input_schema: jsonSchemaOf(frameStreamParameters),
   },
   {
     name: 'begin_frame_rewrite',

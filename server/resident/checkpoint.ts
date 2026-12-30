@@ -16,6 +16,7 @@ function progress(state: RunState) {
     checks: [...state.verificationFrames],
     components: [...state.componentChecks].map(([id, c]) => ({ id, name: c.name, frames: [...c.frameIds] })),
     drafts: [...state.rewriteDrafts],
+    streams: [...state.streams],
     failed: [...state.failedFrameWrites],
     properties: [...state.propertyWrites],
     blocked: [...state.blockedWebsites],
@@ -83,6 +84,7 @@ export function restoreCheckpoint(raw: string, scope: string, state: RunState, p
   state.verificationFrames = new Set(s.checks)
   state.failedFrameWrites = new Set(s.failed)
   state.propertyWrites = new Set(s.properties)
+  state.streams = new Map(s.streams)
   state.rewriteDrafts = new Map(s.drafts)
   state.blockedWebsites = new Map(s.blocked)
   state.importedImages = new Set(s.assets)
@@ -95,8 +97,13 @@ export function restoreCheckpoint(raw: string, scope: string, state: RunState, p
   for (const c of s.components)
     state.componentChecks.set(c.id, { name: c.name, frameIds: new Set(c.frames), verified: false })
   state.verifiedFrames.clear()
-  for (const call of saved.pending ?? []) {
-    ;(saved.history.retiredCallIds ??= []).push(call.id)
+  if (saved.pending?.length) {
+    const recorded = new Set(
+      saved.history.messages.flatMap((m) =>
+        m.role === 'assistant' ? m.content.flatMap((b) => (b.type === 'tool_use' ? [b.id] : [])) : [],
+      ),
+    )
+    for (const call of saved.pending) if (!recorded.has(call.id)) (saved.history.retiredCallIds ??= []).push(call.id)
   }
   saved.history.messages.push({
     role: 'user',
@@ -107,7 +114,7 @@ export function restoreCheckpoint(raw: string, scope: string, state: RunState, p
         ? 'A command had no collected result. Inspect the workspace logs and check its effects before continuing. Never relaunch it automatically.'
         : '',
       phase === 'executing'
-        ? 'The last batch was interrupted. Its outcome is unknown. Reconcile existing results first. Never repeat an uncertain command, paid operation or edit. Ask if the outcome cannot be established. Pending operations: ' +
+        ? 'The last batch was interrupted. Its outcome is unknown. Reconcile existing results first. Never repeat an uncertain command, paid operation or edit. Ask if the outcome cannot be established. Operations with a returned result may still need verification. Operations without an outcome are uncertain. Pending operations: ' +
           JSON.stringify(saved.pending ?? [])
         : '',
     ]

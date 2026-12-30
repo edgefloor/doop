@@ -103,3 +103,20 @@ export async function editDocument(frame: Frame, find: string, replace: string, 
           : frameEditProblem(edited.problem, 'old_str', surface === 'mcp' ? 'get_frame' : 'get_frame_html')
   return { ok: false as const, error }
 }
+
+export function appendDocument(
+  frame: Pick<Frame, 'id' | 'canvasId'>,
+  { html_chunk, start, done }: { html_chunk: string; start?: boolean; done?: boolean },
+  actor: Actor,
+  surface: Surface,
+) {
+  return runCanvasWrite(frame.canvasId, {
+    type: 'append-frame-html',
+    frameId: frame.id,
+    chunk: html_chunk,
+    actor,
+    ...(start !== undefined && { start }),
+    ...(done !== undefined && { done }),
+    inline: surface,
+  })
+}

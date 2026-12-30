@@ -117,9 +117,13 @@ Native Orbit starts with a small set of tools and a list of the other names avai
 
 ## Self-hosted Code Mode
 
-Set `TONDO_ORBIT_CODE_MODE=true` in the server environment and restart Tondo to let Orbit combine calls in a local QuickJS worker. Docker Compose passes this setting through. Code Mode is off by default. Models that request Code Mode only start with a smaller set of direct tools. Scripts use `ALL_TOOLS` and `await api("name")` to discover their own available operations.
+Set `TONDO_ORBIT_CODE_MODE=true` in the server environment to let Orbit combine calls in scripts. Docker Compose passes this setting through. Code Mode is off by default. After upgrading, rebuild the application image with the locked dependencies and platform binaries. The existing managed workspace settings still apply.
 
-For example, one script can create a frame, read its ID and capture the saved frame. The model receives the actual image alongside the script result. On an [authorized host run](self-hosting.md#direct-host-tools-for-orbit), the same script can also run commands and inspect files through the workspace tools. Enabling Code Mode alone gives no host access.
+ChatGPT uses the V8 host shipped in `@openai/codex@0.180.0` when the model requests Code Mode or has no declared tool mode. Models declaring direct calls stay in direct mode. The V8 host needs no CLI sign-in. Scripts can inspect `ALL_TOOLS` for names, descriptions and signatures, print with `text(value)`, send additional output with `notify(value)` and yield to `wait`. Code Mode Only includes common signatures up front. Other providers use QuickJS.
+
+On a streaming Responses connection, a completed call can start while the model is still responding. Draft arguments only update status. Frame reads appear in activity and leave the cursor in place. Frame writes move it.
+
+For a live build, Orbit can create a frame with empty HTML and send sections with `append_frame_html` using the same canvas stream as MCP. A complete document can also arrive in a single call. For example, one script can create a frame, read its ID and capture the saved frame. The model receives the actual image alongside the script result. On an [authorized host run](self-hosting.md#direct-host-tools-for-orbit), the same script can also run commands and inspect files through the workspace tools. Enabling Code Mode alone gives no host access.
 
 Each edit takes effect individually. If a program fails, its edits remain and Orbit requires a fresh check for discarded captures. Approval, paid image generation, website import and task completion require direct calls. See [execution limits](architecture/orbit-sandboxes.md#tool-discovery-and-scripts) and the [standalone Orbit package](../packages/orbit/README.md).
 

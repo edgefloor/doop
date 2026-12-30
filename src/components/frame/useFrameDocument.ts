@@ -1,3 +1,4 @@
+import { renderedFrame } from '../../lib/frameDelivery'
 import { useAssetTickets } from '../../lib/tondoAssets'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { withFontFaces } from '../../../shared/fonts'
@@ -161,6 +162,7 @@ export function useFrameDocument({
       if (request !== htmlRequest.current) return
       /* the runtime shows it whether or not this effect is still current */
       noteFrameDocument(frame.id, html)
+      if (!cancelled && live) renderedFrame(live, iframeRef.current)
       if (!cancelled)
         setRuntimeDocument({
           html,
@@ -195,7 +197,7 @@ export function useFrameDocument({
     return () => {
       cancelled = true
     }
-  }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost, mobile, target])
+  }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost, mobile, target, iframeRef])
 
   // The same HTML can be posted twice. A hit test must wait for the latest acknowledgement.
   const isDocumentCurrent = useCallback(

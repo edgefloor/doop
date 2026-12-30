@@ -36,7 +36,10 @@ import {
   unverifyFrame,
 } from '../changeChecks.ts'
 import { savepoint } from '../journal.ts'
-import { createDocument, editDocument, saveDocument } from '../agentDocuments.ts'
+import { streamChunkNotes } from '../frameReview.ts'
+import { loadedHtmlLength } from '../frameHtml.ts'
+import type { frameStreamParameters } from '../agentToolShapes.ts'
+import { appendDocument, createDocument, editDocument, saveDocument } from '../agentDocuments.ts'
 import { COMPONENT_TOOL_NAMES, componentWriteNotes, libraryFeatureEvent, runComponentTool } from '../componentTools.ts'
 import { canApproveCanvas, canvasesFor } from '../access.ts'
 import { PreviewQueryError, previewCombinations, previewProps } from '../componentPreview.ts'
@@ -85,6 +88,7 @@ export async function runResidentTool(
   ok: (content: Anthropic.ToolResultBlockParam['content']) => Anthropic.ToolResultBlockParam,
   fail: (msg: string) => Anthropic.ToolResultBlockParam,
   notify?: (note: string) => void,
+  signal?: AbortSignal,
 ): Promise<Anthropic.ToolResultBlockParam> {
   /** A frame a read may look at: on the run's canvas, or on the other canvas the call may read. */
   const readableFrame = (frameId: string) => {
@@ -109,7 +113,7 @@ export async function runResidentTool(
         const query = block.input as z.infer<typeof frameListParameters>
         if (query.previews && !runState.vision)
           return fail('This model cannot see previews. Omit previews and use inspect_frame for rendered details.')
-        const { image, ...listing } = await listResidentFrames(canvas, query, runState.signal)
+        const { image, ...listing } = await listResidentFrames(canvas, query, signal)
         const text = JSON.stringify(listing)
         if (!image) return ok(text)
         return ok([
@@ -148,8 +152,9 @@ export async function runResidentTool(
         const pageId = typeof raw.pageId === 'string' && raw.pageId.trim() ? raw.pageId.trim() : undefined
         if (pageId && !canvasPages(canvas).some((page) => page.id === pageId))
           return fail(frameMetaError({ unknownPage: pageId }, canvas))
-        const html = completeHtml(raw.html)
-        if (!html) return fail(`Invalid create_frame HTML. ${DOCUMENT_HINT}`)
+        const html = raw.html === '' ? '' : completeHtml(raw.html)
+        if (!html && fitAxes.value) return fail('Fit to content requires a complete document.')
+        if (html === undefined) return fail(`Invalid create_frame HTML. ${DOCUMENT_HINT}`)
         /* the inline-data guidance before the size refusal, as this tool always answered: the
            check reads nothing of the canvas, and the command makes it again where it writes */
         const inline = inlineDataRefusal(html, '', 'resident')
@@ -168,6 +173,7 @@ export async function runResidentTool(
         })
         if (!created.ok) return fail('inline' in created ? created.inline : 'canvas not found')
         const { frame: f, fit, review } = created
+        if (!html) runState.failedFrameWrites.add(f.id)
         noteFrameChange(runState, f.id)
         const notes = [...fitNotes(fit), ...(await review).notes]
         if (notify) {
@@ -177,7 +183,7 @@ export async function runResidentTool(
         }
         return ok(
           [
-            `created frame ${f.id} ("${f.name}", ${Math.round(f.width)}x${Math.round(f.height)}) — it is revealing to viewers now`,
+            `created frame ${f.id} ("${f.name}", ${Math.round(f.width)}x${Math.round(f.height)}) — ${html ? 'it is revealing to viewers now' : 'ready for append_frame_html'}`,
             ...notes,
           ].join('\n'),
         )
@@ -242,6 +248,23 @@ export async function runResidentTool(
         return ok(
           `Frame HTML: ${source.length} characters. Returning chars ${offset}-${end}.${end < source.length ? ` Continue with offset=${end}, or use query for a targeted snippet.` : ''}\n${approval}\n\n${source.slice(offset, end)}`,
         )
+      }
+      case 'append_frame_html': {
+        const f = store.getFrame(input.frame_id)
+        if (!f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
+        const chunk = block.input as z.infer<typeof frameStreamParameters>
+        if (!chunk.start && runState.streams.get(f.id) !== f.updatedAt)
+          return fail('Stream missing or frame changed. Inspect the current frame before starting a new stream.')
+        if ((chunk.start ? 0 : loadedHtmlLength(f)) + chunk.html_chunk.length > MAX_REWRITE_CHARS)
+          return fail('Stream exceeds the document limit.')
+        const result = await appendDocument(f, chunk, actor, 'resident')
+        if (!result.ok) return fail('inline' in result ? result.inline : 'frame not found on this canvas')
+        if (chunk.done) runState.streams.delete(f.id)
+        else runState.streams.set(f.id, result.frame.updatedAt)
+        noteFrameChange(runState, f.id)
+        const htmlBytes = loadedHtmlLength(result.frame)
+        const notes = await streamChunkNotes(result.frame, chunk)
+        return ok(JSON.stringify({ ok: true, streaming: !chunk.done, htmlBytes, notes }))
       }
       case 'edit_frame_html': {
         const f = store.getFrame(input.frame_id)

@@ -207,8 +207,8 @@ it('returns usable frame IDs to scripts, with separate review notices and no ext
   expect(notices).toContain(STILL_TO_CHECK)
   expect(store.getFrame(result)?.html).toContain('Revision from script')
   const steps = touch.mock.calls.filter((args) => args[3]).map((args) => args.slice(2))
-  expect(steps).toContainEqual([null, 'Building a new frame…'])
-  expect(steps).toContainEqual([result, 'Editing “Script”…'])
+  expect(steps).toContainEqual([undefined, 'Building a new frame…'])
+  expect(steps).toContainEqual([undefined, 'Editing “Script”…'])
   expect(state.verifiedFrames.has(result)).toBe(false)
   expect(mode.tools.map((t) => t.name)).toEqual(tools.map((t) => t.name))
   expect(await exec(state, 'screenshot_frame', { frame_id: result })).toContain(ALL_CHECKED)
@@ -247,11 +247,16 @@ it('retains named and searched tools after compaction and filters them against t
     await expect(script.begin().execute(name, {}, signal)).rejects.toThrow('unavailable')
   }
   expect(execute).not.toHaveBeenCalled()
-  const request = call('discover_tools', { names: ['get_tokens', 'workspace_exec'], query: 'screenshot' })
+  const request = call('discover_tools', {
+    names: ['set_frame_approval', 'get_tokens', 'workspace_exec'],
+    query: 'screenshot',
+  })
   const result = await registry.execute(request, signal)
   expect(result.is_error).toBeFalsy()
   const active = names()
-  expect(active).toEqual(expect.arrayContaining(['get_tokens', 'screenshot_frame']))
+  expect(active).toContain('set_frame_approval')
+  expect(active).not.toContain('get_tokens')
+  expect(active).not.toContain('screenshot_frame')
   expect(active).not.toContain('workspace_exec')
   expect(names()).toEqual(active)
   const { checkpoint, restoreCheckpoint } = await import('../server/resident/checkpoint.ts')
@@ -265,7 +270,8 @@ it('retains named and searched tools after compaction and filters them against t
     true,
   )
   const visible = resumed.visible!(resumed.tools).map((t) => t.name)
-  expect(visible).toContain('screenshot_frame')
+  expect(visible).toContain('set_frame_approval')
+  expect(visible).not.toContain('screenshot_frame')
   expect(visible).not.toContain('get_tokens')
   const denied = await registry.execute(call('discover_tools', { names: ['workspace_exec'] }), signal)
   expect(denied.is_error).toBe(true)
@@ -651,11 +657,11 @@ it('shows live progress before the first tool, during drafting and at inspection
   expect(card.failureReason).toBeUndefined()
   const activity = touch.mock.calls.filter((args) => args[3] !== undefined).map((args) => args.slice(2))
   expect(activity[0]).toEqual([null, 'Reading the brief…'])
-  expect(activity).toContainEqual([null, 'Writing a script…'])
+  expect(activity).toContainEqual([undefined, 'Writing a script…'])
   expect(activity).toContainEqual([undefined, 'Writing a script · 4.1 KB'])
   expect(card.orbitActivity?.some((step) => step.text.includes('4.1 KB'))).toBe(false)
-  expect(activity).toContainEqual([null, 'Composing changes…'])
-  expect(activity).toContainEqual([notesId, 'Checking “Notes”…'])
+  expect(activity).toContainEqual([undefined, 'Composing changes…'])
+  expect(activity).toContainEqual([undefined, 'Checking “Notes”…'])
   expect(activity).toContainEqual([null, null])
   expect((await actions.tasks(canvasId)).filter((task) => !task.queuedBy).map((task) => task.status)).toEqual([
     'Reading the brief…',
@@ -925,7 +931,7 @@ describe('a run through the API', () => {
         return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] }
       },
     })
-    expect(prompts[2]).toMatch(/create_frame.*returned frame ID.*begin_frame_rewrite/)
+    expect(prompts[2]).toMatch(/create_frame.*empty string.*append_frame_html.*existing frame.*begin_frame_rewrite/)
     expect(prompts[2]).toContain('existing frame ID')
   })
 
@@ -1781,6 +1787,29 @@ it.each(['external harness', 'mixed Orbit queue', 'missing answer'])(
   },
 )
 
+it('delivers native image output under the shared limit without granting screenshot verification', async () => {
+  const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
+  const { runAgent } = await import('../packages/orbit/index.ts')
+  const state = runState()
+  const mode = toolRegistry({ runTools: [], runState: state, canvasId, execute: vi.fn() }, undefined, true).codeMode!
+  const run = await runAgent({
+    prompt: 'go',
+    maxTurns: 1,
+    codeMode: { ...mode, runtime: 'codex' },
+    async model() {
+      const code = 'for (let i=0;i<13;i++) image("data:image/png;base64,AAAA")'
+      return { stop_reason: 'tool_use', content: [call('code_mode', { code })] }
+    },
+  })
+  const output = JSON.stringify(run.history.messages.at(-1))
+  expect(output.match(/"data":"AAAA"/g)).toHaveLength(12)
+  expect(output).toContain('could not attach the image')
+  expect(state.verifiedFrames.size).toBe(0)
+  const scope = mode.begin()
+  expect(scope.media?.('image', 'https://example.com/image.png')).toBe(false)
+  expect(scope.media?.('audio', 'data:audio/wav;base64,AAAA')).toBe(false)
+})
+
 it('enforces the same live canvas grant for harness calls and sandbox calls', async () => {
   const { bindCanvasTools } = await import('../server/resident/execTool.ts')
   const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
@@ -2043,15 +2072,15 @@ hostTest(
       bytes: png,
     })
     const code = `
-    const signature = await api("workspace_create_frame", "screenshot_frame")
-    const found = await api({query:"shell command"})
+    const signature = ALL_TOOLS.filter(t=>t.name==="screenshot_frame")
+    const found = ALL_TOOLS.filter(t=>t.name==="workspace_exec")
     const command = await tools.workspace_exec({command:"printf Orbit"})
     await tools.workspace_download({scope:"account",id:"sample",path:"sample.png"})
     const image = await tools.workspace_image({path:"sample.png"})
     await tools.workspace_write({path:"index.html",text:${JSON.stringify(page('<main>Saved from disk</main>'))}})
     const {id} = await tools.workspace_create_frame({path:"index.html",name:"Draft",width:400,height:300})
     const caption = await tools.screenshot_frame({frame_id:id})
-    return {id,caption,image,command,signature,found,restricted:ALL_TOOLS.filter(t=>["finish_without_changes","import_webpage","generate_image","set_frame_approval"].includes(t.name))}
+    text({id,caption,image,command,signature,found,restricted:ALL_TOOLS.filter(t=>["finish_without_changes","import_webpage","generate_image","set_frame_approval"].includes(t.name))})
   `
     const requests: AgentTurnRequest[] = []
     const run = async (req: AgentTurnRequest) => {
@@ -2065,7 +2094,7 @@ hostTest(
       userId: OWNER,
       label: 'Fake',
       run,
-      capabilities: async () => ({ scriptOnly: true }),
+      capabilities: async () => ({ toolMode: 'code_mode_only' }),
     })
     const input = { title: 'Create from a local document', userId: OWNER }
     const plan = await actions.planSubmission(canvasId, 'Ann', input)
@@ -2077,15 +2106,19 @@ hostTest(
     expect(names).not.toContain('workspace_exec')
     expect(names).not.toContain('get_canvas')
     expect(names).toContain('finish_without_changes')
-    expect(tools.find((t) => t.name === 'code_mode')?.description).toContain('workspace_exec')
+    const script = tools.find((t) => t.name === 'code_mode')?.description
+    expect(script).toContain('workspace_exec(args:')
+    expect(script).toContain('append_frame_html(args:')
+    expect(script).not.toContain('finish_without_changes(args:')
     const result = requests[1]!.messages.at(-1)!.content
     if (!Array.isArray(result) || result[0]?.type !== 'tool_result') throw Error('Missing results')
     const parts = result[0].content
     if (!Array.isArray(parts) || parts[0]?.type !== 'text') throw Error(String(parts))
-    const { result: data } = JSON.parse(parts[0].text)
+    const data = JSON.parse(parts[0].text.split('Output:\n')[1]!.split('\n')[0]!)
     expect(data.command.output).toContain('Orbit')
-    expect(data.signature).toContain('frame_id')
-    expect(data.found).toContain('workspace_exec')
+    expect(data.signature[0].name).toBe('screenshot_frame')
+    expect(data.signature[0].signature).toContain('frame_id')
+    expect(data.found[0].name).toBe('workspace_exec')
     expect(data.restricted).toEqual([])
     expect(data.caption).toContain(data.id)
     expect(data.image).toBe('sample.png')
@@ -2183,7 +2216,7 @@ hostTest(
         call('workspace_get_frame', { path: 'source.html', frame_id: notesId }),
         call('workspace_write', { path: 'draft.html', text: html }),
         call('code_mode', {
-          code: 'return JSON.stringify(await tools.get_canvas({})).includes(' + JSON.stringify(notesId) + ')',
+          code: 'text(JSON.stringify(await tools.get_canvas({})).includes(' + JSON.stringify(notesId) + '))',
         }),
       ],
       [
@@ -2221,7 +2254,7 @@ hostTest(
     }
     const capabilities = vi.fn(async () => ({
       webSearch: 'text',
-      scriptOnly: false,
+      toolMode: undefined,
       contextWindow: 100000,
       modelInstructions: 'Host profile',
     }))
@@ -2249,7 +2282,7 @@ hostTest(
     expect(addFont).toHaveBeenCalledWith(canvasId, expect.objectContaining({ id: OWNER }), bytes, 'output.png')
     const results = responses[1]!.messages.at(-1)!.content
     if (!Array.isArray(results)) throw new Error('Missing tool results')
-    expect(results.at(-1)).toMatchObject({ content: 'true' })
+    expect(results.at(-1)).toMatchObject({ content: expect.stringMatching(/Output:\ntrue$/) })
     expect(results[2]).toMatchObject({ is_error: true, content: 'Invalid font file' })
     expect(results[3]).not.toHaveProperty('is_error')
     expect(results[3]).toMatchObject({ content: expect.stringContaining('"exitCode":1') })
@@ -2306,4 +2339,43 @@ it('resumes a managed CLI with accepted conversation and current frames only at 
   expect(req.prompt.split(task.status)).toHaveLength(2)
   for (const text of ['Another account', 'Unaccepted output', 'Different provider'])
     expect(req.prompt).not.toContain(text)
+})
+
+it('streams sections through the live canvas and requires completion and a fresh review', async () => {
+  const state = runState()
+  const created = await exec(state, 'create_frame', { name: 'Live', width: 400, height: 300, html: '' })
+  const frame_id = created.match(/created frame (\S+)/)?.[1]
+  if (!frame_id) throw new Error(created)
+  expect(state.failedFrameWrites.has(frame_id)).toBe(true)
+  await exec(state, 'append_frame_html', { frame_id, html_chunk: '<html><body><h1>First</h1>', start: true })
+  expect(store.getFrame(frame_id)?.html).toContain('First')
+  expect(state.failedFrameWrites.has(frame_id)).toBe(true)
+  await exec(state, 'append_frame_html', { frame_id, html_chunk: '<p>Last</p></body></html>', done: true })
+  expect(store.getFrame(frame_id)?.html).toMatch(/First.*Last/s)
+  expect(state.failedFrameWrites.size).toBe(0)
+  expect(pending(state)).toEqual([{ frameIds: [frame_id] }])
+  expect(await exec(state, 'screenshot_frame', { frame_id })).toContain(ALL_CHECKED)
+  const late = await resident.execTool(
+    call('append_frame_html', { frame_id, html_chunk: 'again', done: true }),
+    canvasId,
+    actor(),
+    state,
+  )
+  expect(late.is_error).toBe(true)
+  expect(store.getFrame(frame_id)?.html).not.toContain('again')
+})
+
+it('stops a live append when a user changes the frame between chunks', async () => {
+  const state = runState()
+  await exec(state, 'append_frame_html', { frame_id: notesId, html_chunk: '<html><body>First', start: true })
+  const replacement = page('<main>Edited by Ann</main>')
+  actions.updateFrame(notesId, { html: replacement }, actions.resolveActor({ name: 'Ann', kind: 'user' }))
+  const result = await resident.execTool(
+    call('append_frame_html', { frame_id: notesId, html_chunk: 'Second</body></html>', done: true }),
+    canvasId,
+    actor(),
+    state,
+  )
+  expect(result.is_error).toBe(true)
+  expect(store.getFrame(notesId)?.html).toBe(replacement)
 })

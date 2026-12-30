@@ -6,8 +6,9 @@ const MIN_HTML_CHARS = 80
 export const CHUNK_HINT = `at most ${MAX_REWRITE_CHUNK_CHARS.toLocaleString('en-US')} characters`
 export const DOCUMENT_HINT = `Complete, self-contained HTML document ending in </html>, ${MIN_HTML_CHARS} to ${MAX_REWRITE_CHARS.toLocaleString('en-US')} characters after trimming.`
 export const LARGE_FRAME_HINT =
-  `If a document cannot fit in one model response, start with a complete create_frame or use an existing frame. ` +
-  `Use the returned frame ID or the existing frame ID for begin_frame_rewrite, then append_frame_rewrite in chunks of ${CHUNK_HINT} (${MAX_REWRITE_CHARS.toLocaleString('en-US')} total), then commit_frame_rewrite.`
+  `For a new document that cannot fit in one response, use create_frame with html set to an empty string. ` +
+  `Send sections to append_frame_html on that ID with start on the first chunk and done on the last. ` +
+  `To preserve the original until replacement, use the existing frame ID for begin_frame_rewrite, then append_frame_rewrite in chunks of ${CHUNK_HINT} (${MAX_REWRITE_CHARS.toLocaleString('en-US')} total), then commit_frame_rewrite.`
 
 export function completeHtml(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined

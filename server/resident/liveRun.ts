@@ -84,6 +84,16 @@ export async function openRun(thread: Thread, task: OrbitTask) {
     target === 'host' ? resolve(env.TONDO_ORBIT_HOST_DIR) : (target ?? null),
   ])
   const saved = row?.raw ? restoreCheckpoint(row.raw, scope, state, row.phase) : undefined
+  // Yielded cells can span several samples before a safe checkpoint.
+  type Operation = { name: string; id: string; outcome?: 'returned' | 'error' }
+  const uncheckpointed = new Map<string, Operation>()
+  function persistOperations() {
+    const pending = [...uncheckpointed.values()]
+    return write({
+      ...(!pending.every((call) => restartableRead(call.name)) && { orbitPhase: 'executing' }),
+      orbitCheckpoint: JSON.stringify({ ...current, pending }),
+    })
+  }
   let current: ReturnType<typeof checkpoint>
   let consumed = saved?.consumed ?? 0
   let interrupt = new AbortController()
@@ -151,7 +161,11 @@ export async function openRun(thread: Thread, task: OrbitTask) {
       seal,
     },
     async beforeModel(history: Transcript, turns: number, workspace?: WorkspaceTools) {
-      await workspace?.checkpoint()
+      const started = Date.now()
+      const running = !!history.cells?.length
+      // An active cell can still change its workspace. Keep the prior archive
+      // and the operation inventory until its last result is collected.
+      if (!running) await workspace?.checkpoint()
       if (!db) return
       await Promise.all(
         [...state.mutatedFrames].map(async (id) => {
@@ -170,18 +184,21 @@ export async function openRun(thread: Thread, task: OrbitTask) {
       )
       await write({
         orbitActivity: work.orbitActivity,
-        orbitCheckpoint: JSON.stringify(current),
-        orbitPhase: workspace?.pendingProcesses
-          ? 'process'
-          : saved
-            ? 'recovering'
-            : hostRoot
-              ? target === 'host'
-                ? 'host'
-                : 'managed'
-              : 'ready',
+        orbitCheckpoint: JSON.stringify(running ? { ...current, pending: [...uncheckpointed.values()] } : current),
+        orbitPhase: running
+          ? 'executing'
+          : workspace?.pendingProcesses
+            ? 'process'
+            : saved
+              ? 'recovering'
+              : hostRoot
+                ? target === 'host'
+                  ? 'host'
+                  : 'managed'
+                : 'ready',
       })
-      state.trace?.record('checkpoint')
+      if (!running) uncheckpointed.clear()
+      state.trace?.record('checkpoint', { durationMs: Date.now() - started })
       pendingRecovery.delete(work)
     },
     // A model interruption or lost workspace requires an explicit retry. Keep the last durable
@@ -201,11 +218,20 @@ export async function openRun(thread: Thread, task: OrbitTask) {
     // raw credentials, HTML or scripts, so only store their names and IDs.
     executing: (calls: { name: string; id: string }[]) => {
       if (!db) return
-      const pending = calls.map(({ name, id }) => ({ name, id }))
-      return write({
-        ...(!pending.every((call) => restartableRead(call.name)) && { orbitPhase: 'executing' }),
-        orbitCheckpoint: JSON.stringify({ ...current, pending }),
-      })
+      for (const { name, id } of calls) uncheckpointed.set(id, { name, id })
+      return persistOperations()
+    },
+    // The top-level exec ID alone cannot distinguish a completed nested
+    // write from the next operation interrupted during execution.
+    async nested({ name, id }: Operation) {
+      if (!db || restartableRead(name)) return
+      const operation: Operation = { name, id }
+      uncheckpointed.set(id, operation)
+      await persistOperations()
+      return async (error: boolean) => {
+        operation.outcome = error ? 'error' : 'returned'
+        await persistOperations()
+      }
     },
     async close() {
       seal()

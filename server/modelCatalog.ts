@@ -200,7 +200,20 @@ export async function chatgptCapabilities(account: ModelAccount, model: string, 
   const window = entry?.context_window
   return {
     modelInstructions: entry && modelInstructions(entry),
-    scriptOnly: entry?.tool_mode === 'code_mode_only',
+    toolMode:
+      entry?.tool_mode === 'direct' || entry?.tool_mode === 'code_mode' || entry?.tool_mode === 'code_mode_only'
+        ? entry.tool_mode
+        : undefined,
+    effectiveContextWindowPercent:
+      typeof entry?.effective_context_window_percent === 'number' &&
+      entry.effective_context_window_percent > 0 &&
+      entry.effective_context_window_percent <= 100
+        ? entry.effective_context_window_percent
+        : undefined,
+    autoCompactTokenLimit:
+      typeof entry?.auto_compact_token_limit === 'number' && entry.auto_compact_token_limit > 0
+        ? entry.auto_compact_token_limit
+        : undefined,
     webSearch: search === 'text' || search === 'text_and_image' ? search : undefined,
     contextWindow: typeof window === 'number' && Number.isSafeInteger(window) && window > 0 ? window : undefined,
   } as const

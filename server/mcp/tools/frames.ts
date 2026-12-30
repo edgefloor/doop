@@ -3,13 +3,12 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { store } from '../../store.ts'
 import { composedHtml } from '../../frameCompose.ts'
-import { TOOL_SHAPES } from '../../agentToolShapes.ts'
-import { runCanvasWrite } from '../../canvasWrites.ts'
+import { TOOL_SHAPES, FRAME_STREAM_DESCRIPTION, frameStreamParameters } from '../../agentToolShapes.ts'
 import { FIT_NEEDS_HTML, updateFrameMetaWithFit } from '../../frameFit.ts'
 import { imagesForFrames } from '../../assets.ts'
 import { compactFrameHtml, instancesIn } from '../../componentActions.ts'
 import { frameSummary } from '../../canvasOverview.ts'
-import { createDocument, editDocument, saveDocument } from '../../agentDocuments.ts'
+import { appendDocument, createDocument, editDocument, saveDocument } from '../../agentDocuments.ts'
 import { streamChunkNotes } from '../../frameReview.ts'
 import { loadedHtmlLength } from '../../frameHtml.ts'
 import { TONDO_ATTR } from '../../../shared/tondoAttrs.ts'
@@ -198,16 +197,10 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
     'append_frame_html',
     {
       title: 'Stream HTML into a frame',
-      description:
-        'Stream a design into a frame section by section — every chunk renders for viewers the moment it arrives, so they watch the design build up live. Send the HTML in document order, ONE complete section per call (head+styles first, then the hero, then each following section), roughly 1–4 KB per chunk. Set start=true on the FIRST chunk (replaces any existing content and shows a live "designing…" badge) and done=true on the LAST chunk. End chunks at element boundaries — partial HTML is healed, but a complete section paints cleanly. When reworking, keep data-tondo-* attributes on elements you carry over (comments and links point at data-tondo-id).',
+      description: FRAME_STREAM_DESCRIPTION,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
-        frame_id: z.string(),
-        html_chunk: z
-          .string()
-          .describe('The next piece of HTML, appended to what has been sent so far. Raw markup — never escaped.'),
-        start: z.boolean().optional().describe('true on the first chunk — clears the frame and starts the live stream'),
-        done: z.boolean().optional().describe('true on the final chunk — ends the live stream'),
+        ...frameStreamParameters.shape,
         agent_name: agentName,
       },
     },
@@ -216,15 +209,7 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
       if (!current) return noFrame(frame_id)
       /* refused there if the chunk adds inline data, read joined to the end of the stream so
          far, with the wording for a chunk that only completes a block (server/canvasWrites.ts) */
-      const appended = await runCanvasWrite(current.canvasId, {
-        type: 'append-frame-html',
-        frameId: frame_id,
-        chunk: html_chunk,
-        actor: actorFrom(agent_name),
-        ...(start !== undefined ? { start } : {}),
-        ...(done !== undefined ? { done } : {}),
-        inline: 'mcp',
-      })
+      const appended = await appendDocument(current, { html_chunk, start, done }, actorFrom(agent_name), 'mcp')
       if (!appended.ok && 'inline' in appended) return err(appended.inline)
       if (!appended.ok) return noFrame(frame_id)
       const frame = appended.frame

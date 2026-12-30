@@ -1,3 +1,4 @@
+import { ToolGate } from './batch.ts'
 import type { Tool } from './loop.ts'
 
 type ScriptOutput<T = never> = { content: string | T; is_error?: boolean }
@@ -5,10 +6,14 @@ type ScriptOutput<T = never> = { content: string | T; is_error?: boolean }
 /** Only list capabilities that can safely be composed by generated JavaScript. */
 export interface CodeMode {
   tools: Tool[]
+  runtime?: 'codex' | 'quickjs'
+  /** Advertise the signatures of these granted tools alongside the script interface. */
+  inlineTools?: ReadonlySet<string>
   execute(name: string, input: unknown, signal: AbortSignal, notify?: (text: string) => void): Promise<unknown>
   timeoutMs?: number
   memoryLimitBytes?: number
   maxCalls?: number
+  parallelRead?(name: string): boolean
 }
 
 /** Each invocation owns its media and any other host-only state. The VM
@@ -17,11 +22,14 @@ export interface ScopedCodeMode<T> extends Omit<CodeMode, 'execute'> {
   instructions: string
   begin(): {
     execute: CodeMode['execute']
+    /** Return true when the host will attach this native cell output. */
+    media?(kind: 'image' | 'audio', url: string): boolean
+    drain?(output: ScriptOutput): ScriptOutput<T>
     finish(output: ScriptOutput): ScriptOutput<T>
   }
 }
 
-function catalogOf(mode: CodeMode) {
+function catalogOf(mode: Pick<CodeMode, 'tools'>) {
   return mode.tools.map(({ name, description, input_schema }) => ({
     name,
     description,
@@ -29,18 +37,40 @@ function catalogOf(mode: CodeMode) {
   }))
 }
 
-export function codeTool(mode: CodeMode | ScopedCodeMode<unknown>): Tool {
-  const names = mode.tools.map((tool) => tool.name).join(', ')
+export async function codeTool(mode: CodeMode | ScopedCodeMode<unknown>): Promise<Tool> {
+  const declarations = mode.inlineTools?.size
+    ? (await import('@punch-bot/codemode/discovery')).codemodeSection(
+        { tools: catalogOf(mode), namespaces: [] },
+        0,
+        mode.inlineTools,
+      )
+    : undefined
+  if (mode.runtime === 'codex')
+    return {
+      name: 'code_mode',
+      input_schema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] },
+      description: [
+        'Run raw JavaScript as an async module in a fresh V8 isolate. No Node, file system, network or console. No JSON wrapper or code fences.',
+        'Call await tools.name(args). Filter ALL_TOOLS by name and description for deferred tools and read their signature field. Unawaited promises are discarded when the module ends.',
+        'text(value) prints output. store(key, value) and load(key) share serializable values within this session. exit() ends the script. setTimeout and clearTimeout are available.',
+        'notify(value) immediately injects an additional custom tool output. yield_control() returns accumulated output while execution continues. Use wait only after receiving a running cell ID.',
+        'Optional first line // @exec: {"yield_time_ms": 30000, "max_output_tokens": 10000}.',
+        'instructions' in mode ? mode.instructions : '',
+        declarations ?? mode.tools.map((t) => t.name).join(', '),
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    }
   return {
     name: 'code_mode',
     description:
       'Run a JavaScript async function body. Return compact JSON or use text(value). Use store(key, value) and load(key) for session data. No imports or direct filesystem or network access. ' +
-      (names
+      'Use yield_control() to return output while continuing, then wait({cell_id}) for the rest. notify(value) emits a message. Optional first line // @exec: {"yield_time_ms": 30000}. ' +
+      (mode.tools.length
         ? 'Discover signatures with return await api("name", "other_name"), search with return await api({query:"keywords"}), or filter ALL_TOOLS by name and description. ' +
           'Call await tools.name({...}). Await each call. Changes apply immediately, even before a later error. Other tools require direct calls. ' +
           ('instructions' in mode ? mode.instructions + ' ' : '') +
-          'Script tools: ' +
-          names
+          (declarations ?? 'Script tools: ' + mode.tools.map((tool) => tool.name).join(', '))
         : 'No tools are available inside scripts.'),
     input_schema: {
       type: 'object',
@@ -51,9 +81,21 @@ export function codeTool(mode: CodeMode | ScopedCodeMode<unknown>): Tool {
   }
 }
 
+function render(value: unknown) {
+  return typeof value === 'string' ? value : (JSON.stringify(value) ?? '')
+}
+
 const MAX_RESULT = 24000
 const MAX_NOTICES = MAX_RESULT / 2
 const TRUNCATED = '\n[Notices truncated]'
+
+export interface CellHost {
+  gate: ToolGate
+  print(text: string): void
+  flush(): string[]
+  yield(): void
+  notify(text: string): void
+}
 
 export async function runCode<T = never>(
   mode: CodeMode | ScopedCodeMode<T>,
@@ -74,13 +116,18 @@ export async function runCode<T = never>(
   return { ...result, output: invocation.finish(result.output) }
 }
 
-async function runProgram(
+export async function runProgram(
   mode: CodeMode,
   input: unknown,
   store: Record<string, unknown>,
   signal: AbortSignal,
   interruption: () => string | undefined = () => (signal.aborted ? 'Execution canceled.' : undefined),
-): Promise<{ output: ScriptOutput; store?: Record<string, unknown> }> {
+  cell?: CellHost,
+): Promise<{
+  output: ScriptOutput
+  store?: Record<string, unknown>
+  writes?: import('@punch-bot/codemode').CodemodeStoreWrites
+}> {
   let dispatched = false
   // Keep host notices outside the VM so selecting a field or throwing can't discard them.
   let notices = ''
@@ -106,9 +153,8 @@ async function runProgram(
       throw new Error('Code Mode call limit reached.')
     }
   }
-  // Serialize host calls even when the script uses Promise.all. Do not start queued
-  // work once the VM finishes, times out or is canceled.
-  let pending = Promise.resolve()
+  const gate = cell?.gate ?? new ToolGate()
+  const pending: Promise<unknown>[] = []
   const sandbox = new CodemodeSandbox({
     timeoutMs: mode.timeoutMs ?? 15000,
     memoryLimitBytes: mode.memoryLimitBytes ?? 32 * 1024 * 1024,
@@ -116,7 +162,7 @@ async function runProgram(
       ...tool,
       execute(args, ctx) {
         budget()
-        const result = pending.then(() => {
+        const result = gate.run(!!mode.parallelRead?.(tool.name), () => {
           // A previous host call can use up the deadline before the timer gets a turn.
           const reason = interruption()
           if (reason) throw new Error(reason)
@@ -130,14 +176,37 @@ async function runProgram(
             if (notices.length > MAX_NOTICES) notices = notices.slice(0, MAX_NOTICES) + TRUNCATED
           })
         })
-        pending = result.then(
-          () => {},
-          () => {},
-        )
+        pending.push(result.catch(() => {}))
         return result
       },
     })),
     globals: [
+      ...(cell
+        ? [
+            {
+              name: 'yield_control',
+              execute: () => {
+                cell.yield()
+                return null
+              },
+            },
+            {
+              name: 'notify',
+              execute: (value: unknown) => {
+                budget()
+                cell.notify(render(value))
+                return null
+              },
+            },
+            {
+              name: 'emit_text',
+              execute: (value: unknown) => {
+                cell.print(render(value))
+                return null
+              },
+            },
+          ]
+        : []),
       {
         name: 'api',
         spread: true,
@@ -149,7 +218,17 @@ async function runProgram(
     ],
   })
   try {
-    const result = await sandbox.execute(code, { signal: AbortSignal.any([signal, budgetController.signal]), store })
+    // The sandbox buffers native text() until exit. Forward cell output to the
+    // observer as it is produced, including the prefix before a timed yield.
+    const source = cell
+      ? `const prints = [];
+      const print = (value) => { prints.push(emit_text(value)) };
+      try { return await (async (text, console) => {
+        ${code}
+      })(print, { ...console, log: (...args) => print(args.join(' ')) }) }
+      finally { await Promise.all(prints) }`
+      : code
+    const result = await sandbox.execute(source, { signal: AbortSignal.any([signal, budgetController.signal]), store })
     if (budgetController.signal.aborted) return fail('Code Mode call limit reached.')
     // The sandbox includes the caller's abort reason in its error message. Keep it out of tool history.
     const reason = interruption()
@@ -159,6 +238,7 @@ async function runProgram(
     const output = result.output.map((part) =>
       part.type === 'text' ? part.text : '[Script image omitted. Use a registered image tool.]',
     )
+    if (cell) output.unshift(...cell.flush())
     if (!result.ok) return fail([`${result.error.kind}: ${result.error.message}`, ...output].join('\n'))
     if (result.calls.some((call) => call.status === 'cancelled'))
       return fail(['Unfinished calls. Await every tool call.', ...output].join('\n'))
@@ -172,12 +252,13 @@ async function runProgram(
         : value,
     )
     if (content.length > MAX_RESULT) return fail('Result too large. Return a smaller summary.')
+    if (cell) return { output: { content }, writes: result.storeWrites }
     const next = { ...store, ...result.storeWrites.set }
     for (const key of result.storeWrites.delete) delete next[key]
     return { output: { content }, store: next }
   } finally {
     // Cancellation stops queued work. Keep the session held until a host write
     // that already started has settled, even if the script did not await it.
-    await Promise.all([sandbox.close(), pending])
+    await Promise.all([sandbox.close(), ...pending])
   }
 }

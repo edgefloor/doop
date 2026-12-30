@@ -250,7 +250,7 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
       const { path, ...input } = schema.parse(block.input)
       const html = (await workspace.read(path, 4 * MAX_REWRITE_CHARS)).toString()
       await access(signal)
-      const out = await task.execute({ ...block, name, input: { ...input, html } }, notify)
+      const out = await task.execute({ ...block, name, input: { ...input, html } }, notify, signal)
       if (out.is_error) throw new Error(String(out.content))
       return out.content
     })

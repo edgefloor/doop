@@ -11,7 +11,7 @@ export type Media = (
 
 export interface OrbitOptions extends Omit<
   AgentOptions<Media>,
-  'model' | 'prompt' | 'signal' | 'deadline' | 'codeMode'
+  'model' | 'prompt' | 'signal' | 'deadline' | 'codeMode' | 'compactContext' | 'asyncCompaction'
 > {
   /** Full URL of a trusted Chat Completions endpoint. */
   url: string
@@ -22,7 +22,8 @@ export interface OrbitOptions extends Omit<
   system?: string
   maxTokens?: number
   vision?: boolean
-  codeMode?: CodeMode | false
+  /** The Codex runtime requires a Responses adapter with custom tool outputs. */
+  codeMode?: (CodeMode & { runtime?: 'quickjs' }) | false
 }
 
 const instructions =
@@ -72,15 +73,7 @@ export class Orbit {
         signal,
         deadline,
         history: this.#history,
-        codeMode:
-          codeMode === false
-            ? undefined
-            : (codeMode ?? {
-                tools: [],
-                async execute() {
-                  throw new Error('No host tools configured')
-                },
-              }),
+        codeMode: codeMode || undefined,
         model: ({ messages, tools, signal, cacheKey }) =>
           runChatCompletionsTurn(
             {

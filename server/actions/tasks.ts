@@ -32,8 +32,14 @@ function failJob(task: AgentTask, now: number, cause: string) {
 /** Say what an agent is doing next to its face, without logging a task: for
  *  work whose board cards already are the tasks (a repo import), so a failed
  *  card never leaves a narration behind that reads as finished work. */
-export function narrateAgent(canvasId: string, actor: Actor, status: string, frameId?: string | null) {
-  recordStatus(actor, status, frameId ?? undefined)
+export function narrateAgent(
+  canvasId: string,
+  actor: Actor,
+  status: string,
+  frameId?: string | null,
+  activityFrameId = frameId,
+) {
+  recordStatus(actor, status, activityFrameId ?? undefined)
   agentTouch(canvasId, actor, frameId, status.trim() || null)
 }
 

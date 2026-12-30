@@ -284,7 +284,7 @@ async function runQueuedTask(
   const focus = cards[0]?.scope?.frameId ?? comments[0]?.frameId
   const checks = stopChecks.get(canvasId) ?? new Set()
   stopChecks.set(canvasId, checks.add(stopCheck))
-  const trace = beginAttempt(target.provider)
+  const trace = beginAttempt(target.provider, actor)
   /* set once the run has a state: what it tells Glassray on its way out, however it ends */
   let sendSignals = () => {}
   try {

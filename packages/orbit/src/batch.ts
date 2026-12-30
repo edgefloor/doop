@@ -38,3 +38,25 @@ export async function executeGuardedBatch<T, R>(
   }
   return results
 }
+
+// A writer waits for the current readers. Later reads cannot jump ahead of
+// it. A yielded program and the next response share the host admission gate.
+export class ToolGate {
+  private barrier = Promise.resolve()
+  private readers: Promise<void>[] = []
+
+  run<T>(parallel: boolean, work: () => Promise<T>): Promise<T> {
+    if (!parallel || this.readers.length >= 3) {
+      this.barrier = Promise.all([this.barrier, ...this.readers]).then(() => {})
+      this.readers = []
+    }
+    const result = this.barrier.then(work)
+    const settled = result.then(
+      () => {},
+      () => {},
+    )
+    if (parallel) this.readers.push(settled)
+    else this.barrier = settled
+    return result
+  }
+}
