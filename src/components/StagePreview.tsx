@@ -162,25 +162,43 @@ export interface PreviewSlot {
   imageRef: React.RefObject<HTMLImageElement | null>
   retry: () => void
   pool: StagePreviewCache
-  pinned?: { edge: StageEdge; cache: PreviewScope; canPlay: boolean }
+  pinned?: { edge: StageEdge; cache: PreviewScope; playbackDivisor: number }
 }
 
 // Keep the decoded tile attached during playback. Zooming past the live
 // budget must be able to fall back within the same commit, without a fetch.
-export function usePreviewPlayback(frameId: string, documentId: number | undefined, eligible: boolean) {
-  const [playing, setPlaying] = useState<number>()
+export function usePreviewPlayback(frame: Frame, documentId: number | undefined, divisor: number, bleed: number) {
+  const { id: frameId, width, height } = frame
+  const probe = useMemo(
+    () =>
+      divisor > 1 && documentId !== undefined
+        ? { frameId, documentId, width: width + 2 * bleed, height: height + 2 * bleed, divisor }
+        : undefined,
+    [frameId, documentId, width, height, bleed, divisor],
+  )
+  const [playing, setPlaying] = useState<typeof probe>()
   useLayoutEffect(() => {
-    if (!eligible || documentId === undefined || playing === documentId) return
+    if (!probe) return
     let cancelled = false
+    const { frameId, documentId, width, height, divisor } = probe
     void requestFrame(frameId, 'tondo:preview-ready', { documentId, checkMotion: true }, 11_000).then((reply) => {
-      if (!cancelled && reply?.documentId === documentId && reply.status === 'ready' && reply.motion)
-        setPlaying(documentId)
+      if (cancelled || reply?.documentId !== documentId || reply.status !== 'ready' || !reply.motion) return
+      // Some WebKit versions shrink the viewport instead of reducing raster
+      // density. Keep the decoded image unless the document confirms both.
+      const viewport = reply.viewport
+      if (
+        viewport &&
+        viewport.width === width &&
+        viewport.height === height &&
+        viewport.density <= window.devicePixelRatio / divisor + 0.001
+      )
+        setPlaying(probe)
     })
     return () => {
       cancelled = true
     }
-  }, [eligible, frameId, documentId, playing])
-  return eligible && documentId !== undefined && playing === documentId
+  }, [probe])
+  return !!probe && playing === probe
 }
 
 // Promotion, demotion and retry all move the same decoded image during

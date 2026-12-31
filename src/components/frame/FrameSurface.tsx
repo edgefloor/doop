@@ -89,11 +89,12 @@ export function FrameSurface({
   // WebKit can allocate the entire filtered document even behind an
   // opaque cover. Keep its layout and hit tests, suppressing paint until
   // an edit actually needs to draw inside the document.
-  const playing = usePreviewPlayback(
-    frame.id,
-    frameDocument.previewId,
-    !!previewRef?.pinned?.canPlay && selected && !streaming,
-  )
+  const divisor =
+    selected && !streaming && !editing && !manipulatingLayer && !imageDrag
+      ? (previewRef?.pinned?.playbackDivisor ?? 1)
+      : 1
+  const surfaceZoom = divisor > 1 ? divisor : layoutZoom
+  const playing = usePreviewPlayback(frame, frameDocument.previewId, divisor, bleed)
   const previewOnly = !!previewRef?.pinned && !playing && !editing && !manipulatingLayer && !imageDrag
   const { linkHovered, startLink, finishLink, cancelLink, isLinkClick } = links
   const { onPointerMove, leaveHover, onCameraMove } = inspection
@@ -258,7 +259,7 @@ export function FrameSurface({
               ...(bleed ? { pointerEvents: editing ? 'auto' : 'none' } : null),
               ...(FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
                 ? null
-                : { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }),
+                : { zoom: counterZoom(surfaceZoom), transform: `scale(${surfaceZoom})` }),
               transformOrigin: '0 0',
               /* Chromium paints an opaque backdrop behind an iframe whose
                    color scheme differs from its document's; the page's dark

@@ -1608,16 +1608,22 @@ const StageFrame = memo(function StageFrame({
   const [attempt, setAttempt] = useState(0)
   const imageRef = useRef<HTMLImageElement | null>(null)
   const pinnedEdge = typeof mode === 'object' ? mode.preview : undefined
-  const divisor = overview > 1 && !isCanvasElement(frame.html) ? frameDivisor(frame.width, frame.height, overview) : 1
-  const canPlay = !!pinnedEdge && fitsPlayback(frame, divisor)
+  // Mobile already budgets live documents at full device density. Changing
+  // iframe zoom at overview thresholds can reflow or crop them on iOS.
+  // Only a pinned, over-budget animation needs a lower-density surface.
+  const divisor =
+    overview > 1 && (!view.mobile || pinnedEdge) && !isCanvasElement(frame.html)
+      ? frameDivisor(frame.width, frame.height, overview)
+      : 1
+  const playbackDivisor = pinnedEdge && fitsPlayback(frame, divisor) ? divisor : 1
   const previewRef = useMemo(
     () => ({
       imageRef,
       pool: previews.pool,
-      pinned: pinnedEdge ? { edge: pinnedEdge, cache: previews, canPlay } : undefined,
+      pinned: pinnedEdge ? { edge: pinnedEdge, cache: previews, playbackDivisor } : undefined,
       retry: () => setAttempt((n) => n + 1),
     }),
-    [previews, pinnedEdge, canPlay],
+    [previews, pinnedEdge, playbackDivisor],
   )
   if ((pending && !frame.html) || typeof mode === 'number') {
     return (
@@ -1651,7 +1657,7 @@ const StageFrame = memo(function StageFrame({
       <FrameView
         key={attempt}
         {...view}
-        layoutZoom={divisor > 1 ? divisor : view.layoutZoom}
+        layoutZoom={!view.mobile && divisor > 1 ? divisor : view.layoutZoom}
         frame={frame}
         stack={stack}
         previewRef={view.mobile ? previewRef : undefined}

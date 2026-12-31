@@ -245,7 +245,8 @@ function previewReady({ reqId, documentId, checkMotion }: EditorMessageOf<'tondo
       (document.getAnimations().some((a) => a.playState === 'running' && !(a instanceof CSSTransition)) ||
         !!document.querySelector('svg animate, svg animateTransform, svg animateMotion') ||
         [...document.querySelectorAll('video')].some((video) => !video.paused))
-    answer('tondo:preview-ready-result', reqId, { documentId, status, motion })
+    const viewport = motion ? { width: innerWidth, height: innerHeight, density: devicePixelRatio } : undefined
+    answer('tondo:preview-ready-result', reqId, { documentId, status, motion, viewport })
   })
 }
 

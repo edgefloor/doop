@@ -377,6 +377,30 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(await page.$eval('[data-frame-title]', (el) => el.getBoundingClientRect().height)).toBe(0)
   })
 
+  it('keeps a phone artboard at its design viewport through selection and overview zooms on WebKit', async () => {
+    await page.setViewport({ width: 402, height: 874, hasTouch: true, deviceScaleFactor: 3 })
+    await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'userAgent', { value: 'iPhone' }))
+    const site = {
+      ...home,
+      width: 402,
+      height: 874,
+      html: '<body style="margin:0"><main style="width:100vw;height:100vh">Ajándékdoboz</main></body>',
+    }
+    await open('', ['first'], [site])
+    const iframe = (await page.waitForSelector('iframe[title="home"]'))!
+    const child = (await iframe.contentFrame())!
+    await child.waitForSelector('main')
+    await page.tap('iframe[title="home"]')
+    for (const zoom of [0.52, 0.18, 0.52, 0.37, 0.5, 0.42, 0.32]) {
+      await page.evaluate((zoom) => window.setTestCamera({ x: 10, y: 145, zoom }), zoom)
+      // Include the delayed density change after the pinch settles.
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 330)))
+      expect(await iframe.evaluate((el) => Number(el.style.zoom))).toBe(1)
+      expect(await child.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])).toEqual([402, 874, 3])
+      expect((await iframe.boundingBox())!.width).toBeCloseTo(402 * zoom, 1)
+    }
+  })
+
   it('keeps an over-budget mobile WebKit frame on its tile through selection, zoom and a remote edit', async () => {
     await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
     await page.evaluateOnNewDocument(() =>
@@ -496,6 +520,24 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     await page.waitForSelector('iframe', { visible: true, timeout: 2500 })
     expect(await iframe.contentFrame()).toBe(doc)
     await doc.waitForFunction(() => document.getAnimations().some((a) => a.playbackRate > 0))
+
+    // A previous successful probe cannot qualify a later, reflowed viewport.
+    await zoom(0.55)
+    await page.waitForSelector(tile, { visible: true })
+    await doc.evaluate(() => {
+      Object.defineProperty(window, 'innerWidth', { value: 720 })
+    })
+    await page.evaluate(() => {
+      window.addEventListener('message', (e) => {
+        if (e.data?.type === 'tondo:preview-ready-result' && e.data.viewport?.width === 720)
+          document.body.dataset.reflowed = 'yes'
+      })
+    })
+    await zoom(0.12)
+    await page.waitForSelector('body[data-reflowed="yes"]', { timeout: 3000 })
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    expect(await iframe.evaluate((el) => getComputedStyle(el).visibility)).toBe('hidden')
+    expect(await page.$eval(tile, (el) => el.closest('[hidden]') !== null)).toBe(false)
   })
 
   it('keeps a phone-density preview over the newly selected document until its image loads', async () => {

@@ -170,7 +170,12 @@ export interface FrameRequests {
   /** initial live paint behind a mobile stage preview */
   'tondo:preview-ready': {
     send: { documentId: ReqId; checkMotion?: boolean }
-    reply: { documentId: ReqId; status: PreviewStatus; motion?: boolean }
+    reply: {
+      documentId: ReqId
+      status: PreviewStatus
+      motion?: boolean
+      viewport?: { width: number; height: number; density: number }
+    }
   }
   /** two current animation frames after the editor stopped moving the camera */
   'tondo:zoom-ready': { send: { since: number; timeout: number }; reply: NoFields }
