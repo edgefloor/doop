@@ -40,7 +40,7 @@ type Creation = { unresolved?: true; width?: number; height?: number; x?: number
 
 // Look only at expressions evaluated unconditionally. In particular a function
 // body isn't a call, and a string containing a program is still just data.
-function target(program: Program, length: number) {
+function target(program: Program, length: number, unsafeSpreads: ReadonlySet<string>) {
   const literals = new Map<string, Value>()
   const creates: Creation[] = []
   let frameId: string | undefined
@@ -83,7 +83,7 @@ function target(program: Program, length: number) {
           return
         }
         if (m.object.type !== 'Identifier' || m.object.name !== 'tools' || !writes.has(m.property.name)) return
-        const action = write(m.property.name, expr, length, literals)
+        const action = write(m.property.name, expr, length, literals, unsafeSpreads)
         if (action?.frameId) frameId = action.frameId
         if (action?.create && creates.length < MAX_UPCOMING) creates.push(action.create)
       }
@@ -200,6 +200,7 @@ function write(
   call: Extract<Expression, { type: 'CallExpression' }>,
   length: number,
   literals: Map<string, Value>,
+  unsafeSpreads: ReadonlySet<string>,
 ) {
   if (call.arguments.length !== 1) return
   const creating = name === 'create_frame' || name === 'workspace_create_frame'
@@ -210,19 +211,32 @@ function write(
     return
   }
   const fields = new Map<string, Value>()
+  // Read one level of plain, local options. A const object can still be
+  // mutated, so any use outside a spread disqualifies it as a template.
   let spread = false
-  for (const prop of args.properties) {
-    if (prop.type !== 'Property' || prop.computed || prop.kind !== 'init') {
-      if (!creating) return
-      spread = true
-      fields.clear()
-      continue
+  function collect(object: Extract<Expression, { type: 'ObjectExpression' }>, outer: boolean) {
+    const own = new Set<string>()
+    for (const prop of object.properties) {
+      if (prop.type === 'SpreadElement' && outer && creating && prop.argument.type === 'Identifier') {
+        const ref = prop.argument.name
+        const options = literals.get(ref)
+        if (options?.type === 'ObjectExpression' && !unsafeSpreads.has(ref) && collect(options, false)) continue
+      }
+      if (prop.type !== 'Property' || prop.computed || prop.kind !== 'init' || prop.method) {
+        if (!outer || !creating) return false
+        spread = true
+        fields.clear()
+        continue
+      }
+      const key = prop.key.type === 'Identifier' ? prop.key.name : prop.key.type === 'Literal' ? prop.key.value : null
+      if (typeof key !== 'string' || own.has(key)) return false
+      own.add(key)
+      const value = prop.value
+      fields.set(key, value.type === 'Identifier' ? (literals.get(value.name) ?? value) : value)
     }
-    const key = prop.key.type === 'Identifier' ? prop.key.name : prop.key.type === 'Literal' ? prop.key.value : null
-    if (typeof key !== 'string' || fields.has(key)) return
-    const value = prop.value
-    fields.set(key, value.type === 'Identifier' ? (literals.get(value.name) ?? value) : value)
+    return true
   }
+  if (!collect(args, true)) return
   function literal(key: string) {
     const node = fields.get(key)
     if (!node || node.end > length) return
@@ -267,6 +281,8 @@ export function inspectDraft(tool: string, input: string) {
   // cut in two by the stream. Keep those writes until the next sample.
   let program: Program = { type: 'Program', start: 0, end: source.length, body: [], sourceType: 'module' }
   const closers: string[] = []
+  const unsafeSpreads = new Set<string>()
+  let previous = ''
   const options = { ecmaVersion: 'latest', sourceType: 'module' } as const
   try {
     program = parse(source, {
@@ -274,6 +290,15 @@ export function inspectDraft(tool: string, input: string) {
       program,
       onToken(token) {
         const tag = token.type.label
+        if (
+          tag === 'name' &&
+          previous !== 'const' &&
+          previous !== '...' &&
+          'value' in token &&
+          typeof token.value === 'string'
+        )
+          unsafeSpreads.add(token.value)
+        previous = tag
         if (tag === '(') closers.push(')')
         else if (tag === '[') closers.push(']')
         else if (tag === '{' || tag === '${') closers.push('}')
@@ -302,7 +327,7 @@ export function inspectDraft(tool: string, input: string) {
       }
     }
   }
-  const write = target(program, source.length)
+  const write = target(program, source.length, unsafeSpreads)
   if (write) return { ...write, kind: kind ?? ('creates' in write ? ('creating' as const) : ('changes' as const)) }
   if (kind) return { kind }
 }

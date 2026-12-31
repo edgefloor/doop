@@ -125,7 +125,7 @@ export function useFrameDocument({
       savedEdit.current = null
     },
   })
-  const { runtimeReady } = runtime
+  const { runtimeReady, restart } = runtime
   useEffect(() => {
     if (!runtimeReady || editing || suspendPost || html !== frame.html) return
     let cancelled = false
@@ -149,9 +149,18 @@ export function useFrameDocument({
         html: composed,
         basis,
         boundedImages: mobile,
+        restartOnScriptChange: true,
       }).then((reply) => {
         /* outdated: the runtime has edited since; that edit's save comes back instead */
         if (!reply || reply.outdated) return
+        if (reply.restart) {
+          if (!cancelled && request === htmlRequest.current) {
+            setRuntimeDocument(null)
+            setShownHtml(null)
+            restart()
+          }
+          return
+        }
         /* the runtime shows documents in the order they were posted: a crop
          being dragged follows each one, even one a newer post overtakes */
         setShownHtml(html)
@@ -178,7 +187,20 @@ export function useFrameDocument({
       cancelled = true
       remove?.()
     }
-  }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost, mobile, target, iframeRef])
+  }, [
+    runtimeReady,
+    restart,
+    html,
+    composed,
+    shared,
+    frame.html,
+    frame.id,
+    editing,
+    suspendPost,
+    mobile,
+    target,
+    iframeRef,
+  ])
 
   // The same HTML can be posted twice. A hit test must wait for the latest acknowledgement.
   const isDocumentCurrent = useCallback(

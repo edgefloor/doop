@@ -4,6 +4,7 @@ import { canvasPages, pageFrames } from '../../shared/pages.ts'
 import { inspectDraft, watchesDraft } from './draftInput.ts'
 import { readFocus } from '../agentFocus.ts'
 import { CANVAS_READS } from './toolReads.ts'
+import { recordStatus } from '../orbit/activity.ts'
 import { narrateAgent } from '../actions.ts'
 import { agentTouch } from '../actions/effects.ts'
 import { htmlLoaded, loadedHtmlLength } from '../frameHtml.ts'
@@ -118,9 +119,17 @@ export function draftProgress(
         reported.add(key)
         trace?.record('draft-activity', { turn, draftKind: draft.kind, predictedFrames: count, final })
       }
-      // CSS and SVG tokens in a helper are useful diagnostics, but they
-      // don't identify a destination or supersede the agent's own update.
-      if (!count && !frame) return
+      // Helpers identify the kind of work, not a particular frame. The room
+      // can label a pending reservation without inventing a new destination.
+      const activity =
+        draft.kind === 'illustration'
+          ? 'Drawing illustrations…'
+          : draft.kind === 'styles'
+            ? 'Styling the screens…'
+            : draft.kind === 'layout'
+              ? 'Building the layout…'
+              : undefined
+      if (!count && !frame && !activity) return
       if (count > (boxes?.length ?? 0)) boxes = upcomingFrames(canvasId, placement, draft, boxes)
       current = item
       lastUpdate = now
@@ -128,9 +137,12 @@ export function draftProgress(
         ? frameStatus(!htmlLoaded(frame) || loadedHtmlLength(frame) ? 'Updating' : 'Designing', frame.name)
         : count > 1
           ? `Creating ${count} screens…`
-          : 'Creating a screen…'
+          : count
+            ? 'Creating a screen…'
+            : undefined
       agentTouch(canvasId, actor, undefined, status, undefined, {
         item,
+        helper: status ? undefined : activity,
         frameId: frame?.id,
         upcoming: boxes,
       })
@@ -239,22 +251,30 @@ function frameStatus(action: string, name: string) {
 }
 
 // Direct and scripted calls reach this point through the same dispatcher.
-export function showOperation(canvasId: string, actor: Actor, name: string, frameId?: string, imageCount = 0) {
+export function showOperation(
+  canvasId: string,
+  actor: Actor,
+  block: { name: string; id: string },
+  frameId?: string,
+  imageCount = 0,
+) {
+  const { name, id } = block
+  function announce(status: string, target?: string, focus?: Parameters<typeof agentTouch>[4]) {
+    // The activity history keeps even the short, navigable steps that
+    // finish before their temporary label would be readable on the canvas.
+    recordStatus(actor, status, target)
+    const reportPoint = agentTouch(canvasId, actor, target, status, focus, { operation: id })
+    return { reportPoint, finish: () => agentTouch(canvasId, actor, undefined, undefined, undefined, { settled: id }) }
+  }
   if (Object.hasOwn(frameActions, name)) {
     const frame = frameId && store.getFrame(frameId)
     if (!frame || frame.canvasId !== canvasId) return
     const reading =
       CANVAS_READS.has(name) || name === 'workspace_get_frame' || name === 'export_frame' || name === 'export_layer'
-    return narrateAgent(
-      canvasId,
-      actor,
-      frameStatus(frameActions[name]!, frame.name),
-      frame.id,
-      reading ? readFocus(frame) : undefined,
-    )
+    return announce(frameStatus(frameActions[name]!, frame.name), frame.id, reading ? readFocus(frame) : undefined)
   } else if (name === 'workspace_upload' || name === 'upload_asset') {
-    narrateAgent(canvasId, actor, imageCount ? `Preparing assets · ${imageCount} imported` : 'Preparing assets…')
+    return announce(imageCount ? `Preparing assets · ${imageCount} imported` : 'Preparing assets…')
   } else if (Object.hasOwn(operations, name)) {
-    narrateAgent(canvasId, actor, operations[name] + '…')
+    return announce(operations[name] + '…')
   }
 }

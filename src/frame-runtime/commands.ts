@@ -405,7 +405,10 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     stopPreview?.()
     stopPreview = undefined
     renderedId = d.reqId
-    render(d.html, d.boundedImages === true)
+    if (render(d.html, d.boundedImages === true, d.restartOnScriptChange === true) === 'restart') {
+      if (d.reqId) answer('tondo:html-result', d.reqId, { restart: true })
+      return
+    }
     notifyFrameUpdated()
     protoHtmlChanged()
     if (d.reqId) answer('tondo:html-result', d.reqId, {})

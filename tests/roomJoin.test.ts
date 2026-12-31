@@ -277,7 +277,8 @@ it('shows only temporary loading text, before creation and on the next reserved 
     const other = actions.createFrame(canvasId, { name: 'Next', html: '' }, actor)!
     agentTouch(canvasId, actor, null, 'Working')
     const stale = begin(helper)
-    expect(presence().loadingFrame).toBeUndefined()
+    expect(presence().status).toBe('Working')
+    expect(presence().loadingFrame).toEqual({ frameId: frame.id, label: 'Drawing illustrations…' })
     expect(presence().activeFrameId).toBeNull()
     const current = begin('await tools.set_frame_html({frame_id:"' + other.id + '",html:`<main>Private')
     stale.dispose()
@@ -400,5 +401,46 @@ it('advances the active loading label on a direct write without changing other q
       () => {},
       () => {},
     )
+  }
+})
+
+it('keeps narration across quick calls, overlapping operations and late settlements', async () => {
+  const { canvasId, join, ws } = visitor()
+  const actor = actions.resolveActor({ name: 'Artist', kind: 'agent', agentKey: 'operations' })
+  const status = () => agentsInRoom(canvasId).find((p) => p.agentKey === actor.agentKey)?.status
+  const start = (operation: string) => agentTouch(canvasId, actor, undefined, operation, undefined, { operation })
+  const finish = (settled: string) => agentTouch(canvasId, actor, undefined, undefined, undefined, { settled })
+  try {
+    await join()
+    vi.useFakeTimers()
+    agentTouch(canvasId, actor, null, 'Designing checkout')
+    start('tokens')
+    vi.advanceTimersByTime(700)
+    expect(status()).toBe('Designing checkout')
+    finish('tokens')
+    vi.advanceTimersByTime(1200)
+    expect(status()).toBe('Designing checkout')
+    start('reading')
+    vi.advanceTimersByTime(1200)
+    expect(status()).toBe('reading')
+    start('inspecting')
+    finish('reading')
+    vi.advanceTimersByTime(1200)
+    expect(status()).toBe('inspecting')
+    finish('inspecting')
+    expect(status()).toBe('Designing checkout')
+    start('upload')
+    agentTouch(canvasId, actor, undefined, 'Checking totals')
+    vi.advanceTimersByTime(1200)
+    finish('upload')
+    expect(status()).toBe('Checking totals')
+    start('cleanup')
+    agentTouch(canvasId, actor, null, null)
+    vi.advanceTimersByTime(1200)
+    finish('cleanup')
+    expect(status()).toBeUndefined()
+  } finally {
+    vi.useRealTimers()
+    ws.close()
   }
 })

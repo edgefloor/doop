@@ -209,24 +209,35 @@ function activateScripts(): void {
   firstPaint()
 }
 
-export function render(html: string, bounded = false) {
+// A classic script's global lexical bindings and event listeners survive
+// DOM replacement. Compare the authored scripts before touching the live
+// document. CSS, markup and inert data changes can still morph in place.
+let scripts: string[] = []
+export function render(html: string, bounded = false, restartOnScriptChange = false) {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  if (restartOnScriptChange) {
+    const next = Array.from(doc.scripts)
+      .filter((s) => !s.type || /^(module|(text|application)\/(java|ecma)script)$/i.test(s.type.trim()))
+      .map((s) => s.outerHTML)
+    if (scripts.length && (scripts.length !== next.length || scripts.some((script, i) => script !== next[i])))
+      return 'restart'
+    scripts = next
+  }
   // Toggling a universal transition rule on every post invalidates even
   // untouched SVG filters in WebKit. Settle only transitions created by this
   // edit, before the editor measures it. Keep authored animations running.
   const running = new Set(document.getAnimations())
   clearReview()
-  morph(html, bounded)
+  morph(doc, bounded)
   for (const animation of document.getAnimations()) {
     if (animation instanceof CSSTransition && !running.has(animation) && animation.playbackRate !== 0)
       animation.finish()
   }
 }
 
-function morph(html: string, bounded: boolean): void {
-  let doc: Document | undefined
+function morph(doc: Document, bounded: boolean): void {
   let loadImages: (() => void) | undefined
   try {
-    doc = new DOMParser().parseFromString(html, 'text/html')
     loadImages = prepareImages(doc, bounded)
     syncAttrs(document.documentElement, doc.documentElement)
     /* the body's own attributes carry whole design systems (<body class="glaze">
@@ -240,11 +251,9 @@ function morph(html: string, bounded: boolean): void {
     syncPathVisibility()
     syncCropVisibility(true)
   } catch {
-    if (doc) {
-      document.documentElement.innerHTML = doc.documentElement.innerHTML
-      loadImages?.()
-      for (const node of document.head.childNodes) markDesignHeadNode(node)
-    }
+    document.documentElement.innerHTML = doc.documentElement.innerHTML
+    loadImages?.()
+    for (const node of document.head.childNodes) markDesignHeadNode(node)
   }
   rebaseStyleEdits()
 }

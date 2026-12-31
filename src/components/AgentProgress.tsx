@@ -43,8 +43,11 @@ export const useAgentProgress = () => useContext(Progress)
 export function turnStatus(turn: ChatTurn, presence: Presence | undefined, connected: boolean, t: Translate) {
   if (!connected) return t('panels.chatReconnecting')
   if (turn.state === 'queued') return t('panels.chatQueued')
+  // A connected agent can explicitly clear a completed operation. History
+  // is a fallback only until the live presence arrives.
+  if (presence) return presence.status || t('panels.chatWorking')
   const last = turn.activity?.at(-1)
-  return presence?.status || (last?.kind === 'status' && !last.previous && last.text) || t('panels.chatWorking')
+  return (last?.kind === 'status' && !last.previous && last.text) || t('panels.chatWorking')
 }
 
 // The conversation owns the lifetime of a request, including replies. A

@@ -349,6 +349,17 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
     await expect.poll(content).toContain('Writing a script…')
     expect(await content()).toContain('Reading “Ticket”')
     expect(await content()).toContain('Checking “Poster”')
+    await page.evaluate(() =>
+      window.canvasPageHarness.join({
+        clientId: 'agent:Doop',
+        name: 'Doop',
+        color: '#333',
+        kind: 'agent',
+        activeFrameId: null,
+      }),
+    )
+    await expect.poll(content).toContain('Working on it')
+    expect(await content()).toContain('Checking “Poster”')
     expect(await page.$$('[data-empty-page-activity], [data-pending-frame], [data-agent-cursor]')).toHaveLength(0)
     await page.click(chat + ' button::-p-text(Reading “Ticket”)')
     await expect.poll(() => page.evaluate(() => window.canvasPageHarness.selectedIds()[0])).toBe('Ticket')

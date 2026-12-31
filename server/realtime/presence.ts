@@ -34,6 +34,7 @@ interface AgentState {
   lastSeen: number
   lastMove: number
   latest: Destination
+  operation?: { id: string; timer: NodeJS.Timeout; previous?: string }
   drafting?: {
     item: symbol
     previous: Destination
@@ -43,6 +44,9 @@ interface AgentState {
 }
 const agentPresences = new Map<string, Map<string, AgentState>>()
 const MOVE_MS = 240
+// Cursor movement is immediate. Subsecond reads should never interrupt a
+// sentence with a label that disappears before it can be read.
+const OPERATION_LABEL_MS = 1000
 
 function move(canvasId: string, state: AgentState) {
   const {
@@ -79,8 +83,22 @@ export function agentTouch(
   /* one presence per agent identity (shared/agentIdentity.ts), not per name:
      two agents both called "Claude" are two faces */
   const key = agentKeyOf(agent)
-  if (!draft || 'reserve' in draft) recordTouch(canvasId, key, frameId, status, focus, draft?.reserve)
+  if (draft && 'item' in draft && draft.helper) {
+    if (!agentPresences.get(canvasId)?.get(key)?.presence.draftFrameIds?.length) return
+  }
+  const operation = draft && 'operation' in draft ? draft.operation : undefined
+  if (!draft || 'reserve' in draft || operation)
+    recordTouch(
+      canvasId,
+      key,
+      frameId,
+      status,
+      focus,
+      draft && 'reserve' in draft ? draft.reserve : undefined,
+      operation,
+    )
   let byKey = agentPresences.get(canvasId)
+  if (draft && 'settled' in draft && byKey?.get(key)?.operation?.id !== draft.settled) return
   if (draft && 'release' in draft && byKey?.get(key)?.drafting?.item !== draft.release) return
   if (!byKey) agentPresences.set(canvasId, (byKey = new Map()))
   const destination = { frameId: frameId ?? null, focus }
@@ -108,24 +126,50 @@ export function agentTouch(
      next tool call brings one, and viewers get the presence again */
   const learnedBrand = !isNew && !!agent.brand && p.brand !== agent.brand
   if (learnedBrand) p.brand = agent.brand
-  // Temporary focus belongs to a single input item. A real operation or a
-  // newer item wins even when an older stream is disposed out of order.
   const before = p.loadingFrame
   const upcoming = p.upcomingFrames
-  if (state.drafting && !(draft && 'item' in draft)) {
+  // An operation temporarily covers the last deliberate update. End only
+  // the operation that owns the label, even when parallel reads overlap.
+  const settling = draft && 'settled' in draft
+  const previous = state.operation ? state.operation.previous : p.status
+  if (state.operation && (settling || status !== undefined || (draft && ('release' in draft || 'item' in draft)))) {
+    clearTimeout(state.operation.timer)
+    delete state.operation
+  }
+  if (settling) status = previous ?? ''
+  if (operation && status) {
+    const label = status
+    const restore = frameId !== undefined && state.drafting ? state.drafting.previousStatus : previous
+    const timer = setTimeout(() => {
+      if (state.operation?.timer !== timer) return
+      p.status = label
+      broadcast(canvasId, { type: 'status', clientId: p.clientId, status: label })
+    }, OPERATION_LABEL_MS).unref()
+    state.operation = { id: operation, timer, previous: restore }
+    status = restore ?? ''
+  }
+  if (state.drafting && !operation && !settling && !(draft && 'item' in draft)) {
     // When a draft is abandoned, restore only the temporary label.
     // A real operation or a user-visible status update takes precedence.
     if (draft && 'release' in draft) status = state.drafting.previousStatus
     else if (status !== undefined) state.drafting.previousStatus = status ?? ''
   }
   if (draft && 'item' in draft) {
-    const previous = state.drafting?.previous ?? state.latest
+    const destinationBeforeDraft = state.drafting?.previous ?? state.latest
     if (state.drafting?.item !== draft.item)
-      state.drafting = { item: draft.item, previous, previousStatus: state.drafting?.previousStatus ?? p.status ?? '' }
+      state.drafting = {
+        item: draft.item,
+        previous: destinationBeforeDraft,
+        previousStatus: state.drafting?.previousStatus ?? previous ?? '',
+      }
     if (draft.frameId) aim(canvasId, state, { frameId: draft.frameId })
-    else aim(canvasId, state, previous)
-    const id = draft.frameId
-    const loading = id && p.draftFrameIds?.includes(id) && status ? { frameId: id, label: status } : undefined
+    else aim(canvasId, state, destinationBeforeDraft)
+    const id = draft.helper ? p.draftFrameIds?.[0] : draft.frameId
+    // Keep the agent's narration in chat. The inferred activity belongs on
+    // the waiting screen only, and must never create a new destination.
+    if (draft.helper) status = state.drafting.previousStatus
+    const label = draft.helper ?? status
+    const loading = id && p.draftFrameIds?.includes(id) && label ? { frameId: id, label } : undefined
     if (!isDeepStrictEqual(loading, before)) p.loadingFrame = loading
     if (!isDeepStrictEqual(upcoming, draft.upcoming)) p.upcomingFrames = draft.upcoming
   } else if (frameId !== undefined || status === null || (draft && 'release' in draft)) {
@@ -227,11 +271,12 @@ export function startPresenceExpiry(): void {
 /** Ends the presence of every agent that has not been heard from for long enough at `now`. */
 export function expireAgentPresence(now: number): void {
   for (const [canvasId, byKey] of agentPresences) {
-    for (const [key, { presence: p, lastSeen, timer }] of byKey) {
+    for (const [key, { presence: p, lastSeen, timer, operation }] of byKey) {
       /* an agent with a posted status is likely thinking between tool calls —
          keep it (and its status) on screen longer before expiring */
       if (now - lastSeen > (p.status ? 60_000 : 20_000)) {
         clearTimeout(timer)
+        clearTimeout(operation?.timer)
         byKey.delete(key)
         broadcast(canvasId, { type: 'presence:leave', clientId: p.clientId })
         void actions.endAgentTasks(canvasId, p, lastSeen)

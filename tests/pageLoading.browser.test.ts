@@ -107,6 +107,39 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     return join
   }
 
+  it('keeps script state through markup edits and boots a clean document for changed scripts', async () => {
+    const errors: unknown[] = []
+    page.on('pageerror', (e) => errors.push(e))
+    const design = (n: number, label: string) =>
+      '<p>' + label + '</p><script>const value=' + n + ';window.testValue=String(value)</script>'
+    const update = (html: string, updatedAt: number) =>
+      page.evaluate(
+        (frame) =>
+          window.room.deliver({ type: 'frame:updated', frame, actor: { name: 'Ada', kind: 'user', color: '#f00' } }),
+        { ...home, html, updatedAt },
+      )
+    const content = async () => {
+      const f = page.frames().find((f) => f !== page.mainFrame())
+      return f
+        ?.evaluate(() => [
+          (window as Window & { testValue?: string }).testValue,
+          document.querySelector('p')?.textContent,
+        ])
+        .catch(() => null)
+    }
+    await open('', ['first'], [{ ...home, html: design(1, 'one') }])
+    await expect.poll(content).toEqual(['1', 'one'])
+    const first = page.frames().find((f) => f !== page.mainFrame())
+    await update(design(1, 'two'), 1)
+    await expect.poll(content).toEqual(['1', 'two'])
+    expect(page.frames()).toContain(first)
+    await update(design(2, 'three'), 2)
+    await expect.poll(content).toEqual(['2', 'three'])
+    await update(design(2, 'four'), 3)
+    await expect.poll(content).toEqual(['2', 'four'])
+    expect(errors).toEqual([])
+  })
+
   const pageLoads = () =>
     page.evaluate(() => window.room.sent.flatMap((message) => (message.type === 'page:load' ? [message.pageId] : [])))
 
@@ -154,6 +187,52 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
       resolve()
     }
     await expect.poll(width, { timeout: 3500 }).toBe(0)
+  })
+
+  it('fits a first agent batch once on a phone and preserves a later manual camera', async () => {
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })
+    await open('', ['first'], [])
+    const actor = { kind: 'agent' as const, name: 'Artist', clientId: 'agent:Artist', color: '#348' }
+    expect(await page.evaluate(() => innerWidth)).toBe(390)
+    const frames = [0, 462, 924].map((x) => ({ ...frame('f' + x, 'first', ''), x, width: 402, height: 874 }))
+    const upcoming = frames.map(({ x, y, width, height }) => ({
+      pageId: 'first',
+      x,
+      y,
+      width,
+      height,
+      label: 'Queued',
+    }))
+    const create = (i: number) =>
+      page.evaluate(
+        (actor, frames, upcoming, i) => {
+          window.room.deliver({
+            type: 'presence:join',
+            presence: {
+              ...actor,
+              draftFrameIds: frames.slice(0, i + 1).map((f) => f.id),
+              upcomingFrames: upcoming.slice(i),
+            },
+          })
+          window.room.deliver({ type: 'frame:created', frame: frames[i]!, actor })
+        },
+        actor,
+        frames,
+        upcoming,
+        i,
+      )
+    await create(0)
+    const camera = () => page.evaluate(() => window.camera())
+    await expect.poll(async () => (await camera()).zoom).toBeLessThan(0.3)
+    const initial = await camera()
+    expect(initial.x).toBeGreaterThanOrEqual(0)
+    expect(initial.x + 1326 * initial.zoom).toBeLessThanOrEqual(390)
+    await create(1)
+    expect(await camera()).toEqual(initial)
+    const manual = { x: 22, y: 44, zoom: 1.5 }
+    await page.evaluate((v) => window.setTestCamera(v), manual)
+    await create(2)
+    expect(await camera()).toEqual(manual)
   })
 
   it.each([false, true])('shares one draft layer until visible content arrives (mobile %s)', async (mobile) => {
@@ -274,6 +353,7 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     }
     await expect.poll(opacity).toEqual([255, 255, 255])
     expect(await page.$$('iframe')).toHaveLength(0)
+    await expect.poll(async () => (await page.$$('[data-agent-cursor]')).length).toBe(1)
     expect(await page.$$('[data-agent-drafts]')).toHaveLength(1)
     expect(
       await page.$eval('[data-agent-drafts]', (c) => (c as HTMLCanvasElement).width * (c as HTMLCanvasElement).height),

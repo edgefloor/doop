@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot.ts'
 import { regenerate, type Start, type Update } from './replayDrafts.ts'
 import { fixtureUrl, pagePerTest } from './browser.ts'
+import { composeFrameHtml, type FrameResources } from '../shared/frameCompose.ts'
 import { recordRun } from '../server/orbit/replay.ts'
 
 const file = process.env.ORBIT_REPLAY_FILE
@@ -71,7 +72,10 @@ async function example() {
 }
 
 describe.skipIf(!findBrowserPath() && !file)('Orbit recording', () => {
-  const pages = pagePerTest()
+  // The entire recording plays inside one evaluate call. Keep its browser
+  // connection alive for the same duration as the file replay test.
+  const timeout = file ? 3_600_000 : 30000
+  const pages = pagePerTest(file ? { protocolTimeout: timeout } : {})
   it.each(file ? [process.env.ORBIT_REPLAY_MODE ?? 'recorded'] : ['recorded', 'current'])(
     'plays %s progress through the editor without running recorded tools',
     async (mode) => {
@@ -90,6 +94,40 @@ describe.skipIf(!findBrowserPath() && !file)('Orbit recording', () => {
         throw new Error('Invalid recording or playback speed')
       const messages: Update[] =
         mode === 'current' ? regenerate(start, events) : events.filter((e: { kind: string }) => e.kind === 'room')
+      // Phones request JPEGs from the application. Render the recorded revision
+      // locally, with no network or script execution, rather than returning a
+      // missing image or the newest revision ahead of its room event.
+      const previews = new Map<string, Uint8Array>()
+      if (mobile) {
+        const preview = await pages.open()
+        await preview.setJavaScriptEnabled(false)
+        await preview.setRequestInterception(true)
+        preview.on('request', (req) => void req.abort())
+        const { canvas } = start.init
+        const resources: FrameResources = {
+          tokens: canvas.tokens ?? [],
+          themes: canvas.tokenThemes ?? [],
+          components: canvas.components ?? [],
+        }
+        for (const { data } of messages) {
+          if (data.type === 'tokens') {
+            resources.tokens = data.tokens
+            resources.themes = data.themes
+          }
+          if (data.type === 'component') {
+            const rest = resources.components.filter((c) => c.id !== data.id)
+            resources.components = data.component ? [...rest, data.component] : rest
+          }
+          if (data.type !== 'frame:created' && data.type !== 'frame:updated') continue
+          const { id, html, width, height, updatedAt } = data.frame
+          if (!html || !(width > 0 && height > 0) || Math.max(width, height) > 8192) continue
+          const scale = Math.min(1, 1024 / Math.max(width, height))
+          await preview.setViewport({ width: Math.ceil(width), height: Math.ceil(height), deviceScaleFactor: scale })
+          await preview.setContent(composeFrameHtml(html, resources), { waitUntil: 'domcontentloaded' })
+          previews.set('/i/' + id + '.jpg?v=' + updatedAt, await preview.screenshot({ type: 'jpeg' }))
+        }
+        await preview.close()
+      }
       const page = await pages.open()
       const errors: unknown[] = []
       page.on('pageerror', (e) => errors.push(e))
@@ -107,6 +145,10 @@ describe.skipIf(!findBrowserPath() && !file)('Orbit recording', () => {
         const target = new URL(req.url())
         if (target.origin !== url.origin || req.method() !== 'GET') return void req.abort()
         const path = target.pathname
+        if (target.searchParams.get('preview') === 'stage') {
+          const body = previews.get(path + '?v=' + target.searchParams.get('v'))
+          return void (body ? req.respond({ contentType: 'image/jpeg', body }) : req.abort())
+        }
         if (!path.startsWith('/api/')) return void req.continue()
         const body =
           path === '/api/auth/get-session'
@@ -149,12 +191,13 @@ describe.skipIf(!findBrowserPath() && !file)('Orbit recording', () => {
       await page.waitForFunction(() => window.room.sent.some((m) => m.type === 'join'))
       // Only the editor's init and room messages cross into the page.
       const folder = file && (await mkdtemp(join(tmpdir(), 'tondo-replay-')))
-      if (folder)
+      const shots = !!folder && process.env.ORBIT_REPLAY_SHOTS !== '0'
+      if (shots)
         await page.exposeFunction('saveReplayShot', async (t: number) => {
           if (!Number.isSafeInteger(t) || t < 0) return
           await page.screenshot({ path: join(folder, String(t).padStart(9, '0') + '.png') as `${string}.png` })
         })
-      const { timeline, paints } = await page.evaluate(
+      const { timeline, paints, longestFrame } = await page.evaluate(
         async ({ init, started, messages, duration, speed, shots }) => {
           const offset = Date.now() - started
           function shift(work: object) {
@@ -173,6 +216,8 @@ describe.skipIf(!findBrowserPath() && !file)('Orbit recording', () => {
           let lastShot = -Infinity
           let last = ''
           const origin = performance.now()
+          let lastPaint = origin
+          let longestFrame = { t: 0, ms: 0 }
           const paints: { id: string; sent: number; visible: number; clientMs: number }[] = []
           let index = 0
           let sentIndex = 0
@@ -186,7 +231,10 @@ describe.skipIf(!findBrowserPath() && !file)('Orbit recording', () => {
               window.room.deliver(msg)
             }
             await new Promise(requestAnimationFrame)
-            const t = Math.round((performance.now() - origin) * speed)
+            const paint = performance.now()
+            const t = Math.round((paint - origin) * speed)
+            if (paint - lastPaint > longestFrame.ms) longestFrame = { t, ms: Math.round(paint - lastPaint) }
+            lastPaint = paint
             while (sentIndex < window.room.sent.length) {
               const reply = window.room.sent[sentIndex++]!
               if (reply.type !== 'frame:rendered') continue
@@ -205,6 +253,11 @@ describe.skipIf(!findBrowserPath() && !file)('Orbit recording', () => {
               reserved: document.querySelectorAll('[data-agent-draft]').length,
               frames: window.canvasPageHarness.frameIds().length,
               cursor: document.querySelector('[data-agent-cursor]')?.getAttribute('data-agent-cursor'),
+              cursorVisible: (() => {
+                const r = document.querySelector('[data-agent-cursor]')?.getBoundingClientRect()
+                return !!r && r.left >= 0 && r.left < innerWidth && r.top >= 0 && r.top < innerHeight
+              })(),
+              cursorPosition: document.querySelector<HTMLElement>('[data-agent-cursor]')?.style.translate,
             })
             if (last !== state) {
               changes.push({ t, state })
@@ -220,9 +273,9 @@ describe.skipIf(!findBrowserPath() && !file)('Orbit recording', () => {
             }
           } while (performance.now() - origin < duration / speed + 900)
           await pending
-          return { timeline: changes.map(({ t, state }) => ({ t, ...JSON.parse(state) })), paints }
+          return { timeline: changes.map(({ t, state }) => ({ t, ...JSON.parse(state) })), paints, longestFrame }
         },
-        { init: start.init, started: start.started, messages, duration, speed, shots: !!folder },
+        { init: start.init, started: start.started, messages, duration, speed, shots },
       )
       if (folder) {
         await writeFile(
@@ -235,6 +288,15 @@ describe.skipIf(!findBrowserPath() && !file)('Orbit recording', () => {
               duration,
               complete: events.at(-1).kind === 'end',
               cold: start.cold,
+              localPreviews: previews.size,
+              shots,
+              longestFrame,
+              errors: errors.map((e) => String(e).slice(0, 300)),
+              plans: messages.flatMap(({ t, data }) =>
+                data.type === 'presence:join' && data.presence.upcomingFrames?.length
+                  ? [{ t, boxes: data.presence.upcomingFrames }]
+                  : [],
+              ),
               paints,
               timeline,
             },
@@ -252,6 +314,6 @@ describe.skipIf(!findBrowserPath() && !file)('Orbit recording', () => {
       }
       expect(errors).toHaveLength(0)
     },
-    file ? 3_600_000 : 30000,
+    timeout,
   )
 })

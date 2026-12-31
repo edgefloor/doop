@@ -23,7 +23,18 @@ type Event = { t: number } & (
   | { kind: 'delta'; data: { id: number; delta: string } }
   | { kind: 'complete'; data: { id: number; input: string } }
   | { kind: 'dispose'; data: { id: number } }
-  | { kind: 'touch'; data: { frameId?: string | null; status?: string | null; focus?: AgentFocus; reserve?: string } }
+  | { kind: 'execute'; data: { id: string; tool: string } }
+  | { kind: 'settled'; data: { id: string } }
+  | {
+      kind: 'touch'
+      data: {
+        frameId?: string | null
+        status?: string | null
+        focus?: AgentFocus
+        reserve?: string
+        operation?: string
+      }
+    }
   | { kind: 'room'; data: ServerMessage }
   | { kind: 'end' }
 )
@@ -35,6 +46,10 @@ export function regenerate(start: Start, events: Event[]) {
   const canvas = structuredClone(start.init.canvas) as Canvas
   const { id } = canvas
   const messages: Update[] = []
+  // Earlier recordings captured operation labels between dispatch and
+  // settlement, before the touch itself carried the operation ID.
+  const legacy = !events.some((e) => e.kind === 'touch' && e.data.operation)
+  const running = new Set<string>()
   const inputs = new Map<number, ToolInputObserver>()
   const byId = (frameId: string) => canvas.frames.find((f) => f.id === frameId)
   const drafts = draftProgress(id, actor, () => false, undefined, placement)
@@ -66,9 +81,16 @@ export function regenerate(start: Start, events: Event[]) {
           inputs.get(e.data.id)?.dispose()
           inputs.delete(e.data.id)
           break
+        case 'execute':
+          if (e.data.tool !== 'set_status') running.add(e.data.id)
+          break
+        case 'settled':
+          if (running.delete(e.data.id)) agentTouch(id, actor, undefined, undefined, undefined, { settled: e.data.id })
+          break
         case 'touch': {
           const { frameId, status, focus, reserve } = e.data
-          agentTouch(id, actor, frameId, status, focus, reserve ? { reserve } : undefined)
+          const operation = e.data.operation ?? (legacy && status && running.size === 1 ? [...running][0] : undefined)
+          agentTouch(id, actor, frameId, status, focus, reserve ? { reserve } : operation ? { operation } : undefined)
           break
         }
         case 'room': {

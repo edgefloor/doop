@@ -21,8 +21,10 @@ type Broadcast = (canvasId: string, msg: ServerMessage, excludeClientId?: string
 /** An inspection can refine its own focus once layout has returned. */
 export type ReportPoint = (point: { x: number; y: number }) => void
 export type AgentDraft =
+  | { operation: string }
+  | { settled: string }
   | { reserve: string }
-  | { item: symbol; frameId?: string; upcoming?: UpcomingFrame[] }
+  | { item: symbol; helper?: string; frameId?: string; upcoming?: UpcomingFrame[] }
   | { release: symbol }
 
 type AgentTouch = (

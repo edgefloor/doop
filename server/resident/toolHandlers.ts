@@ -100,12 +100,13 @@ export async function runResidentTool(
   /* a tool that throws answers with its error instead of failing the operation, so what it
      had changed by then is undone here (server/journal.ts) */
   const before = savepoint()
+  let operation: ReturnType<typeof showOperation>
   try {
     /* a check right after a component change sees it, not the frame as it was queued */
     await settleForRead(block.name, [canvasId])
-    const reportPoint = elsewhere
+    operation = elsewhere
       ? undefined
-      : showOperation(canvasId, actor, block.name, input.frame_id, runState.importedImages.size)
+      : showOperation(canvasId, actor, block, input.frame_id, runState.importedImages.size)
     switch (block.name) {
       case 'list_fonts': {
         const canvas = store.getCanvas(canvasId)
@@ -200,7 +201,7 @@ export async function runResidentTool(
         const asked = (input as Record<string, unknown>).selectors
         const selectors = Array.isArray(asked) ? asked.filter((x): x is string => typeof x === 'string') : undefined
         const inspection = await inspectFrame(f, { selectors })
-        reportInspection(reportPoint, inspection)
+        reportInspection(operation?.reportPoint, inspection)
         return ok(
           JSON.stringify({
             ...inspection,
@@ -855,6 +856,8 @@ export async function runResidentTool(
       runState.blockedWebsites.set(websiteOf(block), { reason: blocked, workThen: workKey(runState) })
     }
     return fail(blocked ?? (e instanceof Error ? e.message : 'tool failed'))
+  } finally {
+    operation?.finish()
   }
 }
 

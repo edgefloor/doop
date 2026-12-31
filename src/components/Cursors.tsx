@@ -7,6 +7,7 @@ import { liveAgentFrame } from '../lib/locate'
 import { memo, useState, useEffect } from 'react'
 import { useStore } from '../lib/store'
 import { getIdentity } from '../lib/identity'
+import { useAgentProgress } from './AgentProgress'
 import { AgentIcon } from './AgentIcon'
 
 /* Smooth only the peer's movement. The arrow and name must counter-scale
@@ -71,11 +72,15 @@ const AgentCursor = memo(function AgentCursor({ agent }: { agent: Presence }) {
   const point =
     target && target.x >= 0 && target.x <= frame.width && target.y >= 0 && target.y <= frame.height
       ? target
-      : { x: frame.width / 2, y: frame.height / 2 }
+      : agent.draftFrameIds?.includes(frame.id)
+        ? { x: frame.width * 0.15, y: frame.height * 0.15 }
+        : { x: frame.width / 2, y: frame.height / 2 }
   return <Cursor p={agent} pos={frameWorldPoint(point, frame)} />
 })
 
 function Cursor({ p, pos }: { p: Presence; pos: { x: number; y: number } }) {
+  const { compact } = useAgentProgress()
+  const showStatus = p.kind === 'agent' && p.status && !compact.some((work) => work.presence?.clientId === p.clientId)
   return (
     <div
       data-agent-cursor={p.kind === 'agent' ? p.clientId : undefined}
@@ -105,7 +110,7 @@ function Cursor({ p, pos }: { p: Presence; pos: { x: number; y: number } }) {
           </>
         )}
         {peerDisplayName(p)}
-        {p.kind === 'agent' && p.status && <span className="block max-w-48 truncate font-normal">{p.status}</span>}
+        {showStatus && <span className="block max-w-48 truncate font-normal">{p.status}</span>}
       </span>
     </div>
   )

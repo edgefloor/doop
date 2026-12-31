@@ -8,11 +8,15 @@ type Scene = Pick<State, 'canvas' | 'streams'>
 /** Cursor, Follow and task links agree on a live agent's focus. A stream
  * can arrive before the corresponding presence. */
 export function liveAgentFrame(
-  agent: Pick<Presence, 'name' | 'agentKey' | 'activeFrameId'>,
+  agent: Pick<Presence, 'name' | 'agentKey' | 'activeFrameId' | 'draftFrameIds' | 'loadingFrame'>,
   { canvas, streams }: Scene,
 ) {
-  if (!canvas || agent.activeFrameId === null) return
-  if (agent.activeFrameId) return canvas.frames.find((f) => f.id === agent.activeFrameId)
+  if (!canvas) return
+  // A committed reservation has an actual location. Stay on the first
+  // pending frame through a batch until more specific focus arrives.
+  const target = agent.loadingFrame?.frameId ?? agent.activeFrameId ?? agent.draftFrameIds?.[0]
+  if (target) return canvas.frames.find((f) => f.id === target)
+  if (agent.activeFrameId === null) return
   const key = agentKeyOf(agent)
   const stream = Object.entries(streams).find(([, actor]) => agentKeyOf(actor) === key)
   if (stream) return canvas.frames.find((f) => f.id === stream[0])

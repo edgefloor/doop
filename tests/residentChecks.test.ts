@@ -1344,6 +1344,8 @@ describe('finishing a card', () => {
     try {
       const script = call('code_mode', {
         code: `
+          const listing = ALL_TOOLS.find(t => t.name === 'list_files')
+          if (!listing || JSON.stringify(listing).includes('workspace')) throw new Error('Unreachable file source')
           const {files} = await tools.list_files({})
           await tools.edit_frame_html({ frame_id: '${notesId}', old_str: 'Lanes', new_str: '<img src="' + files[0].url + '">' })
           throw new Error('test failure')
@@ -2614,4 +2616,27 @@ it('records rejected tool calls with the failing stage and step, without saving 
   })
   expect(JSON.stringify(events)).not.toMatch(/private|secret|api_key/)
   expect(JSON.stringify(events)).not.toContain(notesId)
+})
+
+it('only advertises available file sources without mutating other runs', async () => {
+  const { toolsForRun } = await import('../server/resident/toolSchemas.ts')
+  for (const scope of ['account', 'canvas', 'workspace'] as const) {
+    const files = toolsForRun(false, false, scope).filter((t) =>
+      ['list_files', 'read_file', 'copy_image_to_canvas'].includes(t.name),
+    )
+    expect(files).toHaveLength(scope === 'canvas' ? 2 : 3)
+    const scopes =
+      scope === 'workspace'
+        ? ['canvas', 'account', 'workspace']
+        : scope === 'account'
+          ? ['canvas', 'account']
+          : ['canvas']
+    for (const t of files) {
+      expect(t.input_schema.properties).toMatchObject({
+        scope: { enum: t.name === 'copy_image_to_canvas' ? scopes.slice(1) : scopes },
+      })
+      if (scope !== 'workspace') expect(JSON.stringify(t)).not.toContain('workspace')
+      if (scope === 'canvas') expect(JSON.stringify(t)).not.toContain('account')
+    }
+  }
 })

@@ -22,7 +22,7 @@ import { findBrowserPath } from '../screenshot.ts'
 import type { OrbitTask } from './session.ts'
 import { showOperation } from './progress.ts'
 import { recordFrameWrite } from './execTool.ts'
-import { jsonSchemaOf } from './toolSchemas.ts'
+import { fileScopeParameter, jsonSchemaOf } from './toolSchemas.ts'
 import { MAX_REWRITE_CHARS } from './frameHtml.ts'
 import { imageBlocks } from './images.ts'
 
@@ -174,7 +174,7 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
   tool(
     'workspace_download',
     'Copy a selected file from list_files into the working directory (up to 5 MiB).',
-    file.extend({ id: TOOL_SHAPES.read_file.id, scope: TOOL_SHAPES.read_file.scope }),
+    file.extend({ id: TOOL_SHAPES.read_file.id, scope: fileScopeParameter(runState.fileScope) }),
     async ({ path, id, scope }, signal) => {
       const { bytes } = await readFileBytes({ userId: user, canvasId, scope }, id)
       await access(signal)
@@ -189,7 +189,6 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
       const f = store.getFrame(frame_id)
       if (!f || f.canvasId !== canvasId || typeof f.html !== 'string')
         throw new Error('Frame unavailable on this canvas')
-      showOperation(canvasId, actor, 'workspace_get_frame', f.id)
       return JSON.stringify({
         updatedAt: new Date(f.updatedAt).toISOString(),
         ...(await workspace.write(path, f.html)),
@@ -277,6 +276,7 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
       notify?: (note: string) => void,
     ): Promise<Reply> {
       const result = { type: 'tool_result' as const, tool_use_id: block.id }
+      let operation: ReturnType<typeof showOperation>
       try {
         if (runState.noChange?.answer) throw new Error('Already answered without changes.')
         await access(signal)
@@ -286,7 +286,14 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
           runState.trace?.record('workspace-ready', { durationMs: Date.now() - started })
           await access(signal)
         }
-        showOperation(canvasId, actor, block.name, undefined, runState.importedImages.size)
+        const target = (block.input as { frame_id?: unknown } | null)?.frame_id
+        operation = showOperation(
+          canvasId,
+          actor,
+          block,
+          typeof target === 'string' ? target : undefined,
+          runState.importedImages.size,
+        )
         return { ...result, content: await calls.get(block.name)!(block, signal, notify) }
       } catch (err) {
         if (err instanceof z.ZodError && err.issues.length) {
@@ -294,6 +301,8 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
           runState.trace?.reject(block.id, validationFailure(block.name, fields, err.issues[0]!))
         }
         return { ...result, is_error: true, content: err instanceof Error ? err.message : 'Workspace operation failed' }
+      } finally {
+        operation?.finish()
       }
     },
   }

@@ -5,7 +5,7 @@ import { runHarnessTask } from './resident/harness.ts'
 import { pendingRecovery, RecoveryError } from './orbit/recovery.ts'
 import { resolveOrbitContext, staleContext } from './orbit/context.ts'
 import { env } from './env.ts'
-import { canEditCanvas } from './access.ts'
+import { canEditCanvas, instructionAccess } from './access.ts'
 import { membership } from './tondo/membership.ts'
 import { scopedFocus } from './agentFocus.ts'
 import { cardPageId, scopeTargets } from '../shared/cardScope.ts'
@@ -499,7 +499,12 @@ async function runQueuedTask(
          the tools are left out rather than offered and refused */
       const postHogConnected =
         !!runState.requesterId && !!(await getPostHogConnection(runState.requesterId).catch(() => undefined))
-      const runTools = toolsForRun(postHogConnected, allowNoChange)
+      // Describe only the files reachable from this board. Each read still
+      // verifies the requester's current rights, including after a revocation.
+      const member =
+        payer && !automated && workspaceId && (await instructionAccess(payer, canvasId))?.workspaceId === workspaceId
+      runState.fileScope = member ? 'workspace' : payer && !automated && !env.TONDO_HOSTED ? 'account' : 'canvas'
+      const runTools = toolsForRun(postHogConnected, allowNoChange, runState.fileScope)
       const skillsPrompt = canvas && requestedSkillsPrompt(canvas, { items, cards, comments }, role)
       const system = [{ text: systemFor(role, roster, !!target.runHarness), cache: true }]
       if (skillsPrompt) system.push({ text: skillsPrompt, cache: true })

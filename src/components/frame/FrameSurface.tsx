@@ -235,6 +235,7 @@ export function FrameSurface({
           style={{ left: -bleed, top: -bleed, ...(bleed ? { pointerEvents: 'none' } : null) }}
         >
           <iframe
+            key={frameDocument.generation}
             ref={iframeRef}
             /* Isolate paints from neighbouring artboards and moving overlays. */
             className={cn(

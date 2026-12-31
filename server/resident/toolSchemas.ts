@@ -1,3 +1,4 @@
+import type { ImageScope } from '../../shared/imagePicker.ts'
 import { validationFailure, type ToolFailure } from '../orbit/toolDiagnostics.ts'
 import { photoSearchEnabled } from '../imageSearch.ts'
 import { COPY_IMAGE_DESCRIPTION, LIST_FILES_DESCRIPTION, READ_FILE_DESCRIPTION } from '../canvasFiles.ts'
@@ -605,14 +606,44 @@ if (signalsEnabled())
 
 const POSTHOG_TOOLS = new Set(['list_posthog_pages', 'get_page_insights'])
 
-export function toolsForRun(postHogConnected: boolean, allowNoChange: boolean) {
+export function fileScopeParameter(scope: ImageScope = 'workspace') {
+  if (scope === 'workspace') return TOOL_SHAPES.read_file.scope
+  return scope === 'account'
+    ? z
+        .enum(['canvas', 'account'])
+        .optional()
+        .describe("Defaults to canvas. Use account for the requester's own uploads.")
+    : z.enum(['canvas']).optional()
+}
+
+export function toolsForRun(postHogConnected: boolean, allowNoChange: boolean, fileScope: ImageScope = 'workspace') {
   const photos = photoSearchEnabled()
   return TOOLS.filter(
     (tool) =>
       (photos || tool.name !== 'search_images') &&
       (postHogConnected || !POSTHOG_TOOLS.has(tool.name)) &&
-      (allowNoChange || tool.name !== 'finish_without_changes'),
-  )
+      (allowNoChange || tool.name !== 'finish_without_changes') &&
+      (fileScope !== 'canvas' || tool.name !== 'copy_image_to_canvas'),
+  ).map((tool) => {
+    if (fileScope === 'workspace') return tool
+    if (tool.name === 'copy_image_to_canvas')
+      return {
+        ...tool,
+        description:
+          'Copy a requested image from the requester’s account into this canvas for reuse. People on this canvas can see it. Returns a URL for frame HTML.',
+        input_schema: jsonSchemaOf(SHARED_PARAMETERS.copy_image_to_canvas.extend({ scope: z.enum(['account']) })),
+      }
+    if (tool.name !== 'list_files' && tool.name !== 'read_file') return tool
+    const input_schema = jsonSchemaOf(SHARED_PARAMETERS[tool.name].extend({ scope: fileScopeParameter(fileScope) }))
+    const description =
+      tool.name === 'read_file'
+        ? READ_FILE_DESCRIPTION
+        : 'List uploads and imports on this canvas newest first. Combine query, kind and upload dates. Descriptions can be missing, so retry without query if needed. Repeat scope and filters with next_offset as offset. Use only returned URLs in HTML.' +
+          (fileScope === 'account'
+            ? ' For the requester’s own uploads, use account and call copy_image_to_canvas with ID and scope before reusing an image.'
+            : '')
+    return { ...tool, description, input_schema }
+  })
 }
 
 /** What a call is checked against, by tool, keeping the parameters it does not list (a tool's old spellings, below)

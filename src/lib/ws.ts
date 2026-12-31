@@ -587,7 +587,7 @@ function handle(msg: ServerMessage) {
         framePageId(s.canvas, msg.frame) === s.activePageId &&
         !s.canvas.frames.some((f) => f.id === msg.frame.id)
       )
-        agentFrameCreated(msg.frame.id)
+        agentFrameCreated(msg.frame)
       upsertRoomFrame(msg.frame)
       if (msg.actor.clientId !== me) {
         noteTheirSave(msg.frame)

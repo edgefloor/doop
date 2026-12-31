@@ -185,9 +185,9 @@ export function browserRig(): { wsEndpoint: string; fixtureOrigin: string; built
   return provided
 }
 
-export async function openBrowser(): Promise<TestBrowser> {
+export async function openBrowser(protocolTimeout?: number): Promise<TestBrowser> {
   const { wsEndpoint, fixtureOrigin } = browserRig()
-  const browser = await puppeteer.connect({ browserWSEndpoint: wsEndpoint })
+  const browser = await puppeteer.connect({ browserWSEndpoint: wsEndpoint, protocolTimeout })
   const context = await browser.createBrowserContext()
   /* stays open until the context closes, so the shared process does too (SHARED_PROCESS) */
   try {
@@ -259,14 +259,14 @@ export interface TestPages {
  * A file whose tests need clipboard or other permissions passes them here;
  * they are granted once, to the file's browser context.
  */
-export function pagePerTest(options: { permissions?: Permission[] } = {}): TestPages {
+export function pagePerTest(options: { permissions?: Permission[]; protocolTimeout?: number } = {}): TestPages {
   let browser: TestBrowser | undefined
   let opened: Page[] = []
   /** the pages of this test Chromium gave up on, and why */
   let lost = new Map<Page, string>()
 
   beforeAll(async () => {
-    browser = await openBrowser()
+    browser = await openBrowser(options.protocolTimeout)
     if (options.permissions) await browser.grantPermissions(options.permissions)
   }, 60_000)
 

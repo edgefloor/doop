@@ -94,6 +94,7 @@ import {
 import { useHoldAnimationsWhileZooming } from '../hooks/use-hold-animations'
 import { fitsPlayback, useFrameWindow, type FrameMode } from '../hooks/use-frame-window'
 import { editorsFor } from './frame/useFrameEditors'
+import { onAgentFrameCreated } from '../lib/frameDelivery'
 import { AgentDrafts, useAgentDrafts } from './AgentDrafts'
 import { StagePreview, useStagePreviewCache } from './StagePreview'
 import { useParkedFrames } from '../hooks/use-parked-frames'
@@ -282,7 +283,9 @@ export function Stage({
   const refitRef = useRef<(() => void) | null>(null)
   // The camera store replaces its viewport on each move. Only track the
   // whole-page fit while it is still the exact view we last produced.
-  const pageFit = useRef<{ viewport: Viewport; mode: 'entry' | 'all'; fittedFrameId?: string } | null>(null)
+  const pageFit = useRef<{ viewport: Viewport; mode: 'entry' | 'all'; empty?: boolean; fittedFrameId?: string } | null>(
+    null,
+  )
   const stageSizeRef = useRef({ width: 0, height: 0 })
   const windowWidth = useRef(0)
   /* the camera that fits a world box into the open part of the stage */
@@ -668,14 +671,30 @@ export function Stage({
   /* fit a set of frames (with their name labels above) into the open part
      of the view; an empty set resets to the origin at 100% */
   const fitFrames = useCallback(
-    (frames: Frame[], mode: 'entry' | 'all' | 'selection') => {
+    (
+      frames: (Pick<Frame, 'x' | 'y' | 'width' | 'height'> & { id?: string })[],
+      mode: 'entry' | 'all' | 'selection',
+    ) => {
       const entering = mode === 'entry'
       const el = ref.current
       if (!el) return
       if (!frames.length) {
         const { left, top } = insetsRef.current
-        setViewport({ x: left + 80, y: top + 80, zoom: 1 })
+        const viewport = { x: left + 80, y: top + 80, zoom: 1 }
+        pageFit.current = mode === 'entry' ? { viewport, mode, empty: true } : null
+        setViewport(viewport)
         return
+      }
+      // Entry can race the first create, or happen during a reconnect.
+      // Include the remaining planned siblings in the same initial fit.
+      const first = frames[0]!
+      if (entering && frames.length === 1 && first.id) {
+        const { presences, activePageId } = useStore.getState()
+        const owner = Object.values(presences).find((p) => p.kind === 'agent' && p.draftFrameIds?.includes(first.id!))
+        const remaining = owner?.upcomingFrames?.filter(
+          (b) => b.pageId === activePageId && (b.x !== first.x || b.y !== first.y),
+        )
+        if (remaining?.length) frames = [first, ...remaining]
       }
       let minX = Infinity
       let minY = Infinity
@@ -721,6 +740,21 @@ export function Stage({
       setViewport(viewport)
     },
     [setViewport, fitView, fitPadding],
+  )
+
+  // The initial empty-page camera has no document to fit. Finish that fit
+  // once, when an agent actually creates the first frame. Never chase the
+  // growing plan, override a saved view or interrupt a user's camera move.
+  useLayoutEffect(
+    () =>
+      onAgentFrameCreated((frame) => {
+        const entry = pageFit.current
+        if (!entry?.empty || entry.viewport !== useCamera.getState().viewport || frame.hidden) return
+        const state = useStore.getState()
+        if (state.following || state.followedAgent || currentPageCanvas()?.frames.length) return
+        fitFrames([frame], 'entry')
+      }),
+    [fitFrames],
   )
 
   const fit = useCallback(() => {

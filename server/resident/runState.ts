@@ -1,3 +1,4 @@
+import type { ImageScope } from '../../shared/imagePicker.ts'
 import type { beginAttempt } from '../orbit/diagnostics.ts'
 import { scanInteractions, targetsFrame } from '../../shared/prototype.ts'
 import { stampCurrent, type RenderStamp } from '../styleVersion.ts'
@@ -32,6 +33,7 @@ export interface RunState extends CheckState {
   /** whose account pays for generated images: the run's payer, else the server key */
   payerId?: string
   requesterId?: string
+  fileScope?: ImageScope
   /** images actually produced in this run — capped, since each one spends the payer's quota or money */
   imagesGenerated: number
   /** Public imports made by this run, eligible as image generation references. */

@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { rotateVector } from '../../../shared/frameRotation'
 import type { Frame } from '../../../shared/types'
@@ -37,6 +38,18 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
   const [bleed, setBleed] = useState(0)
   /* Private to the bootstrap runtime, established before the first design renders. */
   const runtimePort = useRef<MessagePort | null>(null)
+
+  const [generation, setGeneration] = useState(0)
+  const restart = useCallback(() => {
+    unpark(homeRef.current)
+    runtimePort.current?.close()
+    runtimePort.current = null
+    setRuntimeReady(false)
+    setBleed(0)
+    // Replace the node before another camera step can park the old one.
+    flushSync(() => setGeneration((n) => n + 1))
+    homeRef.current?.dispatchEvent(new Event('tondo:frame-replaced', { bubbles: true }))
+  }, [])
 
   const saveEdit = useEffectEvent(onEdit)
   const resetDocument = useEffectEvent(onReady)
@@ -181,5 +194,5 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
     return () => unregisterFrameWindow(frame.id, win)
   }, [runtimeReady, frame.id, iframeRef])
 
-  return { homeRef, runtimeReady, bleed, syncCursor }
+  return { homeRef, runtimeReady, bleed, syncCursor, generation, restart }
 }

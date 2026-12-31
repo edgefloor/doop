@@ -27,9 +27,10 @@ export function recordTouch(
   status?: string | null,
   focus?: AgentFocus,
   reserve?: string,
+  operation?: string,
 ) {
   for (const run of active.values())
-    if (run.canvasId === canvasId && key === run.key) run.event('touch', { frameId, status, focus, reserve })
+    if (run.canvasId === canvasId && key === run.key) run.event('touch', { frameId, status, focus, reserve, operation })
 }
 
 export async function flushReplays() {

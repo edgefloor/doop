@@ -147,6 +147,13 @@ export function useParkedFrames(
       }
     }
     update.current()
+    // A changed script can replace an iframe without moving the camera
+    // or changing the world's frame list.
+    const replaced = () => {
+      update.current()
+      onVisibilityChange()
+    }
+    world.addEventListener('tondo:frame-replaced', replaced)
     const unsub = useCamera.subscribe(({ viewport }, prev) => {
       if (CAN_PARK) return update.current()
       // Older Chromium can still drop the high density on a deep zoom out.
@@ -161,11 +168,12 @@ export function useParkedFrames(
     })
     resize.observe(stage)
     return () => {
+      world.removeEventListener('tondo:frame-replaced', replaced)
       unsub()
       resize.disconnect()
       update.current = () => {}
     }
-  }, [stageRef, worldRef, parkRef])
+  }, [stageRef, worldRef, parkRef, onVisibilityChange])
   return useCallback(
     (frames: readonly Frame[]) => {
       drawn.current = frames

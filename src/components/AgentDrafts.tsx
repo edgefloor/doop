@@ -112,7 +112,7 @@ export function AgentDrafts({
   const canvas = useRef<HTMLCanvasElement>(null)
   const layer = useRef<ReturnType<typeof draftLayer>>(undefined)
   const arriving = useRef(new Set<string>())
-  useLayoutEffect(() => onAgentFrameCreated((id) => arriving.current.add(id)), [])
+  useLayoutEffect(() => onAgentFrameCreated(({ id }) => arriving.current.add(id)), [])
   const streams = useStore((s) => s.streams)
   const labels = useStore(useShallow((s) => loadingFrames(s.presences, s.activePageId)))
   useLayoutEffect(() => {

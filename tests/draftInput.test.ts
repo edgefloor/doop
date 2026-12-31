@@ -118,3 +118,19 @@ it('does not count calls hidden by destructuring, lazy callbacks or conditional 
   ])
     expect(script(body) ?? {}, body).not.toHaveProperty('creates')
 })
+
+it('resolves shared literal options with per-screen overrides, without guessing mutable spreads', () => {
+  const config = 'const config={width:402,height:874,y:0,html:"",pageId:"p"};'
+  const make = (x: number) => 'await tools.create_frame({...config,x:' + x + ',name:"Title"})'
+  const boxes = [0, 462, 924].map((x) => ({ x, y: 0, width: 402, height: 874, pageId: 'p' }))
+  expect(script(config + [0, 462, 924].map(make).join(';'))).toEqual({ kind: 'creating', creates: boxes })
+  expect(script(config + make(0) + ';await tools.create_frame({...config,x:46')).toMatchObject({
+    creates: [boxes[0], { unresolved: true }],
+  })
+  for (const other of ['config.x=23;', 'mutate(config);', 'const alias=config;', 'Object.assign(config, unknown);'])
+    expect(script(config + other + make(0))).toMatchObject({ creates: [{ unresolved: true }] })
+  for (const dynamic of ['...runtime', 'get width(){return 402}', 'pageId:load("page")', '[key]:0'])
+    expect(script('const config={height:874,y:0,' + dynamic + '};' + make(0))).toMatchObject({
+      creates: [{ unresolved: true }],
+    })
+})
