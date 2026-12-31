@@ -162,6 +162,7 @@ export interface PreviewSlot {
   imageRef: React.RefObject<HTMLImageElement | null>
   retry: () => void
   pool: StagePreviewCache
+  pinned?: { edge: StageEdge; cache: PreviewScope }
 }
 
 // Promotion, demotion and retry all move the same decoded image during

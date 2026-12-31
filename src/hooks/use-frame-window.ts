@@ -1,14 +1,18 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { isCanvasElementHtml } from '../../shared/canvasPreview'
 import { stageEdges, type StageEdge } from '../../shared/stagePreview'
 import type { Frame } from '../../shared/types'
 import { useCamera, type Viewport } from '../lib/camera'
 import { viewportOrder } from '../lib/frameWindow'
+import { isWebKit } from '../lib/layoutZoom'
 import { useStore } from '../lib/store'
 import { CAN_PARK, farOffscreen } from './use-parked-frames'
 
 // A number is the maximum long edge of a full-artboard preview in pixels.
 type FrameWindow = Map<string, 'live' | StageEdge>
+// A pinned preview needs the frame controls and a document for hit testing.
+export type FrameMode = 'live' | StageEdge | { preview: StageEdge }
 const EMPTY: FrameWindow = new Map()
 
 // A fitted page can put every document on screen at once. Limit both the number
@@ -74,6 +78,15 @@ function imageCount(frame: Frame) {
   return count
 }
 
+function exceedsBudget(frame: Frame, density: number, pixels = 0, images = 0) {
+  const area = frame.width * frame.height
+  return area > 4_000_000 || pixels + area * density ** 2 > MAX_LIVE_PIXELS || images + imageCount(frame) > MAX_IMAGES
+}
+
+function pinPreview(frame: Frame, density: number) {
+  return isWebKit() && exceedsBudget(frame, density) && !isCanvasElementHtml(frame.html)
+}
+
 function frameWindow(
   frames: readonly Frame[],
   viewport: Viewport,
@@ -89,14 +102,18 @@ function frameWindow(
   const result: FrameWindow = new Map()
   if (!size.width || !size.height) return result
   const visible = new Map<string, Frame>()
+  const previews: Frame[] = []
   const density = window.devicePixelRatio || 1
   let large = 0
   let images = 0
   let pixels = 0
   let live = 0
   let pageFrames = 0
-  function mount(f: Frame) {
-    result.set(f.id, 'live')
+  function mount(f: Frame, preview = false) {
+    // Pinned previews still need a document for layout and hit tests.
+    // Count its resources before admitting any more live neighbours.
+    if (preview) previews.push(f)
+    else result.set(f.id, 'live')
     if (!mobile) return
     live++
     pixels += f.width * f.height * density ** 2
@@ -109,7 +126,7 @@ function frameWindow(
     // Keep an edit and an open comment alive across a pan. Select All must
     // not opt the whole canvas back into live documents.
     if (f.id === selected || f.id === thread) {
-      mount(f)
+      mount(f, mobile && pinPreview(f, density))
     } else if (!farOffscreen(f, viewport, size, 0, mobile ? 0 : 0.5)) {
       if (mobile) visible.set(f.id, f)
       else result.set(f.id, 'live')
@@ -132,7 +149,6 @@ function frameWindow(
     return x >= 0 && x <= size.width && y >= 0 && y <= size.height ? 1 : 0
   }
   ordered.sort((a, b) => priority(b) - priority(a))
-  const previews: Frame[] = []
   for (const id of ordered) {
     const f = visible.get(id)!
     const area = f.width * f.height
@@ -146,10 +162,8 @@ function frameWindow(
       recovering ||
       overview ||
       live >= MAX_LIVE ||
-      area > 4_000_000 ||
-      pixels + area * density ** 2 > MAX_LIVE_PIXELS ||
       (area >= 500_000 && large >= MAX_LARGE) ||
-      images + imageCount(f) > MAX_IMAGES
+      exceedsBudget(f, density, pixels, images)
     ) {
       previews.push(f)
     } else mount(f)
@@ -235,10 +249,26 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
   // Crossing into the phone layout enables windowing before the layout
   // effect measures the stage. Preserve the active documents in that
   // first commit too, or React destroys the open editor and its selection.
-  if (!enabled) return null
-  if ((!selected || shown.get(selected) === 'live') && (!thread || shown.get(thread) === 'live')) return shown
-  const pinned = new Map(shown)
-  if (selected) pinned.set(selected, 'live')
-  if (thread) pinned.set(thread, 'live')
-  return pinned
+  return useMemo(() => {
+    if (!enabled) return null
+    let pinned: Map<string, FrameMode> | undefined
+    for (const id of [selected, thread]) {
+      if (!id) continue
+      const mode = shown.get(id)
+      const frame = frames.find((f) => f.id === id)
+      const density = window.devicePixelRatio || 1
+      if (mobile && frame && pinPreview(frame, density)) {
+        // Selection can precede the layout effect by one commit. Never
+        // bootstrap an unrestricted surface in that commit.
+        const preview =
+          typeof mode === 'number' ? mode : stageEdges([frame], useCamera.getState().viewport.zoom * density)[0]!
+        pinned ??= new Map(shown)
+        pinned.set(id, { preview })
+      } else if (mode !== 'live') {
+        pinned ??= new Map(shown)
+        pinned.set(id, 'live')
+      }
+    }
+    return pinned ?? shown
+  }, [enabled, frames, mobile, shown, selected, thread])
 }

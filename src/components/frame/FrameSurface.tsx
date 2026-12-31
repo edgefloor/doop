@@ -13,7 +13,7 @@ import {
   MAX_ZOOM,
 } from '../../lib/layoutZoom'
 import { imageBoxStyle } from '../../lib/imageCrop'
-import { PreviewCover, type PreviewSlot } from '../StagePreview'
+import { PreviewCover, StagePreview, type PreviewSlot } from '../StagePreview'
 import { PixelGrid } from '../PixelGrid'
 import { cn } from '@/lib/utils'
 import { DUP_CURSOR } from './frameDuplicate'
@@ -27,6 +27,7 @@ import type { useFrameHover } from './useFrameHover'
 
 interface SurfaceProps extends FrameLayerProps {
   previewRef?: PreviewSlot
+  manipulatingLayer: boolean
   layoutZoom: number
   stack?: number
   surfaceRef: React.RefObject<HTMLDivElement | null>
@@ -45,6 +46,7 @@ interface SurfaceProps extends FrameLayerProps {
 export function FrameSurface({
   frame,
   previewRef,
+  manipulatingLayer,
   layoutZoom,
   stack,
   surfaceRef,
@@ -84,6 +86,10 @@ export function FrameSurface({
     }
   }, [iframeRef, frameDocument.runtimeDocument, frame.html, frame.width, frame.height, editing])
   const { dragging, imageDrag, dropTarget, duping, dupKeyHeld } = drag
+  // WebKit can allocate the entire filtered document even behind an
+  // opaque cover. Keep its layout and hit tests, suppressing paint until
+  // an edit actually needs to draw inside the document.
+  const previewOnly = !!previewRef?.pinned && !editing && !manipulatingLayer && !imageDrag
   const { linkHovered, startLink, finishLink, cancelLink, isLinkClick } = links
   const { onPointerMove, leaveHover, onCameraMove } = inspection
   useSurfaceHover(surfaceRef, (point, moving) => {
@@ -241,6 +247,7 @@ export function FrameSurface({
             style={{
               width: frame.width + 2 * bleed,
               height: frame.height + 2 * bleed,
+              visibility: previewOnly ? 'hidden' : undefined,
               ...(imageShown ? { opacity: 0 } : null),
               /* while editing, the document takes the pointer back */
               ...(bleed ? { pointerEvents: editing ? 'auto' : 'none' } : null),
@@ -257,8 +264,13 @@ export function FrameSurface({
             }}
           />
         </div>
-        {previewRef && !editing && (
-          <PreviewCover frameId={frame.id} previewRef={previewRef} documentId={frameDocument.previewId} />
+        {previewRef?.pinned ? (
+          <div className="pointer-events-none absolute inset-0" hidden={!previewOnly} data-preview-pinned="">
+            <StagePreview frame={frame} previewRef={previewRef} {...previewRef.pinned} />
+          </div>
+        ) : (
+          previewRef &&
+          !editing && <PreviewCover frameId={frame.id} previewRef={previewRef} documentId={frameDocument.previewId} />
         )}
         {/* a standalone element is see-through: the paper's grid shows */}
         {!standalone && <PixelGrid />}

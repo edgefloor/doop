@@ -18,7 +18,6 @@ import { editorViews } from '../lib/editorSession'
 import { usePaper, type Paper } from '../lib/paper'
 import { onViewCommand } from '../lib/viewMenu'
 import type { Frame } from '../../shared/types'
-import type { StageEdge } from '../../shared/stagePreview'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
 import { currentPageCanvas, usePageCanvas, usePageLoading } from '../lib/pages'
 import { sendWs } from '../lib/ws'
@@ -93,7 +92,7 @@ import {
   MIN_ZOOM,
 } from '../lib/layoutZoom'
 import { useHoldAnimationsWhileZooming } from '../hooks/use-hold-animations'
-import { useFrameWindow } from '../hooks/use-frame-window'
+import { useFrameWindow, type FrameMode } from '../hooks/use-frame-window'
 import { StagePreview, useStagePreviewCache } from './StagePreview'
 import { useParkedFrames } from '../hooks/use-parked-frames'
 import { useT, type PlainMessageKey } from '../lib/i18n'
@@ -1582,7 +1581,7 @@ const FrameStack = memo(function FrameStack({
             firstEdit={firstEdit === f.id}
             mobile={mobile}
             layoutZoom={layoutZoom}
-            overview={mobile || layoutZoom !== 1 ? 1 : overview}
+            overview={layoutZoom !== 1 ? 1 : overview}
             onFollowLink={onFollowLink}
           />
         ),
@@ -1600,7 +1599,7 @@ const StageFrame = memo(function StageFrame({
   stack,
   ...view
 }: Omit<React.ComponentProps<typeof FrameView>, 'previewRef'> & {
-  mode?: 'live' | StageEdge
+  mode?: FrameMode
   overview: number
   pending: boolean
   previews: ReturnType<typeof useStagePreviewCache>
@@ -1608,13 +1607,15 @@ const StageFrame = memo(function StageFrame({
   // Keep the decoded image across promotion and an explicit boot retry.
   const [attempt, setAttempt] = useState(0)
   const imageRef = useRef<HTMLImageElement | null>(null)
+  const pinnedEdge = typeof mode === 'object' ? mode.preview : undefined
   const previewRef = useMemo(
     () => ({
       imageRef,
       pool: previews.pool,
+      pinned: pinnedEdge ? { edge: pinnedEdge, cache: previews } : undefined,
       retry: () => setAttempt((n) => n + 1),
     }),
-    [previews.pool],
+    [previews, pinnedEdge],
   )
   if ((pending && !frame.html) || typeof mode === 'number') {
     return (

@@ -28,9 +28,12 @@ export function renderedFrame(frame: Pick<WireFrame, 'id' | 'updatedAt' | 'rende
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       if (pending.get(frame.id) !== entry) return
+      // A pinned WebKit document may be ready for measurements while a
+      // preview still owns the screen. Let the visible surface acknowledge.
+      if (!surface.isConnected || surface.closest('[hidden]') || surface.style.visibility === 'hidden') return
       pending.delete(frame.id)
       const clientMs = Math.round(performance.now() - entry.received)
-      if (clientMs > 60000 || document.visibilityState !== 'visible' || !surface.isConnected) return
+      if (clientMs > 60000 || document.visibilityState !== 'visible') return
       const box = surface.getBoundingClientRect()
       if (
         !box.width ||

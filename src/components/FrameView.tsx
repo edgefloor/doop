@@ -281,6 +281,7 @@ export const FrameView = memo(function FrameView({
       <FrameSurface
         {...layerProps}
         previewRef={previewRef}
+        manipulatingLayer={elementMove.moving || resizing || !!pathEdit || !!cropEdit}
         layoutZoom={layoutZoom}
         stack={lifted ? stack : undefined}
         surfaceRef={surfaceRef}

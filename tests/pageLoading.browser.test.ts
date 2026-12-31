@@ -377,6 +377,82 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(await page.$eval('[data-frame-title]', (el) => el.getBoundingClientRect().height)).toBe(0)
   })
 
+  it('keeps an over-budget mobile WebKit frame on its tile through selection, zoom and a remote edit', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
+    await page.evaluateOnNewDocument(() =>
+      Object.defineProperty(navigator, 'vendor', { value: 'Apple Computer, Inc.' }),
+    )
+    const site = {
+      ...home,
+      width: 1440,
+      height: 2230,
+      html: '<body style="margin:0"><h1 style="margin:0;font:100px/2 sans-serif" data-tondo-id="title1">Hello</h1></body>',
+    }
+    const jpeg = await sharp({ create: { width: 144, height: 223, channels: 3, background: '#ad5' } })
+      .jpeg()
+      .toBuffer()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const url = new URL(request.url())
+      if (url.pathname !== '/i/home.jpg') return request.continue()
+      if (url.searchParams.get('v') === '2') await gate
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: jpeg })
+    })
+    await open('', ['first'], [site])
+    await page.waitForSelector('[data-frame-preview="home"] img')
+    const original = await page.$eval('[data-frame-preview] img', (img) => (img as HTMLImageElement).src)
+    await page.tap('[data-frame-preview="home"]')
+    const tile = '[data-preview-pinned] img'
+    await page.waitForSelector(tile, { visible: true })
+    expect(await page.$eval(tile, (img) => (img as HTMLImageElement).src)).toBe(original)
+    const iframe = (await page.waitForSelector('iframe'))!
+    const child = (await iframe.contentFrame())!
+    await child.waitForSelector('h1')
+    const visibility = () => iframe.evaluate((el) => getComputedStyle(el).visibility)
+    expect(await visibility()).toBe('hidden')
+    await page.evaluate(() => window.setTestCamera({ x: 10, y: 145, zoom: 0.55 }))
+    await page.setViewport({ width: 430, height: 800, hasTouch: true, deviceScaleFactor: 3 })
+    await page.waitForFunction(() => window.camera().zoom === 0.55)
+    const box = (await iframe.boundingBox())!
+    await page.touchscreen.tap(box.x + 55, box.y + 55)
+    await page.waitForFunction(() => window.loadingState().selectedElement?.frameId === 'home')
+    expect(await visibility()).toBe('hidden')
+    const receipt = () =>
+      page.evaluate(() => window.room.sent.some((m) => m.type === 'frame:rendered' && m.receipt === 'edit'))
+    try {
+      await page.evaluate(
+        (site) =>
+          window.room.deliver({
+            type: 'frame:updated',
+            frame: { ...site, updatedAt: 2, html: site.html.replace('Hello', 'World') },
+            actor: { name: 'Orbit', kind: 'agent', color: '#308' },
+            receipt: 'edit',
+          }),
+        site,
+      )
+      await child.waitForFunction(() => document.querySelector('h1')?.textContent === 'World')
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      expect(await receipt()).toBe(false)
+      expect(await visibility()).toBe('hidden')
+    } finally {
+      release()
+    }
+    await expect.poll(receipt).toBe(true)
+    await page.mouse.click(box.x + 55, box.y + 55, { count: 2 })
+    await page.waitForSelector('iframe', { visible: true, timeout: 3000 })
+    await page.waitForSelector(tile, { hidden: true })
+    await child.waitForFunction(
+      () => document.activeElement instanceof HTMLElement && document.activeElement.isContentEditable,
+    )
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(tile, { visible: true, timeout: 3000 })
+    expect(await visibility()).toBe('hidden')
+  })
+
   it('keeps a phone-density preview over the newly selected document until its image loads', async () => {
     await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
     const photo = fixtureUrl('hero.jpg')
