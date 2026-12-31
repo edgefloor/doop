@@ -15,6 +15,7 @@
     "addons/server/*Worker.mjs",
     // the per-account CLI worker (workers/harness/Dockerfile)
     "server/managedHarnessWorkerMain.ts",
+    "server/orbit/replayCli.ts", // operator command documented in docs/orbit-replay.md
     "workers/orbit/{main,guest,smoke}.ts",
     // bundled by esbuild into every frame's srcdoc (src/frame-runtime/vitePlugin.ts)
     "src/frame-runtime/main.ts",

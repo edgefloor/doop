@@ -748,6 +748,9 @@ export function Stage({
   useLayoutEffect(
     () =>
       onAgentFrameCreated((frame) => {
+        // Onboarding arms the first-edit controls before fitting its demo.
+        // Moving the camera here would count as a manual pan there.
+        if (frame.demo) return
         const entry = pageFit.current
         if (!entry?.empty || entry.viewport !== useCamera.getState().viewport || frame.hidden) return
         const state = useStore.getState()
