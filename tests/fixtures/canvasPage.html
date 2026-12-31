@@ -33,6 +33,7 @@
         setComponent: (component) => useStore.getState().setComponentLocal(component.id, component),
         /* the agents' tasks as the room's init would carry them */
         setConnected: (connected) => useStore.getState().setConnected(connected),
+        setFeedback: (feedback) => useStore.getState().setFeedback(feedback),
         setTasks: (tasks) => useStore.getState().setTasks(tasks),
         join: (presence) => useStore.getState().upsertPresence(presence),
         leave: (clientId) => useStore.getState().removePresence(clientId),

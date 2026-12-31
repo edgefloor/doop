@@ -59,6 +59,10 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
   const secondAnswer = 'The poster now uses a lighter weight.'
   const headline = 'Shorten the spring headline'
   const button = 'Now shorten the button label too'
+  let releaseEdit!: () => void
+  const firstEdit = new Promise<void>((resolve) => {
+    releaseEdit = resolve
+  })
   let editContext = ''
   let conversation = ''
   const model = createServer(async (request, response) => {
@@ -74,6 +78,7 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
         /Frames touched by the original task[^\n]*\n\[\{"id":"([\w-]+)"/.exec(String(messages?.[2]?.content))?.[1]
       if (frameId && !transcript.includes('tool_result')) {
         if (follow) editContext = transcript
+        else await firstEdit
         answer(
           response,
           follow
@@ -213,11 +218,21 @@ describe.skipIf(!findBrowserPath())('sending from the canvas composer', () => {
     const composer = 'textarea[aria-label="Ask Orbit"]'
     await page.waitForSelector('[aria-label="Remove frame scope"]')
     await expect.poll(() => page.$eval(composer, (el) => el === document.activeElement)).toBe(true)
-    await page.type(composer, headline)
-    const saved = page.waitForResponse((response) => response.url().endsWith(`/canvases/${canvas.id}/cards`))
-    await page.keyboard.press('Enter')
-    const card = await (await saved).json()
-    expect(card.scope).toEqual({ frameId: frame.id })
+    // Hold the model before its first edit. A chat request on an existing
+    // board must be visible even when there will never be a new frame.
+    let card: { id: string; scope: unknown }
+    try {
+      await page.type(composer, headline)
+      const saved = page.waitForResponse((response) => response.url().endsWith(`/canvases/${canvas.id}/cards`))
+      await page.keyboard.press('Enter')
+      card = await (await saved).json()
+      expect(card.scope).toEqual({ frameId: frame.id })
+      await page.waitForSelector('[data-chat-activity="working"] canvas', { visible: true, timeout: 5000 })
+      await page.waitForSelector('[data-compact-activity="Doop"]', { visible: true, timeout: 5000 })
+      expect(await page.$('[data-empty-page-activity]')).toBeNull()
+    } finally {
+      releaseEdit()
+    }
     const resume = 'button::-p-text(Continue · Spring issue)'
     await page.waitForSelector(resume, { visible: true, timeout: 25_000 })
     expect(await page.$('[aria-label="Remove frame scope"]')).toBeNull()

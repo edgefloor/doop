@@ -90,7 +90,7 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
         () => access(task.abort.signal),
         () => {
           runState.trace?.record('workspace-queued')
-          narrateAgent(canvasId, actor, 'Waiting for workspace capacity…')
+          narrateAgent(canvasId, actor, 'Waiting for a free workspace…')
         },
       )
     : HostWorkspace.forThread(env.TONDO_ORBIT_HOST_DIR, [user, workspaceId ?? '', canvasId, root], findBrowserPath())
@@ -281,7 +281,6 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
         if (runState.noChange?.answer) throw new Error('Already answered without changes.')
         await access(signal)
         if (!workspace.active) {
-          narrateAgent(canvasId, actor, 'Opening workspace…')
           const started = Date.now()
           await workspace.enter(signal)
           runState.trace?.record('workspace-ready', { durationMs: Date.now() - started })

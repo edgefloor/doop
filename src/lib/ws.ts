@@ -20,7 +20,7 @@ import {
 } from './actorReads'
 import { canEditOpenCanvas, useStore } from './store'
 import { readCanvasLayout } from '../hooks/use-mobile'
-import { trackFrameDelivery } from './frameDelivery'
+import { agentFrameCreated, trackFrameDelivery } from './frameDelivery'
 import { noteTheirSave } from './theirSaves'
 
 let views: ReturnType<typeof startViewportReads> | undefined
@@ -581,10 +581,17 @@ function handle(msg: ServerMessage) {
       })
       break
     case 'frame:created':
+      if (
+        msg.actor.kind === 'agent' &&
+        s.canvas &&
+        framePageId(s.canvas, msg.frame) === s.activePageId &&
+        !s.canvas.frames.some((f) => f.id === msg.frame.id)
+      )
+        agentFrameCreated(msg.frame.id)
       upsertRoomFrame(msg.frame)
       if (msg.actor.clientId !== me) {
         noteTheirSave(msg.frame)
-        s.flash(msg.frame.id, msg.actor.color)
+        if (msg.actor.kind !== 'agent') s.flash(msg.frame.id, msg.actor.color)
       }
       break
     case 'frame:updated':

@@ -1,3 +1,4 @@
+import { recordTouch } from '../orbit/replay.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { AgentDraft } from '../actions/effects.ts'
 import * as actions from '../actions.ts'
@@ -78,6 +79,7 @@ export function agentTouch(
   /* one presence per agent identity (shared/agentIdentity.ts), not per name:
      two agents both called "Claude" are two faces */
   const key = agentKeyOf(agent)
+  if (!draft || 'reserve' in draft) recordTouch(canvasId, key, frameId, status, focus, draft?.reserve)
   let byKey = agentPresences.get(canvasId)
   if (draft && 'release' in draft && byKey?.get(key)?.drafting?.item !== draft.release) return
   if (!byKey) agentPresences.set(canvasId, (byKey = new Map()))
@@ -122,9 +124,7 @@ export function agentTouch(
       state.drafting = { item: draft.item, previous, previousStatus: state.drafting?.previousStatus ?? p.status ?? '' }
     if (draft.frameId) aim(canvasId, state, { frameId: draft.frameId })
     else aim(canvasId, state, previous)
-    // A helper can describe work before its destination is known. Put
-    // its label on the next reservation without moving the real cursor.
-    const id = draft.frameId ?? (!draft.upcoming ? p.draftFrameIds?.[0] : undefined)
+    const id = draft.frameId
     const loading = id && p.draftFrameIds?.includes(id) && status ? { frameId: id, label: status } : undefined
     if (!isDeepStrictEqual(loading, before)) p.loadingFrame = loading
     if (!isDeepStrictEqual(upcoming, draft.upcoming)) p.upcomingFrames = draft.upcoming
@@ -150,25 +150,7 @@ export function agentTouch(
       statusChanged = true
     }
   }
-  if (draft && 'created' in draft && p.upcomingFrames) {
-    const { pageId, x, y } = draft.created
-    const boxes = p.upcomingFrames
-    const samePage = (b: (typeof boxes)[number]) => !pageId || b.pageId === pageId
-    let i = boxes.findIndex((b) => samePage(b) && b.x === x && b.y === y)
-    if (i < 0) i = boxes.findIndex(samePage)
-    if (i >= 0) {
-      if (boxes.length === 1) delete p.upcomingFrames
-      else {
-        const remaining = boxes.filter((_, n) => n !== i)
-        // If a populated screen landed directly, advance the active label.
-        // A blank reservation already has its own loading indicator.
-        if (i === 0 && !draft.reserve && !p.draftFrameIds?.length)
-          remaining[0] = { ...remaining[0]!, label: boxes[0]!.label }
-        p.upcomingFrames = remaining
-      }
-    }
-  }
-  const draftFrameId = draft && 'created' in draft && draft.reserve ? draft.created.id : undefined
+  const draftFrameId = draft && 'reserve' in draft ? draft.reserve : undefined
   const reserved = draftFrameId && !p.draftFrameIds?.includes(draftFrameId)
   if (reserved) p.draftFrameIds = [...(p.draftFrameIds ?? []), draftFrameId]
   const finished = status === null && !!p.draftFrameIds
@@ -193,6 +175,26 @@ export function agentTouch(
 // document. Release it after the first content so they can hand off to paint.
 export function broadcastAction(canvasId: string, message: ServerMessage, exclude?: string) {
   broadcast(canvasId, message, exclude)
+  // The actual frame message must precede removal of its predicted box.
+  // A phone can paint between any two messages, even in a single transaction.
+  if (message.type === 'frame:created' && message.actor.kind === 'agent') {
+    const p = agentPresences.get(canvasId)?.get(agentKeyOf(message.actor))?.presence
+    const boxes = p?.upcomingFrames
+    if (!p || !boxes) return
+    const { pageId, x, y } = message.frame
+    const samePage = (b: (typeof boxes)[number]) => !pageId || b.pageId === pageId
+    let i = boxes.findIndex((b) => samePage(b) && b.x === x && b.y === y)
+    if (i < 0) i = boxes.findIndex(samePage)
+    if (i < 0) return
+    const remaining = boxes.filter((_, n) => n !== i)
+    if (!remaining.length) delete p.upcomingFrames
+    else {
+      if (!i && !p.draftFrameIds?.length) remaining[0] = { ...remaining[0]!, label: boxes[0]!.label }
+      p.upcomingFrames = remaining
+    }
+    broadcast(canvasId, { type: 'presence:join', presence: p })
+    return
+  }
   const released =
     message.type === 'frame:deleted'
       ? message.frameId

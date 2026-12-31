@@ -5,7 +5,6 @@ import { taskAgentKey } from '../../shared/agentIdentity'
 import { scopeTargets } from '../../shared/cardScope'
 import { agentDisplayName } from '../lib/roleDisplayName'
 import { canEditSelection, useStore, type State } from '../lib/store'
-import { authClient } from '../lib/auth'
 import { timeAgo } from '../lib/time'
 import { taskFrameId } from '../lib/locate'
 import { agentActivity, agentPresence, isWorkingTask } from '../lib/agentActivity'
@@ -20,11 +19,11 @@ import { AlertIcon, ArrowRightIcon, ClockIcon, FrameIcon, MessageSquareIcon } fr
 import { OrbitChanges } from './OrbitChanges'
 import { Elapsed } from './AgentTime'
 import { AgentIcon } from './AgentIcon'
-import { DotMatrix } from './ui/dot-matrix'
+import { turnStatus, useConversation } from './AgentProgress'
 import { Tooltip } from './ui/tooltip'
 import { Markdown } from './Markdown'
 import { CardAction, visitTaskFrame } from './TaskActions'
-import { chatFailureId, chatTurns, type ChatTurn } from '../lib/agentChat'
+import { chatFailureId, type ChatTurn } from '../lib/agentChat'
 
 /** How close to the bottom still counts as reading the latest answer. */
 const STICK_PX = 48
@@ -49,13 +48,9 @@ function frameNameSelector() {
 }
 
 export function AgentChat({ className }: { className?: string }) {
-  const tasks = useStore((s) => s.tasks)
-  const feedback = useStore((s) => s.feedback)
-  const { data: session } = authClient.useSession()
-  const userId = session?.user.id
+  const { turns, userId } = useConversation()
   const canEdit = useStore(canEditSelection)
   const disabled = useReplyDisabled(userId)
-  const turns = useMemo(() => chatTurns(tasks, feedback, userId), [tasks, feedback, userId])
   const names = useMemo(() => frameNameSelector(), [])
   const frameNames = useStore(useShallow(names))
   const scroller = useRef<HTMLElement>(null)
@@ -131,12 +126,30 @@ type FrameNames = ReadonlyMap<string, string>
 
 function WorkingStatus({ turn }: { turn: ChatTurn }) {
   const t = useT()
-  const status = useStore((s) => agentPresence(s, turn.agentKey)?.status)
-  const latest = turn.activity?.at(-1)
+  const presence = useStore((s) => agentPresence(s, turn.agentKey))
+  const connected = useStore((s) => s.connected)
+  const name = turn.agentName || turn.queuedFor
   return (
-    <span className="min-w-0 wrap-anywhere">
-      {status || (latest?.kind === 'status' && !latest.previous && latest.text) || t('panels.chatWorking')}
-    </span>
+    <div data-chat-activity={turn.state} className="flex min-w-0 items-center gap-2.5">
+      {name ? (
+        <AgentIcon name={name} brand={presence?.brand} size={30} active={connected && turn.state === 'working'} />
+      ) : (
+        <ClockIcon size="rail" className="shrink-0" />
+      )}
+      <div className="min-w-0">
+        {name && (
+          <div className="flex items-baseline gap-2">
+            <span className="truncate font-medium text-ink">{agentDisplayName(name)}</span>
+            {turn.claimedAt && connected && (
+              <span aria-hidden className="text-caption text-ink-faint tabular-nums">
+                <Elapsed start={turn.claimedAt} />
+              </span>
+            )}
+          </div>
+        )}
+        <span className="text-label wrap-anywhere">{turnStatus(turn, presence, connected, t)}</span>
+      </div>
+    </div>
   )
 }
 
@@ -222,11 +235,6 @@ function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { 
   const promptId = useId()
   const reviews = turn.state === 'done' || turn.state === 'failed' ? turn.reviews : undefined
   const timestamp = turn.state === 'delivered' ? turn.claimedAt : turn.finishedAt
-  const time = timestamp ? (
-    timeAgo(timestamp)
-  ) : turn.state === 'working' && turn.claimedAt ? (
-    <Elapsed start={turn.claimedAt} />
-  ) : null
   const t = useT()
   return (
     <article aria-labelledby={promptId} className="flex min-w-0 flex-col gap-2.5 text-body">
@@ -245,7 +253,7 @@ function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { 
         </p>
       </div>
       <div className="flex min-w-0 flex-col gap-1.5 text-ink-soft">
-        {turn.agentName && (
+        {turn.agentName && turn.state !== 'working' && (
           <div className="flex items-center gap-2">
             <Tooltip label={turn.ranOn && t('panels.chatRanOn', { model: turn.ranOn })} side="bottom" align="start">
               <span
@@ -259,7 +267,9 @@ function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { 
                 <span className="truncate">{agentDisplayName(turn.agentName)}</span>
               </span>
             </Tooltip>
-            {time && <span className="ml-auto shrink-0 text-caption text-ink-faint tabular-nums">{time}</span>}
+            {timestamp && (
+              <span className="ml-auto shrink-0 text-caption text-ink-faint tabular-nums">{timeAgo(timestamp)}</span>
+            )}
           </div>
         )}
         {turn.guidance?.map((g) => (
@@ -296,7 +306,6 @@ function ChatExchange({ turn, userId, disabled, frameNames }: ExchangeProps & { 
 
 function AgentAnswer({ turn, promptId, disabled, userId }: ExchangeProps & { promptId: string }) {
   const t = useT()
-  const connected = useStore((s) => s.connected)
   if (turn.state === 'delivered') return <p>{t('panels.chatDelivered')}</p>
   if (turn.state === 'done') return turn.reply ? <Markdown source={turn.reply} /> : <p>{t('panels.chatDone')}</p>
 
@@ -314,18 +323,8 @@ function AgentAnswer({ turn, promptId, disabled, userId }: ExchangeProps & { pro
               <AlertIcon size="rail" className="mt-0.5 shrink-0 text-accent-ink" />
               <span className="wrap-anywhere">{turn.failureReason || t('panels.activityTaskUnfinished')}</span>
             </>
-          ) : !connected ? (
-            <span>{t('panels.chatReconnecting')}</span>
-          ) : turn.state === 'working' ? (
-            <>
-              <DotMatrix />
-              <WorkingStatus turn={turn} />
-            </>
           ) : (
-            <>
-              <ClockIcon size="rail" className="shrink-0" />
-              {t('panels.chatQueued')}
-            </>
+            <WorkingStatus turn={turn} />
           )}
         </div>
         {turn.card && <CardAction task={turn.card} promptId={promptId} />}

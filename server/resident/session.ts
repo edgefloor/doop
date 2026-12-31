@@ -1,3 +1,4 @@
+import { replayFor } from '../orbit/replay.ts'
 import { pendingRecovery, RecoveryError, WorkspaceLost } from '../orbit/recovery.ts'
 import { isInterruptedModelTurn } from '../../packages/model/stream.ts'
 import { loadOrbit } from '../orbitRuntime.ts'
@@ -9,7 +10,8 @@ import type { AgentModel, AgentTurnRequest } from '../agentModel.ts'
 import { REDESIGN_RE } from './prompts.ts'
 import { prototypeEvidence, type RunState, websiteOf, uncheckedChanges, stillToCheckOn } from './runState.ts'
 import { LARGE_FRAME_HINT } from './frameHtml.ts'
-import { draftProgress, reportProgress, reportCell, modelWait } from './progress.ts'
+import { agentTouch } from '../actions/effects.ts'
+import { draftProgress, reportProgress, reportCell } from './progress.ts'
 import { runOnHost } from '../orbit/hostAccess.ts'
 import type { WorkspaceTools } from './workspace.ts'
 import type { Thread } from './thread.ts'
@@ -241,6 +243,7 @@ async function driveSession(
       ]
     : []
   const contextWindow = capabilities?.contextWindow
+  const recording = replayFor(runState.trace?.id)
   const drafting = draftProgress(canvasId, actor, canceled, runState.trace, runState.placement)
   return runSession<Anthropic.ToolResultBlockParam['content']>({
     prompt: kickoff,
@@ -319,14 +322,21 @@ async function driveSession(
     deadline,
     signal: abort.signal,
     codeMode: registry.codeMode,
-    observeToolInput: drafting.observe,
-    beforeTools: (calls) => live?.executing(calls),
+    observeToolInput: recording
+      ? (name, turn) => recording.observe(name, turn, drafting.observe(name, turn))
+      : drafting.observe,
+    beforeTools(calls) {
+      recording?.admit(calls)
+      return live?.executing(calls)
+    },
+    onToolResult(call, result) {
+      recording?.event('result', { id: call.id, result })
+    },
     onProgress(event) {
-      if (event.phase === 'tool-input' && drafting.active()) return
       if (!abort.signal.aborted && !canceled()) reportProgress(canvasId, actor, runState, event)
     },
     onCell(event) {
-      reportCell(canvasId, actor, runState, event, !abort.signal.aborted && !canceled())
+      reportCell(runState, event)
     },
     model: async ({
       messages,
@@ -351,7 +361,7 @@ async function driveSession(
       let firstComment = true
       const waiting = () => {
         if (signal.aborted || canceled()) return
-        modelWait(canvasId, actor, started, firstWait)
+        agentTouch(canvasId, actor)
         if (firstWait) runState.trace?.record('model-wait', { turn, durationMs: Date.now() - started })
         firstWait = false
         pending = setTimeout(waiting, 15000)

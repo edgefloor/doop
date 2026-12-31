@@ -58,6 +58,19 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
     expect(await activity()).toBe('Reading the brief…')
     expect(await page.$$('[data-pending-frame], [data-agent-cursor]')).toHaveLength(0)
     expect(await page.$eval(chat, (el) => el.textContent)).toContain('Reading the brief…')
+    await page.evaluate(
+      (agent) =>
+        window.canvasPageHarness.join({
+          ...agent,
+          status: 'Creating a screen…',
+          upcomingFrames: [{ pageId: 'designs', x: 120, y: 120, width: 402, height: 874, label: 'Creating a screen…' }],
+        }),
+      agent,
+    )
+    await page.waitForSelector('[data-agent-drafts][aria-label="Creating a screen…"]')
+    expect(await page.$('[data-empty-page-activity]')).toBeNull()
+    await update(null, 'Reading the brief…')
+    expect(await activity()).toBe('Reading the brief…')
     await show([master])
     await seed(page, [{ ...task, frameIds: ['Schedule'] }])
     await update('Schedule', 'Designing components…')
@@ -77,6 +90,98 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
     expect(await page.$('[data-agent-cursor]')).toBeNull()
   })
 
+  it('keeps one canvas status from queue through claim and a follow-up without requiring presence', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1400, height: 900 })
+    await openCanvasPage(page, [])
+    const queued = { ...card, pipeline: ['doop'] }
+    const working = { ...queued, agentName: 'Doop', claimedAt: Date.now() }
+    const center = '[data-empty-page-activity]'
+    const status = () => page.$eval(center, (el) => el.textContent)
+    await seed(page, [queued])
+    await expect.poll(status).toBe('Waiting for an agent…')
+    expect(await page.$$(center + ' canvas')).toHaveLength(1)
+    expect(await page.$('[data-compact-activity]')).toBeNull()
+    await seed(page, [working])
+    await expect.poll(status).toBe('Working on it…')
+    await page.waitForSelector('[data-chat-activity="working"] canvas')
+    await seed(page, [{ ...queued, id: 'later', startedAt: 5 }, working])
+    expect(await status()).toBe('Working on it…')
+    const done = { ...working, endedAt: Date.now(), reply: 'Ready.' }
+    await seed(page, [done])
+    await page.waitForSelector(center, { hidden: true })
+    const reply = {
+      id: 'more',
+      taskId: card.id,
+      canvasId: 'c',
+      agentName: 'Doop',
+      from: 'Tester',
+      text: 'Try another',
+      at: 10,
+      claimedBy: 'Doop',
+      claimedByResident: true,
+      deliveredAt: Date.now(),
+      orbitActivity: [{ seq: 1, kind: 'status' as const, text: 'Checking the checkout…' }],
+    }
+    await page.evaluate((f) => window.canvasPageHarness.setFeedback([f]), reply)
+    await page.waitForSelector(center + ' canvas')
+    expect(await status()).toBe('Checking the checkout…')
+    await page.evaluate(() => window.canvasPageHarness.setConnected(false))
+    await expect.poll(status).toBe('Reconnecting to the canvas…')
+    await page.evaluate(() => window.canvasPageHarness.setConnected(true))
+    await expect.poll(status).toBe('Checking the checkout…')
+    await page.evaluate((f) => window.canvasPageHarness.setFeedback([{ ...f, completedAt: Date.now() }]), reply)
+    await page.waitForSelector(center, { hidden: true })
+    expect(await page.$$('[data-chat-activity], [data-compact-activity]')).toHaveLength(0)
+  })
+
+  it('hands Orbit between phone chat and the existing design without covering the artwork', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await openCanvasPage(page, [frames[0]!])
+    await page.evaluate(
+      (task) => {
+        const h = window.canvasPageHarness
+        h.setConnected(true)
+        h.setTasks([task])
+      },
+      { ...card, agentName: 'Doop', claimedAt: Date.now(), scope: { frameId: 'Poster' } },
+    )
+    const compact = '[data-compact-activity="Doop"]'
+    await page.waitForSelector(compact + ' canvas', { visible: true })
+    expect(await page.$('[data-empty-page-activity]')).toBeNull()
+    await page.click('button[aria-label^="Agents · 1 working"]')
+    const mark = chat + ' [data-chat-activity="working"] canvas'
+    await page.waitForSelector(mark, { visible: true })
+    expect(await page.$(compact)).toBeNull()
+    const art = () => page.$eval(mark, (c) => (c as HTMLCanvasElement).toDataURL())
+    const before = await art()
+    await expect.poll(art).not.toBe(before)
+    await page.evaluate(() =>
+      window.canvasPageHarness.join({
+        kind: 'agent',
+        name: 'Doop',
+        clientId: 'agent:Doop',
+        color: '#333',
+        status: 'Updating “Poster”…',
+      }),
+    )
+    await expect
+      .poll(() => page.$eval(chat + ' [data-chat-activity]', (el) => el.textContent))
+      .toContain('Updating “Poster”…')
+    await page.click('[aria-label="Close panel"]')
+    await page.waitForSelector(compact + ' canvas', { visible: true })
+    expect(await page.$eval(compact, (el) => el.textContent)).toContain('Updating “Poster”…')
+    await page.evaluate(
+      (task) => {
+        window.canvasPageHarness.leave('agent:Doop')
+        window.canvasPageHarness.setTasks([task])
+      },
+      { ...card, failedAt: Date.now() },
+    )
+    await page.waitForSelector(compact, { hidden: true })
+  })
+
   it('keeps the Orbit mark centered, click-through and still under reduced motion on phones', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
@@ -87,6 +192,7 @@ describe.skipIf(!findBrowserPath())('work in the Agents conversation', () => {
     await page.evaluate(() => window.canvasPageHarness.seed([]))
     const task = { ...card, agentName: 'Doop', orbitAttempt: 'live', status: 'What does this project contain?' }
     await page.evaluate((task) => {
+      window.canvasPageHarness.setConnected(true)
       window.canvasPageHarness.setTasks([task])
       window.canvasPageHarness.join({
         clientId: 'agent:Doop',

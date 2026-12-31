@@ -118,6 +118,44 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     )
   }
 
+  it('covers an unpredicted populated agent frame until the mobile preview paints', async () => {
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 3 })
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+    const tile = await sharp({ create: { width: 64, height: 256, channels: 3, background: '#ffa' } })
+      .jpeg()
+      .toBuffer()
+    let resolve!: () => void
+    const promise = new Promise<void>((done) => {
+      resolve = done
+    })
+    await page.setRequestInterception(true)
+    page.on('request', async (req) => {
+      if (!req.url().includes('preview=stage')) return req.continue()
+      await promise
+      await req.respond({ status: 200, contentType: 'image/jpeg', body: tile })
+    })
+    await open('', ['first'], [])
+    await page.evaluate(
+      (frame) => {
+        window.room.deliver({
+          type: 'frame:created',
+          frame,
+          actor: { name: 'Artist', kind: 'agent', color: '#348', clientId: 'agent:Artist' },
+        })
+        window.setTestCamera({ x: 18, y: 120, zoom: 0.26 })
+      },
+      { ...frame('real', 'first', '<main>Ready</main>'), width: 400, height: 4800 },
+    )
+    const width = () => page.$eval('[data-agent-drafts]', (c) => (c as HTMLCanvasElement).width)
+    try {
+      await page.waitForSelector('[data-frame-preview="real"]', { timeout: 4000 })
+      await expect.poll(width).toBeGreaterThan(0)
+    } finally {
+      resolve()
+    }
+    await expect.poll(width, { timeout: 3500 }).toBe(0)
+  })
+
   it.each([false, true])('shares one draft layer until visible content arrives (mobile %s)', async (mobile) => {
     if (mobile)
       await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 3 })
@@ -173,7 +211,7 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
       height,
       x,
       y,
-      label: i ? 'Queued' : 'Preparing styles…',
+      label: i ? 'Queued' : 'Creating a screen…',
     }))
     await page.evaluate(
       (agent, upcomingFrames) => {
@@ -182,32 +220,56 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
       agent,
       upcoming,
     )
-    await expect.poll(label).toBe('Preparing styles…, Queued')
+    await expect.poll(label).toBe('Creating a screen…, Queued')
     await expect.poll(opacity).toEqual([255, 255, 255])
+    if (mobile) {
+      // Pan a partially clipped screen. The white lettering must travel
+      // with its center, independently of the visible intersection.
+      const textCenter = (y: number) =>
+        page.evaluate((y) => {
+          window.setTestCamera({ x: -5, y, zoom: 1 })
+          const c = document.querySelector<HTMLCanvasElement>('[data-agent-drafts]')!
+          const data = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data
+          let min = Infinity,
+            max = 0
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i]! < 230 || data[i + 3]! < 180) continue
+            const row = Math.floor(i / 4 / c.width)
+            min = Math.min(min, row)
+            max = Math.max(max, row)
+          }
+          return (((min + max) / 2) * c.getBoundingClientRect().height) / c.height
+        }, y)
+      const first = await textCenter(-140)
+      expect(Math.abs(first - 260)).toBeLessThan(4)
+      expect(Math.abs(first - (await textCenter(-240)) - 100)).toBeLessThan(2)
+      await page.evaluate((v) => window.setTestCamera(v), position)
+    }
     expect(await page.evaluate(() => window.loadingState().frames)).toEqual({})
     expect(await page.$$('iframe')).toHaveLength(0)
     await page.evaluate((agent) => window.room.deliver({ type: 'presence:leave', clientId: agent.clientId }), agent)
     await expect.poll(opacity).toEqual([])
     for (let i = 0; i < frames.length; i++) {
+      const presence = {
+        ...agent,
+        status: 'Creating a screen…',
+        draftFrameIds: frames.slice(0, i + 1).map((f) => f.id),
+        upcomingFrames: upcoming.slice(i),
+      }
+      await page.evaluate((presence) => window.room.deliver({ type: 'presence:join', presence }), presence)
+      // The browser can paint after the reservation and before the document arrives.
+      await expect.poll(opacity).toEqual([255, 255, 255])
       await page.evaluate(
-        (frames, agent, boxes, i) => {
-          window.room.deliver({
-            type: 'presence:join',
-            presence: {
-              ...agent,
-              status: 'Working',
-              draftFrameIds: frames.slice(0, i + 1).map((f) => f.id),
-              upcomingFrames: boxes.slice(i + 1),
-            },
-          })
-          window.room.deliver({ type: 'frame:created', frame: frames[i]!, actor: agent })
-        },
-        frames,
+        (frame, actor) => window.room.deliver({ type: 'frame:created', frame, actor }),
+        frames[i]!,
         agent,
-        upcoming,
-        i,
       )
       await page.waitForFunction((n) => document.querySelectorAll('[data-agent-draft]').length === n, {}, i + 1)
+      expect(await opacity()).toEqual([255, 255, 255])
+      await page.evaluate((presence) => window.room.deliver({ type: 'presence:join', presence }), {
+        ...presence,
+        upcomingFrames: upcoming.slice(i + 1),
+      })
       await expect.poll(opacity).toEqual([255, 255, 255])
     }
     await expect.poll(opacity).toEqual([255, 255, 255])
@@ -223,7 +285,7 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
       await page.evaluate(() => new Promise((r) => setTimeout(r, 150)))
       expect(await pixels()).toBe(before)
     } else await expect.poll(async () => (await pixels()) !== before).toBe(true)
-    await expect.poll(label).toBe('Preparing…, Queued')
+    await expect.poll(label).toBe('Designing…, Queued')
     const beforeText = await pixels()
     await page.evaluate(
       (agent) =>

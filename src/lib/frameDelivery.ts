@@ -1,6 +1,21 @@
 import type { ClientMessage, WireFrame } from '../../shared/types'
 
 type Revision = Pick<WireFrame, 'id' | 'updatedAt' | 'rendered'>
+// A create can arrive fully populated, with no preceding reservation. Notify
+// the stage before the store update so it can cover the first document paint.
+const createListeners = new Set<(id: string) => void>()
+
+export function onAgentFrameCreated(listener: (id: string) => void) {
+  createListeners.add(listener)
+  return () => {
+    createListeners.delete(listener)
+  }
+}
+
+export function agentFrameCreated(id: string) {
+  for (const notify of createListeners) notify(id)
+}
+
 const paintListeners = new Set<(frame: Revision) => void>()
 
 export function onFramePaint(listener: (frame: Revision) => void) {

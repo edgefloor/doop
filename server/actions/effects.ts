@@ -4,7 +4,6 @@ import * as persist from '../db/persist.ts'
 import {
   colorFor,
   type Actor,
-  type Frame,
   type UpcomingFrame,
   type ActivityItem,
   type AgentTask,
@@ -22,7 +21,7 @@ type Broadcast = (canvasId: string, msg: ServerMessage, excludeClientId?: string
 /** An inspection can refine its own focus once layout has returned. */
 export type ReportPoint = (point: { x: number; y: number }) => void
 export type AgentDraft =
-  | { created: Pick<Frame, 'id' | 'pageId' | 'x' | 'y'>; reserve: boolean }
+  | { reserve: string }
   | { item: symbol; frameId?: string; upcoming?: UpcomingFrame[] }
   | { release: symbol }
 

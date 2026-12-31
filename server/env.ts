@@ -187,6 +187,7 @@ const schema = {
   /* ------------------------------------------------ resident agents */
   TONDO_ORBIT_ENABLED: bool({ default: true }),
   TONDO_ORBIT_WORKERS: makeExactValidator(parseWorkers)({ default: [] }),
+  TONDO_ORBIT_REPLAY_USER_ID: str({ default: undefined }),
   TONDO_ORBIT_HOST_USER_ID: str({ default: undefined }),
   TONDO_ORBIT_HOST_DIR: str({ default: 'data/orbit-workspaces' }),
   TONDO_ORBIT_CODE_MODE: bool({ default: false }),
@@ -487,6 +488,12 @@ export type Env = ReturnType<typeof parse>
 /* `let` so reloadEnv can swap the snapshot; ESM live bindings mean every
    importer sees the new one. Nothing outside this file assigns it. */
 export let env: Env = parse()
+
+/** Private run recordings must never use the public development key. */
+export function hasPrivateEncryptionKey() {
+  const active = env.SECRETS_ENCRYPTION_KEYS[0]
+  return !!active && !active.key.equals(DEV_SECRET_KEYS[0]!.key)
+}
 
 /** Windows browser install roots: both Program Files directories and the current user's LocalAppData. */
 export function windowsBrowserDirectories(): string[] {

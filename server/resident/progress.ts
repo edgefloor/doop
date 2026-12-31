@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { placeNewFrame } from '../../shared/frameFields.ts'
 import { canvasPages, pageFrames } from '../../shared/pages.ts'
-import { draftLabels, inspectDraft, watchesDraft } from './draftInput.ts'
+import { inspectDraft, watchesDraft } from './draftInput.ts'
 import { readFocus } from '../agentFocus.ts'
 import { CANVAS_READS } from './toolReads.ts'
 import { narrateAgent } from '../actions.ts'
@@ -15,18 +15,13 @@ import { createFrameInput, deliverableFrameIds, type RunState } from './runState
 // Fallback for providers without input deltas and for ambiguous scripts.
 const drafts: Record<string, string> = {
   web_search: 'Searching the web',
-  discover_tools: 'Looking up tools',
-  code_mode: 'Writing a script',
-  wait: 'Waiting for script output',
-  workspace_exec: 'Preparing a command',
-  workspace_create_frame: 'Designing a new frame',
-  create_frame: 'Designing a new frame',
-  append_frame_html: 'Composing changes',
-  workspace_write: 'Writing a file',
-  workspace_set_frame_html: 'Composing changes',
-  set_frame_html: 'Composing changes',
-  edit_frame_html: 'Composing changes',
-  append_frame_rewrite: 'Composing changes',
+  workspace_create_frame: 'Creating a screen',
+  create_frame: 'Creating a screen',
+  append_frame_html: 'Updating the design',
+  workspace_set_frame_html: 'Updating the design',
+  set_frame_html: 'Updating the design',
+  edit_frame_html: 'Updating the design',
+  append_frame_rewrite: 'Updating the design',
   create_component: 'Designing components',
   create_components: 'Designing components',
   update_component: 'Designing components',
@@ -41,48 +36,37 @@ function emptyFrames(state: RunState) {
   }).length
 }
 
-function pending(count: number) {
-  // Keep the count visible even in the single-line phone status.
-  return count ? `${count} screen${count === 1 ? '' : 's'} pending · ` : ''
+export function reportCell(state: RunState, event: CellObservation) {
+  state.trace?.record('cell', { ...event, emptyFrames: emptyFrames(state) })
 }
 
-export function reportCell(canvasId: string, actor: Actor, state: RunState, event: CellObservation, live: boolean) {
-  const empty = emptyFrames(state)
-  state.trace?.record('cell', { ...event, emptyFrames: empty })
-  if (!live || event.error || event.yielded || event.nestedCalls !== 0 || !event.sourceBytes) return
-  agentTouch(
-    canvasId,
-    actor,
-    undefined,
-    empty ? pending(empty) + 'Script finished' : 'Script finished · No tools called',
-  )
-}
-
-// On a blank page, design work can precede even the create call. On a
-// populated page only an explicit create may propose an additional screen.
+// Only explicit creates with resolved geometry belong on the canvas. A
+// design helper may produce an asset, update an existing frame or do neither.
 function upcomingFrames(
   canvasId: string,
   placement: RunState['placement'],
   draft: NonNullable<ReturnType<typeof inspectDraft>>,
-  label: string,
+  placed: readonly UpcomingFrame[] = [],
 ) {
-  if ('frameId' in draft || draft.kind === 'changes') return
+  if (!('creates' in draft) || !draft.creates?.length) return
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return
-  const creates = 'creates' in draft ? draft.creates : undefined
   const pages = canvasPages(canvas)
-  const boxes: UpcomingFrame[] = []
-  for (const create of creates ?? [{}]) {
+  // Once displayed, a box stays put even if collaborators move nearby
+  // frames while more calls in the same batch are being written.
+  const boxes = [...placed]
+  for (const create of draft.creates.slice(placed.length)) {
+    // An unknown predecessor makes every following auto-position uncertain.
+    if (create.unresolved || !create.width || !create.height) break
     const input = createFrameInput({ ...create, html: '' }, placement, canvas, boxes)
     const pageId = input.pageId ?? pages[0]!.id
-    if (!pages.some((p) => p.id === pageId)) continue
+    if (!pages.some((p) => p.id === pageId)) break
     const frames = pageFrames(canvas, pageId)
-    if (frames.length && !creates) return
     const { width, height } = input
-    if (width <= 0 || height <= 0 || width > 100000 || height > 100000) continue
+    if (width <= 0 || height <= 0 || width > 100000 || height > 100000) break
     const prior = boxes.filter((b) => b.pageId === pageId).map((b) => ({ ...b, createdAt: 0 }))
     const { x, y } = placeNewFrame(input, [...frames, ...prior], 0)
-    boxes.push({ pageId, x, y, width, height, label: boxes.length ? 'Queued' : label })
+    boxes.push({ pageId, x, y, width, height, label: boxes.length ? 'Queued' : 'Creating a screen…' })
   }
   return boxes.length ? boxes : undefined
 }
@@ -100,6 +84,7 @@ export function draftProgress(
     if (!watchesDraft(tool)) return
     const item = Symbol()
     const reported = new Set<string>()
+    let boxes: UpcomingFrame[] | undefined
     let source = ''
     let next = 0
     let batchSize = 0
@@ -128,18 +113,26 @@ export function draftProgress(
       const id = 'frameId' in draft ? draft.frameId : undefined
       const target = id && store.getFrame(id)
       const frame = target && target.canvasId === canvasId && !target.hidden ? target : undefined
-      const label = draftLabels[draft.kind] + '…'
       const key = draft.kind + ':' + count
       if (!reported.has(key)) {
         reported.add(key)
         trace?.record('draft-activity', { turn, draftKind: draft.kind, predictedFrames: count, final })
       }
+      // CSS and SVG tokens in a helper are useful diagnostics, but they
+      // don't identify a destination or supersede the agent's own update.
+      if (!count && !frame) return
+      if (count > (boxes?.length ?? 0)) boxes = upcomingFrames(canvasId, placement, draft, boxes)
       current = item
       lastUpdate = now
-      agentTouch(canvasId, actor, undefined, label, undefined, {
+      const status = frame
+        ? frameStatus(!htmlLoaded(frame) || loadedHtmlLength(frame) ? 'Updating' : 'Designing', frame.name)
+        : count > 1
+          ? `Creating ${count} screens…`
+          : 'Creating a screen…'
+      agentTouch(canvasId, actor, undefined, status, undefined, {
         item,
         frameId: frame?.id,
-        upcoming: upcomingFrames(canvasId, placement, draft, label),
+        upcoming: boxes,
       })
     }
     return {
@@ -156,7 +149,7 @@ export function draftProgress(
         const now = Date.now()
         // Short batches can finish between timed samples. Catch the start of
         // a call, its options and the end of each statement as they arrive.
-        if (now < next && !(source.length <= 2048 && /[(){};\n]/.test(delta))) return
+        if (now < next && !(source.length <= 2048 && /[(){};,:\n]/.test(delta))) return
         next = now + 800
         sample(now)
       },
@@ -172,50 +165,27 @@ export function draftProgress(
       },
     }
   }
-  // Fall back to the normal progress heartbeat if sampling stops, including
-  // when a long script outgrows the private parser's memory budget.
-  return { observe, active: () => current !== undefined && Date.now() - lastUpdate < 2000 }
+  return { observe }
 }
 
-// Refresh only the presence line. A long draft must not evict real actions
-// from the bounded run history with one entry per progress update.
+// Bytes, script execution and provider waits are liveness signals. Preserve
+// the last human-facing update until there's a concrete operation to show.
 export function reportProgress(canvasId: string, actor: Actor, state: RunState, event: OrbitProgress) {
   const { tool: name, turn } = event
-  if (event.phase === 'tool-start') {
-    if (name === 'code_mode') agentTouch(canvasId, actor, undefined, 'Running the script…')
-    return
-  }
-  if (event.phase === 'tool-draft') state.trace?.record('tool-draft', { turn, tool: name })
-  if (!Object.hasOwn(drafts, name)) return
-  const label = (name === 'code_mode' ? pending(emptyFrames(state)) : '') + drafts[name]
-  // Generic byte progress has no reliable target.
   if (event.phase === 'tool-draft') {
-    narrateAgent(canvasId, actor, label + '…')
-    return
+    state.trace?.record('tool-draft', { turn, tool: name })
+    if (Object.hasOwn(drafts, name)) return narrateAgent(canvasId, actor, drafts[name] + '…')
   }
-  const { bytes } = event
-  const size = bytes < 1000 ? bytes + ' B' : (bytes / 1000).toFixed(1) + ' KB'
-  agentTouch(canvasId, actor, undefined, label + ' · ' + size)
-}
-
-// Keep presence live while a provider is silent, without emitting dozens
-// of history events or suggesting that any canvas write has happened.
-export function modelWait(canvasId: string, actor: Actor, started: number, initial: boolean) {
-  const status = 'Waiting for the model · ' + Math.floor((Date.now() - started) / 1000) + 's'
-  if (initial) narrateAgent(canvasId, actor, status)
-  else agentTouch(canvasId, actor, undefined, status)
+  agentTouch(canvasId, actor)
 }
 
 const operations: Record<string, string> = {
   test_prototype: 'Testing prototype interactions',
   get_prototype: 'Checking screen connections',
-  workspace_browser: 'Inspecting in Chromium',
-  workspace_exec: 'Running a command',
-  workspace_process: 'Checking command output',
+  workspace_browser: 'Checking the design in a browser',
   workspace_image: 'Examining an image',
-  workspace_download: 'Copying an asset to the workspace',
+  workspace_download: 'Preparing an asset',
   workspace_read: 'Reading a file',
-  workspace_write: 'Writing a file',
   view_website: 'Reading the website',
   import_webpage: 'Importing the website',
   generate_image: 'Generating an image',
@@ -240,7 +210,7 @@ const operations: Record<string, string> = {
   create_components: 'Building components',
   update_component: 'Updating a component',
   update_instances: 'Updating component instances',
-  create_frame: 'Building a new frame',
+  create_frame: 'Creating a screen',
   create_canvas_page: 'Adding a page',
   set_page_background: 'Updating the page background',
 }
@@ -256,11 +226,16 @@ const frameActions: Record<string, string> = {
   edit_frame_html: 'Editing',
   set_frame_html: 'Updating',
   update_frame: 'Updating',
-  append_frame_html: 'Streaming into',
+  append_frame_html: 'Updating',
   append_frame_rewrite: 'Rewriting',
   commit_frame_rewrite: 'Updating',
   export_frame: 'Exporting',
   export_layer: 'Exporting a layer in',
+}
+
+function frameStatus(action: string, name: string) {
+  const title = name.replace(/\s+/g, ' ').trim().slice(0, 80)
+  return action + (title ? ' “' + title + '”' : ' the screen') + '…'
 }
 
 // Direct and scripted calls reach this point through the same dispatcher.
@@ -268,13 +243,12 @@ export function showOperation(canvasId: string, actor: Actor, name: string, fram
   if (Object.hasOwn(frameActions, name)) {
     const frame = frameId && store.getFrame(frameId)
     if (!frame || frame.canvasId !== canvasId) return
-    const title = frame.name.replace(/\s+/g, ' ').trim().slice(0, 80)
     const reading =
       CANVAS_READS.has(name) || name === 'workspace_get_frame' || name === 'export_frame' || name === 'export_layer'
     return narrateAgent(
       canvasId,
       actor,
-      frameActions[name] + (title ? ' “' + title + '”' : ' the frame') + '…',
+      frameStatus(frameActions[name]!, frame.name),
       frame.id,
       reading ? readFocus(frame) : undefined,
     )

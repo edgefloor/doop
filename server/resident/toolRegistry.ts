@@ -196,7 +196,7 @@ export function toolRegistry(
       }
       failed = !!result.is_error
     } finally {
-      finish?.(failed, signal.aborted)
+      finish?.(failed, signal.aborted, result)
     }
     console.log(
       `[resident] tool canvas=${task.canvasId} name=${block.name}${frame} outcome=${result.is_error ? 'error' : 'ok'} durationMs=${Date.now() - started} source=${notify ? 'code_mode' : 'direct'}`,

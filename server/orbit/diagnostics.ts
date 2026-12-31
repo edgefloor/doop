@@ -1,3 +1,4 @@
+import { replayFor } from './replay.ts'
 import { randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
 import { callArguments, scriptShape, type ToolFailure } from './toolDiagnostics.ts'
@@ -115,6 +116,7 @@ export function beginAttempt(provider: string, actor?: object) {
       bytes -= Buffer.byteLength(JSON.stringify(events[1])) + 1
       events.splice(1, 1)
     }
+    replayFor(id)?.event('timing', event)
     events.push(event)
     publish?.(trace)
     finished ||= phase === 'completed' || phase === 'failed' || phase === 'interrupted'
@@ -135,9 +137,18 @@ export function beginAttempt(provider: string, actor?: object) {
     const start = Date.now()
     const detail = { call: seq + 1, tool: definition.name, source, script, turn }
     const result: Outcome = {}
+    const recording = replayFor(id)
+    recording?.event('execute', { ...detail, id: block.id, ...(source !== 'direct' && { input: block.input }) })
     active.set(block.id, result)
     record('tool-start', { ...detail, arguments: callArguments(definition, block.input, frame) })
-    return (error: boolean, aborted = false) => {
+    return (error: boolean, aborted = false, output?: unknown) => {
+      recording?.event('settled', {
+        call: detail.call,
+        id: block.id,
+        error,
+        aborted,
+        ...(source !== 'direct' && { output }),
+      })
       active.delete(block.id)
       record('tool', {
         ...detail,

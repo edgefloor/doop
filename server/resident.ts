@@ -1,3 +1,5 @@
+import { beginReplay } from './orbit/replayStore.ts'
+import { agentsInRoom } from './realtime/presence.ts'
 import { beginAttempt } from './orbit/diagnostics.ts'
 import { runHarnessTask } from './resident/harness.ts'
 import { pendingRecovery, RecoveryError } from './orbit/recovery.ts'
@@ -288,10 +290,25 @@ async function runQueuedTask(
   const checks = stopChecks.get(canvasId) ?? new Set()
   stopChecks.set(canvasId, checks.add(stopCheck))
   const trace = beginAttempt(target.provider, actor)
+  let recording: ReturnType<typeof beginReplay>
   /* set once the run has a state: what it tells Glassray on its way out, however it ends */
   let sendSignals = () => {}
   try {
     const tasks = await actions.tasks(canvasId)
+    const canvas = store.getCanvas(canvasId)
+    const request = cards[0] ?? tasks.find((task) => task.id === claimed[0]?.taskId)
+    const pageId = canvas && request && cardPageId(canvas, request)
+    const placement = comments[0] ? placementFor(comments[0], canvas) : pageId ? { pageId } : undefined
+    if (canvas)
+      recording = beginReplay(trace.id, payer, () => ({
+        canvas,
+        actor,
+        placement,
+        provider: target.provider,
+        presences: agentsInRoom(canvasId),
+        tasks: tasks.filter((t) => cards.some((c) => c.id === t.id) || claimed.some((f) => f.taskId === t.id)),
+        feedback: claimed,
+      }))
     const items: FeedbackItem[] = claimed.map((f) => ({
       from: f.from,
       text: f.text,
@@ -307,7 +324,6 @@ async function runQueuedTask(
         : { frameId: null },
     )
 
-    const canvas = store.getCanvas(canvasId)
     const sections: string[] = []
     const correction =
       items.length && signalsEnabled()
@@ -415,8 +431,6 @@ async function runQueuedTask(
       `[resident] run start attempt=${trace.id} canvas=${canvasId} agent=${role.name} model=${target.label}${target.userId ? ` on=${target.userId}` : ''} feedback=${claimed.length} comments=${comments.length} cards=${cards.length}`,
     )
     let closingText = ''
-    const request = cards[0] ?? tasks.find((task) => task.id === claimed[0]?.taskId)
-    const pageId = canvas && request && cardPageId(canvas, request)
     const runState = newRunState({
       trace,
       signal: abort.signal,
@@ -427,7 +441,7 @@ async function runQueuedTask(
         : {}),
       ...(target.userId ? { payerId: target.userId } : {}),
       ...(payer ? { requesterId: payer } : {}),
-      placement: comments[0] ? placementFor(comments[0], canvas) : pageId ? { pageId } : undefined,
+      placement,
       ...(signalsEnabled() && {
         signals: {
           feedbackCount: items.length,
@@ -722,7 +736,11 @@ async function runQueuedTask(
     if (checks.size === 0) stopChecks.delete(canvasId)
     clearInterval(heartbeat)
     /* clear the status — this completes the agent's task in the panel */
-    await actions.setAgentStatus(canvasId, actor, '', { frameId: null })
+    try {
+      await actions.setAgentStatus(canvasId, actor, '', { frameId: null })
+    } finally {
+      void recording?.close()
+    }
   }
   return 'ran'
 }

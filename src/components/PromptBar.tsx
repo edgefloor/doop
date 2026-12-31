@@ -227,7 +227,8 @@ function CanvasComposer({ canvasId, mobileChat }: PromptBarProps) {
   const setDraft = useStore((s) => s.setComposerDraft)
   /* this canvas's send only: another canvas's outcome is not ours to show */
   const send = useStore((s) => (s.composerSend?.canvasId === canvasId ? s.composerSend : null))
-  const busy = reply?.busy || send?.status === 'busy' || uploading || copying
+  const sending = reply?.busy || send?.status === 'busy'
+  const busy = sending || uploading || copying
   const sent = !reply && send?.status === 'sent'
   const sendError = send?.status === 'error' ? send.message : null
   const { allowance } = useAllowance()
@@ -719,15 +720,18 @@ function CanvasComposer({ canvasId, mobileChat }: PromptBarProps) {
                 }}
                 aria-label={t(reply ? 'panels.chatSendReply' : continuation ? 'panels.promptNew' : 'panels.promptSend')}
                 disabled={busy || unavailable || !text.trim()}
+                aria-busy={!!sending}
               >
                 <span className="truncate">
-                  {reply ? t('panels.chatSendReply') : continuation ? t('panels.promptNew') : ask}
+                  {sending
+                    ? t('shell.feedbackSending')
+                    : reply
+                      ? t('panels.chatSendReply')
+                      : continuation
+                        ? t('panels.promptNew')
+                        : ask}
                 </span>
-                {reply?.busy || send?.status === 'busy' ? (
-                  <span aria-hidden>…</span>
-                ) : (
-                  <ArrowUpIcon className="size-3.5" strokeWidth={1.6} />
-                )}
+                {!sending && <ArrowUpIcon className="size-3.5" strokeWidth={1.6} />}
               </Button>
             </span>
           </Tooltip>

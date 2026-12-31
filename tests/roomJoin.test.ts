@@ -236,12 +236,31 @@ it('shows only temporary loading text, before creation and on the next reserved 
     agentTouch(canvasId, actor, null, 'Working')
     const helper = 'store("helper", `<svg>Private'
     const first = begin(helper)
-    expect(presence().upcomingFrames).toMatchObject([{ label: 'Drawing illustrations…', x: 120, y: 120 }])
+    expect(presence().upcomingFrames).toBeUndefined()
+    expect(presence().status).toBe('Working')
     expect(store.getCanvas(canvasId)?.frames).toHaveLength(0)
     expect(guestPresence(presence())).not.toHaveProperty('upcomingFrames')
     first.dispose()
     expect(presence().upcomingFrames).toBeUndefined()
     expect(presence().status).toBe('Working')
+    const partial = begin('await tools.create_frame({width:402,height:8')
+    expect(presence().upcomingFrames).toBeUndefined()
+    partial.push('74,html:`<style>Private')
+    expect(presence().upcomingFrames).toMatchObject([{ width: 402, height: 874 }])
+    expect(guestPresence(presence())).not.toHaveProperty('upcomingFrames')
+    partial.dispose()
+    for (const source of [
+      'const css = `body { color: red }',
+      'await tools.create_frame({width:402,height:874,x:position,y:120})',
+      'await tools.create_frame({width:size,height:874})',
+      'await tools.create_frame(config)',
+      'await tools.create_frame({html:"",width:402,height:8',
+      'await tools.create_frame({...config,width:402,height:874,html:""})',
+    ]) {
+      const item = begin(source)
+      expect(presence().upcomingFrames).toBeUndefined()
+      item.dispose()
+    }
     const existing = actions.createFrame(canvasId, { name: 'Existing', html: '<main>Saved</main>' }, actor)!
     agentTouch(canvasId, actor, null, 'Working')
     const unplaced = begin(helper)
@@ -252,18 +271,18 @@ it('shows only temporary loading text, before creation and on the next reserved 
     expect(existing.html).toBe('<main>Saved</main>')
     edit.dispose()
     const creating = begin('await tools.create_frame({width:402,height:874,html:`<header>Private')
-    expect(presence().upcomingFrames).toMatchObject([{ label: 'Composing layout…', width: 402, height: 874 }])
+    expect(presence().upcomingFrames).toMatchObject([{ label: 'Creating a screen…', width: 402, height: 874 }])
     const frame = actions.createFrame(canvasId, { name: 'Draft', html: '' }, actor)!
     creating.dispose()
     const other = actions.createFrame(canvasId, { name: 'Next', html: '' }, actor)!
     agentTouch(canvasId, actor, null, 'Working')
     const stale = begin(helper)
-    expect(presence().loadingFrame).toEqual({ frameId: frame.id, label: 'Drawing illustrations…' })
+    expect(presence().loadingFrame).toBeUndefined()
     expect(presence().activeFrameId).toBeNull()
     const current = begin('await tools.set_frame_html({frame_id:"' + other.id + '",html:`<main>Private')
     stale.dispose()
     expect(presence().activeFrameId).toBe(other.id)
-    expect(presence().loadingFrame).toEqual({ frameId: other.id, label: 'Composing layout…' })
+    expect(presence().loadingFrame).toEqual({ frameId: other.id, label: 'Designing “Next”…' })
     expect(store.getFrame(other.id)?.html).toBe('')
     broadcastAction(canvasId, {
       type: 'frame:updated',
@@ -289,7 +308,7 @@ it('shows only temporary loading text, before creation and on the next reserved 
 })
 
 it('replaces only the matching proposed box as creations commit and releases the rest on cancellation', async () => {
-  const { canvasId, join, ws } = visitor()
+  const { canvasId, join, ws, messages } = visitor()
   const actor = actions.resolveActor({ name: 'Artist', kind: 'agent', agentKey: 'batch-artist' })
   const { draftProgress } = await import('../server/resident/progress.ts')
   actions.wire(broadcastAction, agentTouch)
@@ -307,7 +326,7 @@ it('replaces only the matching proposed box as creations commit and releases the
     clock.mockReturnValue(Date.now() + 900)
     input.push('} const html = "<main>Private</main>"; await tools.')
     const boxes = presence().upcomingFrames!
-    expect(boxes).toEqual([{ ...initial[0], label: 'Composing layout…' }, ...initial.slice(1)])
+    expect(boxes).toEqual(initial)
     clock.mockRestore()
     expect(boxes.map((b) => [b.x, b.y])).toEqual([
       [120, 120],
@@ -321,6 +340,13 @@ it('replaces only the matching proposed box as creations commit and releases the
       { name: 'Two', x: 602, y: 120, width: 402, height: 874, html: '' },
       actor,
     )!
+    const creation = messages.findIndex((m) => m.type === 'frame:created' && m.frame.id === second.id)
+    expect(creation).toBeGreaterThan(0)
+    const reservation = messages
+      .slice(0, creation)
+      .reverse()
+      .find((m) => m.type === 'presence:join')
+    expect(reservation).toMatchObject({ presence: { draftFrameIds: [second.id], upcomingFrames: boxes } })
     expect(presence().draftFrameIds).toEqual([second.id])
     expect(presence().upcomingFrames).toEqual([boxes[0], boxes[2]])
     const first = actions.createFrame(

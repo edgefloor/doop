@@ -20,15 +20,9 @@ export function watchesDraft(tool: string) {
   return tool === 'code_mode' || writes.has(tool)
 }
 
-export const draftLabels = {
-  creating: 'Creating a screen',
-  illustration: 'Drawing illustrations',
-  styles: 'Preparing styles',
-  layout: 'Composing layout',
-  changes: 'Composing changes',
-}
+type DraftKind = 'creating' | 'illustration' | 'styles' | 'layout' | 'changes'
 
-function activity(text: string): keyof typeof draftLabels | undefined {
+function activity(text: string): DraftKind | undefined {
   // Look only in string tokens, including the open token at the stream edge.
   const svg = text.lastIndexOf('<svg')
   const css = text.lastIndexOf('<style')
@@ -42,7 +36,7 @@ function activity(text: string): keyof typeof draftLabels | undefined {
 type Value = Property['value']
 
 const MAX_UPCOMING = 32
-type Creation = { width?: number; height?: number; x?: number; y?: number; pageId?: string }
+type Creation = { unresolved?: true; width?: number; height?: number; x?: number; y?: number; pageId?: string }
 
 // Look only at expressions evaluated unconditionally. In particular a function
 // body isn't a call, and a string containing a program is still just data.
@@ -211,15 +205,16 @@ function write(
   const creating = name === 'create_frame' || name === 'workspace_create_frame'
   const args = call.arguments[0]
   if (args?.type !== 'ObjectExpression') {
-    // A runtime configuration still represents one call. Use default
-    // placement rather than guessing dimensions from its contents.
+    // A runtime configuration supplies a count but no reliable geometry.
     if (creating && args?.type !== 'SpreadElement') return { create: {} }
     return
   }
   const fields = new Map<string, Value>()
+  let spread = false
   for (const prop of args.properties) {
     if (prop.type !== 'Property' || prop.computed || prop.kind !== 'init') {
       if (!creating) return
+      spread = true
       fields.clear()
       continue
     }
@@ -236,12 +231,22 @@ function write(
   }
   if (creating) {
     const number = (key: string) => {
+      if (fields.get(key)?.end === length) return
       const n = literal(key)
       return typeof n === 'number' && Number.isFinite(n) ? n : undefined
     }
     const page = literal('pageId')
+    const html = fields.get('html')
+    // Synthetic closing braces can turn a partial number into a valid
+    // dimension. Wait for content or a real closing brace before placement.
+    const unresolved =
+      spread ||
+      (args.end > length && (!html || html.end <= length)) ||
+      (fields.has('pageId') && typeof page !== 'string') ||
+      ((fields.has('x') || fields.has('y')) && (number('x') === undefined || number('y') === undefined))
     return {
       create: {
+        ...(unresolved ? { unresolved: true as const } : {}),
         width: number('width'),
         height: number('height'),
         x: number('x'),
@@ -257,7 +262,7 @@ function write(
 export function inspectDraft(tool: string, input: string) {
   if (!watchesDraft(tool)) return
   const source = tool === 'code_mode' ? input : 'await tools.' + tool + '(' + input
-  let kind: keyof typeof draftLabels | undefined
+  let kind: DraftKind | undefined
   // Acorn appends fully parsed statements even when the next statement is
   // cut in two by the stream. Keep those writes until the next sample.
   let program: Program = { type: 'Program', start: 0, end: source.length, body: [], sourceType: 'module' }

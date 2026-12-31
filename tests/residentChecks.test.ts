@@ -207,7 +207,7 @@ it('returns usable frame IDs to scripts, with separate review notices and no ext
   expect(notices).toContain(STILL_TO_CHECK)
   expect(store.getFrame(result)?.html).toContain('Revision from script')
   const steps = touch.mock.calls.filter((args) => args[3]).map((args) => args.slice(2, 4))
-  expect(steps).toContainEqual([undefined, 'Building a new frame…'])
+  expect(steps).toContainEqual([undefined, 'Creating a screen…'])
   expect(steps).toContainEqual([result, 'Editing “Script”…'])
   expect(state.verifiedFrames.has(result)).toBe(false)
   expect(mode.tools.map((t) => t.name)).toEqual(tools.map((t) => t.name))
@@ -666,13 +666,10 @@ it('shows live progress before the first tool, during drafting and at inspection
   expect(card.failureReason).toBeUndefined()
   const activity = touch.mock.calls.filter((args) => args[3] !== undefined).map((args) => args.slice(2, 4))
   expect(activity[0]).toEqual([null, 'Reading the brief…'])
-  expect(activity).toContainEqual([undefined, 'Writing a script…'])
-  expect(activity).toContainEqual([undefined, 'Writing a script · 4.1 KB'])
-  expect(activity).toContainEqual([undefined, 'Drawing illustrations…'])
-  expect(activity).not.toContainEqual([undefined, 'Writing a script · 5.4 KB'])
+  expect(JSON.stringify(activity)).not.toMatch(/script|KB|Drawing illustrations/i)
   expect(JSON.stringify([touch.mock.calls, card])).not.toContain('private-scratch')
   expect(card.orbitActivity?.some((step) => step.text.includes('4.1 KB'))).toBe(false)
-  expect(activity).toContainEqual([undefined, 'Composing changes…'])
+  expect(activity).toContainEqual([undefined, 'Updating the design…'])
   expect(activity).toContainEqual([notesId, 'Checking “Notes”…'])
   expect(activity).toContainEqual([null, null])
   expect((await actions.tasks(canvasId)).filter((task) => !task.queuedBy).map((task) => task.status)).toEqual([
@@ -728,6 +725,14 @@ it('reports pending screens for local scripts without assigning a cursor or expo
   const { recentAttempts } = await import('../server/orbit/diagnostics.ts')
   const touch = vi.fn()
   actions.wire(() => {}, touch)
+  const { recordRun, flushReplays } = await import('../server/orbit/replay.ts')
+  const recordings = await import('../server/orbit/replayStore.ts')
+  const log: { kind: string; data: { id: string; input: { code: string }; source: string; delta: string } }[] = []
+  vi.spyOn(recordings, 'beginReplay').mockImplementation((attempt, userId, context) =>
+    recordRun(attempt, { ...context(), userId }, async (_, batch) => {
+      log.push(...JSON.parse(batch))
+    }),
+  )
   const scripts = [
     `const ids = []
      for (const name of ["One","Two","Three"]) {
@@ -743,6 +748,7 @@ it('reports pending screens for local scripts without assigning a cursor or expo
      for (const frame_id of ids.slice(1)) await tools.set_frame_html({frame_id,html:load("body")})
      for (const frame_id of ids) await tools.screenshot_frame({frame_id})`,
   ]
+  const original = [...scripts]
   const card = await runCard(
     {
       provider: 'chatgpt',
@@ -761,7 +767,7 @@ it('reports pending screens for local scripts without assigning a cursor or expo
           observer.push(code.slice(0, start))
           observer.push(code.slice(start, end))
           expect(touch.mock.calls.at(-1)?.[5]?.upcoming).toHaveLength(3)
-          expect(touch.mock.calls.some((args) => args[5]?.created)).toBe(false)
+          expect(touch.mock.calls.some((args) => args[5]?.reserve)).toBe(false)
           observer.push(code.slice(end))
         }
         const script = call('code_mode', { code })
@@ -772,14 +778,25 @@ it('reports pending screens for local scripts without assigning a cursor or expo
     },
     { status: 'Build three gift box screens' },
   )
+  await flushReplays()
+  expect(log.filter((e) => e.kind === 'call').map((e) => e.data.input.code)).toEqual(original)
+  expect(
+    log
+      .filter((e) => e.kind === 'delta')
+      .map((e) => e.data.delta)
+      .join(''),
+  ).toBe(original[0])
+  expect(log.filter((e) => e.kind === 'execute' && e.data.source === 'script')).toHaveLength(9)
+  expect(log.find((e) => e.kind === 'dispose')?.data).toMatchObject({
+    callId: log.find((e) => e.kind === 'call')?.data.id,
+  })
+  expect(log.filter((e) => e.kind === 'result')).toHaveLength(6)
+  expect(log.at(-1)?.kind).toBe('end')
   expect(card.failureReason).toBeUndefined()
   const activity = touch.mock.calls.map((args) => args.slice(2, 4))
   expect(touch.mock.calls.some((args) => args[5]?.upcoming?.length === 3)).toBe(true)
-  expect(activity).toContainEqual([undefined, '3 screens pending · Writing a script…'])
-  expect(activity).toContainEqual([undefined, '2 screens pending · Writing a script…'])
-  expect(activity.filter(([, status]) => status?.includes('Script finished'))).toEqual(
-    Array(3).fill([undefined, '3 screens pending · Script finished']),
-  )
+  expect(activity).toContainEqual([undefined, 'Creating 3 screens…'])
+  expect(JSON.stringify(activity)).not.toMatch(/script|KB|No tools called/i)
   const events = recentAttempts()[0]!.events
   expect(events.some((e) => e.toolMode === 'code_mode_only')).toBe(true)
   expect(events.filter((e) => e.phase === 'cell').map((e) => [e.nestedCalls, e.emptyFrames])).toEqual([

@@ -48,6 +48,7 @@ import { ElementPanel } from '../components/ElementPanel'
 import { ActivityPanel } from '../components/ActivityPanel'
 import { ConnectModal } from '../components/ConnectModal'
 import { LimitWall } from '../components/TeamAllowance'
+import { AgentProgress } from '../components/AgentProgress'
 import { WorkingNow } from '../components/WorkingNow'
 import { MobilePanelTabs, SideRail } from '../components/SideRail'
 import { LayersPanel, LayersRailToggle } from '../components/LayersPanel'
@@ -244,13 +245,7 @@ const STARTER_HTML = `<!doctype html>
 </body>
 </html>`
 
-export function CanvasPage({
-  canvasId,
-  userId,
-  guest = false,
-  onSignUp,
-  onSignIn,
-}: {
+type CanvasPageProps = {
   canvasId: string
   userId?: string
   /** a signed-out visitor on a link-shared canvas: view only, no account
@@ -258,7 +253,17 @@ export function CanvasPage({
   guest?: boolean
   onSignUp?: () => void
   onSignIn?: () => void
-}) {
+}
+
+export function CanvasPage(props: CanvasPageProps) {
+  return (
+    <AgentProgress>
+      <Editor {...props} />
+    </AgentProgress>
+  )
+}
+
+function Editor({ canvasId, userId, guest = false, onSignUp, onSignIn }: CanvasPageProps) {
   const t = useT()
   /* what the page reads of the canvas: never the whole object, which a drag
      replaces on every step (CODESTYLE, React and the store) */
@@ -304,6 +309,7 @@ export function CanvasPage({
      gets the whole panel, a viewer or commenter its Comments tab alone
      (ActivityPanel). A guest has no panel at all. Layers starts as last chosen,
      or closed in a narrow window, and again each time the layout changes. */
+  const workInBar = !isPhone && viewportWidth >= 1180
   const agentsOpen = useStore((s) => s.agentsOpen) && !guest
   const setAgentsOpen = useStore((s) => s.setAgentsOpen)
   useLayoutEffect(() => {
@@ -898,7 +904,12 @@ export function CanvasPage({
           {editorReady && <LessonPanel canvasId={canvasId} hidden={uiHidden} onConnect={openConnect} />}
         </div>
         <div className="@container/presence flex min-w-24 flex-1 justify-center max-sm:hidden">
-          <LivePresence me={guest ? null : meFace} others={others} onRenameSelf={() => setRenaming(true)} />
+          <LivePresence
+            showWork={workInBar}
+            me={guest ? null : meFace}
+            others={others}
+            onRenameSelf={() => setRenaming(true)}
+          />
         </div>
         {isWide ? (
           <div className="ml-auto flex flex-none items-center gap-2">
@@ -1069,9 +1080,9 @@ export function CanvasPage({
               )}
               {/* The presence pill carries these statuses above 1180px. Below it,
                   allow a memory notification and live work to share one column. */}
-              {!isPhone && viewportWidth < 1180 && <WorkingNow />}
+              {!isPhone && !workInBar && <WorkingNow />}
             </div>
-            {isPhone && <WorkingNow />}
+            {isPhone && !agentsOpen && <WorkingNow />}
             {!isPhone && !readOnly && (
               <ErrorBoundary>
                 <Onboarding

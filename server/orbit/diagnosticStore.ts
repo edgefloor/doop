@@ -1,3 +1,4 @@
+import { pruneReplays } from './replayStore.ts'
 import { desc, gt, lt, or, sql } from 'drizzle-orm'
 import { db } from '../db/index.ts'
 import { orbitDiagnostics as table } from '../db/schema.ts'
@@ -52,6 +53,7 @@ export function flushDiagnostics() {
               sql`${table.id} in (select id from ${table} order by started desc, id desc offset ${keepAttempts})`,
             ),
           )
+        if (now >= pruneAt) await pruneReplays(now)
         pruneAt = now + 3600000
       }
     })

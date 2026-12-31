@@ -63,10 +63,11 @@ export function toolStream<T>(
       try {
         const observer = options.observeToolInput?.(name, turn)
         if (!observer) return
+        let completedId: string | undefined
         const dispose = () => {
           if (!active.delete(dispose)) return
           try {
-            observer.dispose()
+            observer.dispose(completedId)
           } catch {
             /* advisory only */
           }
@@ -87,6 +88,7 @@ export function toolStream<T>(
           dispose(callId?: string) {
             if (ended) return
             ended = true
+            completedId = callId
             // Only a call admitted by onToolCall may keep its preview while
             // queued or executing. Never wait for an unconfirmed draft.
             const pending = callId && results.get(callId)

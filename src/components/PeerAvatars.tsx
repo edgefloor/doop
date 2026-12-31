@@ -1,5 +1,5 @@
 import { peerDisplayName } from '../lib/roleDisplayName'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import type { Presence } from '../../shared/types'
 import { isActiveAgent } from '../lib/agentActivity'
 import { useStore } from '../lib/store'
@@ -11,6 +11,7 @@ import { useT, type Translate } from '../lib/i18n'
 /** One face in the presence stack — the shared Avatar, under the name the
  *  canvas chrome has always called it. */
 export function PresenceFace(props: {
+  children?: ReactNode
   name: string
   image?: string
   color: string
@@ -30,13 +31,18 @@ export function PresenceFace(props: {
  *  person is followed by their camera; an agent to the frame it works on, and
  *  on through its idle spells (FollowFrame keeps it named while it is out of
  *  the stack). The stack is a fixed roster — working agents glaze in place. */
-export function PeerAvatars({ others }: { others: Presence[] }) {
+export function PeerAvatars({ others, speaker, mark }: { others: Presence[]; speaker?: Presence; mark?: ReactNode }) {
   /* the second, third… active agent offsets its sweep so they alternate */
   const glazeOrder = new Map(others.filter(isActiveAgent).map((p, index) => [p.clientId, index]))
   return (
     <>
       {others.map((p) => (
-        <FollowAvatar key={p.clientId} presence={p} glazeDelay={((glazeOrder.get(p.clientId) ?? 0) % 2) * 1.3} />
+        <FollowAvatar
+          key={p.clientId}
+          presence={p}
+          mark={speaker?.clientId === p.clientId ? mark : undefined}
+          glazeDelay={((glazeOrder.get(p.clientId) ?? 0) % 2) * 1.3}
+        />
       ))}
     </>
   )
@@ -56,7 +62,7 @@ function presenceLabel(p: Presence, t: Translate) {
   return `${peerDisplayName(p)}${p.kind === 'agent' ? ` (${agent})` : ''}${p.status ? ` — ${p.status}` : ''}`
 }
 
-function FollowAvatar({ presence: p, glazeDelay }: { presence: Presence; glazeDelay: number }) {
+function FollowAvatar({ presence: p, glazeDelay, mark }: { presence: Presence; glazeDelay: number; mark?: ReactNode }) {
   const t = useT()
   const followed = useStore((s) => s.following === p.clientId)
   const setFollowing = useStore((s) => s.setFollowing)
@@ -82,11 +88,13 @@ function FollowAvatar({ presence: p, glazeDelay }: { presence: Presence; glazeDe
         color={p.color}
         kind={p.kind}
         brand={p.brand}
-        glaze={active}
+        glaze={active && !mark}
         glazeDelay={glazeDelay}
         /* a halo in their color marks who we are following */
         style={followed ? { boxShadow: `0 0 0 2px var(--surface), 0 0 0 3.5px ${p.color}` } : undefined}
-      />
+      >
+        {mark}
+      </PresenceFace>
     </Pressable>
   )
 }

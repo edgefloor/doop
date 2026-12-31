@@ -4,7 +4,7 @@ import type { Frame, Presence, StreamActor, UpcomingFrame } from '../../shared/t
 import { farOffscreen } from '../hooks/use-parked-frames'
 import { useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
-import { onFramePaint } from '../lib/frameDelivery'
+import { onAgentFrameCreated, onFramePaint } from '../lib/frameDelivery'
 
 // A presence can reserve many frames but still has only one cursor. A missing
 // document on a lazily loaded page is never sufficient evidence of a draft.
@@ -31,7 +31,7 @@ function loadingFrames(presences: Record<string, Presence>, pageId: string | nul
     const loading = p.loadingFrame
     const target = loading?.frameId ?? p.draftFrameIds?.[0]
     for (const id of p.draftFrameIds ?? []) {
-      labels.set(id, id === target ? (loading?.label ?? 'Preparing…') : 'Queued')
+      labels.set(id, id === target ? (loading?.label ?? 'Designing…') : 'Queued')
     }
     p.upcomingFrames?.forEach((box, i) => {
       if (box.pageId === pageId) labels.set('upcoming:' + p.clientId + ':' + i, box)
@@ -49,10 +49,15 @@ function caption(ctx: CanvasRenderingContext2D, label: string, width: number, he
   ctx.textBaseline = 'middle'
   ctx.fillStyle = label === 'Queued' ? '#e2dff4' : '#fff'
   const limit = width - 12
-  const lines = ctx.measureText(label).width <= limit ? [label] : label.split(' ')
+  const lines: string[] = []
+  for (const word of label.split(' ')) {
+    const last = lines.at(-1)
+    if (last && ctx.measureText(last + ' ' + word).width <= limit) lines[lines.length - 1] = last + ' ' + word
+    else lines.push(word)
+  }
   const step = size * 1.35
-  if (lines.length * step > height || lines.some((line) => ctx.measureText(line).width > limit)) {
-    const verb = lines[0]!.replace(/…$/, '') + '…'
+  if (lines.length > 3 || lines.length * step > height || lines.some((line) => ctx.measureText(line).width > limit)) {
+    const verb = label.split(' ')[0]!.replace(/…$/, '') + '…'
     const short = [verb, 'Loading…', '…'].find((text) => ctx.measureText(text).width <= limit)
     if (short) ctx.fillText(short, 0, 0)
     return
@@ -106,12 +111,14 @@ export function AgentDrafts({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const layer = useRef<ReturnType<typeof draftLayer>>(undefined)
+  const arriving = useRef(new Set<string>())
+  useLayoutEffect(() => onAgentFrameCreated((id) => arriving.current.add(id)), [])
   const streams = useStore((s) => s.streams)
   const labels = useStore(useShallow((s) => loadingFrames(s.presences, s.activePageId)))
   useLayoutEffect(() => {
     const el = canvas.current
     const host = stage.current
-    if (!el || !host || (!labels.size && !layer.current)) return
+    if (!el || !host || (!labels.size && !arriving.current.size && !layer.current)) return
     if (!layer.current) {
       const ctx = el.getContext('2d')
       if (!ctx) return
@@ -119,7 +126,8 @@ export function AgentDrafts({
         layer.current = undefined
       })
     }
-    layer.current.update(frames, ids, streams, labels)
+    layer.current.update(frames, ids, streams, labels, arriving.current)
+    arriving.current.clear()
   }, [stage, ids, frames, streams, labels])
   useLayoutEffect(() => () => layer.current?.dispose(), [])
   return (
@@ -185,6 +193,7 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
     ctx.setTransform(el.width / w, 0, 0, el.height / h, 0, 0)
     const { silk, shade } = field(ctx, w, h, reduced ? 1 : time / 1000)
     let painted = false
+    let animating = fading
     for (const { id, cx, cy, fw, fh, angle } of visible) {
       const d = active.get(id)
       if (!d && !painted) continue
@@ -199,34 +208,32 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
       // Fill in stage coordinates so the wave is shared across screens.
       ctx.save()
       if (d.ready !== undefined) ctx.globalAlpha = Math.max(0, 1 - (time - d.ready) / FADE_MS)
-      ctx.fillStyle = d.label === 'Queued' ? '#373648' : silk
+      const queued = d.label === 'Queued'
+      ctx.fillStyle = queued ? '#373648' : silk
       ctx.fill()
+      ctx.strokeStyle = '#c9bcff66'
+      ctx.lineWidth = 1
+      ctx.stroke()
       ctx.globalCompositeOperation = 'source-atop'
+      if (!queued) {
+        animating = true
+        ctx.fillStyle = shade
+        ctx.fill()
+      }
+      // Anchor both the dot pattern and the text to the screen itself.
+      ctx.translate(cx, cy)
+      if (angle) ctx.rotate(angle)
       if (mask) {
         ctx.fillStyle = mask
         ctx.fill()
       }
-      ctx.fillStyle = shade
-      ctx.fill()
-      if (angle) {
-        ctx.translate(cx, cy)
-        ctx.rotate(angle)
-        caption(ctx, d.label, fw, fh)
-      } else {
-        // Keep a tall screen's message in the part the viewer can see.
-        const left = Math.max(0, cx - fw / 2),
-          right = Math.min(w, cx + fw / 2)
-        const top = Math.max(0, cy - fh / 2),
-          bottom = Math.min(h, cy + fh / 2)
-        ctx.translate((left + right) / 2, (top + bottom) / 2)
-        caption(ctx, d.label, right - left, bottom - top)
-      }
+      caption(ctx, d.label, fw, fh)
       ctx.restore()
       painted = true
     }
-    if (!painted && !fading) return
+    if (!animating || reduced) return
     last = time
-    if (!reduced) raf = requestAnimationFrame(tick)
+    raf = requestAnimationFrame(tick)
   }
   function tick(time: number) {
     if (time - last < 40) raf = requestAnimationFrame(tick)
@@ -301,6 +308,7 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
     ids: ReadonlySet<string>,
     streams: Record<string, StreamActor>,
     labels: ReadonlyMap<string, string | UpcomingFrame>,
+    created: ReadonlySet<string>,
   ) {
     frames = next
     const pending = useStore.getState().pendingFrames
@@ -316,6 +324,7 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
     for (const f of frames) {
       if (f.hidden) continue
       const label = labels.get(f.id)
+      if (created.has(f.id) && (f.html || pending[f.id])) active.set(f.id, { label: 'Loading…' })
       if (ids.has(f.id) && !f.html && typeof label === 'string') active.set(f.id, { label })
       const draft = active.get(f.id)
       if (!draft || (!ids.has(f.id) && !f.html && !pending[f.id])) continue

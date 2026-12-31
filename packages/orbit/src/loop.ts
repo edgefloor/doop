@@ -135,6 +135,8 @@ export interface AgentOptions<T = string> {
   steering?: { readonly signal: AbortSignal; drain(): Promise<string[]>; seal(): void }
   /** Persist admission before dispatch. Includes all accepted calls in this response. */
   beforeTools?(calls: Call[]): void | Promise<void>
+  /** Settled model-visible results, including cells, unknown and skipped calls. */
+  onToolResult?(call: Call, result: ToolOutput<T>): void
   /** Defer requests whose host policy needs the entire batch. */
   bufferTools?: boolean
   beforeModel?(history: History<T>, turns: number): Promise<void>
@@ -352,6 +354,8 @@ async function runLoop<T>(
     }
   }
   function record(content: Block[], calls: Call[], results: ToolOutput<T>[]) {
+    const report = options.onToolResult
+    if (report) calls.forEach((call, i) => report(call, results[i]!))
     messages.push(
       { role: 'assistant', content },
       {

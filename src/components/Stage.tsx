@@ -271,6 +271,7 @@ export function Stage({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const isPhone = useCanvasLayout() === 'phone'
+  const chatCoversStage = useStore((s) => isPhone && s.agentsOpen)
   // Desktop margins would take nearly half the width of a small phone.
   const fitPadding = isPhone ? 24 : undefined
   /* read by the fit callbacks, which outlive a render */
@@ -1298,7 +1299,7 @@ export function Stage({
               }}
             />
           </div>
-          {!pageLoading && <EmptyPageActivity insets={insets} paper={paper} />}
+          {!pageLoading && !chatCoversStage && <EmptyPageActivity insets={insets} paper={paper} />}
           {showRulers && <Rulers stage={ref} />}
         </div>
       </ContextMenuArea>

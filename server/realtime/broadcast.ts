@@ -1,3 +1,4 @@
+import { recordBroadcast } from '../orbit/replay.ts'
 import { frameDelivery } from '../orbit/diagnostics.ts'
 import { WebSocket } from 'ws'
 import { withWireComponents } from '../../shared/components.ts'
@@ -49,6 +50,7 @@ function forGuest(msg: ServerMessage): ServerMessage | null {
 }
 
 export function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: string) {
+  recordBroadcast(canvasId, msg)
   /* composed once for the connections that cannot compose, however many they are */
   let legacy: LegacyFrame | undefined
   const composed = (frame: WireFrame) => (legacy ??= legacyFrameOf(canvasId, frame))

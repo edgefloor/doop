@@ -13,6 +13,7 @@ export function AgentIcon({
   name,
   brand,
   size = 13,
+  active = false,
   color,
 }: {
   name: string
@@ -20,6 +21,7 @@ export function AgentIcon({
    *  presence of an agent by this name on the open canvas is asked, then the name */
   brand?: AgentBrand
   size?: number
+  active?: boolean
   color?: string
 }) {
   const present = useStore((s) => {
@@ -28,7 +30,7 @@ export function AgentIcon({
     return undefined
   })
   const shown = brand ?? present ?? agentBrandOf(name)
-  if (!shown && agentDisplayName(name) === 'Orbit') return <OrbitMark size={size} color={color} />
+  if (!shown && agentDisplayName(name) === 'Orbit') return <OrbitMark size={size} color={color} active={active} />
   /* Anything else is a Tondo agent (the built-in roles, or an unknown MCP
      client) and wears the brand's own mark, as on the marketing site. */
   if (!shown) return <TondoMark size={size} color={color} />

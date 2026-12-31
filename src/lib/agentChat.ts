@@ -1,6 +1,6 @@
 import { isChatCard } from './agentActivity'
 import { taskAgentKey } from '../../shared/agentIdentity'
-import { DEFAULT_ROLE_NAME } from '../../shared/agents'
+import { DEFAULT_ROLE_NAME, roleById, AGENT_ROLES } from '../../shared/agents'
 import { harnessName, type RunnerPick } from '../../shared/agentRunner'
 import type { AgentTask, OrbitReview, TaskFeedback } from '../../shared/types'
 
@@ -27,6 +27,7 @@ export interface ChatTurn {
   text: string
   /** the agent that answered or is answering; empty while nobody has it */
   agentName: string
+  queuedFor?: string
   /** Presence identity before the role is relabelled for display. */
   agentKey?: string
   reply?: string
@@ -85,6 +86,7 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
     if (!isChatCard(task)) continue
     const mine = !!userId && task.queuedByUserId === userId
     const canReply = mine && !!task.endedAt && !task.failedAt
+    const requested = !task.agentName && roleById(task.pipeline?.[task.stage ?? 0], AGENT_ROLES)
     const card: ChatTurn = {
       id: task.id,
       card: task,
@@ -99,6 +101,7 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       mine,
       text: task.status,
       agentName: speaker(task.agentName, task.runner),
+      ...(requested && { queuedFor: speaker(requested.name, task.runner) }),
       agentKey: taskAgentKey(task),
       claimedAt: task.claimedAt,
       ...outcome(task.endedAt, task),
@@ -125,6 +128,7 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
       mine,
       text: fb.text,
       agentName: speaker(fb.claimedBy ?? '', fb.runner),
+      ...(!fb.claimedBy && fb.targetAgent && { queuedFor: speaker(fb.targetAgent, fb.runner) }),
       // The feedback's agentKey belongs to the original author. Its
       // resident claimant can be a different role.
       agentKey: fb.claimedBy,

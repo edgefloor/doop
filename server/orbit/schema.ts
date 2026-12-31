@@ -1,4 +1,4 @@
-import { bigint, index, pgTable, text, type AnyPgColumn } from 'drizzle-orm/pg-core'
+import { bigint, index, integer, primaryKey, pgTable, text, type AnyPgColumn } from 'drizzle-orm/pg-core'
 
 /** Bind to the core tables without importing the schema that exports these tables. */
 export function orbitTables(canvas: AnyPgColumn, workspace: AnyPgColumn) {
@@ -34,5 +34,22 @@ export function orbitTables(canvas: AnyPgColumn, workspace: AnyPgColumn) {
     provider: text('provider').notNull(),
     events: text('events').notNull(),
   })
-  return { projectInstructions, organizationInstructions, orbitSessions, orbitDiagnostics }
+  const orbitReplays = pgTable(
+    'orbit_replays',
+    {
+      attempt: text('attempt').notNull(),
+      part: integer('part').notNull(),
+      canvasId: text('canvas_id')
+        .notNull()
+        .references(() => canvas, { onDelete: 'cascade' }),
+      started: bigint('started', { mode: 'number' }).notNull(),
+      payload: text('payload').notNull(),
+    },
+    (t) => [
+      primaryKey({ columns: [t.attempt, t.part] }),
+      index('orbit_replays_started').on(t.started),
+      index('orbit_replays_canvas').on(t.canvasId),
+    ],
+  )
+  return { orbitReplays, projectInstructions, organizationInstructions, orbitSessions, orbitDiagnostics }
 }

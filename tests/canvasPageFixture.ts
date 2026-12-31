@@ -2,7 +2,7 @@ import type { Page } from 'puppeteer-core'
 import type { WireComponentDef } from '../shared/components'
 import type { DesignToken } from '../shared/designTokens'
 import type { CanvasLibrary } from '../src/lib/api'
-import type { AgentTask, Canvas, CanvasPageInfo, Frame, Presence } from '../shared/types'
+import type { AgentTask, Canvas, CanvasPageInfo, Frame, Presence, TaskFeedback } from '../shared/types'
 import { fixtureUrl } from './browser'
 
 declare global {
@@ -18,6 +18,7 @@ declare global {
       setComponent: (component: WireComponentDef) => void
       /** the agents' tasks as the room's init would carry them */
       setConnected: (connected: boolean) => void
+      setFeedback: (items: TaskFeedback[]) => void
       setTasks: (tasks: AgentTask[]) => void
       join: (presence: Presence) => void
       leave: (clientId: string) => void

@@ -3,7 +3,7 @@ import { conversation } from './conversation.ts'
 import type { WorkspaceTools } from './workspace.ts'
 import { WorkspaceLost } from '../orbit/recovery.ts'
 import { narrateAgent } from '../actions/tasks.ts'
-import { broadcast } from '../actions/effects.ts'
+import { agentTouch, broadcast } from '../actions/effects.ts'
 import { trackActivity } from '../orbit/activity.ts'
 import { resolveThread } from './thread.ts'
 import { isManagedProvider } from '../../shared/agentRunner.ts'
@@ -67,8 +67,7 @@ export async function runHarnessTask(
   function waitForModel() {
     clearTimeout(waiting)
     waiting = setTimeout(() => {
-      if (!task.canceled() && !task.abort.signal.aborted)
-        narrateAgent(task.canvasId, task.actor, 'Waiting for the model…')
+      if (!task.canceled() && !task.abort.signal.aborted) agentTouch(task.canvasId, task.actor)
     }, 8000)
   }
   async function run(workspace?: WorkspaceTools) {
@@ -93,14 +92,16 @@ export async function runHarnessTask(
         const definition = definitions.get(block.name)
         const finish = definition && task.runState.trace?.tool(block, definition, 'harness')
         let failed = true
+        let output: unknown
         try {
           const isolated = workspace && workspace.tools.some((tool) => tool.name === block.name)
           const reply = isolated ? await workspace.execute(block, task.abort.signal) : await task.execute(block)
+          output = reply
           if (isolated) await workspace.checkpoint()
           failed = !!reply.is_error
           return reply
         } finally {
-          finish?.(failed, task.abort.signal.aborted)
+          finish?.(failed, task.abort.signal.aborted, output)
           waitForModel()
         }
       },
