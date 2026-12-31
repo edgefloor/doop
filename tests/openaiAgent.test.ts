@@ -695,6 +695,44 @@ describe('Codex-backend SSE stream', () => {
     expect(fromResponse(body).content).toEqual([{ type: 'text', text: 'Ready' }])
   })
 
+  it('routes input deltas by item and releases both completed and abandoned observers', async () => {
+    const seen: string[] = []
+    const exec = { type: 'custom_tool_call', id: 'one', name: 'exec', call_id: 'c' }
+    const events = [
+      { type: 'response.output_item.added', output_index: 0, item: exec },
+      {
+        type: 'response.output_item.added',
+        output_index: 1,
+        item: { type: 'function_call', name: 'set_frame_html', id: 'two' },
+      },
+      { type: 'response.custom_tool_call_input.delta', output_index: 0, item_id: 'one', delta: 'html' },
+      { type: 'response.custom_tool_call_input.delta', output_index: 0, item_id: 'two', delta: 'wrong' },
+      { type: 'response.reasoning_text.delta', output_index: 0, item_id: 'one', delta: 'private' },
+      { type: 'response.function_call_arguments.delta', output_index: 1, item_id: 'two', delta: 'section' },
+      { type: 'response.output_item.done', output_index: 0, item: { ...exec, status: 'completed', input: 'text(1)' } },
+      { type: 'response.custom_tool_call_input.delta', output_index: 0, delta: 'late' },
+      { type: 'response.failed', response: { error: { message: 'interrupted' } } },
+    ]
+    await expect(
+      _internal.readEventStream(
+        sse([events.map((e) => 'data: ' + JSON.stringify(e)).join('\n')]),
+        undefined,
+        undefined,
+        undefined,
+        () => seen.push('admitted'),
+        undefined,
+        (name) => ({ push: (delta) => seen.push(name + ' ' + delta), dispose: () => seen.push(name + ' closed') }),
+      ),
+    ).rejects.toThrow('interrupted')
+    expect(seen).toEqual([
+      'code_mode html',
+      'set_frame_html section',
+      'admitted',
+      'code_mode closed',
+      'set_frame_html closed',
+    ])
+  })
+
   it('reports cumulative exec bytes before dispatching only the completed script', async () => {
     const seen: unknown[] = []
     const item = { type: 'custom_tool_call', name: 'exec', call_id: 'c' }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { addAbortListener } from 'node:events'
+import type { ToolInputObserver } from '../../model/provider.ts'
 import type { StopReason } from '../../model/stream.ts'
 import type { TurnUsage } from '../../model/usage.ts'
 import type { ToolHistoryLimit } from './toolHistory.ts'
@@ -13,6 +14,7 @@ import { codeTool, type CodeMode, type ScopedCodeMode } from './code.ts'
 
 export { CellHostError } from './cells.ts'
 export { ModelStreamInterruptedError } from './retry.ts'
+export type { ToolInputObserver } from '../../model/provider.ts'
 export type { TurnUsage } from '../../model/usage.ts'
 export type { CodeMode, ScopedCodeMode } from './code.ts'
 
@@ -91,6 +93,8 @@ export interface AgentOptions<T = string> {
     /** Optional adapter signals. Report the cumulative byte count, never partial arguments. */
     onToolStart: (name: string) => void
     onToolProgress: (name: string, bytes: number) => void
+    /** Open once per item, push private deltas and dispose on completion or abandonment. */
+    observeToolInput?: (tool: string) => ToolInputObserver | undefined
     /** Call on a completed item only. Prefix includes the provider replay state. */
     onToolCall: (call: Call, prefix: Block[]) => void
   }): Promise<Turn>
@@ -121,6 +125,8 @@ export interface AgentOptions<T = string> {
     signal: AbortSignal,
     details: Pick<CompactionRequest<T>, 'reason' | 'tokens'>,
   ): Promise<string>
+  /** Opt-in private parser factory. Its output never enters history or public progress. */
+  observeToolInput?(tool: string, turn: number): ToolInputObserver | undefined
   onProgress?(event: OrbitProgress): void
   onCell?(event: CellObservation): void
   /** A provider explicitly rejected the request for exceeding its context window. */
@@ -402,7 +408,7 @@ async function runLoop<T>(
         generating = true
         response = await retryModelTurn(
           () =>
-            stream.sample(() =>
+            stream.sample((observeToolInput) =>
               options.model({
                 messages: [...input],
                 tools,
@@ -419,6 +425,8 @@ async function runLoop<T>(
                   if (!generation.aborted && Number.isSafeInteger(bytes) && bytes >= 0 && progressTools.has(tool))
                     options.onProgress?.({ phase: 'tool-input', turn, tool, bytes })
                 },
+                observeToolInput:
+                  observeToolInput && ((name) => (progressTools.has(name) ? observeToolInput(name, turn) : undefined)),
                 onToolCall: stream.onToolCall,
               }),
             ),

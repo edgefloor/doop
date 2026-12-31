@@ -1,3 +1,5 @@
+import { draftImage } from './draftImage.ts'
+import { draftLabels, inspectDraft, watchesDraft } from './draftInput.ts'
 import { readFocus } from '../agentFocus.ts'
 import { CANVAS_READS } from './toolReads.ts'
 import { narrateAgent } from '../actions.ts'
@@ -5,11 +7,10 @@ import { agentTouch } from '../actions/effects.ts'
 import { htmlLoaded, loadedHtmlLength } from '../frameHtml.ts'
 import { store } from '../store.ts'
 import type { Actor } from '../../shared/types.ts'
-import type { CellObservation, OrbitProgress } from '../../packages/orbit/index.ts'
+import type { CellObservation, OrbitProgress, ToolInputObserver } from '../../packages/orbit/index.ts'
 import { deliverableFrameIds, type RunState } from './runState.ts'
 
-// A draft is not executable. Never parse guesses about its target or show
-// arguments, scripts, paths or model reasoning in shared presence.
+// Fallback for providers without input deltas and for ambiguous scripts.
 const drafts: Record<string, string> = {
   web_search: 'Searching the web',
   discover_tools: 'Looking up tools',
@@ -55,6 +56,76 @@ export function reportCell(canvasId: string, actor: Actor, state: RunState, even
   )
 }
 
+// Keep input private and bounded. One item can own the cursor at a time.
+// A preview needs a literal target, an empty document and (in the room)
+// a reservation by this same agent. Existing artwork always stays visible.
+export function draftProgress(canvasId: string, actor: Actor, canceled: () => boolean, trace?: RunState['trace']) {
+  let current: symbol | undefined
+  let lastUpdate = 0
+  function observe(tool: string, turn?: number): ToolInputObserver | undefined {
+    if (!watchesDraft(tool)) return
+    const item = Symbol()
+    const reported = new Set<string>()
+    let source = ''
+    let next = 0
+    let preview: { frameId: string; svg: string } | undefined
+    let closed = false
+    function dispose() {
+      closed = true
+      source = ''
+      preview = undefined
+      if (current !== item) return
+      current = undefined
+      agentTouch(canvasId, actor, undefined, undefined, undefined, { release: item })
+    }
+    return {
+      dispose,
+      push(delta) {
+        if (closed) return
+        if (canceled()) return dispose()
+        if (source.length + delta.length > 49152) {
+          closed = true
+          source = ''
+          return
+        }
+        source += delta
+        const now = Date.now()
+        if (now < next) return
+        next = now + 800
+        const draft = inspectDraft(tool, source)
+        if (!draft) return
+        // A split escape or unfinished interpolation can make the latest
+        // sample unparseable. Retain the last good image for that item only.
+        const id = 'frameId' in draft ? draft.frameId : preview?.frameId
+        const target = id && store.getFrame(id)
+        const frame = target && target.canvasId === canvasId && !target.hidden ? target : undefined
+        if (!frame || !htmlLoaded(frame) || loadedHtmlLength(frame)) preview = undefined
+        else {
+          if (preview?.frameId !== frame.id) preview = undefined
+          if ('html' in draft && draft.html) {
+            const svg = draftImage(draft.html, frame.width, frame.height)
+            if (svg) preview = { frameId: frame.id, svg }
+          }
+        }
+        if (!reported.has(draft.kind)) {
+          reported.add(draft.kind)
+          trace?.record('draft-activity', { turn, draftKind: draft.kind })
+        }
+        current = item
+        lastUpdate = now
+        agentTouch(canvasId, actor, undefined, draftLabels[draft.kind] + '…', undefined, {
+          item,
+          frameId: frame?.id,
+          svg: preview?.svg,
+        })
+      },
+    }
+  }
+  // Fall back to the normal progress heartbeat if sampling stops, including
+  // when a long script outgrows the private parser's memory budget.
+  return { observe, active: () => current !== undefined && Date.now() - lastUpdate < 2000 }
+}
+
 // Refresh only the presence line. A long draft must not evict real actions
 // from the bounded run history with one entry per progress update.
 export function reportProgress(canvasId: string, actor: Actor, state: RunState, event: OrbitProgress) {
@@ -66,7 +137,7 @@ export function reportProgress(canvasId: string, actor: Actor, state: RunState, 
   if (event.phase === 'tool-draft') state.trace?.record('tool-draft', { turn, tool: name })
   if (!Object.hasOwn(drafts, name)) return
   const label = (name === 'code_mode' ? pending(emptyFrames(state)) : '') + drafts[name]
-  // Only an actual host call can bind an execution to a particular screen.
+  // Generic byte progress has no reliable target.
   if (event.phase === 'tool-draft') {
     narrateAgent(canvasId, actor, label + '…')
     return

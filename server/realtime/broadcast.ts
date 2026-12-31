@@ -33,7 +33,11 @@ const GUEST_HIDDEN: ReadonlySet<ServerMessage['type']> = new Set([
 
 /** A presence as a guest sees it: without the status line, which carries
  *  the same task summary GUEST_HIDDEN keeps from them. */
-export function guestPresence<P extends Presence>({ status: _status, ...presence }: P): Omit<P, 'status'> {
+export function guestPresence<P extends Presence>({
+  status: _status,
+  draftPreview: _preview,
+  ...presence
+}: P): Omit<P, 'status' | 'draftPreview'> {
   return presence
 }
 
@@ -43,17 +47,30 @@ function forGuest(msg: ServerMessage): ServerMessage | null {
   return msg.type === 'presence:join' ? { ...msg, presence: guestPresence(msg.presence) } : msg
 }
 
-export function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: string) {
+export function broadcast(
+  canvasId: string,
+  msg: ServerMessage,
+  excludeClientId?: string,
+  draftDelivery?: ReturnType<typeof frameDelivery>,
+) {
   /* composed once for the connections that cannot compose, however many they are */
   let legacy: LegacyFrame | undefined
   const composed = (frame: WireFrame) => (legacy ??= legacyFrameOf(canvasId, frame))
-  const delivery = msg.type === 'frame:created' || msg.type === 'frame:updated' ? frameDelivery(msg.actor) : undefined
+  const delivery =
+    msg.type === 'frame:created' || msg.type === 'frame:updated' ? frameDelivery(msg.actor) : draftDelivery
   for (const c of room(canvasId)) {
     if (excludeClientId && c.presence.clientId === excludeClientId) continue
     const shown = c.userId ? msg : forGuest(msg)
     if (!shown) continue
     const wire = forPages(c, shown, composed)
-    if (delivery && c.userId && !c.silent && (wire.type === 'frame:created' || wire.type === 'frame:updated'))
+    if (
+      delivery &&
+      c.userId &&
+      !c.silent &&
+      (wire.type === 'frame:created' ||
+        wire.type === 'frame:updated' ||
+        (wire.type === 'presence:join' && wire.presence.draftPreview))
+    )
       send(c.ws, { ...wire, receipt: delivery(c) })
     else send(c.ws, wire)
   }

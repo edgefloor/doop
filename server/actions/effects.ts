@@ -19,13 +19,15 @@ import { emitCanvasEvent } from '../events.ts'
 type Broadcast = (canvasId: string, msg: ServerMessage, excludeClientId?: string) => void
 /** An inspection can refine its own focus once layout has returned. */
 export type ReportPoint = (point: { x: number; y: number }) => void
+export type AgentDraft = { reserve: string } | { item: symbol; frameId?: string; svg?: string } | { release: symbol }
+
 type AgentTouch = (
   canvasId: string,
   agent: Pick<Actor, 'name' | 'owner' | 'brand' | 'agentKey'>,
   frameId?: string | null,
   status?: string | null,
   focus?: AgentFocus,
-  draftFrameId?: string,
+  draft?: AgentDraft,
 ) => void | ReportPoint
 
 let send: Broadcast = () => {}

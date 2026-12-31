@@ -14,6 +14,7 @@ import {
   type Part,
   type TurnBlock,
   type TurnRequest,
+  type ToolInputObserver,
   type TurnResult,
   type StopReason,
 } from '../packages/model/provider.ts'
@@ -317,6 +318,7 @@ export async function readEventStream(
   onToolProgress?: TurnRequest['onToolProgress'],
   onItem?: (items: Output) => void,
   onFirstItem?: () => void,
+  observeToolInput?: TurnRequest['observeToolInput'],
 ): Promise<ResponseBody> {
   if (!res.body) throw new ModelStreamInterruptedError('OpenAI returned no response body')
   const reader = res.body.getReader()
@@ -325,7 +327,16 @@ export async function readEventStream(
     idle = true
     void reader.cancel().catch(() => {})
   }, STREAM_IDLE_MS)
-  const drafts = new Map<number, { name: string; bytes: number; reportedAt: number }>()
+  const drafts = new Map<
+    number,
+    {
+      name: string
+      id?: string
+      bytes: number
+      reportedAt: number
+      observer?: ToolInputObserver
+    }
+  >()
   const decoder = new TextDecoder()
   let buffer = ''
   const streamed: NonNullable<ResponseBody['output']> = []
@@ -383,22 +394,32 @@ export async function readEventStream(
             : event.item?.type === 'function_call'
               ? event.item.name
               : undefined
-        if (onToolProgress && event.output_index !== undefined) {
+        if ((onToolProgress || observeToolInput) && event.output_index !== undefined) {
           const index = event.output_index
-          if (event.type === 'response.output_item.added' && name)
-            drafts.set(index, { name, bytes: 0, reportedAt: Date.now() })
-          if (event.type === 'response.output_item.done') drafts.delete(index)
+          if (event.type === 'response.output_item.added') {
+            drafts.get(index)?.observer?.dispose()
+            drafts.delete(index)
+            if (name)
+              drafts.set(index, {
+                name,
+                id: event.item?.id,
+                bytes: 0,
+                reportedAt: Date.now(),
+                observer: observeToolInput?.(name),
+              })
+          }
           if (
             (event.type === 'response.function_call_arguments.delta' ||
               event.type === 'response.custom_tool_call_input.delta') &&
             typeof event.delta === 'string'
           ) {
             const draft = drafts.get(index)
-            if (draft) {
+            if (draft && (!event.item_id || !draft.id || event.item_id === draft.id)) {
+              draft.observer?.push(event.delta)
               draft.bytes += Buffer.byteLength(event.delta)
               if (Date.now() - draft.reportedAt >= 2000) {
                 draft.reportedAt = Date.now()
-                onToolProgress(draft.name, draft.bytes)
+                onToolProgress?.(draft.name, draft.bytes)
               }
             }
           }
@@ -436,6 +457,12 @@ export async function readEventStream(
             )
           )
             onItem(streamed)
+          if (event.output_index !== undefined) {
+            const draft = drafts.get(event.output_index)
+            drafts.delete(event.output_index)
+            const completed = name === draft?.name && event.item.status === 'completed'
+            draft?.observer?.dispose(completed ? event.item.call_id : undefined)
+          }
         } else if (event.type === 'response.incomplete') final = { ...event.response, status: 'incomplete' }
         else if (event.type === 'response.completed') final = event.response
         else if (event.type === 'response.failed') failure = event.response?.error?.message || 'the response failed'
@@ -444,6 +471,7 @@ export async function readEventStream(
       }
     }
   } finally {
+    for (const draft of drafts.values()) draft.observer?.dispose()
     clearTimeout(watchdog)
     void reader.cancel().catch(() => {})
     reader.releaseLock()
@@ -628,6 +656,7 @@ export class ResponsesSession {
               }
             : undefined,
           req.onFirstItem,
+          compact ? undefined : req.observeToolInput,
         )
       : await res.json()
     if (!sse && req.onCommentary)

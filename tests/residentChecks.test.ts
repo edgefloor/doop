@@ -653,6 +653,10 @@ it('shows live progress before the first tool, during drafting and at inspection
       if (turn++ === 0) {
         req.onToolStart?.('code_mode')
         req.onToolProgress?.('code_mode', 4123)
+        const observer = req.observeToolInput?.('code_mode')
+        observer?.push('store("private-scratch", `<svg viewBox="0 0 8 8">')
+        req.onToolProgress?.('code_mode', 5391)
+        observer?.dispose()
         req.onToolStart?.('edit_frame_html')
         return Promise.resolve({ stop_reason: 'tool_use', content: [editNotes(), shot(notesId)] })
       }
@@ -664,6 +668,9 @@ it('shows live progress before the first tool, during drafting and at inspection
   expect(activity[0]).toEqual([null, 'Reading the brief…'])
   expect(activity).toContainEqual([undefined, 'Writing a script…'])
   expect(activity).toContainEqual([undefined, 'Writing a script · 4.1 KB'])
+  expect(activity).toContainEqual([undefined, 'Drawing illustrations…'])
+  expect(activity).not.toContainEqual([undefined, 'Writing a script · 5.4 KB'])
+  expect(JSON.stringify([touch.mock.calls, card])).not.toContain('private-scratch')
   expect(card.orbitActivity?.some((step) => step.text.includes('4.1 KB'))).toBe(false)
   expect(activity).toContainEqual([undefined, 'Composing changes…'])
   expect(activity).toContainEqual([notesId, 'Checking “Notes”…'])

@@ -215,3 +215,73 @@ it('reserves only committed blank agent frames across rejoin and releases each i
     )
   }
 })
+
+it('keeps script previews in the reserving presence and yields to committed room writes', async () => {
+  const { canvasId, join, ws, messages } = visitor()
+  const actor = actions.resolveActor({ name: 'Artist', kind: 'agent', agentKey: 'draft-artist' })
+  const { draftProgress } = await import('../server/resident/progress.ts')
+  const { guestPresence } = await import('../server/realtime/broadcast.ts')
+  actions.wire(broadcastAction, agentTouch)
+  try {
+    await join()
+    const frame = actions.createFrame(canvasId, { name: 'Draft', html: '' }, actor)!
+    const existing = actions.createFrame(canvasId, { name: 'Existing', html: '<main>Saved</main>' }, actor)!
+    const presence = () => agentsInRoom(canvasId).find((p) => p.agentKey === actor.agentKey)!
+    const { beginAttempt, acknowledgeRender, recentAttempts } = await import('../server/orbit/diagnostics.ts')
+    const trace = beginAttempt('chatgpt', actor)
+    const drafting = draftProgress(canvasId, actor, () => false, trace)
+    const begin = (id: string) => {
+      const item = drafting.observe('code_mode')!
+      item.push('await tools.set_frame_html({frame_id:"' + id + '",html:`<main>Draft text</main>')
+      return item
+    }
+    agentTouch(canvasId, actor, null, 'Working')
+    const first = begin(frame.id)
+    expect(presence().activeFrameId).toBe(frame.id)
+    expect(presence().draftPreview?.svg).toContain('Draft text')
+    expect(guestPresence(presence())).not.toHaveProperty('draftPreview')
+    const message = messages.at(-1)
+    if (message?.type !== 'presence:join' || !message.receipt) throw Error('missing preview receipt')
+    acknowledgeRender({}, message.receipt, 0)
+    const events = recentAttempts().find((a) => a.id === trace.id)!.events
+    expect(events.at(-1)?.phase).toBe('draft-sent')
+    acknowledgeRender(connectionFor(ws)!, message.receipt, 0)
+    expect(events.map((e) => e.phase)).toEqual(['started', 'draft-activity', 'draft-sent', 'draft-rendered'])
+    expect(JSON.stringify(events)).not.toContain('Draft text')
+    expect(JSON.stringify(events)).not.toContain(frame.id)
+    first.push('x'.repeat(50000))
+    expect(presence().draftPreview?.svg).toContain('Draft text')
+    expect(store.getFrame(frame.id)?.html).toBe('')
+    first.dispose()
+    expect(presence().status).toBe('Working')
+    expect(presence().activeFrameId).toBeNull()
+    expect(presence().draftPreview).toBeUndefined()
+    const edit = begin(existing.id)
+    expect(presence().draftPreview).toBeUndefined()
+    expect(existing.html).toBe('<main>Saved</main>')
+    edit.dispose()
+    const stale = begin(frame.id)
+    const current = begin(frame.id)
+    stale.dispose()
+    agentTouch(canvasId, actor, frame.id, 'Updating')
+    expect(presence().draftPreview).toBeDefined()
+    broadcastAction(canvasId, {
+      type: 'frame:updated',
+      frame: { ...frame, html: '<main>Saved by another editor</main>' },
+      actor,
+    })
+    expect(presence().draftPreview).toBeUndefined()
+    agentTouch(canvasId, actor, null, 'Reviewing')
+    current.dispose()
+    expect(presence().status).toBe('Reviewing')
+    expect(presence().activeFrameId).toBeNull()
+    begin(frame.id).dispose()
+    expect(presence().draftPreview).toBeUndefined()
+  } finally {
+    ws.close()
+    actions.wire(
+      () => {},
+      () => {},
+    )
+  }
+})

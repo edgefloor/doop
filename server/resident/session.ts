@@ -9,7 +9,7 @@ import type { AgentModel, AgentTurnRequest } from '../agentModel.ts'
 import { REDESIGN_RE } from './prompts.ts'
 import { prototypeEvidence, type RunState, websiteOf, uncheckedChanges, stillToCheckOn } from './runState.ts'
 import { LARGE_FRAME_HINT } from './frameHtml.ts'
-import { reportProgress, reportCell, modelWait } from './progress.ts'
+import { draftProgress, reportProgress, reportCell, modelWait } from './progress.ts'
 import { runOnHost } from '../orbit/hostAccess.ts'
 import type { WorkspaceTools } from './workspace.ts'
 import type { Thread } from './thread.ts'
@@ -241,6 +241,7 @@ async function driveSession(
       ]
     : []
   const contextWindow = capabilities?.contextWindow
+  const drafting = draftProgress(canvasId, actor, canceled, runState.trace)
   return runSession<Anthropic.ToolResultBlockParam['content']>({
     prompt: kickoff,
     resume: live?.saved?.history,
@@ -318,8 +319,10 @@ async function driveSession(
     deadline,
     signal: abort.signal,
     codeMode: registry.codeMode,
+    observeToolInput: drafting.observe,
     beforeTools: (calls) => live?.executing(calls),
     onProgress(event) {
+      if (event.phase === 'tool-input' && drafting.active()) return
       if (!abort.signal.aborted && !canceled()) reportProgress(canvasId, actor, runState, event)
     },
     onCell(event) {
@@ -336,6 +339,7 @@ async function driveSession(
       onToolCall,
       onToolStart,
       onToolProgress,
+      observeToolInput,
     }) => {
       if (canceled()) abort.abort()
       signal.throwIfAborted()
@@ -361,6 +365,7 @@ async function driveSession(
         return await runModel({
           modelInstructions,
           rawCode,
+          observeToolInput,
           context,
           onFirstItem: () => runState.trace?.record('model-first-item', { turn, durationMs: Date.now() - started }),
           onToolCall(call, prefix) {

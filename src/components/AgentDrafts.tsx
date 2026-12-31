@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import type { Frame, StreamActor } from '../../shared/types'
+import type { Frame, Presence, StreamActor } from '../../shared/types'
 import { farOffscreen } from '../hooks/use-parked-frames'
 import { useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
-import { onFramePaint } from '../lib/frameDelivery'
+import { onFramePaint, renderedDraft } from '../lib/frameDelivery'
 
 // A presence can reserve many frames but still has only one cursor. A missing
 // document on a lazily loaded page is never sufficient evidence of a draft.
@@ -21,7 +21,13 @@ export function useAgentDrafts() {
 
 const FADE_MS = 220
 const MAX_PIXELS = 1_000_000
-type Draft = { ready?: number; expires?: number }
+type Preview = NonNullable<Presence['draftPreview']>
+type Draft = {
+  ready?: number
+  expires?: number
+  source?: Preview
+  preview?: { source: Preview; image?: HTMLImageElement; ready?: boolean }
+}
 
 // One light field across every reservation. The dots are a small repeating
 // mask, independent of document resolution and the number of frames.
@@ -79,6 +85,15 @@ export function AgentDrafts({
   const canvas = useRef<HTMLCanvasElement>(null)
   const layer = useRef<ReturnType<typeof draftLayer>>(undefined)
   const streams = useStore((s) => s.streams)
+  const previews = useStore(
+    useShallow((s) =>
+      Object.values(s.presences).flatMap((p) =>
+        p.kind === 'agent' && p.draftPreview && p.draftFrameIds?.includes(p.draftPreview.frameId)
+          ? [p.draftPreview]
+          : [],
+      ),
+    ),
+  )
   useLayoutEffect(() => {
     const el = canvas.current
     const host = stage.current
@@ -90,8 +105,8 @@ export function AgentDrafts({
         layer.current = undefined
       })
     }
-    layer.current.update(frames, ids, streams)
-  }, [stage, ids, frames, streams])
+    layer.current.update(frames, ids, streams, previews)
+  }, [stage, ids, frames, streams, previews])
   useLayoutEffect(() => () => layer.current?.dispose(), [])
   return (
     <canvas
@@ -151,6 +166,7 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
     ctx.clearRect(0, 0, el.width, el.height)
     ctx.setTransform(el.width / w, 0, 0, el.height / h, 0, 0)
     let painted = false
+    let animated = false
     for (const { id, cx, cy, fw, fh, angle } of visible) {
       const d = active.get(id)
       if (!d && !painted) continue
@@ -163,13 +179,35 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
         ctx.fillStyle = '#fff'
         ctx.fillRect(-fw / 2, -fh / 2, fw, fh)
         painted = true
+        if (!d.preview?.image) animated = true
       }
       ctx.restore()
     }
     if (!painted && !fading) return
-    paint(ctx, mask, w, h, reduced ? 1 : time / 1000)
+    if (animated) paint(ctx, mask, w, h, reduced ? 1 : time / 1000)
+    // A data-URL SVG decoded as an image cannot run scripts, navigate or
+    // fetch external assets. Source-atop keeps the same occlusion and fade
+    // as the reservation, with no additional live documents.
+    for (const { id, cx, cy, fw, fh, angle } of visible) {
+      const displayed = active.get(id)?.preview
+      if (!displayed?.image) continue
+      ctx.save()
+      ctx.globalCompositeOperation = 'source-atop'
+      ctx.translate(cx, cy)
+      if (angle) ctx.rotate(angle)
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(-fw / 2, -fh / 2, fw, fh)
+      ctx.drawImage(displayed.image, -fw / 2, -fh / 2, fw, fh)
+      ctx.restore()
+      if (displayed.ready)
+        renderedDraft(
+          displayed.source,
+          el,
+          () => active.get(id)?.preview === displayed && visible.some((v) => v.id === id),
+        )
+    }
     last = time
-    if (!reduced) raf = requestAnimationFrame(tick)
+    if (!reduced && (animated || fading)) raf = requestAnimationFrame(tick)
   }
   function tick(time: number) {
     if (time - last < 40) raf = requestAnimationFrame(tick)
@@ -188,6 +226,8 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
       const draft = active.has(f.id)
       if (f.hidden || (!found && !draft) || farOffscreen(f, vp, { width: w, height: h }, 0, 0)) continue
       found ||= draft
+      const layer = active.get(f.id)
+      if (layer && !layer.expires) preview(f.id, layer, layer.source)
       const fw = f.width * zoom,
         fh = f.height * zoom
       visible.push({
@@ -239,13 +279,46 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
     el.style.width = el.style.height = '0px'
     done()
   }
-  function update(next: readonly Frame[], ids: ReadonlySet<string>, streams: Record<string, StreamActor>) {
+  function preview(id: string, draft: Draft, source?: Preview) {
+    const old = draft.preview
+    if (!source) {
+      delete draft.preview
+      return
+    }
+    if (old?.source === source) return
+    if (old?.ready && old.source.svg === source.svg) {
+      draft.preview = { ...old, source }
+      return
+    }
+    const current: NonNullable<Draft['preview']> = (draft.preview = { source, image: old?.image, ready: false })
+    const image = new Image()
+    image.onload = () => {
+      if (active.get(id)?.preview !== current) return
+      current.image = image
+      current.ready = true
+      draw()
+    }
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source.svg)
+  }
+
+  function update(
+    next: readonly Frame[],
+    ids: ReadonlySet<string>,
+    streams: Record<string, StreamActor>,
+    previews: Preview[],
+  ) {
     frames = next
     const pending = useStore.getState().pendingFrames
     const keep = new Set<string>()
     for (const f of frames) {
       if (f.hidden) continue
-      if (ids.has(f.id) && !f.html) active.set(f.id, {})
+      if (ids.has(f.id) && !f.html) {
+        if (!active.has(f.id)) active.set(f.id, {})
+        const draft = active.get(f.id)!
+        draft.expires = draft.ready = undefined
+        draft.source = previews.find((p) => p.frameId === f.id)
+        if (!draft.source) delete draft.preview
+      }
       const draft = active.get(f.id)
       if (!draft || (!ids.has(f.id) && !f.html && !pending[f.id])) continue
       // StagePreview waits for the stream to settle before it can request

@@ -1,3 +1,5 @@
+import { frameDelivery } from '../orbit/diagnostics.ts'
+import type { AgentDraft } from '../actions/effects.ts'
 import * as actions from '../actions.ts'
 import {
   colorFor,
@@ -31,6 +33,12 @@ interface AgentState {
   lastSeen: number
   lastMove: number
   latest: Destination
+  drafting?: {
+    item: symbol
+    previous: Destination
+    previousStatus: string
+    delivery?: ReturnType<typeof frameDelivery>
+  }
   timer?: NodeJS.Timeout
 }
 const agentPresences = new Map<string, Map<string, AgentState>>()
@@ -65,13 +73,14 @@ export function agentTouch(
   frameId?: string | null,
   status?: string | null,
   focus?: AgentFocus,
-  draftFrameId?: string,
+  draft?: AgentDraft,
 ) {
   const owner = agent.owner
   /* one presence per agent identity (shared/agentIdentity.ts), not per name:
      two agents both called "Claude" are two faces */
   const key = agentKeyOf(agent)
   let byKey = agentPresences.get(canvasId)
+  if (draft && 'release' in draft && byKey?.get(key)?.drafting?.item !== draft.release) return
   if (!byKey) agentPresences.set(canvasId, (byKey = new Map()))
   const destination = { frameId: frameId ?? null, focus }
   let state = byKey.get(key)
@@ -98,7 +107,38 @@ export function agentTouch(
      next tool call brings one, and viewers get the presence again */
   const learnedBrand = !isNew && !!agent.brand && p.brand !== agent.brand
   if (learnedBrand) p.brand = agent.brand
-  if (!isNew && frameId !== undefined) aim(canvasId, state, destination)
+  // Temporary focus belongs to a single input item. A real operation or a
+  // newer item wins even when an older stream is disposed out of order.
+  const before = p.draftPreview
+  if (state.drafting && !(draft && 'item' in draft)) {
+    // When a draft is abandoned, restore only the temporary label.
+    // A real operation or a user-visible status update takes precedence.
+    if (draft && 'release' in draft) status = state.drafting.previousStatus
+    else if (status !== undefined) state.drafting.previousStatus = status ?? ''
+  }
+  if (draft && 'item' in draft) {
+    const previous = state.drafting?.previous ?? state.latest
+    if (state.drafting?.item !== draft.item)
+      state.drafting = { item: draft.item, previous, previousStatus: state.drafting?.previousStatus ?? p.status ?? '' }
+    if (draft.frameId) aim(canvasId, state, { frameId: draft.frameId })
+    else aim(canvasId, state, previous)
+    if (draft.frameId && draft.svg && p.draftFrameIds?.includes(draft.frameId)) {
+      if (before?.frameId !== draft.frameId || before.svg !== draft.svg)
+        p.draftPreview = { frameId: draft.frameId, svg: draft.svg }
+    } else delete p.draftPreview
+  } else if (frameId !== undefined || status === null || (draft && 'release' in draft)) {
+    if (frameId !== undefined) {
+      if (!isNew) aim(canvasId, state, destination)
+    } else if (state.drafting) aim(canvasId, state, state.drafting.previous)
+    // An operation targeting the draft owns the cursor now. Keep its image
+    // until the room publishes the committed revision or the call fails.
+    if (state.drafting && status !== null && frameId && before?.frameId === frameId) {
+      state.drafting.previous = destination
+    } else {
+      delete state.drafting
+      delete p.draftPreview
+    }
+  }
   let statusChanged = false
   if (status !== undefined) {
     const next = status?.trim() || undefined
@@ -107,12 +147,19 @@ export function agentTouch(
       statusChanged = true
     }
   }
+  const draftFrameId = draft && 'reserve' in draft ? draft.reserve : undefined
   const reserved = draftFrameId && !p.draftFrameIds?.includes(draftFrameId)
   if (reserved) p.draftFrameIds = [...(p.draftFrameIds ?? []), draftFrameId]
   const finished = status === null && !!p.draftFrameIds
   if (finished) delete p.draftFrameIds
-  if (isNew || learnedBrand || reserved || finished) {
-    broadcast(canvasId, { type: 'presence:join', presence: p })
+  if (isNew || learnedBrand || reserved || finished || before !== p.draftPreview) {
+    // Measure the first visible preview per item, independent of committed
+    // frame receipts. Later refinements can acknowledge if the first was skipped.
+    const delivery =
+      state.drafting && p.draftPreview && before !== p.draftPreview
+        ? (state.drafting.delivery ??= frameDelivery(agent, 'draft'))
+        : undefined
+    broadcast(canvasId, { type: 'presence:join', presence: p }, undefined, delivery)
   } else if (statusChanged) {
     broadcast(canvasId, { type: 'status', clientId: p.clientId, status: p.status ?? null })
   }
@@ -141,6 +188,7 @@ export function broadcastAction(canvasId: string, message: ServerMessage, exclud
   for (const { presence } of agentPresences.get(canvasId)?.values() ?? []) {
     if (!presence.draftFrameIds?.includes(released)) continue
     if (message.type === 'frame:updated' && !loadedHtmlLength(message.frame as Frame)) continue
+    if (presence.draftPreview?.frameId === released) delete presence.draftPreview
     presence.draftFrameIds = presence.draftFrameIds.filter((id) => id !== released)
     if (!presence.draftFrameIds.length) delete presence.draftFrameIds
     broadcast(canvasId, { type: 'presence:join', presence })

@@ -20,7 +20,7 @@ import {
 } from './actorReads'
 import { canEditOpenCanvas, useStore } from './store'
 import { readCanvasLayout } from '../hooks/use-mobile'
-import { trackFrameDelivery } from './frameDelivery'
+import { trackDraftDelivery, trackFrameDelivery } from './frameDelivery'
 import { noteTheirSave } from './theirSaves'
 
 let views: ReturnType<typeof startViewportReads> | undefined
@@ -149,10 +149,14 @@ function open() {
     } catch {
       return
     }
-    if ((msg.type === 'frame:updated' || msg.type === 'frame:created') && msg.receipt)
-      trackFrameDelivery(msg.frame, msg.receipt, (reply) => {
-        if (socket === s) sendWs(reply)
-      })
+    if ('receipt' in msg && msg.receipt) {
+      const reply = (message: ClientMessage) => {
+        if (socket === s) sendWs(message)
+      }
+      if (msg.type === 'presence:join') {
+        if (msg.presence.draftPreview) trackDraftDelivery(msg.presence.draftPreview, msg.receipt, reply)
+      } else trackFrameDelivery(msg.frame, msg.receipt, reply)
+    }
     if (
       msg.type === 'frame:updated' &&
       msg.frame.html !== undefined &&

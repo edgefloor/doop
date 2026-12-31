@@ -1,4 +1,4 @@
-import type { ClientMessage, WireFrame } from '../../shared/types'
+import type { ClientMessage, Presence, WireFrame } from '../../shared/types'
 
 type Revision = Pick<WireFrame, 'id' | 'updatedAt' | 'rendered'>
 const paintListeners = new Set<(frame: Revision) => void>()
@@ -43,19 +43,44 @@ export function renderedFrame(frame: Revision, surface: HTMLElement | null) {
       for (const notify of paintListeners) notify(frame)
       if (!entry || pending.get(frame.id) !== entry) return
       pending.delete(frame.id)
-      const clientMs = Math.round(performance.now() - entry.received)
-      if (clientMs > 60000 || document.visibilityState !== 'visible') return
-      const box = surface.getBoundingClientRect()
-      if (
-        !box.width ||
-        !box.height ||
-        box.bottom <= 0 ||
-        box.right <= 0 ||
-        box.top >= innerHeight ||
-        box.left >= innerWidth
-      )
-        return
-      entry.send({ type: 'frame:rendered', receipt: entry.receipt, clientMs })
+      acknowledge(entry, surface)
     }),
   )
+}
+
+// Drafts have no document revision. The exact preview object owns the
+// receipt, so a newer image or a reconnect cannot claim an earlier paint.
+type Preview = NonNullable<Presence['draftPreview']>
+type Receipt = Pick<Pending, 'receipt' | 'received' | 'send'>
+const drafts = new WeakMap<Preview, Receipt>()
+
+export function trackDraftDelivery(preview: Preview, receipt: string, send: Receipt['send']) {
+  drafts.set(preview, { receipt, received: performance.now(), send })
+}
+
+export function renderedDraft(preview: Preview, surface: HTMLElement, visible: () => boolean) {
+  const entry = drafts.get(preview)
+  if (!entry) return
+  drafts.delete(preview)
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (surface.isConnected && visible()) acknowledge(entry, surface)
+    }),
+  )
+}
+
+function acknowledge(entry: Receipt, surface: HTMLElement) {
+  const clientMs = Math.round(performance.now() - entry.received)
+  if (clientMs > 60000 || document.visibilityState !== 'visible') return
+  const box = surface.getBoundingClientRect()
+  if (
+    !box.width ||
+    !box.height ||
+    box.bottom <= 0 ||
+    box.right <= 0 ||
+    box.top >= innerHeight ||
+    box.left >= innerWidth
+  )
+    return
+  entry.send({ type: 'frame:rendered', receipt: entry.receipt, clientMs })
 }

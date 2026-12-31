@@ -49,17 +49,70 @@ export function toolStream<T>(
     void result.catch(() => {}) // observed by drain even after a disconnect
   }
 
-  async function sample(model: () => Promise<Turn>): Promise<Turn> {
-    let response: Turn
-    try {
-      response = await model()
-    } catch (error) {
-      if (!calls.length) throw error
-      if (!signal.aborted && !isInterruptedModelTurn(error)) failure ??= error
-      response = { content: prefix, stop_reason: 'tool_use' }
+  async function sample(model: (observe?: AgentOptions<T>['observeToolInput']) => Promise<Turn>): Promise<Turn> {
+    // Each attempt owns its observers, including when a provider disconnects
+    // mid-item or a steering signal arrives. Observation cannot fail a turn.
+    const active = new Set<() => void>()
+    let closed = false
+    function close() {
+      closed = true
+      for (const dispose of active) dispose()
     }
-    if (!calls.length) return response
-    const settled = await Promise.allSettled(results.values())
+    function observe(name: string, turn: number) {
+      if (closed || signal.aborted) return
+      try {
+        const observer = options.observeToolInput?.(name, turn)
+        if (!observer) return
+        const dispose = () => {
+          if (!active.delete(dispose)) return
+          try {
+            observer.dispose()
+          } catch {
+            /* advisory only */
+          }
+        }
+        active.add(dispose)
+        let ended = false
+        return {
+          push(delta: string) {
+            if (ended || !active.has(dispose)) return
+            try {
+              observer.push(delta)
+            } catch {
+              dispose()
+            }
+          },
+          dispose(callId?: string) {
+            if (ended) return
+            ended = true
+            // Only a call admitted by onToolCall may keep its preview while
+            // queued or executing. Never wait for an unconfirmed draft.
+            const pending = callId && results.get(callId)
+            if (pending) void pending.then(dispose, dispose)
+            else dispose()
+          },
+        }
+      } catch {
+        return
+      }
+    }
+    if (options.observeToolInput) signal.addEventListener('abort', close, { once: true })
+    let response: Turn
+    let settled: PromiseSettledResult<ToolOutput<T>>[]
+    try {
+      try {
+        response = await model(options.observeToolInput && observe)
+      } catch (error) {
+        if (!calls.length) throw error
+        if (!signal.aborted && !isInterruptedModelTurn(error)) failure ??= error
+        response = { content: prefix, stop_reason: 'tool_use' }
+      }
+      if (!calls.length) return response
+      settled = await Promise.allSettled(results.values())
+    } finally {
+      signal.removeEventListener('abort', close)
+      close()
+    }
     const rejected = settled.find((r) => r.status === 'rejected')
     if (rejected) {
       failure ??= rejected.reason

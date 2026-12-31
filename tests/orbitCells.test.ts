@@ -659,3 +659,90 @@ it.for(['codex', 'quickjs'] as const)(
     expect(history).toContain('after')
   },
 )
+
+it('isolates private draft parsers from dispatch, progress, history and cancellation', async () => {
+  const controller = new AbortController()
+  const push = vi.fn()
+  const dispose = vi.fn()
+  const execute = vi.fn()
+  const progress = vi.fn()
+  const result = await runAgent({
+    prompt: 'go',
+    signal: controller.signal,
+    tools: [tool('write')],
+    execute,
+    onProgress: progress,
+    observeToolInput: () => ({ push, dispose }),
+    async model({ observeToolInput }) {
+      expect(observeToolInput?.('unknown')).toBeUndefined()
+      const item = observeToolInput?.('write')
+      item?.push('private fragment')
+      controller.abort()
+      expect(dispose).toHaveBeenCalledOnce()
+      item?.push('too late')
+      item?.dispose()
+      return answer
+    },
+  })
+  expect(push.mock.calls).toEqual([['private fragment']])
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(execute).not.toHaveBeenCalled()
+  expect(progress).not.toHaveBeenCalled()
+  expect(JSON.stringify(result)).not.toContain('private fragment')
+})
+
+it('discards failed observers and closes abandoned items when the turn ends', async () => {
+  const dispose = vi.fn()
+  const result = await runAgent({
+    prompt: 'go',
+    tools: [tool('write')],
+    execute: vi.fn(),
+    observeToolInput: () => ({
+      push() {
+        throw new Error('partial input')
+      },
+      dispose,
+    }),
+    async model({ observeToolInput }) {
+      observeToolInput?.('write')?.push('incomplete')
+      observeToolInput?.('write')
+      return answer
+    },
+  })
+  expect(result.text).toBe('Done')
+  expect(dispose).toHaveBeenCalledTimes(2)
+})
+
+it('retains the input preview through admission and releases it on successful or failed dispatch', async () => {
+  for (const fail of [false, true]) {
+    const dispose = vi.fn()
+    const push = vi.fn()
+    const result = runAgent({
+      prompt: 'go',
+      tools: [tool('write')],
+      observeToolInput: () => ({ push, dispose }),
+      beforeTools: () => {
+        expect(dispose).not.toHaveBeenCalled()
+      },
+      async execute() {
+        expect(dispose).not.toHaveBeenCalled()
+        if (fail) throw new Error('test failure')
+        return { content: 'written' }
+      },
+      async model({ turn: n, observeToolInput, onToolCall }) {
+        if (n > 1) return answer
+        const observer = observeToolInput?.('write')
+        observer?.push('partial')
+        const item = call('a', 'write')
+        onToolCall(item, [item])
+        observer?.dispose(item.id)
+        observer?.push('late')
+        return turn(item)
+      },
+    })
+    if (fail) await expect(result).rejects.toThrow('test failure')
+    else expect((await result).text).toBe('Done')
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(push.mock.calls).toEqual([['partial']])
+  }
+})

@@ -26,6 +26,13 @@ export function parseToolCall(
   return { type: 'tool_use', id, name, input }
 }
 
+/** Private, speculative input for one provider item. Never a dispatch signal. */
+export interface ToolInputObserver {
+  push(delta: string): void
+  /** After reporting a completed item, pass its call ID. Abandoned items have no ID. */
+  dispose(completedCallId?: string): void
+}
+
 export interface TurnRequest {
   /** Run-scoped provider base, kept separate from the application and conversation. */
   modelInstructions?: string
@@ -41,6 +48,7 @@ export interface TurnRequest {
   onToolStart?: (name: string) => void
   /** Public progress carries only the tool name and accumulated argument size. */
   onToolProgress?: (name: string, bytes: number) => void
+  observeToolInput?: (name: string) => ToolInputObserver | undefined
   /** Public commentary only. Each update replaces the same item in this turn. */
   onCommentary?: (id: string, text: string) => void
   system: string

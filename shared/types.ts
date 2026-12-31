@@ -463,6 +463,8 @@ export interface Presence {
   activeFrameId?: string | null
   /** Empty artboards this agent has reserved. Independent of its one pointer. */
   draftFrameIds?: string[]
+  /** Temporary, static image of a reserved screen. Decode as an image only. */
+  draftPreview?: { frameId: string; svg: string }
   focus?: AgentFocus
   /** one-line "what I'm working on right now" (agents set this via set_status) */
   status?: string
@@ -832,7 +834,7 @@ export type ServerMessage =
     }
   /** the share link changed: the receiver's role on this canvas now */
   | { type: 'role'; role: CanvasRole; approver: boolean }
-  | { type: 'presence:join'; presence: Presence }
+  | { type: 'presence:join'; presence: Presence; receipt?: string }
   | { type: 'presence:leave'; clientId: string }
   | { type: 'cursor'; clientId: string; x: number; y: number }
   | { type: 'viewport'; clientId: string; viewport: PeerViewport }

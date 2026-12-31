@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
+import { draftImage } from '../server/resident/draftImage'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import { prepareCanvasPage } from './canvasPageFixture'
@@ -192,6 +193,59 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
       await page.evaluate(() => new Promise((r) => setTimeout(r, 150)))
       expect(await pixels()).toBe(before)
     } else await expect.poll(async () => (await pixels()) !== before).toBe(true)
+    const preview = (html?: string, receipt?: string) =>
+      page.evaluate(
+        (agent, svg, receipt) => {
+          window.room.deliver({
+            receipt,
+            type: 'presence:join',
+            presence: {
+              ...agent,
+              status: 'Working',
+              draftFrameIds: ['first', 'second', 'third'],
+              draftPreview: svg ? { frameId: 'first', svg } : undefined,
+            },
+          })
+        },
+        agent,
+        html ? draftImage(html, 400, 800) : undefined,
+        receipt,
+      )
+    const center = () =>
+      page.evaluate(() => {
+        const c = document.querySelector<HTMLCanvasElement>('[data-agent-drafts]')!
+        const box = c.getBoundingClientRect()
+        const v = window.camera()
+        return Array.from(
+          c
+            .getContext('2d')!
+            .getImageData(
+              ((v.x + 200 * v.zoom) * c.width) / box.width,
+              ((v.y + 400 * v.zoom) * c.height) / box.height,
+              1,
+              1,
+            ).data,
+        )
+      })
+    const top =
+      '<style>body{margin:0}header,main{height:300px}header{background:red}main{background:lime}</style><header>Gift</header>'
+    const receipts = () =>
+      page.evaluate(() => window.room.sent.flatMap((m) => (m.type === 'frame:rendered' ? [m.receipt] : [])))
+    await page.evaluate(() => window.setTestCamera({ x: -3000, y: 120, zoom: 1 }))
+    await preview(top, 'first-section')
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    expect(await receipts()).toEqual([])
+    await page.evaluate((v) => window.setTestCamera(v), position)
+    await expect.poll(receipts).toEqual(['first-section'])
+    await expect.poll(center).toEqual([255, 255, 255, 255])
+    await preview(top + '<main>Choose jars</main>')
+    await expect.poll(center).toEqual([0, 255, 0, 255])
+    expect(await page.$$('iframe')).toHaveLength(0)
+    expect(await page.evaluate(() => window.loadingState().frames.first)).toBe('')
+    await preview()
+    await expect.poll(center).not.toEqual([0, 255, 0, 255])
+    await preview(top + '<main>Choose jars</main>')
+    await expect.poll(center).toEqual([0, 255, 0, 255])
     await page.evaluate(
       (f, agent, streaming) => {
         if (streaming) window.room.deliver({ type: 'frame:streaming', frameId: f.id, active: true, actor: agent })
