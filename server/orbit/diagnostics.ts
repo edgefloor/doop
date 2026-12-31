@@ -16,8 +16,6 @@ type Phase =
   | 'tool-ready'
   | 'tool-start'
   | 'draft-activity'
-  | 'draft-sent'
-  | 'draft-rendered'
   | 'frame-sent'
   | 'frame-rendered'
   | 'cell'
@@ -31,7 +29,7 @@ type Phase =
   | 'failed'
   | 'interrupted'
 type Detail = {
-  draftKind?: 'styles' | 'illustration' | 'layout' | 'changes'
+  draftKind?: 'styles' | 'illustration' | 'layout' | 'changes' | 'creating'
   toolMode?: 'code_mode_only' | 'code_mode' | 'direct' | 'unspecified'
   sourceBytes?: number
   nestedCalls?: number
@@ -85,7 +83,7 @@ export function beginAttempt(provider: string, actor?: object) {
   let seq = 0
   let finished = false
   function record(phase: Phase, detail: Detail = {}) {
-    if (finished && phase !== 'frame-rendered' && phase !== 'draft-rendered') return
+    if (finished && phase !== 'frame-rendered') return
     if (events.length >= 1024) events.splice(1, 1)
     events.push({ seq: ++seq, elapsedMs: Date.now() - start, phase, ...detail })
     publish?.(trace)
@@ -107,15 +105,14 @@ export function recentAttempts() {
 // visible renderer wins. Do not retain frame IDs, socket IDs or client clocks.
 const receipts = new WeakMap<object, Map<string, (clientMs: number) => void>>()
 let sequence = 0
-export function frameDelivery(actor: object, kind: 'frame' | 'draft' = 'frame') {
+export function frameDelivery(actor: object) {
   const trace = actors.get(actor)
   if (!trace) return
   const delivery = ++sequence
   const started = Date.now()
   let observed = false
-  trace.record(kind === 'draft' ? 'draft-sent' : 'frame-sent', { delivery })
+  trace.record('frame-sent', { delivery })
   return (connection: object) => {
-    if (kind === 'draft' && (observed || Date.now() - started > 60000)) return
     const entries = receipts.get(connection) ?? new Map()
     if (entries.size >= 128) entries.delete(entries.keys().next().value)
     receipts.set(connection, entries)
@@ -124,7 +121,7 @@ export function frameDelivery(actor: object, kind: 'frame' | 'draft' = 'frame') 
       const durationMs = Date.now() - started
       if (observed || durationMs > 60000 || clientMs > durationMs + 1) return
       observed = true
-      trace.record(kind === 'draft' ? 'draft-rendered' : 'frame-rendered', { delivery, durationMs, clientMs })
+      trace.record('frame-rendered', { delivery, durationMs, clientMs })
     })
     return receipt
   }

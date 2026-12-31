@@ -447,6 +447,8 @@ export type StreamActor = Pick<Actor, 'name' | 'color' | 'agentKey'>
 export type AgentFocus = Pick<Frame, 'updatedAt' | 'rendered'> &
   ({ kind: 'read'; point?: { x: number; y: number } } | { kind: 'element'; selector: string })
 
+export type UpcomingFrame = { pageId: string; x: number; y: number; width: number; height: number; label: string }
+
 export interface Presence {
   clientId: string
   /** Authenticated identity for people, shared across their connections. */
@@ -463,8 +465,10 @@ export interface Presence {
   activeFrameId?: string | null
   /** Empty artboards this agent has reserved. Independent of its one pointer. */
   draftFrameIds?: string[]
-  /** Temporary, static image of a reserved screen. Decode as an image only. */
-  draftPreview?: { frameId: string; svg: string }
+  /** Activity on a real reservation, independent of the pointer. */
+  loadingFrame?: { frameId: string; label: string }
+  /** Display only. These have no document or editable frame ID. */
+  upcomingFrames?: UpcomingFrame[]
   focus?: AgentFocus
   /** one-line "what I'm working on right now" (agents set this via set_status) */
   status?: string
@@ -834,7 +838,7 @@ export type ServerMessage =
     }
   /** the share link changed: the receiver's role on this canvas now */
   | { type: 'role'; role: CanvasRole; approver: boolean }
-  | { type: 'presence:join'; presence: Presence; receipt?: string }
+  | { type: 'presence:join'; presence: Presence }
   | { type: 'presence:leave'; clientId: string }
   | { type: 'cursor'; clientId: string; x: number; y: number }
   | { type: 'viewport'; clientId: string; viewport: PeerViewport }

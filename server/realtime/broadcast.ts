@@ -35,9 +35,10 @@ const GUEST_HIDDEN: ReadonlySet<ServerMessage['type']> = new Set([
  *  the same task summary GUEST_HIDDEN keeps from them. */
 export function guestPresence<P extends Presence>({
   status: _status,
-  draftPreview: _preview,
+  loadingFrame: _loading,
+  upcomingFrames: _upcoming,
   ...presence
-}: P): Omit<P, 'status' | 'draftPreview'> {
+}: P): Omit<P, 'status' | 'loadingFrame' | 'upcomingFrames'> {
   return presence
 }
 
@@ -47,30 +48,17 @@ function forGuest(msg: ServerMessage): ServerMessage | null {
   return msg.type === 'presence:join' ? { ...msg, presence: guestPresence(msg.presence) } : msg
 }
 
-export function broadcast(
-  canvasId: string,
-  msg: ServerMessage,
-  excludeClientId?: string,
-  draftDelivery?: ReturnType<typeof frameDelivery>,
-) {
+export function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: string) {
   /* composed once for the connections that cannot compose, however many they are */
   let legacy: LegacyFrame | undefined
   const composed = (frame: WireFrame) => (legacy ??= legacyFrameOf(canvasId, frame))
-  const delivery =
-    msg.type === 'frame:created' || msg.type === 'frame:updated' ? frameDelivery(msg.actor) : draftDelivery
+  const delivery = msg.type === 'frame:created' || msg.type === 'frame:updated' ? frameDelivery(msg.actor) : undefined
   for (const c of room(canvasId)) {
     if (excludeClientId && c.presence.clientId === excludeClientId) continue
     const shown = c.userId ? msg : forGuest(msg)
     if (!shown) continue
     const wire = forPages(c, shown, composed)
-    if (
-      delivery &&
-      c.userId &&
-      !c.silent &&
-      (wire.type === 'frame:created' ||
-        wire.type === 'frame:updated' ||
-        (wire.type === 'presence:join' && wire.presence.draftPreview))
-    )
+    if (delivery && c.userId && !c.silent && (wire.type === 'frame:created' || wire.type === 'frame:updated'))
       send(c.ws, { ...wire, receipt: delivery(c) })
     else send(c.ws, wire)
   }

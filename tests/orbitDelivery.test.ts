@@ -12,8 +12,8 @@ it('measures a delivered revision only after the iframe acknowledges it and the 
   const trace = beginAttempt('chatgpt', actor)
   expect(frameDelivery({})).toBeUndefined()
   const delivery = frameDelivery(actor)!
-  const token = delivery(viewer)!
-  const second = delivery(other)!
+  const token = delivery(viewer)
+  const second = delivery(other)
   const callbacks: FrameRequestCallback[] = []
   vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => callbacks.push(f))
   vi.stubGlobal('document', { visibilityState: 'visible' })

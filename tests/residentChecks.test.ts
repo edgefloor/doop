@@ -754,8 +754,19 @@ it('reports pending screens for local scripts without assigning a cursor or expo
         if (!code) return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Ready.' }] }
         req.onToolStart?.('code_mode')
         req.onToolProgress?.('code_mode', Buffer.byteLength(code))
+        const observer = code.includes('tools.create_frame') ? req.observeToolInput?.('code_mode') : undefined
+        if (observer) {
+          const start = code.indexOf('tools.create_frame')
+          const end = code.indexOf('ids.push')
+          observer.push(code.slice(0, start))
+          observer.push(code.slice(start, end))
+          expect(touch.mock.calls.at(-1)?.[5]?.upcoming).toHaveLength(3)
+          expect(touch.mock.calls.some((args) => args[5]?.created)).toBe(false)
+          observer.push(code.slice(end))
+        }
         const script = call('code_mode', { code })
         req.onToolCall?.(script, [script])
+        observer?.dispose(script.id)
         return { stop_reason: 'tool_use', content: [script] }
       },
     },
@@ -763,6 +774,7 @@ it('reports pending screens for local scripts without assigning a cursor or expo
   )
   expect(card.failureReason).toBeUndefined()
   const activity = touch.mock.calls.map((args) => args.slice(2, 4))
+  expect(touch.mock.calls.some((args) => args[5]?.upcoming?.length === 3)).toBe(true)
   expect(activity).toContainEqual([undefined, '3 screens pending · Writing a script…'])
   expect(activity).toContainEqual([undefined, '2 screens pending · Writing a script…'])
   expect(activity.filter(([, status]) => status?.includes('Script finished'))).toEqual(

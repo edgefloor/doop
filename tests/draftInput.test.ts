@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest'
 import { inspectDraft } from '../server/resident/draftInput.ts'
-import { draftImage } from '../server/resident/draftImage.ts'
 
 const script = (source: string) => inspectDraft('code_mode', source)
 
@@ -12,26 +11,23 @@ it('recognizes work in unfinished helpers without targeting frames or evaluating
   expect(inspectDraft('workspace_exec', '<main>private')).toBeUndefined()
 })
 
-it('only previews static content that can be tied to a literal write destination', () => {
-  expect(
-    script('const frame_id = "a"; const result = await tools.set_frame_html({frame_id, html:`<div>Hi</div>'),
-  ).toMatchObject({ frameId: 'a', html: '<div>Hi</div>' })
-  const prefix = 'await tools.set_frame_html({frame_id:"a",html:'
-  expect(script(prefix + '`<main>Gabi</main><section>')).toMatchObject({
+it('uses only activity and placement from a partial creation, never the unfinished content', () => {
+  const box = { width: 402, height: 874, x: 120, y: 80, pageId: 'p' }
+  const input = JSON.stringify(box).slice(0, -1) + ',"html":"<main>Private'
+  for (const draft of [script('await tools.create_frame(' + input), inspectDraft('create_frame', input)]) {
+    expect(draft).toEqual({ kind: 'layout', creates: [box] })
+  }
+  expect(script('const frame_id="a"; await tools.set_frame_html({frame_id, html:`<div>Private')).toEqual({
     frameId: 'a',
-    html: '<main>Gabi</main><section>',
+    kind: 'layout',
   })
-  expect(script(prefix + '`<main>Gabi</main>${load("private")}`})')).toMatchObject({
-    frameId: 'a',
-    html: '<main>Gabi</main>',
+  expect(script('await tools.append_frame_html({frame_id:load("id"),html_chunk:`<svg>Private')).toEqual({
+    kind: 'illustration',
   })
-  expect(inspectDraft('set_frame_html', '{"frame_id":"a","html":"<main class=\\"card\\">árvíz</main>')).toMatchObject({
-    frameId: 'a',
-    html: '<main class="card">árvíz</main>',
-  })
-  expect(
-    script("await tools.append_frame_html({frame_id:'a',start:true,html_chunk:'<header>Hi</header>"),
-  ).toMatchObject({ frameId: 'a', html: '<header>Hi</header>' })
+  expect(script('await tools.edit_frame_html({frame_id:"a",new_str:"<p>edit')).toEqual({ frameId: 'a', kind: 'layout' })
+})
+
+it('does not move the cursor on ambiguous targets', () => {
   for (const src of [
     'await tools.set_frame_html({frame_id:"a',
     'await tools.set_frame_html({frame_id:load("a"),html:"<main>secret</main>"})',
@@ -42,43 +38,47 @@ it('only previews static content that can be tied to a literal write destination
     'store("helper", `await tools.set_frame_html({frame_id:"a",html:"<main>secret</main>"})`)',
   ])
     expect(script(src) ?? {}).not.toHaveProperty('frameId')
-  expect(script('await tools.edit_frame_html({frame_id:"a",new_str:"<p>edit</p>')).toMatchObject({
-    frameId: 'a',
-    html: undefined,
+})
+
+it('counts direct calls and fixed batches before the script or strings finish', () => {
+  const box = { width: 402, height: 874 }
+  const partial = 'tools.create_frame({name,width:402,height:874,html:`<main>Private'
+  for (const start of [
+    'for (const name of ["One","Two","Three"]) { const {id} = await ',
+    'const names = ["A","B","C"]; await Promise.all(names.map(async name => await ',
+    'for (let i=0; i<3; i++) { await ',
+    'const names=["A","B","C"]; for (let i=0; i<names.length; i++) { await ',
+  ]) {
+    expect(script(start + partial)).toEqual({ kind: 'layout', creates: [box, box, box] })
+  }
+  expect(script('await tools.create_frame({width:200});await ' + partial)).toMatchObject({
+    creates: [{ width: 200 }, box],
+  })
+  expect(script('await Promise.all([tools.create_frame({width:200}),' + partial)).toMatchObject({
+    creates: [{ width: 200 }, box],
   })
 })
 
-it('reconstructs bounded static images, omitting scripts, requests and private attributes', () => {
-  const svg = draftImage(
-    `<style>/*private*/body{background:url(https://private)}</style>
-    <script>private()</script><meta http-equiv="refresh" content="0;url=https://private">
-    <main data-token="private" onclick="private()">Fish &amp; Chips
-    <iframe src="https://private"></iframe><svg><path d="M0 0" onload="private()"/></svg>
-    <!--private--></main><p title="private`,
-    1080,
-    1350,
-  )
-  expect(svg).toContain('Fish &amp; Chips')
-  expect(svg).toContain('d="M0 0"')
-  expect(svg).not.toMatch(/private|script|onclick|iframe|onload/)
-  expect(draftImage('<style>body{color:red}</style>', 400, 800)).toBeUndefined()
-  expect(draftImage('<p>Too large</p>', 10000, 30000)).toBeUndefined()
+it('does not expand runtime lists, conditional calls, comments or code in a string', () => {
+  const make = 'tools.create_frame({width:120,height:200})'
+  for (const body of [
+    'for(const name of load("data")) await ' + make,
+    'if(flag) await ' + make,
+    'for(const name of ["a","b"]) { if(skip) continue; await ' + make + ' }',
+    'const render = () => ' + make,
+    'const instructions = "' + make + '"',
+    '// ' + make,
+  ])
+    expect(script(body) ?? {}).not.toHaveProperty('creates')
 })
 
-it('composes known string fragments while leaving runtime values and following tools untouched', () => {
-  const prefix =
-    'const css = "main{color:red}"; const top = `<style>${css}</style>`; const title = "<header>Garden</header>"; await tools.set_frame_html({frame_id:"a",html:'
-  const html = '<style>main{color:red}</style><header>Garden</header>'
-  expect(script(prefix + '`${top}${title}<main>One</main>')).toMatchObject({
-    frameId: 'a',
-    html: html + '<main>One</main>',
+it('bounds large plans and preserves the order of writes within each iteration', () => {
+  const scriptBody = 'await tools.create_frame({width:100}); await tools.create_frame({width:200})'
+  expect(script('for(const name of ["a","b"]){' + scriptBody + '}')).toMatchObject({
+    creates: [{ width: 100 }, { width: 200 }, { width: 100 }, { width: 200 }],
   })
-  expect(
-    script(prefix + 'top + title + render() + "unreachable"})\nawait tools.screenshot_frame({frame_id:"b"})'),
-  ).toMatchObject({ frameId: 'a', html })
-  expect(script(prefix + '`${top}${title}${load("private")}tail`})')).toMatchObject({ frameId: 'a', html })
-  expect(script('const loop = loop + "x";await tools.set_frame_html({frame_id:"a",html:loop})')).toMatchObject({
-    frameId: 'a',
-    html: undefined,
+  expect(script('for(const name of ["a","b"]){' + scriptBody + '; break}')).toBeUndefined()
+  expect(script('for(let i=0;i<1000000000;i++) await tools.create_frame(config)')).toMatchObject({
+    creates: Array.from({ length: 32 }, () => ({})),
   })
 })

@@ -241,7 +241,7 @@ async function driveSession(
       ]
     : []
   const contextWindow = capabilities?.contextWindow
-  const drafting = draftProgress(canvasId, actor, canceled, runState.trace)
+  const drafting = draftProgress(canvasId, actor, canceled, runState.trace, runState.placement)
   return runSession<Anthropic.ToolResultBlockParam['content']>({
     prompt: kickoff,
     resume: live?.saved?.history,

@@ -1,4 +1,5 @@
-import { draftImage } from './draftImage.ts'
+import { placeNewFrame } from '../../shared/frameFields.ts'
+import { canvasPages, pageFrames } from '../../shared/pages.ts'
 import { draftLabels, inspectDraft, watchesDraft } from './draftInput.ts'
 import { readFocus } from '../agentFocus.ts'
 import { CANVAS_READS } from './toolReads.ts'
@@ -6,9 +7,9 @@ import { narrateAgent } from '../actions.ts'
 import { agentTouch } from '../actions/effects.ts'
 import { htmlLoaded, loadedHtmlLength } from '../frameHtml.ts'
 import { store } from '../store.ts'
-import type { Actor } from '../../shared/types.ts'
+import type { Actor, UpcomingFrame } from '../../shared/types.ts'
 import type { CellObservation, OrbitProgress, ToolInputObserver } from '../../packages/orbit/index.ts'
-import { deliverableFrameIds, type RunState } from './runState.ts'
+import { createFrameInput, deliverableFrameIds, type RunState } from './runState.ts'
 
 // Fallback for providers without input deltas and for ambiguous scripts.
 const drafts: Record<string, string> = {
@@ -56,10 +57,42 @@ export function reportCell(canvasId: string, actor: Actor, state: RunState, even
   )
 }
 
-// Keep input private and bounded. One item can own the cursor at a time.
-// A preview needs a literal target, an empty document and (in the room)
-// a reservation by this same agent. Existing artwork always stays visible.
-export function draftProgress(canvasId: string, actor: Actor, canceled: () => boolean, trace?: RunState['trace']) {
+// On a blank page, design work can precede even the create call. On a
+// populated page only an explicit create may propose an additional screen.
+function upcomingFrames(
+  canvasId: string,
+  placement: RunState['placement'],
+  draft: NonNullable<ReturnType<typeof inspectDraft>>,
+  label: string,
+) {
+  if ('frameId' in draft || draft.kind === 'changes') return
+  const canvas = store.getCanvas(canvasId)
+  if (!canvas) return
+  const creates = 'creates' in draft ? draft.creates : undefined
+  const pages = canvasPages(canvas)
+  const boxes: UpcomingFrame[] = []
+  for (const create of creates ?? [{}]) {
+    const input = createFrameInput({ ...create, html: '' }, placement, canvas, boxes)
+    const pageId = input.pageId ?? pages[0]!.id
+    if (!pages.some((p) => p.id === pageId)) continue
+    const frames = pageFrames(canvas, pageId)
+    if (frames.length && !creates) return
+    const { width, height } = input
+    if (width <= 0 || height <= 0 || width > 100000 || height > 100000) continue
+    const prior = boxes.filter((b) => b.pageId === pageId).map((b) => ({ ...b, createdAt: 0 }))
+    const { x, y } = placeNewFrame(input, [...frames, ...prior], 0)
+    boxes.push({ pageId, x, y, width, height, label: boxes.length ? 'Queued' : label })
+  }
+  return boxes.length ? boxes : undefined
+}
+
+export function draftProgress(
+  canvasId: string,
+  actor: Actor,
+  canceled: () => boolean,
+  trace?: RunState['trace'],
+  placement?: RunState['placement'],
+) {
   let current: symbol | undefined
   let lastUpdate = 0
   function observe(tool: string, turn?: number): ToolInputObserver | undefined {
@@ -68,12 +101,11 @@ export function draftProgress(canvasId: string, actor: Actor, canceled: () => bo
     const reported = new Set<string>()
     let source = ''
     let next = 0
-    let preview: { frameId: string; svg: string } | undefined
+    let batchSize = 0
     let closed = false
     function dispose() {
       closed = true
       source = ''
-      preview = undefined
       if (current !== item) return
       current = undefined
       agentTouch(canvasId, actor, undefined, undefined, undefined, { release: item })
@@ -90,33 +122,31 @@ export function draftProgress(canvasId: string, actor: Actor, canceled: () => bo
         }
         source += delta
         const now = Date.now()
-        if (now < next) return
+        // A whole batch of empty reservations can fit between two regular
+        // samples. Check short calls at object boundaries as well.
+        if (now < next && !(source.length <= 2048 && /[{}]/.test(delta))) return
         next = now + 800
         const draft = inspectDraft(tool, source)
         if (!draft) return
-        // A split escape or unfinished interpolation can make the latest
-        // sample unparseable. Retain the last good image for that item only.
-        const id = 'frameId' in draft ? draft.frameId : preview?.frameId
+        // Input is append-only. A later token split (e.g. after "await")
+        // can hide already recognized calls from the parser for one sample.
+        const count = 'creates' in draft && draft.creates ? draft.creates.length : 0
+        if (count < batchSize) return
+        batchSize = count
+        const id = 'frameId' in draft ? draft.frameId : undefined
         const target = id && store.getFrame(id)
         const frame = target && target.canvasId === canvasId && !target.hidden ? target : undefined
-        if (!frame || !htmlLoaded(frame) || loadedHtmlLength(frame)) preview = undefined
-        else {
-          if (preview?.frameId !== frame.id) preview = undefined
-          if ('html' in draft && draft.html) {
-            const svg = draftImage(draft.html, frame.width, frame.height)
-            if (svg) preview = { frameId: frame.id, svg }
-          }
-        }
+        const label = draftLabels[draft.kind] + '…'
         if (!reported.has(draft.kind)) {
           reported.add(draft.kind)
           trace?.record('draft-activity', { turn, draftKind: draft.kind })
         }
         current = item
         lastUpdate = now
-        agentTouch(canvasId, actor, undefined, draftLabels[draft.kind] + '…', undefined, {
+        agentTouch(canvasId, actor, undefined, label, undefined, {
           item,
           frameId: frame?.id,
-          svg: preview?.svg,
+          upcoming: upcomingFrames(canvasId, placement, draft, label),
         })
       },
     }

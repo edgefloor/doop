@@ -216,7 +216,7 @@ it('reserves only committed blank agent frames across rejoin and releases each i
   }
 })
 
-it('keeps script previews in the reserving presence and yields to committed room writes', async () => {
+it('shows only temporary loading text, before creation and on the next reserved frame', async () => {
   const { canvasId, join, ws, messages } = visitor()
   const actor = actions.resolveActor({ name: 'Artist', kind: 'agent', agentKey: 'draft-artist' })
   const { draftProgress } = await import('../server/resident/progress.ts')
@@ -224,59 +224,144 @@ it('keeps script previews in the reserving presence and yields to committed room
   actions.wire(broadcastAction, agentTouch)
   try {
     await join()
-    const frame = actions.createFrame(canvasId, { name: 'Draft', html: '' }, actor)!
-    const existing = actions.createFrame(canvasId, { name: 'Existing', html: '<main>Saved</main>' }, actor)!
     const presence = () => agentsInRoom(canvasId).find((p) => p.agentKey === actor.agentKey)!
-    const { beginAttempt, acknowledgeRender, recentAttempts } = await import('../server/orbit/diagnostics.ts')
+    const { beginAttempt, recentAttempts } = await import('../server/orbit/diagnostics.ts')
     const trace = beginAttempt('chatgpt', actor)
     const drafting = draftProgress(canvasId, actor, () => false, trace)
-    const begin = (id: string) => {
+    function begin(source: string) {
       const item = drafting.observe('code_mode')!
-      item.push('await tools.set_frame_html({frame_id:"' + id + '",html:`<main>Draft text</main>')
+      item.push(source)
       return item
     }
     agentTouch(canvasId, actor, null, 'Working')
-    const first = begin(frame.id)
-    expect(presence().activeFrameId).toBe(frame.id)
-    expect(presence().draftPreview?.svg).toContain('Draft text')
-    expect(guestPresence(presence())).not.toHaveProperty('draftPreview')
-    const message = messages.at(-1)
-    if (message?.type !== 'presence:join' || !message.receipt) throw Error('missing preview receipt')
-    acknowledgeRender({}, message.receipt, 0)
-    const events = recentAttempts().find((a) => a.id === trace.id)!.events
-    expect(events.at(-1)?.phase).toBe('draft-sent')
-    acknowledgeRender(connectionFor(ws)!, message.receipt, 0)
-    expect(events.map((e) => e.phase)).toEqual(['started', 'draft-activity', 'draft-sent', 'draft-rendered'])
-    expect(JSON.stringify(events)).not.toContain('Draft text')
-    expect(JSON.stringify(events)).not.toContain(frame.id)
-    first.push('x'.repeat(50000))
-    expect(presence().draftPreview?.svg).toContain('Draft text')
-    expect(store.getFrame(frame.id)?.html).toBe('')
+    const helper = 'store("helper", `<svg>Private'
+    const first = begin(helper)
+    expect(presence().upcomingFrames).toMatchObject([{ label: 'Drawing illustrations…', x: 120, y: 120 }])
+    expect(store.getCanvas(canvasId)?.frames).toHaveLength(0)
+    expect(guestPresence(presence())).not.toHaveProperty('upcomingFrames')
     first.dispose()
+    expect(presence().upcomingFrames).toBeUndefined()
     expect(presence().status).toBe('Working')
-    expect(presence().activeFrameId).toBeNull()
-    expect(presence().draftPreview).toBeUndefined()
-    const edit = begin(existing.id)
-    expect(presence().draftPreview).toBeUndefined()
+    const existing = actions.createFrame(canvasId, { name: 'Existing', html: '<main>Saved</main>' }, actor)!
+    agentTouch(canvasId, actor, null, 'Working')
+    const unplaced = begin(helper)
+    expect(presence().upcomingFrames).toBeUndefined()
+    unplaced.dispose()
+    const edit = begin('await tools.edit_frame_html({frame_id:"' + existing.id + '",new_str:"<p>Private')
+    expect(presence().upcomingFrames).toBeUndefined()
     expect(existing.html).toBe('<main>Saved</main>')
     edit.dispose()
-    const stale = begin(frame.id)
-    const current = begin(frame.id)
+    const creating = begin('await tools.create_frame({width:402,height:874,html:`<header>Private')
+    expect(presence().upcomingFrames).toMatchObject([{ label: 'Composing layout…', width: 402, height: 874 }])
+    const frame = actions.createFrame(canvasId, { name: 'Draft', html: '' }, actor)!
+    creating.dispose()
+    const other = actions.createFrame(canvasId, { name: 'Next', html: '' }, actor)!
+    agentTouch(canvasId, actor, null, 'Working')
+    const stale = begin(helper)
+    expect(presence().loadingFrame).toEqual({ frameId: frame.id, label: 'Drawing illustrations…' })
+    expect(presence().activeFrameId).toBeNull()
+    const current = begin('await tools.set_frame_html({frame_id:"' + other.id + '",html:`<main>Private')
     stale.dispose()
-    agentTouch(canvasId, actor, frame.id, 'Updating')
-    expect(presence().draftPreview).toBeDefined()
+    expect(presence().activeFrameId).toBe(other.id)
+    expect(presence().loadingFrame).toEqual({ frameId: other.id, label: 'Composing layout…' })
+    expect(store.getFrame(other.id)?.html).toBe('')
     broadcastAction(canvasId, {
       type: 'frame:updated',
-      frame: { ...frame, html: '<main>Saved by another editor</main>' },
+      frame: { ...other, html: '<main>Saved by another editor</main>' },
       actor,
     })
-    expect(presence().draftPreview).toBeUndefined()
+    expect(presence().loadingFrame).toBeUndefined()
     agentTouch(canvasId, actor, null, 'Reviewing')
     current.dispose()
     expect(presence().status).toBe('Reviewing')
     expect(presence().activeFrameId).toBeNull()
-    begin(frame.id).dispose()
-    expect(presence().draftPreview).toBeUndefined()
+    expect(presence().draftFrameIds).toEqual([frame.id])
+    const events = recentAttempts().find((a) => a.id === trace.id)!.events
+    expect(events.some((e) => e.phase === 'draft-activity')).toBe(true)
+    expect(JSON.stringify([events, messages])).not.toContain('Private')
+  } finally {
+    ws.close()
+    actions.wire(
+      () => {},
+      () => {},
+    )
+  }
+})
+
+it('replaces only the matching proposed box as creations commit and releases the rest on cancellation', async () => {
+  const { canvasId, join, ws } = visitor()
+  const actor = actions.resolveActor({ name: 'Artist', kind: 'agent', agentKey: 'batch-artist' })
+  const { draftProgress } = await import('../server/resident/progress.ts')
+  actions.wire(broadcastAction, agentTouch)
+  try {
+    await join()
+    const progress = draftProgress(canvasId, actor, () => false)
+    const presence = () => agentsInRoom(canvasId).find((p) => p.agentKey === actor.agentKey)!
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+    const input = progress.observe('code_mode')!
+    input.push(
+      'for (const name of ["One","Two","Three"]) { const {id} = await tools.create_frame({name,width:402,height:874,html:""})',
+    )
+    const boxes = presence().upcomingFrames!
+    clock.mockReturnValue(Date.now() + 900)
+    input.push('} const html = "<main>Private</main>"; await tools.')
+    expect(presence().upcomingFrames).toEqual(boxes)
+    clock.mockRestore()
+    expect(boxes.map((b) => [b.x, b.y])).toEqual([
+      [120, 120],
+      [602, 120],
+      [1084, 120],
+    ])
+    expect(store.getCanvas(canvasId)?.frames).toHaveLength(0)
+    expect(presence().activeFrameId).toBeNull()
+    const second = actions.createFrame(
+      canvasId,
+      { name: 'Two', x: 602, y: 120, width: 402, height: 874, html: '' },
+      actor,
+    )!
+    expect(presence().draftFrameIds).toEqual([second.id])
+    expect(presence().upcomingFrames).toEqual([boxes[0], boxes[2]])
+    const first = actions.createFrame(
+      canvasId,
+      { name: 'One', x: 120, y: 120, width: 402, height: 874, html: '<main>Ready</main>' },
+      actor,
+    )!
+    expect(presence().upcomingFrames).toEqual([boxes[2]])
+    input.dispose()
+    expect(presence().upcomingFrames).toBeUndefined()
+    expect(presence().draftFrameIds).toEqual([second.id])
+    expect(presence().activeFrameId).toBe(first.id)
+    expect(store.getCanvas(canvasId)?.frames).toHaveLength(2)
+  } finally {
+    ws.close()
+    actions.wire(
+      () => {},
+      () => {},
+    )
+  }
+})
+
+it('advances the active loading label on a direct write without changing other queues', async () => {
+  const { canvasId, join, ws } = visitor()
+  const actor = actions.resolveActor({ name: 'Artist', kind: 'agent', agentKey: 'batch-artist' })
+  const other = actions.resolveActor({ name: 'Other', kind: 'agent', agentKey: 'other-artist' })
+  const { draftProgress } = await import('../server/resident/progress.ts')
+  actions.wire(broadcastAction, agentTouch)
+  try {
+    await join()
+    const progress = draftProgress(canvasId, actor, () => false)
+    const presence = () => agentsInRoom(canvasId).find((p) => p.agentKey === actor.agentKey)!
+    const input = progress.observe('code_mode')!
+    input.push('await tools.create_frame({width:200,height:300});await tools.create_frame({width:400,height:300})')
+    expect(presence().upcomingFrames?.map((f) => f.label)).toEqual(['Creating a screen…', 'Queued'])
+    const args = { name: 'New', width: 200, height: 300, html: '<main>Ready</main>' }
+    actions.createFrame(canvasId, args, other)
+    expect(presence().upcomingFrames).toHaveLength(2)
+    actions.createFrame(canvasId, { ...args, x: 120, y: 120 }, actor)
+    expect(presence().upcomingFrames).toMatchObject([{ x: 400, width: 400, label: 'Creating a screen…' }])
+    actions.createFrame(canvasId, { ...args, width: 400 }, actor)
+    expect(presence().upcomingFrames).toBeUndefined()
+    input.dispose()
   } finally {
     ws.close()
     actions.wire(

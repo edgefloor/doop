@@ -1,4 +1,4 @@
-import { frameDelivery } from '../orbit/diagnostics.ts'
+import { isDeepStrictEqual } from 'node:util'
 import type { AgentDraft } from '../actions/effects.ts'
 import * as actions from '../actions.ts'
 import {
@@ -37,7 +37,6 @@ interface AgentState {
     item: symbol
     previous: Destination
     previousStatus: string
-    delivery?: ReturnType<typeof frameDelivery>
   }
   timer?: NodeJS.Timeout
 }
@@ -109,7 +108,8 @@ export function agentTouch(
   if (learnedBrand) p.brand = agent.brand
   // Temporary focus belongs to a single input item. A real operation or a
   // newer item wins even when an older stream is disposed out of order.
-  const before = p.draftPreview
+  const before = p.loadingFrame
+  const upcoming = p.upcomingFrames
   if (state.drafting && !(draft && 'item' in draft)) {
     // When a draft is abandoned, restore only the temporary label.
     // A real operation or a user-visible status update takes precedence.
@@ -122,22 +122,25 @@ export function agentTouch(
       state.drafting = { item: draft.item, previous, previousStatus: state.drafting?.previousStatus ?? p.status ?? '' }
     if (draft.frameId) aim(canvasId, state, { frameId: draft.frameId })
     else aim(canvasId, state, previous)
-    if (draft.frameId && draft.svg && p.draftFrameIds?.includes(draft.frameId)) {
-      if (before?.frameId !== draft.frameId || before.svg !== draft.svg)
-        p.draftPreview = { frameId: draft.frameId, svg: draft.svg }
-    } else delete p.draftPreview
+    // A helper can describe work before its destination is known. Put
+    // its label on the next reservation without moving the real cursor.
+    const id = draft.frameId ?? (!draft.upcoming ? p.draftFrameIds?.[0] : undefined)
+    const loading = id && p.draftFrameIds?.includes(id) && status ? { frameId: id, label: status } : undefined
+    if (!isDeepStrictEqual(loading, before)) p.loadingFrame = loading
+    if (!isDeepStrictEqual(upcoming, draft.upcoming)) p.upcomingFrames = draft.upcoming
   } else if (frameId !== undefined || status === null || (draft && 'release' in draft)) {
     if (frameId !== undefined) {
       if (!isNew) aim(canvasId, state, destination)
     } else if (state.drafting) aim(canvasId, state, state.drafting.previous)
-    // An operation targeting the draft owns the cursor now. Keep its image
-    // until the room publishes the committed revision or the call fails.
-    if (state.drafting && status !== null && frameId && before?.frameId === frameId) {
+    // Real actions take the pointer immediately. The rest of the batch
+    // stays visible until each create commits, or this input is disposed.
+    if (upcoming && state.drafting && frameId !== undefined && status !== null && !(draft && 'release' in draft)) {
       state.drafting.previous = destination
     } else {
       delete state.drafting
-      delete p.draftPreview
+      delete p.upcomingFrames
     }
+    delete p.loadingFrame
   }
   let statusChanged = false
   if (status !== undefined) {
@@ -147,19 +150,31 @@ export function agentTouch(
       statusChanged = true
     }
   }
-  const draftFrameId = draft && 'reserve' in draft ? draft.reserve : undefined
+  if (draft && 'created' in draft && p.upcomingFrames) {
+    const { pageId, x, y } = draft.created
+    const boxes = p.upcomingFrames
+    const samePage = (b: (typeof boxes)[number]) => !pageId || b.pageId === pageId
+    let i = boxes.findIndex((b) => samePage(b) && b.x === x && b.y === y)
+    if (i < 0) i = boxes.findIndex(samePage)
+    if (i >= 0) {
+      if (boxes.length === 1) delete p.upcomingFrames
+      else {
+        const remaining = boxes.filter((_, n) => n !== i)
+        // If a populated screen landed directly, advance the active label.
+        // A blank reservation already has its own loading indicator.
+        if (i === 0 && !draft.reserve && !p.draftFrameIds?.length)
+          remaining[0] = { ...remaining[0]!, label: boxes[0]!.label }
+        p.upcomingFrames = remaining
+      }
+    }
+  }
+  const draftFrameId = draft && 'created' in draft && draft.reserve ? draft.created.id : undefined
   const reserved = draftFrameId && !p.draftFrameIds?.includes(draftFrameId)
   if (reserved) p.draftFrameIds = [...(p.draftFrameIds ?? []), draftFrameId]
   const finished = status === null && !!p.draftFrameIds
   if (finished) delete p.draftFrameIds
-  if (isNew || learnedBrand || reserved || finished || before !== p.draftPreview) {
-    // Measure the first visible preview per item, independent of committed
-    // frame receipts. Later refinements can acknowledge if the first was skipped.
-    const delivery =
-      state.drafting && p.draftPreview && before !== p.draftPreview
-        ? (state.drafting.delivery ??= frameDelivery(agent, 'draft'))
-        : undefined
-    broadcast(canvasId, { type: 'presence:join', presence: p }, undefined, delivery)
+  if (isNew || learnedBrand || reserved || finished || before !== p.loadingFrame || upcoming !== p.upcomingFrames) {
+    broadcast(canvasId, { type: 'presence:join', presence: p })
   } else if (statusChanged) {
     broadcast(canvasId, { type: 'status', clientId: p.clientId, status: p.status ?? null })
   }
@@ -188,7 +203,7 @@ export function broadcastAction(canvasId: string, message: ServerMessage, exclud
   for (const { presence } of agentPresences.get(canvasId)?.values() ?? []) {
     if (!presence.draftFrameIds?.includes(released)) continue
     if (message.type === 'frame:updated' && !loadedHtmlLength(message.frame as Frame)) continue
-    if (presence.draftPreview?.frameId === released) delete presence.draftPreview
+    if (presence.loadingFrame?.frameId === released) delete presence.loadingFrame
     presence.draftFrameIds = presence.draftFrameIds.filter((id) => id !== released)
     if (!presence.draftFrameIds.length) delete presence.draftFrameIds
     broadcast(canvasId, { type: 'presence:join', presence })

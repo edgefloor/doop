@@ -5,7 +5,7 @@ import type { DesignProof } from './images.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from '../store.ts'
 import { type CheckState, stillToCheck, unchecked } from '../changeChecks.ts'
-import type { Canvas, ElementComment, Frame } from '../../shared/types.ts'
+import type { Canvas, ElementComment, Frame, UpcomingFrame } from '../../shared/types.ts'
 import { framePageId, pageFrames } from '../../shared/pages.ts'
 import { isCanvasComment } from '../../shared/comments.ts'
 import type { ToolFailures } from '../glassray.ts'
@@ -122,7 +122,7 @@ const PLACE_STEP = 40
 export function placeBeside(
   near: { x: number; y: number },
   size: { width: number; height: number },
-  frames: Frame[],
+  frames: readonly Pick<Frame, 'x' | 'y' | 'width' | 'height'>[],
 ): { x: number; y: number } {
   const x = near.x + BESIDE_PIN
   const overlaps = (y: number) =>
@@ -139,12 +139,16 @@ export function createFrameInput(
   raw: { name?: string; width?: number; height?: number; html: string; x?: number; y?: number; pageId?: string },
   placement: FramePlacement | undefined,
   canvas: Canvas | undefined,
+  upcoming: readonly UpcomingFrame[] = [],
 ) {
   const size = { width: Number(raw.width) || 800, height: Number(raw.height) || 500 }
   const pageId = raw.pageId || placement?.pageId
   const chosen = Number.isFinite(raw.x) && Number.isFinite(raw.y) ? { x: Number(raw.x), y: Number(raw.y) } : undefined
   const near = placement?.pageId === pageId ? placement?.near : undefined
-  const beside = !chosen && near && canvas && pageId ? placeBeside(near, size, pageFrames(canvas, pageId)) : undefined
+  const beside =
+    !chosen && near && canvas && pageId
+      ? placeBeside(near, size, [...pageFrames(canvas, pageId), ...upcoming.filter((f) => f.pageId === pageId)])
+      : undefined
   return {
     name: String(raw.name || 'Frame'),
     ...size,

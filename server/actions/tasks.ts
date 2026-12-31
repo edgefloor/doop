@@ -221,7 +221,14 @@ export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork, ch
   const revision = frame.updatedAt
   const publish = (status?: string) => {
     // A reservation can resume a paused task, but never moves its pointer.
-    if (work === 'Draft') return agentTouch(canvasId, actor, undefined, status, undefined, { reserve: frameId })
+    if (work === 'Draft' || work === 'Designing') {
+      const reserve = work === 'Draft'
+      const { id, pageId, x, y } = frame
+      return agentTouch(canvasId, actor, reserve ? undefined : frameId, status, undefined, {
+        created: { id, pageId, x, y },
+        reserve,
+      })
+    }
     const focus = change && frame.updatedAt === revision ? editFocus(frame, change.start, change.end) : undefined
     agentTouch(canvasId, actor, frameId, status, focus)
   }

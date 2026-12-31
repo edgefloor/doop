@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import type { Frame, Presence, StreamActor } from '../../shared/types'
+import type { Frame, Presence, StreamActor, UpcomingFrame } from '../../shared/types'
 import { farOffscreen } from '../hooks/use-parked-frames'
 import { useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
-import { onFramePaint, renderedDraft } from '../lib/frameDelivery'
+import { onFramePaint } from '../lib/frameDelivery'
 
 // A presence can reserve many frames but still has only one cursor. A missing
 // document on a lazily loaded page is never sufficient evidence of a draft.
@@ -21,12 +21,43 @@ export function useAgentDrafts() {
 
 const FADE_MS = 220
 const MAX_PIXELS = 1_000_000
-type Preview = NonNullable<Presence['draftPreview']>
-type Draft = {
-  ready?: number
-  expires?: number
-  source?: Preview
-  preview?: { source: Preview; image?: HTMLImageElement; ready?: boolean }
+type Draft = { label: string; ready?: number; expires?: number }
+type Box = Pick<Frame, 'id' | 'x' | 'y' | 'width' | 'height' | 'rotation' | 'hidden'>
+
+function loadingFrames(presences: Record<string, Presence>, pageId: string | null) {
+  const labels = new Map<string, string | UpcomingFrame>()
+  for (const p of Object.values(presences)) {
+    if (p.kind !== 'agent') continue
+    const loading = p.loadingFrame
+    const target = loading?.frameId ?? p.draftFrameIds?.[0]
+    for (const id of p.draftFrameIds ?? []) {
+      labels.set(id, id === target ? (loading?.label ?? 'Preparing…') : 'Queued')
+    }
+    p.upcomingFrames?.forEach((box, i) => {
+      if (box.pageId === pageId) labels.set('upcoming:' + p.clientId + ':' + i, box)
+    })
+  }
+  return labels
+}
+
+// Work in screen pixels so the message remains legible at overview zoom.
+function caption(ctx: CanvasRenderingContext2D, label: string, width: number, height: number) {
+  if (width < 44 || height < 18) return
+  const size = Math.min(15, Math.max(10, width / 10), height / 1.8)
+  ctx.font = '600 ' + size + 'px Inter, system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = label === 'Queued' ? '#e2dff4' : '#fff'
+  const limit = width - 12
+  const lines = ctx.measureText(label).width <= limit ? [label] : label.split(' ')
+  const step = size * 1.35
+  if (lines.length * step > height || lines.some((line) => ctx.measureText(line).width > limit)) {
+    const verb = lines[0]!.replace(/…$/, '') + '…'
+    const short = [verb, 'Loading…', '…'].find((text) => ctx.measureText(text).width <= limit)
+    if (short) ctx.fillText(short, 0, 0)
+    return
+  }
+  lines.forEach((line, i) => ctx.fillText(line, 0, (i - (lines.length - 1) / 2) * step))
 }
 
 // One light field across every reservation. The dots are a small repeating
@@ -38,27 +69,20 @@ function dots(ctx: CanvasRenderingContext2D) {
   if (!dot) return null
   dot.beginPath()
   dot.arc(3, 3, 1, 0, Math.PI * 2)
-  dot.fillStyle = '#e0dcffb8'
+  dot.fillStyle = '#e0dcff50'
   dot.fill()
   return ctx.createPattern(tile, 'repeat')
 }
 
-function paint(ctx: CanvasRenderingContext2D, mask: CanvasPattern | null, width: number, height: number, time: number) {
+function field(ctx: CanvasRenderingContext2D, width: number, height: number, time: number) {
   const x = width * (0.5 + 0.45 * Math.sin(time * 0.49))
   const y = height * (0.5 + 0.35 * Math.cos(time * 0.66))
   const r = Math.max(width, height)
-  ctx.globalCompositeOperation = 'source-atop'
   const silk = ctx.createLinearGradient(x - r * 0.43, y - r * 0.42, x + r * 0.43, y + r * 0.42)
   silk.addColorStop(0, '#302f3c')
   silk.addColorStop(0.42, '#514774')
   silk.addColorStop(0.73, '#36364b')
   silk.addColorStop(1, '#384a65')
-  ctx.fillStyle = silk
-  ctx.fillRect(0, 0, width, height)
-  if (mask) {
-    ctx.fillStyle = mask
-    ctx.fillRect(0, 0, width, height)
-  }
   // A soft curved band travels across the dots. Keeping the geometry
   // fixed lets adjacent frames pick up the same wave at the same instant.
   const shade = ctx.createRadialGradient(x, y, 0, x, y, r)
@@ -68,9 +92,7 @@ function paint(ctx: CanvasRenderingContext2D, mask: CanvasPattern | null, width:
   shade.addColorStop(crest, '#8073aa20')
   shade.addColorStop(crest + 0.19, '#36354cc4')
   shade.addColorStop(1, '#302f3cbf')
-  ctx.fillStyle = shade
-  ctx.fillRect(0, 0, width, height)
-  ctx.globalCompositeOperation = 'source-over'
+  return { silk, shade }
 }
 
 export function AgentDrafts({
@@ -85,19 +107,11 @@ export function AgentDrafts({
   const canvas = useRef<HTMLCanvasElement>(null)
   const layer = useRef<ReturnType<typeof draftLayer>>(undefined)
   const streams = useStore((s) => s.streams)
-  const previews = useStore(
-    useShallow((s) =>
-      Object.values(s.presences).flatMap((p) =>
-        p.kind === 'agent' && p.draftPreview && p.draftFrameIds?.includes(p.draftPreview.frameId)
-          ? [p.draftPreview]
-          : [],
-      ),
-    ),
-  )
+  const labels = useStore(useShallow((s) => loadingFrames(s.presences, s.activePageId)))
   useLayoutEffect(() => {
     const el = canvas.current
     const host = stage.current
-    if (!el || !host || (!ids.size && !layer.current)) return
+    if (!el || !host || (!labels.size && !layer.current)) return
     if (!layer.current) {
       const ctx = el.getContext('2d')
       if (!ctx) return
@@ -105,12 +119,15 @@ export function AgentDrafts({
         layer.current = undefined
       })
     }
-    layer.current.update(frames, ids, streams, previews)
-  }, [stage, ids, frames, streams, previews])
+    layer.current.update(frames, ids, streams, labels)
+  }, [stage, ids, frames, streams, labels])
   useLayoutEffect(() => () => layer.current?.dispose(), [])
   return (
     <canvas
-      aria-hidden="true"
+      role="status"
+      aria-label={
+        [...new Set([...labels.values()].map((l) => (typeof l === 'string' ? l : l.label)))].join(', ') || undefined
+      }
       data-agent-drafts=""
       className="pointer-events-none absolute top-0 left-0 origin-top-left"
       style={{ zIndex: frames.length + 1 }}
@@ -125,6 +142,7 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
   const el = ctx.canvas
   const active = new Map<string, Draft>()
   let frames: readonly Frame[] = []
+  let upcoming: Box[] = []
   let visible: { id: string; cx: number; cy: number; fw: number; fh: number; angle: number }[] = []
 
   const motion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -165,8 +183,8 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
     ctx.resetTransform()
     ctx.clearRect(0, 0, el.width, el.height)
     ctx.setTransform(el.width / w, 0, 0, el.height / h, 0, 0)
+    const { silk, shade } = field(ctx, w, h, reduced ? 1 : time / 1000)
     let painted = false
-    let animated = false
     for (const { id, cx, cy, fw, fh, angle } of visible) {
       const d = active.get(id)
       if (!d && !painted) continue
@@ -174,40 +192,41 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
       ctx.translate(cx, cy)
       if (angle) ctx.rotate(angle)
       ctx.clearRect(-fw / 2, -fh / 2, fw, fh)
-      if (d) {
-        if (d.ready !== undefined) ctx.globalAlpha = Math.max(0, 1 - (time - d.ready) / FADE_MS)
-        ctx.fillStyle = '#fff'
-        ctx.fillRect(-fw / 2, -fh / 2, fw, fh)
-        painted = true
-        if (!d.preview?.image) animated = true
+      ctx.beginPath()
+      ctx.rect(-fw / 2, -fh / 2, fw, fh)
+      ctx.restore()
+      if (!d) continue
+      // Fill in stage coordinates so the wave is shared across screens.
+      ctx.save()
+      if (d.ready !== undefined) ctx.globalAlpha = Math.max(0, 1 - (time - d.ready) / FADE_MS)
+      ctx.fillStyle = d.label === 'Queued' ? '#373648' : silk
+      ctx.fill()
+      ctx.globalCompositeOperation = 'source-atop'
+      if (mask) {
+        ctx.fillStyle = mask
+        ctx.fill()
+      }
+      ctx.fillStyle = shade
+      ctx.fill()
+      if (angle) {
+        ctx.translate(cx, cy)
+        ctx.rotate(angle)
+        caption(ctx, d.label, fw, fh)
+      } else {
+        // Keep a tall screen's message in the part the viewer can see.
+        const left = Math.max(0, cx - fw / 2),
+          right = Math.min(w, cx + fw / 2)
+        const top = Math.max(0, cy - fh / 2),
+          bottom = Math.min(h, cy + fh / 2)
+        ctx.translate((left + right) / 2, (top + bottom) / 2)
+        caption(ctx, d.label, right - left, bottom - top)
       }
       ctx.restore()
+      painted = true
     }
     if (!painted && !fading) return
-    if (animated) paint(ctx, mask, w, h, reduced ? 1 : time / 1000)
-    // A data-URL SVG decoded as an image cannot run scripts, navigate or
-    // fetch external assets. Source-atop keeps the same occlusion and fade
-    // as the reservation, with no additional live documents.
-    for (const { id, cx, cy, fw, fh, angle } of visible) {
-      const displayed = active.get(id)?.preview
-      if (!displayed?.image) continue
-      ctx.save()
-      ctx.globalCompositeOperation = 'source-atop'
-      ctx.translate(cx, cy)
-      if (angle) ctx.rotate(angle)
-      ctx.fillStyle = '#fff'
-      ctx.fillRect(-fw / 2, -fh / 2, fw, fh)
-      ctx.drawImage(displayed.image, -fw / 2, -fh / 2, fw, fh)
-      ctx.restore()
-      if (displayed.ready)
-        renderedDraft(
-          displayed.source,
-          el,
-          () => active.get(id)?.preview === displayed && visible.some((v) => v.id === id),
-        )
-    }
     last = time
-    if (!reduced && (animated || fading)) raf = requestAnimationFrame(tick)
+    if (!reduced) raf = requestAnimationFrame(tick)
   }
   function tick(time: number) {
     if (time - last < 40) raf = requestAnimationFrame(tick)
@@ -222,12 +241,10 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
     el.style.transform = `translate(${-x / zoom}px,${-y / zoom}px) scale(${1 / zoom})`
     visible = []
     let found = false
-    for (const f of frames) {
+    for (const f of upcoming.length ? [...upcoming, ...frames] : frames) {
       const draft = active.has(f.id)
       if (f.hidden || (!found && !draft) || farOffscreen(f, vp, { width: w, height: h }, 0, 0)) continue
       found ||= draft
-      const layer = active.get(f.id)
-      if (layer && !layer.expires) preview(f.id, layer, layer.source)
       const fw = f.width * zoom,
         fh = f.height * zoom
       visible.push({
@@ -279,51 +296,33 @@ function draftLayer(ctx: CanvasRenderingContext2D, host: HTMLElement, done: () =
     el.style.width = el.style.height = '0px'
     done()
   }
-  function preview(id: string, draft: Draft, source?: Preview) {
-    const old = draft.preview
-    if (!source) {
-      delete draft.preview
-      return
-    }
-    if (old?.source === source) return
-    if (old?.ready && old.source.svg === source.svg) {
-      draft.preview = { ...old, source }
-      return
-    }
-    const current: NonNullable<Draft['preview']> = (draft.preview = { source, image: old?.image, ready: false })
-    const image = new Image()
-    image.onload = () => {
-      if (active.get(id)?.preview !== current) return
-      current.image = image
-      current.ready = true
-      draw()
-    }
-    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source.svg)
-  }
-
   function update(
     next: readonly Frame[],
     ids: ReadonlySet<string>,
     streams: Record<string, StreamActor>,
-    previews: Preview[],
+    labels: ReadonlyMap<string, string | UpcomingFrame>,
   ) {
     frames = next
     const pending = useStore.getState().pendingFrames
     const keep = new Set<string>()
+    // Provisional boxes are below saved frames, never in the document or hit testing.
+    upcoming = []
+    for (const [id, hint] of labels) {
+      if (typeof hint === 'string') continue
+      upcoming.push({ id, ...hint })
+      active.set(id, { label: hint.label })
+      keep.add(id)
+    }
     for (const f of frames) {
       if (f.hidden) continue
-      if (ids.has(f.id) && !f.html) {
-        if (!active.has(f.id)) active.set(f.id, {})
-        const draft = active.get(f.id)!
-        draft.expires = draft.ready = undefined
-        draft.source = previews.find((p) => p.frameId === f.id)
-        if (!draft.source) delete draft.preview
-      }
+      const label = labels.get(f.id)
+      if (ids.has(f.id) && !f.html && typeof label === 'string') active.set(f.id, { label })
       const draft = active.get(f.id)
       if (!draft || (!ids.has(f.id) && !f.html && !pending[f.id])) continue
       // StagePreview waits for the stream to settle before it can request
       // a tile. A live document can still acknowledge during the stream.
       if (f.html || !ids.has(f.id)) {
+        draft.label = 'Loading…'
         if (streams[f.id]) draft.expires = Infinity
         else if (!Number.isFinite(draft.expires)) draft.expires = performance.now() + 11000
       }

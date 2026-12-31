@@ -4,6 +4,8 @@ import * as persist from '../db/persist.ts'
 import {
   colorFor,
   type Actor,
+  type Frame,
+  type UpcomingFrame,
   type ActivityItem,
   type AgentTask,
   type AgentFocus,
@@ -19,7 +21,10 @@ import { emitCanvasEvent } from '../events.ts'
 type Broadcast = (canvasId: string, msg: ServerMessage, excludeClientId?: string) => void
 /** An inspection can refine its own focus once layout has returned. */
 export type ReportPoint = (point: { x: number; y: number }) => void
-export type AgentDraft = { reserve: string } | { item: symbol; frameId?: string; svg?: string } | { release: symbol }
+export type AgentDraft =
+  | { created: Pick<Frame, 'id' | 'pageId' | 'x' | 'y'>; reserve: boolean }
+  | { item: symbol; frameId?: string; upcoming?: UpcomingFrame[] }
+  | { release: symbol }
 
 type AgentTouch = (
   canvasId: string,
