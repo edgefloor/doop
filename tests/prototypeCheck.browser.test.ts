@@ -30,7 +30,8 @@ it.skipIf(!findBrowserPath()).for([390, 1440])(
       frames: [
         frame(
           'shop',
-          `<input id="qty"><button id="add" data-tondo-on="click" data-tondo-action="navigate:cart">Add</button>
+          `<input id="qty"><button id="add" data-tondo-on="click" data-tondo-action="navigate:cart" data-tondo-transition="push-left" data-tondo-duration="300">Add</button>
+ <button id="open" data-tondo-on="click" data-tondo-action="overlay:help" data-tondo-transition="slide-left" data-tondo-duration="300">Help</button>
  <output id="saved"></output><script>
  saved.textContent=sessionStorage.getItem('qty')||'empty'
  add.onclick=()=>sessionStorage.setItem('qty',qty.value)
@@ -39,10 +40,11 @@ it.skipIf(!findBrowserPath()).for([390, 1440])(
         ),
         frame(
           'cart',
-          `<p id="count"></p><button id="back" data-tondo-on="click" data-tondo-action="navigate:shop">Continue</button>
+          `<p id="count"></p><button id="back" data-tondo-on="click" data-tondo-action="navigate:shop" data-tondo-transition="push-right" data-tondo-duration="300">Continue</button>
  <script>count.textContent=sessionStorage.getItem('qty')</script>`,
           width,
         ),
+        frame('help', '<button id="close" data-tondo-on="click" data-tondo-action="close-overlay">Close</button>', 300),
       ],
     }
     const steps: Parameters<typeof testPrototype>[1]['steps'] = [
@@ -51,6 +53,8 @@ it.skipIf(!findBrowserPath()).for([390, 1440])(
       { frame_id: 'shop', selector: '#add', action: 'click' },
       { frame_id: 'cart', selector: '#count', action: 'expect', value: '2' },
       { frame_id: 'cart', selector: '#back', action: 'click' },
+      { frame_id: 'shop', selector: '#open', action: 'click' },
+      { frame_id: 'help', selector: '#close', action: 'click' },
       { frame_id: 'shop', selector: '#saved', action: 'expect', value: '2' },
     ]
     const result = await testPrototype(canvas, { steps }, dist)

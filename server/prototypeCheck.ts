@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import type { Page } from 'puppeteer-core'
 import type { z } from 'zod'
 import type { Canvas } from '../shared/types.ts'
+import { MAX_PROTO_DURATION } from '../shared/prototype.ts'
 import type { TOOL_SHAPES } from './agentToolShapes.ts'
 import { renderStamp, stampCurrent, type RenderStamp } from './styleVersion.ts'
 import { resourcesOf, stampRender } from './frameCompose.ts'
@@ -104,11 +105,25 @@ export async function testPrototype(
     const observations = []
     for (const { frame_id, selector, action, value } of steps) {
       step++
-      const node = await page.waitForSelector('iframe[data-tondo-proto-frame="' + frame_id + '"][data-playing]', {
-        timeout: 4000,
-      })
+      // The runtime can accept events before the player finishes moving
+      // the iframe. A click at that point can land on the outgoing screen.
+      const ready = await page.waitForFunction(
+        (id) => {
+          const screen = document.querySelector<HTMLIFrameElement>(
+            'iframe[data-tondo-proto-frame="' + id + '"][data-playing]',
+          )
+          if (!screen) return null
+          if (screen.closest('[data-proto-role="still"]')) return screen
+          const overlay = screen.closest<HTMLElement>('[data-proto-overlay]')
+          if (!overlay || overlay.style.opacity !== '1') return null
+          return overlay.getAnimations().some((a) => a.pending || a.playState === 'running') ? null : screen
+        },
+        { timeout: 4000 + MAX_PROTO_DURATION },
+        frame_id,
+      )
+      const node = ready.asElement()
       const frame = await node?.contentFrame()
-      if (!frame) throw new Error('Frame unavailable')
+      if (!node || !frame) throw new Error('Frame unavailable')
       // Use CSS only. Do not interpret Puppeteer query-handler syntax.
       const target = await frame.waitForFunction(
         (selector, expected) => {
@@ -142,7 +157,7 @@ export async function testPrototype(
           if (!el.contains(document.elementFromPoint(x, y))) throw new Error('Covered target')
           return { x: x / innerWidth, y: y / innerHeight }
         })
-        const box = await node!.boundingBox()
+        const box = await node.boundingBox()
         if (!box) throw new Error('Missing screen')
         await page.mouse.click(box.x + point.x * box.width, box.y + point.y * box.height)
       }
@@ -177,6 +192,7 @@ export async function testPrototype(
           ),
         })
       await target.dispose()
+      await node.dispose()
     }
     for (const [id, stamp] of stamps) {
       const current = canvas.frames.find((f) => f.id === id)
