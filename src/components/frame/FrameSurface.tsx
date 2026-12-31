@@ -13,7 +13,7 @@ import {
   MAX_ZOOM,
 } from '../../lib/layoutZoom'
 import { imageBoxStyle } from '../../lib/imageCrop'
-import { PreviewCover, StagePreview, type PreviewSlot } from '../StagePreview'
+import { PreviewCover, StagePreview, usePreviewPlayback, type PreviewSlot } from '../StagePreview'
 import { PixelGrid } from '../PixelGrid'
 import { cn } from '@/lib/utils'
 import { DUP_CURSOR } from './frameDuplicate'
@@ -89,7 +89,12 @@ export function FrameSurface({
   // WebKit can allocate the entire filtered document even behind an
   // opaque cover. Keep its layout and hit tests, suppressing paint until
   // an edit actually needs to draw inside the document.
-  const previewOnly = !!previewRef?.pinned && !editing && !manipulatingLayer && !imageDrag
+  const playing = usePreviewPlayback(
+    frame.id,
+    frameDocument.previewId,
+    !!previewRef?.pinned?.canPlay && selected && !streaming,
+  )
+  const previewOnly = !!previewRef?.pinned && !playing && !editing && !manipulatingLayer && !imageDrag
   const { linkHovered, startLink, finishLink, cancelLink, isLinkClick } = links
   const { onPointerMove, leaveHover, onCameraMove } = inspection
   useSurfaceHover(surfaceRef, (point, moving) => {

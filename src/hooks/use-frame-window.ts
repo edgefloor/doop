@@ -87,6 +87,12 @@ function pinPreview(frame: Frame, density: number) {
   return isWebKit() && exceedsBudget(frame, density) && !isCanvasElementHtml(frame.html)
 }
 
+// Only an actual reduction in WebKit's backing density buys room. The
+// camera transform alone (or the counter-zoom at high zoom) does not.
+export function fitsPlayback(frame: Frame, divisor: number) {
+  return divisor > 1 && !exceedsBudget(frame, (window.devicePixelRatio || 1) / divisor)
+}
+
 function frameWindow(
   frames: readonly Frame[],
   viewport: Viewport,

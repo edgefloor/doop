@@ -92,7 +92,7 @@ import {
   MIN_ZOOM,
 } from '../lib/layoutZoom'
 import { useHoldAnimationsWhileZooming } from '../hooks/use-hold-animations'
-import { useFrameWindow, type FrameMode } from '../hooks/use-frame-window'
+import { fitsPlayback, useFrameWindow, type FrameMode } from '../hooks/use-frame-window'
 import { StagePreview, useStagePreviewCache } from './StagePreview'
 import { useParkedFrames } from '../hooks/use-parked-frames'
 import { useT, type PlainMessageKey } from '../lib/i18n'
@@ -1608,14 +1608,16 @@ const StageFrame = memo(function StageFrame({
   const [attempt, setAttempt] = useState(0)
   const imageRef = useRef<HTMLImageElement | null>(null)
   const pinnedEdge = typeof mode === 'object' ? mode.preview : undefined
+  const divisor = overview > 1 && !isCanvasElement(frame.html) ? frameDivisor(frame.width, frame.height, overview) : 1
+  const canPlay = !!pinnedEdge && fitsPlayback(frame, divisor)
   const previewRef = useMemo(
     () => ({
       imageRef,
       pool: previews.pool,
-      pinned: pinnedEdge ? { edge: pinnedEdge, cache: previews } : undefined,
+      pinned: pinnedEdge ? { edge: pinnedEdge, cache: previews, canPlay } : undefined,
       retry: () => setAttempt((n) => n + 1),
     }),
-    [previews, pinnedEdge],
+    [previews, pinnedEdge, canPlay],
   )
   if ((pending && !frame.html) || typeof mode === 'number') {
     return (
@@ -1649,11 +1651,7 @@ const StageFrame = memo(function StageFrame({
       <FrameView
         key={attempt}
         {...view}
-        layoutZoom={
-          overview > 1 && !isCanvasElement(frame.html)
-            ? frameDivisor(frame.width, frame.height, overview)
-            : view.layoutZoom
-        }
+        layoutZoom={divisor > 1 ? divisor : view.layoutZoom}
         frame={frame}
         stack={stack}
         previewRef={view.mobile ? previewRef : undefined}

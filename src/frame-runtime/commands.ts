@@ -234,12 +234,18 @@ type EditorReply = Parameters<typeof postToEditor>[0]
 // acknowledgement, hit testing and the image queue independent of it.
 let renderedId: ReqId | undefined
 let stopPreview: (() => void) | undefined
-function previewReady({ reqId, documentId }: EditorMessageOf<'tondo:preview-ready'>) {
+function previewReady({ reqId, documentId, checkMotion }: EditorMessageOf<'tondo:preview-ready'>) {
   if (documentId === undefined || documentId !== renderedId) return
   stopPreview?.()
   stopPreview = waitForPreview((status) => {
     stopPreview = undefined
-    answer('tondo:preview-ready-result', reqId, { documentId, status })
+    const motion =
+      checkMotion &&
+      status === 'ready' &&
+      (document.getAnimations().some((a) => a.playState === 'running' && !(a instanceof CSSTransition)) ||
+        !!document.querySelector('svg animate, svg animateTransform, svg animateMotion') ||
+        [...document.querySelectorAll('video')].some((video) => !video.paused))
+    answer('tondo:preview-ready-result', reqId, { documentId, status, motion })
   })
 }
 

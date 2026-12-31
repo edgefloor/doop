@@ -167,7 +167,10 @@ export interface FrameRequests {
   /** the live document with what an image export needs captured in; null when it could not be read */
   'tondo:snapshot': { send: NoFields; reply: { html: string | null } }
   /** initial live paint behind a mobile stage preview */
-  'tondo:preview-ready': { send: { documentId: ReqId }; reply: { documentId: ReqId; status: PreviewStatus } }
+  'tondo:preview-ready': {
+    send: { documentId: ReqId; checkMotion?: boolean }
+    reply: { documentId: ReqId; status: PreviewStatus; motion?: boolean }
+  }
   /** two current animation frames after the editor stopped moving the camera */
   'tondo:zoom-ready': { send: { since: number; timeout: number }; reply: NoFields }
   /** the prototype player's switch; answered once it has taken */

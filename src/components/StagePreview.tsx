@@ -162,7 +162,25 @@ export interface PreviewSlot {
   imageRef: React.RefObject<HTMLImageElement | null>
   retry: () => void
   pool: StagePreviewCache
-  pinned?: { edge: StageEdge; cache: PreviewScope }
+  pinned?: { edge: StageEdge; cache: PreviewScope; canPlay: boolean }
+}
+
+// Keep the decoded tile attached during playback. Zooming past the live
+// budget must be able to fall back within the same commit, without a fetch.
+export function usePreviewPlayback(frameId: string, documentId: number | undefined, eligible: boolean) {
+  const [playing, setPlaying] = useState<number>()
+  useLayoutEffect(() => {
+    if (!eligible || documentId === undefined || playing === documentId) return
+    let cancelled = false
+    void requestFrame(frameId, 'tondo:preview-ready', { documentId, checkMotion: true }, 11_000).then((reply) => {
+      if (!cancelled && reply?.documentId === documentId && reply.status === 'ready' && reply.motion)
+        setPlaying(documentId)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [eligible, frameId, documentId, playing])
+  return eligible && documentId !== undefined && playing === documentId
 }
 
 // Promotion, demotion and retry all move the same decoded image during

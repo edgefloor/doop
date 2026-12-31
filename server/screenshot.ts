@@ -281,7 +281,8 @@ async function loadFrameInto(
   frame: Frame,
   purpose: 'capture' | 'fit' | 'inspect' = 'capture',
   delayMs = DEFAULT_CAPTURE_DELAY_MS,
-): Promise<void> {
+  initialScale?: number,
+): Promise<boolean> {
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
   await guardPublicPageRequests(page, {
     allowUrl: (url) =>
@@ -292,13 +293,18 @@ async function loadFrameInto(
       url.origin === 'https://fonts.googleapis.com' ||
       url.origin === 'https://fonts.gstatic.com',
   })
-  /* Captures set their final viewport later. Inspections need the actual height
-     for viewport units, height queries and fixed elements from the start. */
+  /* Full-artboard previews can start at the final render density. Loading
+     them at 1x first makes Chromium rasterize the artwork twice. */
   const fitting = purpose === 'fit'
   await page.setViewport(
-    frameViewport(frame.width, purpose === 'capture' ? Math.min(frame.height, 4000) : frame.height),
+    frameViewport(
+      frame.width,
+      purpose === 'capture' && !initialScale ? Math.min(frame.height, 4000) : frame.height,
+      initialScale,
+    ),
   )
   const html = frameDocument(frame)
+  let loaded = true
   try {
     await page.setContent(html, {
       waitUntil: 'load',
@@ -307,12 +313,14 @@ async function loadFrameInto(
   } catch (error) {
     if (fitting) throw error
     /* Slow external resources: inspect whatever has rendered. */
+    loaded = false
   }
   /* `load` does not cover a face from a linked stylesheet (Google Fonts):
      without this a capture intermittently shows the fallback fonts */
   const fonts = await settleFonts(page.mainFrame())
   if (fitting && fonts !== 'loaded') throw new Error('Fonts did not settle while fitting the frame.')
-  await new Promise((resolve) => setTimeout(resolve, delayMs))
+  if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs))
+  return loaded && fonts === 'loaded'
 }
 
 export interface FrameInspection {
@@ -1053,6 +1061,10 @@ function contentExtent(hug: boolean, rule: string): ContentExtent {
 }
 
 export interface RenderOptions extends PageOptions {
+  /** Lay out the page at the capture density from the first paint. */
+  atOutputDensity?: boolean
+  /** A best-effort capture should not become a persisted preview. */
+  onIncomplete?: () => void
   delayMs?: number
   /** Agent checks show the end of one-shot animations. */
   finishAnimations?: boolean
@@ -1076,8 +1088,17 @@ export function renderFrame(
       'rendering the frame',
       RENDER_TIMEOUT_MS,
       async (page) => {
-        await loadFrameInto(page, frame, 'capture', opts.delayMs)
-        return screenshotOn(page, frame, scale, opts)
+        const failed = opts.onIncomplete && watchVisualResources(page)
+        const settled = await loadFrameInto(
+          page,
+          frame,
+          'capture',
+          opts.delayMs,
+          opts.atOutputDensity ? scale : undefined,
+        )
+        const image = await screenshotOn(page, frame, scale, opts, opts.atOutputDensity)
+        if (!settled || failed?.()) opts.onIncomplete?.()
+        return image
       },
       { priority: opts.priority },
     )
@@ -1085,10 +1106,17 @@ export function renderFrame(
   if (!quick || opts.layer || !quick.hasRoom()) return onSession()
   const shot = quickShot(frame, scale, opts)
   if (!canCarrySettleMarker(shot.html)) return onSession()
-  return quick.capture(shot).catch((error: unknown) => {
-    console.warn(`[renderer] screenshot endpoint failed, rendering on a session: ${errorText(error)}`)
-    return onSession()
-  })
+  return quick
+    .capture(shot)
+    .then((image) => {
+      // The screenshot endpoint cannot report individual resource failures.
+      opts.onIncomplete?.()
+      return image
+    })
+    .catch((error: unknown) => {
+      console.warn(`[renderer] screenshot endpoint failed, rendering on a session: ${errorText(error)}`)
+      return onSession()
+    })
 }
 
 function errorText(error: unknown): string {
@@ -1112,6 +1140,20 @@ function quickShot(frame: Frame, scale: number, opts: RenderOptions): QuickShot 
     quality: opts.quality,
     ...(height < fullHeight ? { clip: { x: 0, y: 0, width, height } } : {}),
   }
+}
+
+// CSS backgrounds and styles never appear in document.images. Watch both
+// failure paths through capture, including requests triggered by a resize.
+function watchVisualResources(page: Page) {
+  let failed = false
+  const visual = new Set(['image', 'stylesheet', 'font'])
+  page.on('requestfailed', (request) => {
+    if (visual.has(request.resourceType())) failed = true
+  })
+  page.on('response', (response) => {
+    if (response.status() >= 400 && visual.has(response.request().resourceType())) failed = true
+  })
+  return () => failed
 }
 
 export interface GrownRender<T> {
@@ -1140,17 +1182,7 @@ export function renderGrown<T extends { scale: number; opts?: RenderOptions }>(
     'rendering the frame',
     RENDER_TIMEOUT_MS,
     async (page) => {
-      // CSS backgrounds and linked styles never appear in document.images.
-      // HTTP failures still fire requestfinished. Watch both error paths until
-      // capture because resizing the sheet can also start a new font request.
-      let failedResource = false
-      const visual = new Set(['image', 'stylesheet', 'font'])
-      page.on('requestfailed', (request) => {
-        if (visual.has(request.resourceType())) failedResource = true
-      })
-      page.on('response', (response) => {
-        if (response.status() >= 400 && visual.has(response.request().resourceType())) failedResource = true
-      })
+      const failedResource = watchVisualResources(page)
       await loadFrameInto(page, frame)
       const { laidOut, incomplete } = await page.evaluate(() => ({
         laidOut: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight },
@@ -1166,7 +1198,7 @@ export function renderGrown<T extends { scale: number; opts?: RenderOptions }>(
       const grown = { ...frame, width: grow(frame.width, laidOut.width), height: grow(frame.height, laidOut.height) }
       const choice = choose(grown)
       const image = await screenshotOn(page, grown, choice.scale, choice.opts ?? {})
-      return { image, frame: grown, laidOut, choice, incomplete: incomplete || failedResource }
+      return { image, frame: grown, laidOut, choice, incomplete: incomplete || failedResource() }
     },
     options,
   )
@@ -1215,16 +1247,24 @@ async function layerClip(page: Page, selector: string, frame: Frame, scale: numb
   return { x, y, width: clipWidth, height: Math.min(Math.ceil(box.bottom), height, y + budget) - y }
 }
 
-async function screenshotOn(page: Page, frame: Frame, scale: number, opts: RenderOptions): Promise<Buffer> {
+async function screenshotOn(
+  page: Page,
+  frame: Frame,
+  scale: number,
+  opts: RenderOptions,
+  viewportReady = false,
+): Promise<Buffer> {
   const width = designPx(frame.width)
   const fullHeight = designPx(frame.height)
   const height = renderedHeight(frame, scale, opts.maxHeight)
   /* the viewport always spans the whole frame, so 100vh, height media
      queries and bottom-fixed elements lay out as they do on the canvas; the
      pixel budget bounds only the captured image below */
-  await page.setViewport(frameViewport(width, fullHeight, scale))
-  /* the new viewport can switch media queries onto faces not yet requested */
-  await settleFonts(page.mainFrame())
+  if (!viewportReady) {
+    await page.setViewport(frameViewport(width, fullHeight, scale))
+    /* the new viewport can switch media queries onto faces not yet requested */
+    await settleFonts(page.mainFrame())
+  }
   if (opts.finishAnimations) await page.evaluate(finishAnimationsInPage).catch(() => {})
   const type = opts.type ?? 'png'
   const clip = opts.layer

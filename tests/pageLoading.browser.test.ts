@@ -453,6 +453,51 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(await visibility()).toBe('hidden')
   })
 
+  it('plays the selected animation only while the settled WebKit density fits, keeping the fallback tile', async () => {
+    await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
+    await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'userAgent', { value: 'iPhone' }))
+    const site = {
+      ...home,
+      width: 1440,
+      height: 2230,
+      html: '<style>@keyframes slide { to { transform:translateX(40px) } } h1 {animation:slide 2s infinite}</style><h1>Motion</h1>',
+    }
+    const jpeg = await sharp({ create: { width: 144, height: 223, channels: 3, background: '#ad5' } })
+      .jpeg()
+      .toBuffer()
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      if (new URL(request.url()).pathname !== '/i/home.jpg') return request.continue()
+      await request.respond({ status: 200, contentType: 'image/jpeg', body: jpeg })
+    })
+    await open('', ['first'], [site])
+    const zoom = (zoom: number) => page.evaluate((zoom) => window.setTestCamera({ x: 10, y: 145, zoom }), zoom)
+    await zoom(0.12)
+    await page.waitForSelector('[data-frame-preview="home"] img')
+    await page.tap('[data-frame-preview="home"]')
+    const iframe = (await page.waitForSelector('iframe', { visible: true, timeout: 3500 }))!
+    const doc = (await iframe.contentFrame())!
+    const tile = '[data-preview-pinned] img'
+    await doc.waitForFunction(() =>
+      document.getAnimations().some((a) => a.playbackRate > 0 && Number(a.currentTime) > 0),
+    )
+    expect(await page.$eval(tile, (el) => el.closest('[hidden]') !== null)).toBe(true)
+    for (const scale of [0.55, 2]) {
+      await zoom(scale)
+      await page.waitForSelector(tile, { visible: true, timeout: 2000 })
+      await page.waitForFunction(
+        (scale) => document.querySelector('iframe')?.style.zoom === scale,
+        {},
+        scale === 2 ? '0.5' : '1',
+      )
+      expect(await iframe.evaluate((el) => getComputedStyle(el).visibility)).toBe('hidden')
+    }
+    await zoom(0.12)
+    await page.waitForSelector('iframe', { visible: true, timeout: 2500 })
+    expect(await iframe.contentFrame()).toBe(doc)
+    await doc.waitForFunction(() => document.getAnimations().some((a) => a.playbackRate > 0))
+  })
+
   it('keeps a phone-density preview over the newly selected document until its image loads', async () => {
     await page.setViewport({ width: 390, height: 844, hasTouch: true, deviceScaleFactor: 3 })
     const photo = fixtureUrl('hero.jpg')

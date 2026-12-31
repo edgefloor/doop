@@ -2,7 +2,8 @@ import { stageScale, type StageEdge } from '../shared/stagePreview.ts'
 import { PREVIEW_MAX_HEIGHT, type Frame } from '../shared/types.ts'
 import * as storage from './storage.ts'
 import { store } from './store.ts'
-import { stampRender } from './frameCompose.ts'
+import { composedHtml, stampRender, wholeDocument } from './frameCompose.ts'
+import { stageImage, stageKey } from './stageImage.ts'
 import { renderStamp, stampCurrent, type RenderStamp } from './styleVersion.ts'
 
 /**
@@ -56,23 +57,43 @@ export async function render(
   if (active >= MAX_CONCURRENT_RENDERS) await new Promise<void>((r) => waiting.push(r))
   active++
   try {
-    const { renderFrame } = await loadScreenshot()
     /* the html is read when the render starts, not when it was queued */
     const source = await store.renderSource(frame)
     stampRender(stamp, source)
-    // The stage needs the whole design at its original layout dimensions.
-    // Only the dashboard and export cards crop tall documents.
+    if (typeof purpose === 'number') {
+      // Freeze the same composed document for the cache check and capture.
+      const document = wholeDocument({ ...source, html: composedHtml(source.canvasId, source.html) })
+      let complete = true
+      return await stageImage(
+        document,
+        purpose,
+        async () => {
+          const { renderFrame } = await loadScreenshot()
+          return renderFrame(document, stageScale(document, purpose), {
+            type: 'jpeg',
+            quality: 93,
+            finishAnimations: true,
+            atOutputDensity: true,
+            onIncomplete: () => {
+              complete = false
+            },
+            delayMs: /<script\b/i.test(document.html) ? undefined : 0,
+            priority: 'background',
+          })
+        },
+        () => complete && !dead.has(frame.id) && stampCurrent(frame, stamp),
+      )
+    }
+    const { renderFrame } = await loadScreenshot()
     const scale =
-      typeof purpose === 'number'
-        ? stageScale(source, purpose)
-        : purpose === 'export'
-          ? Math.min(1, 320 / source.width, 480 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
-          : Math.min(3, 1200 / source.width, 1800 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
+      purpose === 'export'
+        ? Math.min(1, 320 / source.width, 480 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
+        : Math.min(3, 1200 / source.width, 1800 / Math.min(source.height, PREVIEW_MAX_HEIGHT))
     return await renderFrame(source, scale, {
       type: 'jpeg',
-      quality: typeof purpose === 'number' ? 93 : 85,
+      quality: 85,
       finishAnimations: purpose !== 'dashboard',
-      maxHeight: typeof purpose === 'number' ? undefined : PREVIEW_MAX_HEIGHT,
+      maxHeight: PREVIEW_MAX_HEIGHT,
       /* a dashboard tile can wait; an agent's screenshot should not */
       priority: 'background',
     })
@@ -150,4 +171,5 @@ export function purge(frameId: string): void {
   written.delete(frameId)
   lastAttempt.delete(frameId)
   storage.deleteObject(keyFor(frameId)).catch(() => {})
+  storage.deleteObject(stageKey(frameId)).catch(() => {})
 }

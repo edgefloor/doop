@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../server/screenshot.ts', () => ({ renderFrame: mocks.renderFrame }))
 /* what a render is supplied by its canvas is read off the store; here every frame names one token */
 vi.mock('../server/frameCompose.ts', () => ({
+  composedHtml: (_canvasId: string, html: string) => html,
+  wholeDocument: (frame: Frame) => frame,
   stampRender: (stamp: RenderStamp, source: Frame) =>
     stampDependencies(source.canvasId, stamp, [tokenDependency('--ink')]),
 }))
@@ -164,12 +166,60 @@ describe('getImage', () => {
     expect(mocks.renderFrame).toHaveBeenCalledWith(
       expect.anything(),
       256 / 2000,
-      expect.objectContaining({ finishAnimations: true, maxHeight: undefined }),
+      expect.objectContaining({ finishAnimations: true, atOutputDensity: true, delayMs: 0 }),
     )
     await getImage(f, req({ preview: 128 }))
     await getImage({ ...f, updatedAt: 2 }, stage)
     expect(mocks.renderFrame).toHaveBeenCalledTimes(3)
-    expect(mocks.putObject).not.toHaveBeenCalled()
+    expect(mocks.putObject).toHaveBeenCalledTimes(3)
+    expect(mocks.putObject.mock.calls.every(([key]) => key === `thumb/stage_${f.id}.bin`)).toBe(true)
+  })
+
+  it('resizes a persisted full-artboard capture and invalidates it on edits, restyles and corruption', async () => {
+    const f = frame({ width: 500, height: 2000, html: '<b>one</b>' })
+    const large = await sharp({ create: { width: 128, height: 512, channels: 3, background: 'red' } })
+      .jpeg()
+      .toBuffer()
+    mocks.renderFrame.mockResolvedValue(large)
+    let stored: Buffer | undefined
+    mocks.putObject.mockImplementation(async (_key, bytes) => {
+      stored = bytes
+    })
+    mocks.getObject.mockImplementation(async () => stored ?? null)
+    const fetch = (edge: 512 | 256, current = f) => getImage(current, req({ preview: edge }))
+    await fetch(512)
+    const small = await fetch(256)
+    if (small.status !== 'ok' || !('buf' in small)) throw new Error('Expected a JPEG')
+    expect(await sharp(small.buf).metadata()).toMatchObject({ width: 64, height: 256 })
+    expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
+    expect(mocks.putObject).toHaveBeenCalledTimes(1)
+    // Drop the in-process entry. A restart loses all in-memory dependency counters too.
+    bumpStyle(f.canvasId, tokenDependency('--ink'))
+    expect(bytes(await fetch(512))).toBe(large.toString())
+    expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
+    bumpStyle(f.canvasId, tokenDependency('--ink'))
+    const edited = { ...f, html: '<b>changed component</b>' }
+    await fetch(512, edited)
+    expect(mocks.renderFrame).toHaveBeenCalledTimes(2)
+    bumpStyle(f.canvasId, tokenDependency('--ink'))
+    stored = stored!.subarray(0, -4)
+    await fetch(512, edited)
+    expect(mocks.renderFrame).toHaveBeenCalledTimes(3)
+    await fetch(512, { ...edited, updatedAt: 2 })
+    expect(mocks.renderFrame).toHaveBeenCalledTimes(4)
+  })
+
+  it('draws larger previews afresh and never persists a partial capture', async () => {
+    const f = frame({ html: '<script>run()</script>' })
+    await getImage(f, req({ preview: 128 }))
+    mocks.getObject.mockResolvedValue(mocks.putObject.mock.calls[0]![1])
+    mocks.renderFrame.mockImplementationOnce(async (_frame, _scale, options) => {
+      expect(options.delayMs).toBeUndefined()
+      options.onIncomplete()
+      return Buffer.from('partial')
+    })
+    expect(bytes(await getImage(f, req({ preview: 512 })))).toBe('partial')
+    expect(mocks.putObject).toHaveBeenCalledTimes(1)
   })
 
   it('shows current artwork in Export even when Home has cached an earlier thumbnail', async () => {
