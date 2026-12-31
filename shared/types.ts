@@ -461,6 +461,8 @@ export interface Presence {
    *  stage size, so a follower can fit the same world rect on its own screen */
   viewport?: PeerViewport
   activeFrameId?: string | null
+  /** Empty artboards this agent has reserved. Independent of its one pointer. */
+  draftFrameIds?: string[]
   focus?: AgentFocus
   /** one-line "what I'm working on right now" (agents set this via set_status) */
   status?: string

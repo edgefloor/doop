@@ -636,7 +636,12 @@ it.each([true, false])(
   },
 )
 
-it('shows live progress before the first tool, during drafting and at inspection, then clears it', async () => {
+it('shows live progress before the first tool, during drafting and at inspection, then clears it', async ({
+  onTestFinished,
+}) => {
+  const { stubEnv, unstubAllEnvs } = await import('./envStub.ts')
+  stubEnv('TONDO_ORBIT_CODE_MODE', 'true')
+  onTestFinished(unstubAllEnvs)
   const touch = vi.fn()
   actions.wire(() => {}, touch)
   let turn = 0
@@ -666,6 +671,68 @@ it('shows live progress before the first tool, during drafting and at inspection
   expect((await actions.tasks(canvasId)).filter((task) => !task.queuedBy).map((task) => task.status)).toEqual([
     'Reading the brief…',
   ])
+})
+
+it('reports pending screens for local scripts without assigning a cursor or exposing source', async ({
+  onTestFinished,
+}) => {
+  const { stubEnv, unstubAllEnvs } = await import('./envStub.ts')
+  stubEnv('TONDO_ORBIT_CODE_MODE', 'true')
+  onTestFinished(unstubAllEnvs)
+  const { recentAttempts } = await import('../server/orbit/diagnostics.ts')
+  const touch = vi.fn()
+  actions.wire(() => {}, touch)
+  const scripts = [
+    `const ids = []
+     for (const name of ["One","Two","Three"]) {
+       const {id} = await tools.create_frame({name,width:402,height:874,html:""})
+       ids.push(id)
+     }
+     store("ids",ids)`,
+    'store("private-scratch","draft")',
+    'text(load("private-scratch"))',
+    'store("body",' + JSON.stringify(page('<main>Gift box screen</main>')) + ')',
+    'await tools.set_frame_html({frame_id:load("ids")[0],html:load("body")})',
+    `const ids = load("ids")
+     for (const frame_id of ids.slice(1)) await tools.set_frame_html({frame_id,html:load("body")})
+     for (const frame_id of ids) await tools.screenshot_frame({frame_id})`,
+  ]
+  const card = await runCard(
+    {
+      provider: 'chatgpt',
+      label: 'ChatGPT',
+      userId: OWNER,
+      capabilities: async () => ({ toolMode: 'code_mode_only' }),
+      async run(req: AgentTurnRequest) {
+        const code = scripts.shift()
+        if (!code) return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Ready.' }] }
+        req.onToolStart?.('code_mode')
+        req.onToolProgress?.('code_mode', Buffer.byteLength(code))
+        const script = call('code_mode', { code })
+        req.onToolCall?.(script, [script])
+        return { stop_reason: 'tool_use', content: [script] }
+      },
+    },
+    { status: 'Build three gift box screens' },
+  )
+  expect(card.failureReason).toBeUndefined()
+  const activity = touch.mock.calls.map((args) => args.slice(2, 4))
+  expect(activity).toContainEqual([undefined, '3 screens pending · Writing a script…'])
+  expect(activity).toContainEqual([undefined, '2 screens pending · Writing a script…'])
+  expect(activity.filter(([, status]) => status?.includes('Script finished'))).toEqual(
+    Array(3).fill([undefined, '3 screens pending · Script finished']),
+  )
+  const events = recentAttempts()[0]!.events
+  expect(events.some((e) => e.toolMode === 'code_mode_only')).toBe(true)
+  expect(events.filter((e) => e.phase === 'cell').map((e) => [e.nestedCalls, e.emptyFrames])).toEqual([
+    [3, 3],
+    [0, 3],
+    [0, 3],
+    [0, 3],
+    [1, 2],
+    [5, 0],
+  ])
+  expect(JSON.stringify({ events, activity })).not.toContain('private-scratch')
 })
 
 it('offers stock photography only when configured and keeps the feed check available', async () => {

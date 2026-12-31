@@ -1,5 +1,13 @@
 import { expect, it, vi } from 'vitest'
-import { CellHostError, runAgent, type Turn, type Call, type History } from '../packages/orbit/index.ts'
+import {
+  CellHostError,
+  runAgent,
+  type Turn,
+  type Call,
+  type History,
+  type OrbitProgress,
+  type CellObservation,
+} from '../packages/orbit/index.ts'
 import * as host from '../packages/orbit/src/codexHost.ts'
 
 const tool = (name: string) => ({ name, input_schema: { type: 'object' as const } })
@@ -13,6 +21,99 @@ function last(messages: History['messages']) {
   if (end?.role !== 'user' || typeof end.content === 'string') throw Error('Expected tool result')
   return end.content[0]?.content
 }
+
+it('allows draft signals without granting execution or claiming a blocked tool ran', async () => {
+  const events: OrbitProgress[] = []
+  const execute = vi.fn()
+  await runAgent({
+    prompt: 'go',
+    tools: [tool('write')],
+    providerToolNames: ['search'],
+    execute,
+    blocked: (c) => (c.name === 'write' ? 'blocked' : undefined),
+    onProgress: (event) => events.push(event),
+    async model({ turn: n, onToolStart, onToolProgress }) {
+      if (n > 1) return answer
+      onToolStart('search')
+      onToolStart('write')
+      onToolProgress('write', -1)
+      return turn(call('a', 'search'), call('b', 'write'))
+    },
+  })
+  expect(events).toEqual([
+    { phase: 'tool-draft', turn: 1, tool: 'search' },
+    { phase: 'tool-draft', turn: 1, tool: 'write' },
+  ])
+  expect(execute).not.toHaveBeenCalled()
+})
+
+it.for(['quickjs', 'codex'] as const)(
+  'reports drafting separately from actual %s cell work without leaking source',
+  async (runtime) => {
+    const progress: OrbitProgress[] = []
+    const observations: CellObservation[] = []
+    const source = 'store("private", "ő")'
+    const write = vi.fn(async () => 'private')
+    const result = await runAgent({
+      prompt: 'go',
+      codeMode: { runtime, tools: [tool('write')], execute: write },
+      onProgress: (event) => progress.push(event),
+      onCell: (event) => observations.push(event),
+      async model({ turn: n, onToolStart, onToolProgress, onToolCall }) {
+        if (n === 1) {
+          onToolStart('private')
+          onToolProgress('private', 42)
+          onToolStart('code_mode')
+          onToolProgress('code_mode', 12)
+          expect(progress).toEqual([
+            { phase: 'tool-draft', turn: 1, tool: 'code_mode' },
+            { phase: 'tool-input', turn: 1, tool: 'code_mode', bytes: 12 },
+          ])
+          expect(write).not.toHaveBeenCalled()
+          const c = call('a', 'code_mode', { code: source })
+          onToolCall(c, [c])
+          return turn(c)
+        }
+        if (n === 2) return turn(call('b', 'code_mode', { code: 'await tools.write({value:load("private")})' }))
+        return answer
+      },
+    })
+    expect(result.stop).toBe('complete')
+    expect(progress.slice(2)).toEqual([
+      { phase: 'tool-start', turn: 1, tool: 'code_mode' },
+      { phase: 'tool-start', turn: 2, tool: 'code_mode' },
+    ])
+    expect(observations).toMatchObject([
+      { turn: 1, nestedCalls: 0, sourceBytes: Buffer.byteLength(source), error: false },
+      { turn: 2, nestedCalls: 1, error: false },
+    ])
+    expect(write).toHaveBeenCalledOnce()
+    expect(JSON.stringify({ progress, observations })).not.toContain('private')
+    expect(JSON.stringify(result.history)).not.toContain('nestedCalls')
+  },
+)
+
+it.for(['quickjs', 'codex'] as const)(
+  'counts host calls across a %s yield without counting the wait as new source',
+  async (runtime) => {
+    const observations: CellObservation[] = []
+    const result = await runAgent({
+      prompt: 'go',
+      codeMode: { runtime, tools: [tool('read')], execute: async () => 'ok' },
+      onCell: (event) => observations.push(event),
+      async model({ turn }) {
+        if (turn === 1) return exec('await tools.read({}); await yield_control(); await tools.read({})')
+        if (turn === 2) return wait('b')
+        return answer
+      },
+    })
+    expect(result.stop).toBe('complete')
+    expect(observations).toMatchObject([
+      { turn: 1, yielded: true, sourceBytes: expect.any(Number) },
+      { turn: 2, yielded: false, nestedCalls: 2, sourceBytes: undefined },
+    ])
+  },
+)
 
 it('yields the printed prefix, keeps the cell alive and returns its remaining output once', async () => {
   const write = vi.fn(async () => 'saved')

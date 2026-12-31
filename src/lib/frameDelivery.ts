@@ -1,5 +1,13 @@
 import type { ClientMessage, WireFrame } from '../../shared/types'
 
+type Revision = Pick<WireFrame, 'id' | 'updatedAt' | 'rendered'>
+const paintListeners = new Set<(frame: Revision) => void>()
+
+export function onFramePaint(listener: (frame: Revision) => void) {
+  paintListeners.add(listener)
+  return () => paintListeners.delete(listener)
+}
+
 type Pending = {
   rendered: number
   version: number
@@ -22,15 +30,18 @@ export function trackFrameDelivery(frame: WireFrame, receipt: string, send: Pend
 
 // Count a decoded preview or acknowledged document only after a paint opportunity.
 // A superseding revision, hidden tab or parked frame cannot claim the receipt.
-export function renderedFrame(frame: Pick<WireFrame, 'id' | 'updatedAt' | 'rendered'>, surface: HTMLElement | null) {
-  const entry = pending.get(frame.id)
-  if (!entry || !surface || entry.version !== frame.updatedAt || entry.rendered !== (frame.rendered ?? 0)) return
+export function renderedFrame(frame: Revision, surface: HTMLElement | null) {
+  const tracked = pending.get(frame.id)
+  const entry =
+    tracked && tracked.version === frame.updatedAt && tracked.rendered === (frame.rendered ?? 0) ? tracked : undefined
+  if (!surface || (!entry && !paintListeners.size)) return
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
-      if (pending.get(frame.id) !== entry) return
       // A pinned WebKit document may be ready for measurements while a
       // preview still owns the screen. Let the visible surface acknowledge.
       if (!surface.isConnected || surface.closest('[hidden]') || surface.style.visibility === 'hidden') return
+      for (const notify of paintListeners) notify(frame)
+      if (!entry || pending.get(frame.id) !== entry) return
       pending.delete(frame.id)
       const clientMs = Math.round(performance.now() - entry.received)
       if (clientMs > 60000 || document.visibilityState !== 'visible') return

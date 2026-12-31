@@ -103,8 +103,8 @@ export const createFrame = atomic(function createFrame(
   }
   const frame = opts.adopted ? store.adoptFrame(canvasId, opts.adopted) : store.createFrame(canvasId, input, actor.name)
   if (!frame) return undefined
-  const designed = actor.kind === 'agent' && !opts.unloaded && !opts.copied && frame.html.length > 0
-  recordFrameWork(frame, actor, designed ? 'Designing' : undefined)
+  const fresh = actor.kind === 'agent' && !opts.unloaded && !opts.copied
+  recordFrameWork(frame, actor, fresh ? (loadedHtmlLength(frame) ? 'Designing' : 'Draft') : undefined)
   if (opts.adopted && opts.unloaded) {
     unloadHtml(frame)
     takeComponentIssues('')

@@ -41,6 +41,23 @@ export interface ToolOutput<T = string> {
   is_error?: boolean
 }
 
+/** Metadata only. A draft can be abandoned without ever reaching dispatch. */
+export type OrbitProgress =
+  | { phase: 'tool-draft'; turn: number; tool: string }
+  | { phase: 'tool-input'; turn: number; tool: string; bytes: number }
+  | { phase: 'tool-start'; turn: number; tool: string }
+
+export interface CellObservation {
+  turn: number
+  durationMs: number
+  yielded: boolean
+  error: boolean
+  /** Applies to the original script only. A wait never resubmits source. */
+  sourceBytes?: number
+  /** Cumulative host dispatches for this cell, including earlier yields. */
+  nestedCalls?: number
+}
+
 export type Message<T = string> =
   | { role: 'assistant'; content: Block[] }
   | { role: 'user'; content: string | (ToolOutput<T> & { type: 'tool_result'; tool_use_id: string })[] }
@@ -71,10 +88,15 @@ export interface AgentOptions<T = string> {
     cacheKey: string
     historyTrimmed: boolean
     context?: ProviderContext
+    /** Optional adapter signals. Report the cumulative byte count, never partial arguments. */
+    onToolStart: (name: string) => void
+    onToolProgress: (name: string, bytes: number) => void
     /** Call on a completed item only. Prefix includes the provider replay state. */
     onToolCall: (call: Call, prefix: Block[]) => void
   }): Promise<Turn>
   tools?: Tool[]
+  /** Additional provider-managed names for progress only. Never grants dispatch. */
+  providerToolNames?: readonly string[]
   execute?(call: Call, signal: AbortSignal): Promise<ToolOutput<T>>
   codeMode?: CodeMode | ScopedCodeMode<T>
   maxTurns?: number
@@ -99,7 +121,8 @@ export interface AgentOptions<T = string> {
     signal: AbortSignal,
     details: Pick<CompactionRequest<T>, 'reason' | 'tokens'>,
   ): Promise<string>
-  onCell?(event: { durationMs: number; yielded: boolean; error: boolean }): void
+  onProgress?(event: OrbitProgress): void
+  onCell?(event: CellObservation): void
   /** A provider explicitly rejected the request for exceeding its context window. */
   contextExceeded?(error: unknown): boolean
   /** A signal interrupts only generation. Already-started tools settle in order. */
@@ -193,6 +216,7 @@ async function runLoop<T>(
     if (names.has(waitTool.name)) throw new Error('wait is reserved when Code Mode is enabled')
     tools.push(script, waitTool)
   }
+  const progressTools = new Set([...tools.map((t) => t.name), ...(options.providerToolNames ?? [])])
   if (
     !(Number.isSafeInteger(maxTurns) && maxTurns > 0) &&
     !(maxTurns === Infinity && Number.isFinite(options.deadline))
@@ -291,18 +315,29 @@ async function runLoop<T>(
   }
   const prepare = (current: AbortSignal, overflow = false) =>
     context.prepare(messages, current, overflow, cells?.pending)
-  async function dispatch(call: Call): Promise<ToolOutput<T>> {
+  async function dispatch(call: Call, turn: number): Promise<ToolOutput<T>> {
     try {
       if (cells && (call.name === script?.name || call.name === waitTool.name)) {
+        options.onProgress?.({ phase: 'tool-start', turn, tool: call.name })
         const started = Date.now()
         const result = await cells.call(call, signal, interruption, steering?.signal)
-        options.onCell?.({ durationMs: Date.now() - started, yielded: !!result.yielded, error: !!result.is_error })
+        const code = call.name === 'code_mode' && (call.input as { code?: unknown } | null)?.code
+        options.onCell?.({
+          turn,
+          durationMs: Date.now() - started,
+          yielded: !!result.yielded,
+          error: !!result.is_error,
+          sourceBytes: typeof code === 'string' ? Buffer.byteLength(code) : undefined,
+          nestedCalls: result.nestedCalls,
+        })
         return result
       }
       if (!execute || !names.has(call.name)) return failed('Unknown tool: ' + call.name)
       return await gate.run(!!options.parallelRead?.(call), async () => {
         const reason = interruption()
-        return reason ? skipped(call, reason) : execute(call, signal)
+        if (reason) return skipped(call, reason)
+        options.onProgress?.({ phase: 'tool-start', turn, tool: call.name })
+        return execute(call, signal)
       })
     } catch (error) {
       const reason = interruption()
@@ -353,7 +388,7 @@ async function runLoop<T>(
       let generating = false
       const stream = toolStream(options, generation, callIds, async (call, batch) => {
         const reason = blocked(call, batch)
-        return reason ? skipped(call, reason) : dispatch(call)
+        return reason ? skipped(call, reason) : dispatch(call, turn)
       })
       const pending = stream.results
       try {
@@ -376,6 +411,14 @@ async function runLoop<T>(
                 cacheKey,
                 historyTrimmed: context.retired.size > 0,
                 context: context.context,
+                onToolStart(tool) {
+                  if (!generation.aborted && progressTools.has(tool))
+                    options.onProgress?.({ phase: 'tool-draft', turn, tool })
+                },
+                onToolProgress(tool, bytes) {
+                  if (!generation.aborted && Number.isSafeInteger(bytes) && bytes >= 0 && progressTools.has(tool))
+                    options.onProgress?.({ phase: 'tool-input', turn, tool, bytes })
+                },
                 onToolCall: stream.onToolCall,
               }),
             ),
@@ -432,7 +475,7 @@ async function runLoop<T>(
           parallelRead: options.parallelRead,
           blocked: (call) => (pending.has(call.id) ? undefined : blocked(call, calls)),
           skipped,
-          execute: (call) => pending.get(call.id) ?? dispatch(call),
+          execute: (call) => pending.get(call.id) ?? dispatch(call, turn),
         })
         record(content, calls, results)
         deliver()

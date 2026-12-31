@@ -10,9 +10,9 @@ import { useStore } from '../lib/store'
 import { CAN_PARK, farOffscreen } from './use-parked-frames'
 
 // A number is the maximum long edge of a full-artboard preview in pixels.
-type FrameWindow = Map<string, 'live' | StageEdge>
+type FrameWindow = Map<string, 'live' | 'draft' | StageEdge>
 // A pinned preview needs the frame controls and a document for hit testing.
-export type FrameMode = 'live' | StageEdge | { preview: StageEdge }
+export type FrameMode = 'live' | 'draft' | StageEdge | { preview: StageEdge }
 const EMPTY: FrameWindow = new Map()
 
 // A fitted page can put every document on screen at once. Limit both the number
@@ -102,6 +102,7 @@ function frameWindow(
   thread: string | undefined,
   recovering: boolean,
   streams: readonly string[],
+  drafts: ReadonlySet<string>,
   previous: FrameWindow,
   moving?: FrameWindow,
 ): FrameWindow {
@@ -128,6 +129,11 @@ function frameWindow(
   }
   for (const f of frames) {
     if (f.hidden) continue
+    // A draft slot has neither a browsing context nor a decoded tile.
+    if (!f.html && drafts.has(f.id) && f.id !== selected && f.id !== thread) {
+      if (!farOffscreen(f, viewport, size, 0, mobile ? 0 : 0.5)) result.set(f.id, 'draft')
+      continue
+    }
     pageFrames++
     // Keep an edit and an open comment alive across a pan. Select All must
     // not opt the whole canvas back into live documents.
@@ -181,7 +187,12 @@ function frameWindow(
 
 /** Start empty until the stage is measured. In particular, never mount the
  * entire page for one commit before the camera restores the saved view. */
-export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: readonly Frame[], mobile: boolean) {
+export function useFrameWindow(
+  stage: RefObject<HTMLElement | null>,
+  frames: readonly Frame[],
+  mobile: boolean,
+  drafts: ReadonlySet<string>,
+) {
   const enabled = mobile || !CAN_PARK
   const recovering = useRecovery(mobile)
   const selected = useStore((s) => (enabled ? s.selectedId : null))
@@ -205,6 +216,7 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
       thread,
       recovering,
       streams,
+      drafts,
       settled.current,
       mobile && settling.current ? shown : undefined,
     )
@@ -251,7 +263,7 @@ export function useFrameWindow(stage: RefObject<HTMLElement | null>, frames: rea
   useLayoutEffect(() => {
     const el = stage.current
     if (enabled && el) refresh(el.clientWidth, el.clientHeight)
-  }, [enabled, stage, frames, mobile, selected, thread, recovering, streams])
+  }, [enabled, stage, frames, mobile, selected, thread, recovering, streams, drafts])
   // Crossing into the phone layout enables windowing before the layout
   // effect measures the stage. Preserve the active documents in that
   // first commit too, or React destroys the open editor and its selection.

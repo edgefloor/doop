@@ -93,6 +93,8 @@ import {
 } from '../lib/layoutZoom'
 import { useHoldAnimationsWhileZooming } from '../hooks/use-hold-animations'
 import { fitsPlayback, useFrameWindow, type FrameMode } from '../hooks/use-frame-window'
+import { editorsFor } from './frame/useFrameEditors'
+import { AgentDrafts, useAgentDrafts } from './AgentDrafts'
 import { StagePreview, useStagePreviewCache } from './StagePreview'
 import { useParkedFrames } from '../hooks/use-parked-frames'
 import { useT, type PlainMessageKey } from '../lib/i18n'
@@ -1557,7 +1559,8 @@ const FrameStack = memo(function FrameStack({
   const firstEdit = useFirstDesign((design) => design?.frameId)
   const frames = usePageCanvas()?.frames ?? NO_FRAMES
   const pending = useStore((s) => s.pendingFrames)
-  const shown = useFrameWindow(stage, frames, mobile)
+  const drafts = useAgentDrafts()
+  const shown = useFrameWindow(stage, frames, mobile, drafts)
   const previews = useStagePreviewCache()
   const mounted = useMemo(
     () => frames.filter((f) => !shown || f.hidden || shown.has(f.id)).sort(byCreation),
@@ -1575,6 +1578,7 @@ const FrameStack = memo(function FrameStack({
             key={f.id}
             frame={f}
             mode={shown?.get(f.id)}
+            draft={!f.html && drafts.has(f.id)}
             pending={!!pending[f.id]}
             previews={previews}
             stack={rank.get(f.id)}
@@ -1586,6 +1590,7 @@ const FrameStack = memo(function FrameStack({
           />
         ),
       )}
+      <AgentDrafts frames={frames} stage={stage} ids={drafts} />
     </div>
   )
 })
@@ -1595,6 +1600,7 @@ const StageFrame = memo(function StageFrame({
   mode,
   overview,
   pending,
+  draft,
   previews,
   stack,
   ...view
@@ -1602,6 +1608,7 @@ const StageFrame = memo(function StageFrame({
   mode?: FrameMode
   overview: number
   pending: boolean
+  draft: boolean
   previews: ReturnType<typeof useStagePreviewCache>
 }) {
   // Keep the decoded image across promotion and an explicit boot retry.
@@ -1625,14 +1632,23 @@ const StageFrame = memo(function StageFrame({
     }),
     [previews, pinnedEdge, playbackDivisor],
   )
-  if ((pending && !frame.html) || typeof mode === 'number') {
+  const placeholder = useStore((s) => (draft || mode === 'draft') && s.selectedId !== frame.id)
+  const agentEdge = useStore(
+    (s) =>
+      typeof mode === 'number' &&
+      !draft &&
+      (!!s.streams[frame.id] || editorsFor(s.presences, frame.id).some((p) => p.kind === 'agent')),
+  )
+  if (placeholder || (pending && !frame.html) || typeof mode === 'number') {
     return (
       <Pressable
         type="button"
+        data-agent-draft={placeholder ? frame.id : undefined}
+        data-agent-edge={agentEdge || undefined}
         data-frame-pending={pending ? frame.id : undefined}
         data-frame-preview={typeof mode === 'number' ? frame.id : undefined}
         aria-label={frame.name}
-        className="absolute overflow-hidden bg-paper-deep/40 text-ink-faint"
+        className={cn('absolute text-ink-faint', placeholder ? 'bg-paper-deep' : 'overflow-hidden bg-paper-deep/40')}
         style={{
           left: frame.x,
           top: frame.y,
@@ -1643,12 +1659,21 @@ const StageFrame = memo(function StageFrame({
         }}
         onClick={() => useStore.getState().select(frame.id)}
       >
-        <StagePreview
-          frame={frame}
-          edge={typeof mode === 'number' ? mode : undefined}
-          cache={previews}
-          previewRef={previewRef}
-        />
+        {placeholder ? (
+          <span
+            className="absolute bottom-full left-0 origin-bottom-left truncate pb-1 text-label font-semibold text-ink-soft"
+            style={{ width: 'calc(100% * var(--zoom, 1))', transform: 'scale(calc(1 / var(--zoom, 1)))' }}
+          >
+            {frame.name}
+          </span>
+        ) : (
+          <StagePreview
+            frame={frame}
+            edge={typeof mode === 'number' ? mode : undefined}
+            cache={previews}
+            previewRef={previewRef}
+          />
+        )}
       </Pressable>
     )
   }

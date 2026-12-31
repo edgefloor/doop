@@ -1,6 +1,14 @@
 import * as actions from '../actions.ts'
-import { colorFor, type Actor, type AgentFocus, type Presence } from '../../shared/types.ts'
+import {
+  colorFor,
+  type Actor,
+  type AgentFocus,
+  type Frame,
+  type Presence,
+  type ServerMessage,
+} from '../../shared/types.ts'
 import { agentKeyOf } from '../../shared/agentIdentity.ts'
+import { carriesHtml, loadedHtmlLength } from '../frameHtml.ts'
 import { connections } from './rooms.ts'
 import { broadcast } from './broadcast.ts'
 
@@ -57,6 +65,7 @@ export function agentTouch(
   frameId?: string | null,
   status?: string | null,
   focus?: AgentFocus,
+  draftFrameId?: string,
 ) {
   const owner = agent.owner
   /* one presence per agent identity (shared/agentIdentity.ts), not per name:
@@ -98,7 +107,11 @@ export function agentTouch(
       statusChanged = true
     }
   }
-  if (isNew || learnedBrand) {
+  const reserved = draftFrameId && !p.draftFrameIds?.includes(draftFrameId)
+  if (reserved) p.draftFrameIds = [...(p.draftFrameIds ?? []), draftFrameId]
+  const finished = status === null && !!p.draftFrameIds
+  if (finished) delete p.draftFrameIds
+  if (isNew || learnedBrand || reserved || finished) {
     broadcast(canvasId, { type: 'presence:join', presence: p })
   } else if (statusChanged) {
     broadcast(canvasId, { type: 'status', clientId: p.clientId, status: p.status ?? null })
@@ -110,6 +123,27 @@ export function agentTouch(
     if (current.latest !== destination || byKey.get(key) !== current) return
     destination.focus = { ...focus, point }
     if (p.activeFrameId === frameId) move(canvasId, current)
+  }
+}
+
+// Committed room writes are common to MCP, Orbit and human collaborators.
+// Announce a reservation before its frame so clients never boot a blank
+// document. Release it after the first content so they can hand off to paint.
+export function broadcastAction(canvasId: string, message: ServerMessage, exclude?: string) {
+  broadcast(canvasId, message, exclude)
+  const released =
+    message.type === 'frame:deleted'
+      ? message.frameId
+      : message.type === 'frame:updated' && carriesHtml(message.frame)
+        ? message.frame.id
+        : undefined
+  if (!released) return
+  for (const { presence } of agentPresences.get(canvasId)?.values() ?? []) {
+    if (!presence.draftFrameIds?.includes(released)) continue
+    if (message.type === 'frame:updated' && !loadedHtmlLength(message.frame as Frame)) continue
+    presence.draftFrameIds = presence.draftFrameIds.filter((id) => id !== released)
+    if (!presence.draftFrameIds.length) delete presence.draftFrameIds
+    broadcast(canvasId, { type: 'presence:join', presence })
   }
 }
 

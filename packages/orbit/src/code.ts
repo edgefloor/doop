@@ -118,6 +118,7 @@ export class HostNotices {
 
 export interface CellHost {
   gate: ToolGate
+  onDispatch(): void
   print(text: string): void
   flush(): string[]
   yield(): void
@@ -197,6 +198,7 @@ export async function runProgram(
           dispatched = true
           // A background process or tab can outlive its initiating VM call.
           const callSignal = AbortSignal.any([signal, ctx.signal])
+          cell?.onDispatch()
           return mode.execute(tool.name, args, callSignal, (text, key) => {
             if (!ctx.signal.aborted) hostNotices.add(`[${tool.name}] ${text}`, key)
           })

@@ -11,6 +11,7 @@ import { CellHostError, cellOptions, type CellResult } from './cells.ts'
 type Session = Awaited<ReturnType<typeof connectHost>>
 type Execution<T> = {
   callId: string
+  nestedCalls: number
   closed: AbortController
   cellId?: string
   scope?: ReturnType<ScopedCodeMode<T>['begin']>
@@ -54,6 +55,7 @@ export function codexCells<T>(
       const reason = exec.interrupted()
       if (reason) throw Error(reason)
       const input = tool.inputJson ? JSON.parse(Buffer.from(tool.inputJson).toString()) : {}
+      exec.nestedCalls++
       return run(name, input, current, (text, key) => exec.notices.add(text, key))
     })
     exec.pending.add(job)
@@ -131,6 +133,7 @@ export function codexCells<T>(
     const id = entry?.[0] ?? randomUUID()
     const exec: Execution<T> = entry?.[1] ?? {
       callId: call.id,
+      nestedCalls: 0,
       closed: new AbortController(),
       scope: 'begin' in mode ? mode.begin() : undefined,
       notices: new HostNotices(),
@@ -201,9 +204,9 @@ export function codexCells<T>(
     }
     if (yielded) {
       const drained = exec.scope?.drain?.(output) ?? output
-      return { ...drained, yielded, empty: empty && drained === output }
+      return { ...drained, yielded, empty: empty && drained === output, nestedCalls: exec.nestedCalls }
     }
-    return exec.scope?.finish(output) ?? output
+    return { ...(exec.scope?.finish(output) ?? output), nestedCalls: exec.nestedCalls }
   }
   return {
     call,

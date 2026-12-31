@@ -3,7 +3,6 @@ import type { Frame } from '../../shared/types'
 import { canEditSelection, useStore } from '../lib/store'
 import { isCanvasElement } from '../lib/drawing'
 import { isMenuTarget, isModalTarget } from '../lib/keys'
-import { cn } from '../lib/utils'
 import { useElementMove } from './ElementMove'
 import { useFrameEditors } from './frame/useFrameEditors'
 import { useFrameDocument } from './frame/useFrameDocument'
@@ -69,7 +68,7 @@ export const FrameView = memo(function FrameView({
   const session = useFrameEditSession()
   const { editing, suspendPost } = session
 
-  const remoteEditor = editors[0]
+  const remoteEditor = editors.find((p) => p.kind === 'user') ?? editors[0]
 
   /* The iframe loads a bootstrap once; HTML is posted in and DOM-morphed in
      place, so updates never white-flash the frame with a full reload. */
@@ -230,13 +229,8 @@ export const FrameView = memo(function FrameView({
       data-frame-box=""
       data-mobile-frame={mobile ? '' : undefined}
       data-frame-read-only={readOnly ? '' : undefined}
-      className={cn(
-        'group absolute',
-        stream &&
-          "before:pointer-events-none before:absolute before:-inset-[3px] before:border-2 before:border-dashed before:border-[var(--editing-color,var(--brand))] before:content-['']",
-        // An animated opacity layer spans the entire artboard at device density.
-        stream && !mobile && 'before:animate-[stream-pulse_1.1s_ease-in-out_infinite]',
-      )}
+      className="group absolute"
+      data-agent-edge={!!stream || (!selected && remoteEditor?.kind === 'agent') || undefined}
       style={
         {
           left: frame.x,
@@ -293,7 +287,7 @@ export const FrameView = memo(function FrameView({
         panMode={panMode}
         fileDragging={fileDragging}
         moving={elementMove.moving}
-        remoteEditor={!!remoteEditor}
+        remoteEditor={remoteEditor?.kind === 'user'}
       />
       {/* everything drawn over the frame rather than in it: selection ring,
               element outlines, grips, comments and the text formatting bar. While

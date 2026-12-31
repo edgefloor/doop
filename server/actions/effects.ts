@@ -25,6 +25,7 @@ type AgentTouch = (
   frameId?: string | null,
   status?: string | null,
   focus?: AgentFocus,
+  draftFrameId?: string,
 ) => void | ReportPoint
 
 let send: Broadcast = () => {}

@@ -10,11 +10,10 @@ import { readHtmlForRefsThrough } from './actorRefs.ts'
 import { wireCanvasWrites } from './canvasWrites.ts'
 import { composedHtml } from './frameCompose.ts'
 import { openRooms } from './realtime/rooms.ts'
-import { broadcast } from './realtime/broadcast.ts'
-import { agentTouch } from './realtime/presence.ts'
+import { agentTouch, broadcastAction } from './realtime/presence.ts'
 
 export function wireServices(): void {
-  actions.wire(broadcast, agentTouch, openRooms)
+  actions.wire(broadcastAction, agentTouch, openRooms)
   /* idle streams settle, and canvases kept in actors are seeded and fed, through the canvas
      write entry: wired here, once, rather than by importing it */
   wireCanvasWrites()

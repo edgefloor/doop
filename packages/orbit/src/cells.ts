@@ -2,7 +2,7 @@ import { ToolGate } from './batch.ts'
 import { runProgram, type CodeMode, type ScopedCodeMode } from './code.ts'
 import type { Call, Tool, ToolOutput } from './loop.ts'
 
-export type CellResult<T> = ToolOutput<T> & { yielded?: boolean; empty?: boolean }
+export type CellResult<T> = ToolOutput<T> & { yielded?: boolean; empty?: boolean; nestedCalls?: number }
 export class CellHostError extends Error {}
 
 export const waitTool: Tool = {
@@ -58,6 +58,7 @@ export function cellOptions(call: Call) {
 }
 type Cell<T> = {
   callId: string
+  nestedCalls: number
   abort: AbortController
   done: ReturnType<typeof runProgram>
   scope?: ReturnType<ScopedCodeMode<T>['begin']>
@@ -126,6 +127,7 @@ export class Cells<T> {
         stopped,
         {
           gate: this.gate,
+          onDispatch: () => cell.nestedCalls++,
           print,
           flush: () => printed.splice(0),
           yield: () => cell.wake?.(),
@@ -134,7 +136,7 @@ export class Cells<T> {
           },
         },
       ).catch(() => ({ output: error('Script execution failed. Inspect prior effects before retrying.') }))
-      const cell: Cell<T> = { callId: call.id, abort, done, scope, printed }
+      const cell: Cell<T> = { callId: call.id, nestedCalls: 0, abort, done, scope, printed }
       this.cells.set(id, cell)
     }
     const cell = this.cells.get(id)
@@ -159,7 +161,7 @@ export class Cells<T> {
     if (!result) {
       const output = { content: 'Script running with cell ID ' + id + '\n' + printed.join('\n').slice(0, limit) }
       const drained = cell.scope?.drain?.(output) ?? output
-      return { ...drained, yielded: true, empty: !printed.length && drained === output }
+      return { ...drained, yielded: true, empty: !printed.length && drained === output, nestedCalls: cell.nestedCalls }
     }
     this.cells.delete(id)
     const { output, writes } = result
@@ -170,7 +172,7 @@ export class Cells<T> {
     }
     if (printed.length) output.content += '\n' + printed.join('\n')
     if (output.content.length > limit) output.content = output.content.slice(0, limit) + '\n[Output truncated]'
-    return cell.scope?.finish(output) ?? output
+    return { ...(cell.scope?.finish(output) ?? output), nestedCalls: cell.nestedCalls }
   }
 
   async close() {

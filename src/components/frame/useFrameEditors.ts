@@ -9,7 +9,7 @@ const editorsByRoster = new WeakMap<State['presences'], Map<string, Presence[]>>
 /* Index each immutable roster once for the whole canvas. Peers unchanged by
    an incremental update keep their object identity, so shallow comparison
    also keeps the list stable on frames that already have editors. */
-function editorsFor(roster: State['presences'], frameId: string) {
+export function editorsFor(roster: State['presences'], frameId: string) {
   let byFrame = editorsByRoster.get(roster)
   if (!byFrame) {
     byFrame = new Map<string, Presence[]>()

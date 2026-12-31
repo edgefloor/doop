@@ -28,6 +28,10 @@ type Phase =
   | 'failed'
   | 'interrupted'
 type Detail = {
+  toolMode?: 'code_mode_only' | 'code_mode' | 'direct' | 'unspecified'
+  sourceBytes?: number
+  nestedCalls?: number
+  emptyFrames?: number
   exchanges?: number
   imageBytes?: number
   codeMode?: boolean

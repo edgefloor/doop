@@ -211,7 +211,7 @@ function hasAnnouncedTaskNow(canvasId: string, actor: Actor): boolean {
  *  latest one; the rest are history for a sweeping multi-frame task. */
 const TASK_FRAMES_CAP = 20
 
-type FrameWork = 'Designing' | 'Redesigning' | 'Tweaking' | 'Streaming'
+type FrameWork = 'Draft' | 'Designing' | 'Redesigning' | 'Tweaking' | 'Streaming'
 
 /** Every frame write refreshes presence and can resume a timed-out announcement.
  *  Only design work needs a task. Only a real stream leaves an inferred task open. */
@@ -220,6 +220,8 @@ export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork, ch
   const { canvasId, id: frameId } = frame
   const revision = frame.updatedAt
   const publish = (status?: string) => {
+    // A reservation can resume a paused task, but never moves its pointer.
+    if (work === 'Draft') return agentTouch(canvasId, actor, undefined, status, undefined, frameId)
     const focus = change && frame.updatedAt === revision ? editFocus(frame, change.start, change.end) : undefined
     agentTouch(canvasId, actor, frameId, status, focus)
   }
@@ -233,7 +235,7 @@ export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork, ch
       if (!latest.endedAt) publish(latest.status)
     })
   } else afterCommit(publish)
-  if (!work) return
+  if (!work || work === 'Draft') return
 
   /* A claimed card and an announcement can be open side by side.
      Clicking either in the Agents panel should go to this frame. */

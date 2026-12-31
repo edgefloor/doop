@@ -9,7 +9,7 @@ import type { AgentModel, AgentTurnRequest } from '../agentModel.ts'
 import { REDESIGN_RE } from './prompts.ts'
 import { prototypeEvidence, type RunState, websiteOf, uncheckedChanges, stillToCheckOn } from './runState.ts'
 import { LARGE_FRAME_HINT } from './frameHtml.ts'
-import { drafting, draftProgress, modelWait } from './progress.ts'
+import { reportProgress, reportCell, modelWait } from './progress.ts'
 import { runOnHost } from '../orbit/hostAccess.ts'
 import type { WorkspaceTools } from './workspace.ts'
 import type { Thread } from './thread.ts'
@@ -204,11 +204,13 @@ async function driveSession(
         : 'unavailable'
     console.log(`[resident] profile canvas=${canvasId} provider=${target.provider} modelInstructions=${profile}`)
   }
+  const webSearch = workspace && capabilities?.webSearch
   runState.trace?.record('model', {
+    toolMode: capabilities?.toolMode ?? 'unspecified',
     workspace: workspace ? (workspace.isolated ? 'isolated' : 'host') : 'none',
     vision: runState.vision,
     providerInstructions: !!modelInstructions,
-    search: !!(workspace && capabilities?.webSearch),
+    search: !!webSearch,
   })
   const mode = capabilities?.toolMode
   const registry = toolRegistry(
@@ -262,7 +264,7 @@ async function driveSession(
             rawCode,
             signal,
             cacheKey,
-            webSearch: workspace && capabilities?.webSearch,
+            webSearch,
             system: [...runtime, ...system, ...noVisionBlock],
             tools: registry.visible?.(tools) ?? tools,
             maxTokens: 16000,
@@ -305,6 +307,7 @@ async function driveSession(
     promptWithHistory: task.kickoffWithHistory,
     session: thread && conversation(thread),
     tools: registry.tools,
+    providerToolNames: webSearch ? ['web_search'] : [],
     contextWindow,
     // Keep an independent byte ceiling, even for models with long windows.
     toolHistoryLimit: {
@@ -315,12 +318,25 @@ async function driveSession(
     deadline,
     signal: abort.signal,
     codeMode: registry.codeMode,
-    beforeTools: async (calls) => {
-      await live?.executing(calls)
-      if (calls.at(-1)?.name === 'code_mode') actions.narrateAgent(canvasId, actor, 'Running the script…')
+    beforeTools: (calls) => live?.executing(calls),
+    onProgress(event) {
+      if (!abort.signal.aborted && !canceled()) reportProgress(canvasId, actor, runState, event)
     },
-    onCell: (event) => runState.trace?.record('cell', event),
-    model: async ({ messages, tools, signal, turn, cacheKey, historyTrimmed, context, onToolCall }) => {
+    onCell(event) {
+      reportCell(canvasId, actor, runState, event, !abort.signal.aborted && !canceled())
+    },
+    model: async ({
+      messages,
+      tools,
+      signal,
+      turn,
+      cacheKey,
+      historyTrimmed,
+      context,
+      onToolCall,
+      onToolStart,
+      onToolProgress,
+    }) => {
       if (canceled()) abort.abort()
       signal.throwIfAborted()
       importFailure = undefined
@@ -352,7 +368,7 @@ async function driveSession(
             runState.trace?.record('tool-ready', { turn, durationMs: Date.now() - started })
             onToolCall(call, prefix)
           },
-          webSearch: workspace && capabilities?.webSearch,
+          webSearch,
           onCommentary:
             commentary &&
             ((id, text) => {
@@ -364,14 +380,12 @@ async function driveSession(
               commentary(id, text)
             }),
           onToolStart(name) {
-            runState.trace?.record('tool-draft', { turn })
             resetWaitingTimer()
-            if (!signal.aborted && !canceled()) drafting(canvasId, actor, name)
+            onToolStart(name)
           },
           onToolProgress(name, bytes) {
-            if (signal.aborted || canceled()) return
             resetWaitingTimer()
-            draftProgress(canvasId, actor, name, bytes)
+            onToolProgress(name, bytes)
           },
           cacheKey: group ?? cacheKey,
           maxTokens: 16000,

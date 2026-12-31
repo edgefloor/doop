@@ -3,7 +3,7 @@ import { WebSocket } from 'ws'
 import * as actions from '../server/actions.ts'
 import { memoryStreams } from '../server/actions/playback.ts'
 import { store } from '../server/store.ts'
-import { agentTouch, agentsInRoom } from '../server/realtime/presence.ts'
+import { agentTouch, agentsInRoom, broadcastAction } from '../server/realtime/presence.ts'
 import { broadcast } from '../server/realtime/broadcast.ts'
 import { joinRoom } from '../server/realtime/join.ts'
 import { connectionFor, leaveConnection } from '../server/realtime/rooms.ts'
@@ -170,5 +170,48 @@ it('coalesces a burst per agent and never replays a queued move after completion
   } finally {
     vi.useRealTimers()
     ws.close()
+  }
+})
+
+it('reserves only committed blank agent frames across rejoin and releases each independently', async () => {
+  const first = visitor()
+  const { canvasId } = first
+  const other = visitor(canvasId, 'b')
+  const agent = actions.resolveActor({ name: 'Artist', kind: 'agent', agentKey: 'one' })
+  const person = actions.resolveActor({ name: 'Ada', kind: 'user' })
+  actions.wire(broadcastAction, agentTouch)
+  try {
+    await first.join()
+    agentTouch(canvasId, agent, 'previous', 'Working')
+    const a = actions.createFrame(canvasId, { name: 'One', html: '' }, agent)!
+    const b = actions.createFrame(canvasId, { name: 'Two', html: '' }, agent)!
+    const c = actions.createFrame(canvasId, { name: 'Three', html: '' }, agent)!
+    actions.createFrame(canvasId, { name: 'Mine', html: '' }, person)
+    const reserved = () => agentsInRoom(canvasId).find((p) => p.agentKey === 'one')?.draftFrameIds
+    expect(reserved()).toEqual([a.id, b.id, c.id])
+    expect(agentsInRoom(canvasId)[0]?.activeFrameId).toBe('previous')
+    const created = first.messages.findIndex((m) => m.type === 'frame:created')
+    expect(first.messages.slice(0, created)).toContainEqual(
+      expect.objectContaining({ type: 'presence:join', presence: expect.objectContaining({ draftFrameIds: [a.id] }) }),
+    )
+    await other.join()
+    const init = other.messages[0]
+    expect(init?.type === 'init' && init.presences.find((p) => p.agentKey === 'one')?.draftFrameIds).toEqual(reserved())
+    broadcastAction(canvasId, { type: 'frame:updated', frame: { ...a, html: undefined }, actor: agent })
+    expect(reserved()).toHaveLength(3)
+    broadcastAction(canvasId, { type: 'frame:updated', frame: { ...a, html: '<main>Content</main>' }, actor: person })
+    expect(reserved()).toEqual([b.id, c.id])
+    broadcastAction(canvasId, { type: 'frame:deleted', frameId: b.id, actor: person })
+    expect(reserved()).toEqual([c.id])
+    agentTouch(canvasId, agent, null, null)
+    expect(reserved()).toBeUndefined()
+    expect(agentsInRoom(canvasId)[0]?.activeFrameId).toBeNull()
+  } finally {
+    first.ws.close()
+    other.ws.close()
+    actions.wire(
+      () => {},
+      () => {},
+    )
   }
 })

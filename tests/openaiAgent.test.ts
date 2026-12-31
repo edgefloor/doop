@@ -695,6 +695,41 @@ describe('Codex-backend SSE stream', () => {
     expect(fromResponse(body).content).toEqual([{ type: 'text', text: 'Ready' }])
   })
 
+  it('reports cumulative exec bytes before dispatching only the completed script', async () => {
+    const seen: unknown[] = []
+    const item = { type: 'custom_tool_call', name: 'exec', call_id: 'c' }
+    const events = [
+      { type: 'response.output_item.added', output_index: 0, item },
+      { type: 'response.custom_tool_call_input.delta', output_index: 0, delta: 'text(' },
+      { type: 'response.custom_tool_call_input.delta', output_index: 0, delta: '"ő")' },
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: { ...item, input: 'text("ő")', status: 'completed' },
+      },
+      { type: 'response.completed', response: { status: 'completed' } },
+    ]
+    vi.useFakeTimers()
+    try {
+      await _internal.readEventStream(
+        sse([events.map((e) => 'data: ' + JSON.stringify(e)).join('\n')]),
+        (name) => {
+          seen.push(name)
+          vi.advanceTimersByTime(2000)
+        },
+        undefined,
+        (name, bytes) => {
+          seen.push([name, bytes])
+          vi.advanceTimersByTime(2000)
+        },
+        () => seen.push('ready'),
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(seen).toEqual(['code_mode', ['code_mode', 5], ['code_mode', 10], 'ready'])
+  })
+
   it('releases the response stream as soon as the terminal event arrives', async () => {
     const cancel = vi.fn()
     const stream = new ReadableStream({

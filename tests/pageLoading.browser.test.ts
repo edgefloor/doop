@@ -118,6 +118,135 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     )
   }
 
+  it.each([false, true])('shares one draft layer until visible content arrives (mobile %s)', async (mobile) => {
+    if (mobile)
+      await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 3 })
+    if (mobile) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+    const previews: string[] = []
+    const tile = await sharp({ create: { width: 128, height: 256, channels: 3, background: '#ffa' } })
+      .jpeg()
+      .toBuffer()
+    let release!: () => void
+    const ready = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await page.setRequestInterception(true)
+    page.on('request', async (req) => {
+      if (!req.url().includes('preview=stage')) return req.continue()
+      previews.push(req.url())
+      await ready
+      await req.respond({ status: 200, contentType: 'image/jpeg', body: tile })
+    })
+    const frames = ['first', 'second', 'third'].map((id, i) => ({
+      ...frame(id, 'first', ''),
+      x: i * 420,
+      width: 400,
+      height: 800,
+    }))
+    const agent = { name: 'Artist', kind: 'agent' as const, color: '#348', clientId: 'agent:Artist' }
+    await open('', ['first'], [])
+    await page.evaluate(
+      (frames, agent) => {
+        window.room.deliver({
+          type: 'presence:join',
+          presence: { ...agent, status: 'Working', draftFrameIds: frames.map((f) => f.id) },
+        })
+        for (const f of frames) window.room.deliver({ type: 'frame:created', frame: f, actor: agent })
+      },
+      frames,
+      agent,
+    )
+    await page.waitForSelector('[data-agent-draft]')
+    const zoom = mobile ? 0.26 : 0.78
+    const position = { x: 18, y: 120, zoom }
+    await page.evaluate((v) => window.setTestCamera(v), position)
+    await page.waitForFunction(() => document.querySelectorAll('[data-agent-draft]').length === 3)
+    const opacity = () =>
+      page.evaluate(() => {
+        const c = document.querySelector<HTMLCanvasElement>('[data-agent-drafts]')!
+        if (!c.width) return []
+        const box = c.getBoundingClientRect()
+        const v = window.camera()
+        return [0, 1, 2].map(
+          (i) =>
+            c
+              .getContext('2d')!
+              .getImageData(
+                ((v.x + (i * 420 + 200) * v.zoom) * c.width) / box.width,
+                ((v.y + 400 * v.zoom) * c.height) / box.height,
+                1,
+                1,
+              ).data[3],
+        )
+      })
+    await expect.poll(opacity).toEqual([255, 255, 255])
+    expect(await page.$$('iframe')).toHaveLength(0)
+    expect(await page.$$('[data-agent-drafts]')).toHaveLength(1)
+    expect(
+      await page.$eval('[data-agent-drafts]', (c) => (c as HTMLCanvasElement).width * (c as HTMLCanvasElement).height),
+    ).toBeLessThanOrEqual(1_000_000)
+    expect(previews).toEqual([])
+    const pixels = () => page.$eval('[data-agent-drafts]', (c) => (c as HTMLCanvasElement).toDataURL())
+    const before = await pixels()
+    if (mobile) {
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 150)))
+      expect(await pixels()).toBe(before)
+    } else await expect.poll(async () => (await pixels()) !== before).toBe(true)
+    await page.evaluate(
+      (f, agent, streaming) => {
+        if (streaming) window.room.deliver({ type: 'frame:streaming', frameId: f.id, active: true, actor: agent })
+        window.room.deliver({
+          type: 'frame:updated',
+          frame: { ...f, updatedAt: 10, html: '<main>Gift box</main>' },
+          actor: agent,
+        })
+        window.room.deliver({
+          type: 'presence:join',
+          presence: { ...agent, status: 'Working', activeFrameId: f.id, draftFrameIds: ['second', 'third'] },
+        })
+      },
+      mobile ? { ...frames[0]!, height: 4800 } : frames[0]!,
+      agent,
+      mobile,
+    )
+    if (mobile) {
+      await page.waitForSelector('[data-frame-preview="first"]')
+      // Even a long stream must not reveal the frame name while the
+      // preview renderer is intentionally waiting for the last chunk.
+      await page.evaluate(() => {
+        const now = performance.now.bind(performance)
+        performance.now = () => now() + 15000
+        document.dispatchEvent(new Event('visibilitychange'))
+        performance.now = now
+      })
+      expect(await opacity()).toEqual([255, 255, 255])
+      expect(previews).toEqual([])
+      await page.evaluate((actor) => {
+        window.room.deliver({ type: 'frame:streaming', frameId: 'first', active: false, actor })
+      }, agent)
+      await expect.poll(() => previews.length).toBe(1)
+      expect(await opacity()).toEqual([255, 255, 255])
+      expect(await page.$$('iframe')).toHaveLength(0)
+    }
+    release()
+    await expect.poll(opacity, { timeout: 3500 }).toEqual([0, 255, 255])
+    await page.waitForSelector('[data-agent-edge]')
+    await page.evaluate((agent) => {
+      window.room.deliver({
+        type: 'editing',
+        clientId: agent.clientId,
+        frameId: 'first',
+        focus: { kind: 'read', updatedAt: 10 },
+      })
+      window.room.deliver({ type: 'frame:deleted', frameId: 'third', actor: agent })
+    }, agent)
+    await expect.poll(opacity).toEqual([0, 255, 0])
+    expect(await page.$$('[data-agent-edge]')).toHaveLength(0)
+    await page.evaluate((id) => window.room.deliver({ type: 'presence:leave', clientId: id }), agent.clientId)
+    await expect.poll(opacity).toEqual([])
+    expect(await page.$$('[data-agent-draft]')).toHaveLength(0)
+  })
+
   it('announces an unchanged selection and viewport after the room accepts a reconnect', async () => {
     await open('?frame=home', ['first'])
     await page.waitForFunction(() => window.loadingState().selectedId === 'home')

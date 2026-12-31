@@ -2,8 +2,11 @@ import { readFocus } from '../agentFocus.ts'
 import { CANVAS_READS } from './toolReads.ts'
 import { narrateAgent } from '../actions.ts'
 import { agentTouch } from '../actions/effects.ts'
+import { htmlLoaded, loadedHtmlLength } from '../frameHtml.ts'
 import { store } from '../store.ts'
 import type { Actor } from '../../shared/types.ts'
+import type { CellObservation, OrbitProgress } from '../../packages/orbit/index.ts'
+import { deliverableFrameIds, type RunState } from './runState.ts'
 
 // A draft is not executable. Never parse guesses about its target or show
 // arguments, scripts, paths or model reasoning in shared presence.
@@ -26,16 +29,51 @@ const drafts: Record<string, string> = {
   update_component: 'Designing components',
 }
 
-export function drafting(canvasId: string, actor: Actor, name: string) {
-  if (Object.hasOwn(drafts, name)) narrateAgent(canvasId, actor, drafts[name] + '…')
+// Check the current document. A collaborator can fill or delete a blank
+// screen while a script is still being drafted.
+function emptyFrames(state: RunState) {
+  return deliverableFrameIds(state).filter((id) => {
+    const frame = store.getFrame(id)
+    return frame && htmlLoaded(frame) && !loadedHtmlLength(frame)
+  }).length
+}
+
+function pending(count: number) {
+  // Keep the count visible even in the single-line phone status.
+  return count ? `${count} screen${count === 1 ? '' : 's'} pending · ` : ''
+}
+
+export function reportCell(canvasId: string, actor: Actor, state: RunState, event: CellObservation, live: boolean) {
+  const empty = emptyFrames(state)
+  state.trace?.record('cell', { ...event, emptyFrames: empty })
+  if (!live || event.error || event.yielded || event.nestedCalls !== 0 || !event.sourceBytes) return
+  agentTouch(
+    canvasId,
+    actor,
+    undefined,
+    empty ? pending(empty) + 'Script finished' : 'Script finished · No tools called',
+  )
 }
 
 // Refresh only the presence line. A long draft must not evict real actions
 // from the bounded run history with one entry per progress update.
-export function draftProgress(canvasId: string, actor: Actor, name: string, bytes: number) {
+export function reportProgress(canvasId: string, actor: Actor, state: RunState, event: OrbitProgress) {
+  const { tool: name, turn } = event
+  if (event.phase === 'tool-start') {
+    if (name === 'code_mode') agentTouch(canvasId, actor, undefined, 'Running the script…')
+    return
+  }
+  if (event.phase === 'tool-draft') state.trace?.record('tool-draft', { turn, tool: name })
   if (!Object.hasOwn(drafts, name)) return
+  const label = (name === 'code_mode' ? pending(emptyFrames(state)) : '') + drafts[name]
+  // Only an actual host call can bind an execution to a particular screen.
+  if (event.phase === 'tool-draft') {
+    narrateAgent(canvasId, actor, label + '…')
+    return
+  }
+  const { bytes } = event
   const size = bytes < 1000 ? bytes + ' B' : (bytes / 1000).toFixed(1) + ' KB'
-  agentTouch(canvasId, actor, undefined, drafts[name] + ' · ' + size)
+  agentTouch(canvasId, actor, undefined, label + ' · ' + size)
 }
 
 // Keep presence live while a provider is silent, without emitting dozens
