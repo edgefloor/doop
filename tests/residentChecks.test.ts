@@ -673,6 +673,45 @@ it('shows live progress before the first tool, during drafting and at inspection
   ])
 })
 
+it('can show a styled section between Code Mode calls and finish the same screen', async ({ onTestFinished }) => {
+  const { stubEnv, unstubAllEnvs } = await import('./envStub.ts')
+  stubEnv('TONDO_ORBIT_CODE_MODE', 'true')
+  onTestFinished(unstubAllEnvs)
+  const first = '<html><head><style>main{color:navy}</style></head><body><main>Schedule</main>'
+  const last = '<footer>Opening hours</footer></body></html>'
+  const scripts = [
+    `const {id} = await tools.create_frame({name:"Timetable",width:402,height:874,html:""})
+     store("screen",id)
+     await tools.append_frame_html({frame_id:id,start:true,html_chunk:${JSON.stringify(first)}})`,
+    `const frame_id = load("screen")
+     await tools.append_frame_html({frame_id,done:true,html_chunk:${JSON.stringify(last)}})
+     await tools.screenshot_frame({frame_id})`,
+  ]
+  const seen: string[] = []
+  const run = vi.fn(async (_req: AgentTurnRequest) => {
+    const frame = store.getCanvas(canvasId)?.frames.find((f) => f.name === 'Timetable')
+    if (frame) seen.push(frame.html)
+    const code = scripts.shift()
+    if (!code) return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Ready.' }] }
+    return { stop_reason: 'tool_use', content: [call('code_mode', { code })] }
+  })
+  const card = await runCard(
+    {
+      provider: 'chatgpt',
+      label: 'ChatGPT',
+      userId: OWNER,
+      capabilities: async () => ({ toolMode: 'code_mode_only' }),
+      run,
+    },
+    { status: 'Build a timetable' },
+  )
+  expect(card.failureReason).toBeUndefined()
+  const request = run.mock.calls[0]![0]
+  expect(request.system.some((block) => block.text.includes('whole brief'))).toBe(true)
+  expect(request.tools.find((t) => t.name === 'code_mode')?.description).toContain('same script that builds it')
+  expect(seen).toEqual([first, first + last])
+})
+
 it('reports pending screens for local scripts without assigning a cursor or exposing source', async ({
   onTestFinished,
 }) => {
@@ -1546,6 +1585,9 @@ it('lets the external harness drive its own session with canvas tools even when 
     expect(names).not.toContain('code_mode')
     expect(names).not.toContain('generate_image')
     expect(request.system).not.toContain('Your role on this canvas is Orbit')
+    expect(request.system).toContain('batch quick variations')
+    expect(request.system).not.toContain('same script that builds it')
+    expect(request.tools.find((t) => t.name === 'append_frame_html')?.description).toContain('first visible section')
     expect(store.getFrame(notesId)?.html).toContain('Pools')
     expect(card.reply).toBe('Updated Notes.')
   } finally {

@@ -73,7 +73,7 @@ const fileUploadTime = z
   .optional()
 
 export const FRAME_STREAM_DESCRIPTION =
-  'Stream a design into a frame section by section — every chunk renders for viewers the moment it arrives, so they watch the design build up live. Send the HTML in document order, ONE complete section per call (head+styles first, then the hero, then each following section), roughly 1–4 KB per chunk. Set start=true on the FIRST chunk (replaces any existing content and shows a live "designing…" badge) and done=true on the LAST chunk. End chunks at element boundaries — partial HTML is healed, but a complete section paints cleanly. When reworking, keep data-tondo-* attributes on elements you carry over (comments and links point at data-tondo-id).'
+  'Stream HTML in document order. The first call (start=true) replaces any existing content. Include the document head, essential styles and the first visible section together. Continue at complete element boundaries so each addition can render on its own. Close the document and set done=true on the last call. Keep data-tondo-* attributes on retained elements for comments, links and interactions.'
 export const frameStreamParameters = z.object({
   frame_id: z.string(),
   html_chunk: z

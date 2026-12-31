@@ -204,6 +204,7 @@ export function toolRegistry(
         parallelRead: (name) => PARALLEL_READS.has(name),
         instructions:
           'Frame creation returns {id, name, width, height, updatedAt}. ' +
+          'A script starts only after you finish writing it. Write a ready screen or section to the canvas in the same script that builds it. Generate the next substantial part in a separate call, reusing shared code and IDs with store and load. ' +
           (task.runState.vision
             ? 'Image tools automatically attach pixels to the model response and return text or metadata to JavaScript. Up to 12 images and 8 MiB encoded per program.'
             : ''),
