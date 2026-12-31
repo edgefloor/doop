@@ -178,6 +178,7 @@ export async function runResidentTool(
         })
         if (!created.ok) return fail('inline' in created ? created.inline : 'canvas not found')
         const { frame: f, fit, review } = created
+        runState.trace?.created(block.id, f.id)
         if (!html) runState.failedFrameWrites.add(f.id)
         noteFrameChange(runState, f.id)
         const notes = [...fitNotes(fit), ...(await review).notes]
@@ -779,7 +780,10 @@ export async function runResidentTool(
             previewUpload: runState.vision,
             signal,
           })
-          if (!outcome.ok) return fail(outcome.error)
+          if (!outcome.ok) {
+            if (outcome.failure) runState.trace?.reject(block.id, outcome.failure)
+            return fail(outcome.error)
+          }
           if (outcome.played) (runState.playedFlows ??= []).push(outcome.played)
           if (
             block.name === 'upload_asset' &&

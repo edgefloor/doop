@@ -721,12 +721,17 @@ describe('Codex-backend SSE stream', () => {
         undefined,
         () => seen.push('admitted'),
         undefined,
-        (name) => ({ push: (delta) => seen.push(name + ' ' + delta), dispose: () => seen.push(name + ' closed') }),
+        (name) => ({
+          push: (delta) => seen.push(name + ' ' + delta),
+          complete: (input) => seen.push(name + ' final ' + input),
+          dispose: () => seen.push(name + ' closed'),
+        }),
       ),
     ).rejects.toThrow('interrupted')
     expect(seen).toEqual([
       'code_mode html',
       'set_frame_html section',
+      'code_mode final text(1)',
       'admitted',
       'code_mode closed',
       'set_frame_html closed',

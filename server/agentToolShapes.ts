@@ -73,7 +73,7 @@ const fileUploadTime = z
   .optional()
 
 export const FRAME_STREAM_DESCRIPTION =
-  'Stream HTML in document order. The first call (start=true) replaces any existing content. Include the document head, essential styles and the first visible section together. Continue at complete element boundaries so each addition can render on its own. Close the document and set done=true on the last call. Keep data-tondo-* attributes on retained elements for comments, links and interactions.'
+  'Stream HTML in document order. The first call (start=true) replaces any existing content. End chunks at complete element boundaries. Close the document and set done=true on the last call. Keep data-tondo-* attributes on retained elements for comments, links and interactions.'
 export const frameStreamParameters = z.object({
   frame_id: z.string(),
   html_chunk: z
@@ -83,8 +83,8 @@ export const frameStreamParameters = z.object({
   done: z.boolean().optional().describe('true on the final chunk — ends the live stream'),
 })
 
-export const PROTOTYPE_CHECK_DESCRIPTION =
-  'Exercise a flow in the real Tondo player offline. Click, fill and assert visible results across screens. Use after wiring or changing interactive flows. The player supplies temporary sessionStorage for shared state. Screenshots and get_prototype only check appearance and wiring.'
+export const MAX_PROTOTYPE_STEPS = 64
+export const PROTOTYPE_CHECK_DESCRIPTION = `Exercise a flow in the real Tondo player offline. Supply 1–${MAX_PROTOTYPE_STEPS} steps in a fresh session. Each step needs frame_id, selector and action (click, fill or expect). Fill requires value. End with expect on the resulting screen. Session storage resets between calls.`
 export const TOOL_SHAPES = {
   delete_frame: { frame_id: z.string() },
   set_page_background: {
@@ -315,8 +315,10 @@ export const TOOL_SHAPES = {
         }),
       )
       .min(1)
-      .max(24)
-      .describe('Ordered actions in one fresh session. End with expect. Include each screen visited.'),
+      .max(MAX_PROTOTYPE_STEPS)
+      .describe(
+        `1–${MAX_PROTOTYPE_STEPS} ordered actions in one fresh session. End with expect. Include each screen visited.`,
+      ),
   },
   set_prototype_start: {
     pageId: pageId("Page ID from get_canvas; defaults to the start frame's page"),

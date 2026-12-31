@@ -110,7 +110,7 @@ export class Cells<T> {
     if (starting) {
       if (this.cells.size >= 4) return error('Wait for a running cell before starting another.')
       const mode = this.mode
-      const scope = 'begin' in mode ? mode.begin() : undefined
+      const scope = 'begin' in mode ? mode.begin(call.input) : undefined
       const abort = new AbortController()
       const stopped = () => interruption() ?? (abort.signal.aborted ? 'Cell terminated.' : undefined)
       const printed: string[] = []

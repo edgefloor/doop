@@ -64,7 +64,7 @@ type SharedToolOutcome =
       deletedFrame?: string
       tokenWrites?: number
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; failure?: import('./prototypeCheck.ts').PrototypeFailure }
 
 type SharedToolInput<Name extends SharedToolName> = z.output<z.ZodObject<(typeof TOOL_SHAPES)[Name]>>
 
@@ -216,12 +216,13 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
   test_prototype: {
     access: 'view',
     async run(input, { canvas, signal }) {
+      const { testPrototype, PrototypeCheckError } = await import('./prototypeCheck.ts')
       try {
-        const { testPrototype } = await import('./prototypeCheck.ts')
         return { ok: true, ...(await testPrototype(canvas, input, undefined, signal)) }
       } catch (error) {
         signal?.throwIfAborted()
-        return { ok: false, error: error instanceof Error ? error.message : 'Prototype check failed.' }
+        if (error instanceof PrototypeCheckError) return { ok: false, error: error.message, failure: error.failure }
+        return { ok: false, error: 'Prototype check failed.' }
       }
     },
   },

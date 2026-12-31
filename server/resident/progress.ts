@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { placeNewFrame } from '../../shared/frameFields.ts'
 import { canvasPages, pageFrames } from '../../shared/pages.ts'
 import { draftLabels, inspectDraft, watchesDraft } from './draftInput.ts'
@@ -102,6 +103,7 @@ export function draftProgress(
     let source = ''
     let next = 0
     let batchSize = 0
+    let previous: ReturnType<typeof inspectDraft>
     let closed = false
     function dispose() {
       closed = true
@@ -109,6 +111,36 @@ export function draftProgress(
       if (current !== item) return
       current = undefined
       agentTouch(canvasId, actor, undefined, undefined, undefined, { release: item })
+    }
+    function sample(now: number, final = false) {
+      const draft = inspectDraft(tool, source)
+      if (!draft) {
+        if (final) dispose()
+        return
+      }
+      // Input is append-only. A later token split (e.g. after "await")
+      // can hide already recognized calls from the parser for one sample.
+      const count = 'creates' in draft && draft.creates ? draft.creates.length : 0
+      if (!final && count < batchSize) return
+      if (current === item && now - lastUpdate < 800 && isDeepStrictEqual(previous, draft)) return
+      previous = draft
+      batchSize = count
+      const id = 'frameId' in draft ? draft.frameId : undefined
+      const target = id && store.getFrame(id)
+      const frame = target && target.canvasId === canvasId && !target.hidden ? target : undefined
+      const label = draftLabels[draft.kind] + '…'
+      const key = draft.kind + ':' + count
+      if (!reported.has(key)) {
+        reported.add(key)
+        trace?.record('draft-activity', { turn, draftKind: draft.kind, predictedFrames: count, final })
+      }
+      current = item
+      lastUpdate = now
+      agentTouch(canvasId, actor, undefined, label, undefined, {
+        item,
+        frameId: frame?.id,
+        upcoming: upcomingFrames(canvasId, placement, draft, label),
+      })
     }
     return {
       dispose,
@@ -122,32 +154,21 @@ export function draftProgress(
         }
         source += delta
         const now = Date.now()
-        // A whole batch of empty reservations can fit between two regular
-        // samples. Check short calls at object boundaries as well.
-        if (now < next && !(source.length <= 2048 && /[{}]/.test(delta))) return
+        // Short batches can finish between timed samples. Catch the start of
+        // a call, its options and the end of each statement as they arrive.
+        if (now < next && !(source.length <= 2048 && /[(){};\n]/.test(delta))) return
         next = now + 800
-        const draft = inspectDraft(tool, source)
-        if (!draft) return
-        // Input is append-only. A later token split (e.g. after "await")
-        // can hide already recognized calls from the parser for one sample.
-        const count = 'creates' in draft && draft.creates ? draft.creates.length : 0
-        if (count < batchSize) return
-        batchSize = count
-        const id = 'frameId' in draft ? draft.frameId : undefined
-        const target = id && store.getFrame(id)
-        const frame = target && target.canvasId === canvasId && !target.hidden ? target : undefined
-        const label = draftLabels[draft.kind] + '…'
-        if (!reported.has(draft.kind)) {
-          reported.add(draft.kind)
-          trace?.record('draft-activity', { turn, draftKind: draft.kind })
+        sample(now)
+      },
+      complete(input) {
+        if (closed) return
+        if (canceled()) return dispose()
+        if (input.length <= 49152) {
+          source = input
+          sample(Date.now(), true)
         }
-        current = item
-        lastUpdate = now
-        agentTouch(canvasId, actor, undefined, label, undefined, {
-          item,
-          frameId: frame?.id,
-          upcoming: upcomingFrames(canvasId, placement, draft, label),
-        })
+        source = ''
+        closed = true
       },
     }
   }

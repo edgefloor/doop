@@ -29,6 +29,8 @@ export function parseToolCall(
 /** Private, speculative input for one provider item. Never a dispatch signal. */
 export interface ToolInputObserver {
   push(delta: string): void
+  /** Authoritative replacement for sampled or missing deltas, before admission. */
+  complete?(input: string): void
   /** After reporting a completed item, pass its call ID. Abandoned items have no ID. */
   dispose(completedCallId?: string): void
 }

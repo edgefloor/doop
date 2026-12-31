@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import type Anthropic from '@anthropic-ai/sdk'
+import { callArguments, scriptShape, type ToolFailure } from './toolDiagnostics.ts'
 
 type Phase =
   | 'started'
@@ -15,6 +17,7 @@ type Phase =
   | 'tool-draft'
   | 'tool-ready'
   | 'tool-start'
+  | 'script-start'
   | 'draft-activity'
   | 'frame-sent'
   | 'frame-rendered'
@@ -29,6 +32,14 @@ type Phase =
   | 'failed'
   | 'interrupted'
 type Detail = {
+  call?: number
+  createdFrame?: number
+  script?: number
+  outline?: string
+  arguments?: ReturnType<typeof callArguments>
+  failure?: ToolFailure
+  predictedFrames?: number
+  final?: boolean
   draftKind?: 'styles' | 'illustration' | 'layout' | 'changes' | 'creating'
   toolMode?: 'code_mode_only' | 'code_mode' | 'direct' | 'unspecified'
   sourceBytes?: number
@@ -70,8 +81,8 @@ export function persistAttempts(save: (trace: Attempt) => void) {
   publish = save
 }
 
-// Local, bounded operational data. Never retain the steering handle, tool
-// arguments, user/canvas identifiers, model text, paths or exceptions.
+// Local, bounded operational data. Never retain the steering handle, raw tool
+// inputs, user/canvas identifiers, model text, paths or exceptions.
 const actors = new WeakMap<object, ReturnType<typeof beginAttempt>>()
 export function beginAttempt(provider: string, actor?: object) {
   const id = randomUUID()
@@ -81,16 +92,71 @@ export function beginAttempt(provider: string, actor?: object) {
   traces.set(id, trace)
   if (traces.size > keepAttempts) traces.delete(traces.keys().next().value!)
   let seq = 0
+  let bytes = 2 // JSON array delimiters
   let finished = false
+  let turn: number | undefined
+  type Outcome = { failure?: ToolFailure; createdFrame?: number }
+  const active = new Map<string, Outcome>()
+  const frames = new Map<string, number>()
+  // Aliases link writes, screenshots and checks inside this attempt only.
+  function frame(id: unknown) {
+    if (typeof id !== 'string' || !id || id.length > 100) return
+    if (!frames.has(id) && frames.size < 1024) frames.set(id, frames.size + 1)
+    return frames.get(id)
+  }
   function record(phase: Phase, detail: Detail = {}) {
     if (finished && phase !== 'frame-rendered') return
-    if (events.length >= 1024) events.splice(1, 1)
-    events.push({ seq: ++seq, elapsedMs: Date.now() - start, phase, ...detail })
+    if (phase === 'model-start') turn = detail.turn
+    const event = { seq: ++seq, elapsedMs: Date.now() - start, phase, ...detail }
+    // A long sequence of large prototype checks must not inflate each
+    // periodic DB snapshot. Preserve the start and most recent events.
+    bytes += Buffer.byteLength(JSON.stringify(event)) + 1
+    while (events.length > 1 && (events.length >= 1024 || bytes > 256 * 1024)) {
+      bytes -= Buffer.byteLength(JSON.stringify(events[1])) + 1
+      events.splice(1, 1)
+    }
+    events.push(event)
     publish?.(trace)
     finished ||= phase === 'completed' || phase === 'failed' || phase === 'interrupted'
+    if (finished) frames.clear()
   }
   record('started')
-  const attempt = { id, record }
+  function script(input: unknown, tools: ReadonlySet<string>) {
+    const script = seq + 1
+    record('script-start', { script, turn, outline: scriptShape(input, tools) })
+    return script
+  }
+  function tool(
+    block: Anthropic.ToolUseBlockParam,
+    definition: Anthropic.Tool,
+    source: NonNullable<Detail['source']>,
+    script?: number,
+  ) {
+    const start = Date.now()
+    const detail = { call: seq + 1, tool: definition.name, source, script, turn }
+    const result: Outcome = {}
+    active.set(block.id, result)
+    record('tool-start', { ...detail, arguments: callArguments(definition, block.input, frame) })
+    return (error: boolean, aborted = false) => {
+      active.delete(block.id)
+      record('tool', {
+        ...detail,
+        durationMs: Date.now() - start,
+        error,
+        createdFrame: result.createdFrame,
+        failure: error ? (result.failure ?? { stage: aborted ? 'aborted' : 'execution' }) : undefined,
+      })
+    }
+  }
+  function reject(callId: string, failure: ToolFailure) {
+    const result = active.get(callId)
+    if (result) result.failure = failure
+  }
+  function created(callId: string, frameId: string) {
+    const result = active.get(callId)
+    if (result) result.createdFrame = frame(frameId)
+  }
+  const attempt = { id, record, script, tool, reject, created }
   if (actor) actors.set(actor, attempt)
   return attempt
 }

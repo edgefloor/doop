@@ -717,10 +717,11 @@ it('retains the input preview through admission and releases it on successful or
   for (const fail of [false, true]) {
     const dispose = vi.fn()
     const push = vi.fn()
+    const complete = vi.fn()
     const result = runAgent({
       prompt: 'go',
       tools: [tool('write')],
-      observeToolInput: () => ({ push, dispose }),
+      observeToolInput: () => ({ push, complete, dispose }),
       beforeTools: () => {
         expect(dispose).not.toHaveBeenCalled()
       },
@@ -733,10 +734,12 @@ it('retains the input preview through admission and releases it on successful or
         if (n > 1) return answer
         const observer = observeToolInput?.('write')
         observer?.push('partial')
+        observer?.complete?.('whole')
         const item = call('a', 'write')
         onToolCall(item, [item])
         observer?.dispose(item.id)
         observer?.push('late')
+        observer?.complete?.('late')
         return turn(item)
       },
     })
@@ -744,5 +747,6 @@ it('retains the input preview through admission and releases it on successful or
     else expect((await result).text).toBe('Done')
     expect(dispose).toHaveBeenCalledOnce()
     expect(push.mock.calls).toEqual([['partial']])
+    expect(complete.mock.calls).toEqual([['whole']])
   }
 })

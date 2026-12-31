@@ -715,7 +715,7 @@ it('can show a styled section between Code Mode calls and finish the same screen
   expect(card.failureReason).toBeUndefined()
   const request = run.mock.calls[0]![0]
   expect(request.system.some((block) => block.text.includes('whole brief'))).toBe(true)
-  expect(request.tools.find((t) => t.name === 'code_mode')?.description).toContain('same script that builds it')
+  expect(request.tools.find((t) => t.name === 'code_mode')?.description).not.toContain('same script that builds it')
   expect(seen).toEqual([first, first + last])
 })
 
@@ -790,6 +790,20 @@ it('reports pending screens for local scripts without assigning a cursor or expo
     [1, 2],
     [5, 0],
   ])
+  const firstScript = events.find((e) => e.phase === 'script-start')!
+  expect(firstScript.outline).toContain('tools . create_frame')
+  expect(events.filter((e) => e.phase === 'tool-start' && e.script === firstScript.script)).toMatchObject(
+    Array(3).fill({
+      tool: 'create_frame',
+      source: 'script',
+      arguments: { width: 402, height: 874, html: { chars: 0 } },
+    }),
+  )
+  const created = events.filter((e) => e.phase === 'tool' && e.tool === 'create_frame').map((e) => e.createdFrame)
+  expect(created).toEqual([1, 2, 3])
+  expect(
+    events.filter((e) => e.phase === 'tool-start' && e.tool === 'set_frame_html').map((e) => e.arguments?.frame_id),
+  ).toEqual(created)
   expect(JSON.stringify({ events, activity })).not.toContain('private-scratch')
 })
 
@@ -1604,9 +1618,9 @@ it('lets the external harness drive its own session with canvas tools even when 
     expect(names).not.toContain('code_mode')
     expect(names).not.toContain('generate_image')
     expect(request.system).not.toContain('Your role on this canvas is Orbit')
-    expect(request.system).toContain('batch quick variations')
+    expect(request.system).not.toContain('batch quick variations')
     expect(request.system).not.toContain('same script that builds it')
-    expect(request.tools.find((t) => t.name === 'append_frame_html')?.description).toContain('first visible section')
+    expect(request.tools.find((t) => t.name === 'append_frame_html')?.description).toContain('start=true')
     expect(store.getFrame(notesId)?.html).toContain('Pools')
     expect(card.reply).toBe('Updated Notes.')
   } finally {
@@ -2527,4 +2541,60 @@ it('distinguishes screenshot checks from playback and expires the entire path af
   expect(prototypeEvidence(state)).toEqual({ needsPlayback: false, checked: 1 })
   to.updatedAt++
   expect(prototypeEvidence(state)).toEqual({ needsPlayback: true, checked: 0 })
+})
+
+it('records rejected tool calls with the failing stage and step, without saving private arguments', async () => {
+  const { beginAttempt, recentAttempts } = await import('../server/orbit/diagnostics.ts')
+  const { toolRegistry } = await import('../server/resident/toolRegistry.ts')
+  const { checkedInput } = await import('../server/resident/toolSchemas.ts')
+  const state = runState()
+  const trace = (state.trace = beginAttempt('chatgpt'))
+  const runTools = resident.RESIDENT_TOOLS.filter((t) => t.name === 'test_prototype')
+  const registry = toolRegistry(
+    { canvasId, runTools, runState: state, execute: (block) => resident.execTool(block, canvasId, actor(), state) },
+    undefined,
+    true,
+  )
+  const signal = new AbortController().signal
+  const step = { action: 'expect', frame_id: notesId, selector: '#private-selector', value: 'private text' }
+  expect(checkedInput('test_prototype', { steps: Array(64).fill(step) }).ok).toBe(true)
+  const check = (steps: unknown[]) => registry.execute(call('test_prototype', { steps }), signal)
+  await check(Array(65).fill(step))
+  await check([step, { ...step, action: 'private-invalid-action' }])
+  await check([{ ...step, action: 'click' }])
+  await check([{ ...step, action: 'fill', value: undefined }, step])
+  const script = registry.codeMode!.begin({
+    code: '// secret\nconst privateIdentifier = ["api_key"]; for(const name of privateIdentifier) await tools.test_prototype({steps})',
+  })
+  await expect(
+    script.execute('test_prototype', { steps: [step, { ...step, frame_id: 'private-missing' }] }, signal),
+  ).rejects.toThrow('Unknown prototype frame')
+  const events = recentAttempts().find((a) => a.id === trace.id)!.events
+  const starts = events.filter((e) => e.phase === 'tool-start')
+  const results = events.filter((e) => e.phase === 'tool')
+  expect(results.map((e) => e.call)).toEqual(starts.map((e) => e.call))
+  expect(results.map((e) => e.failure)).toMatchObject([
+    { stage: 'validation', code: 'too_big', field: 'steps', limit: 64 },
+    { stage: 'validation', code: 'invalid_value', step: 2, field: 'action' },
+    { stage: 'expect', step: 1 },
+    { stage: 'fill', step: 1 },
+    { stage: 'frame', step: 2 },
+  ])
+  const parent = events.find((e) => e.phase === 'script-start')!
+  expect(parent.outline).toContain('tools . test_prototype')
+  expect(starts.at(-1)).toMatchObject({
+    script: parent.script,
+    source: 'script',
+    arguments: {
+      steps: {
+        items: 2,
+        actions: [
+          { action: 'expect', frame: 1 },
+          { action: 'expect', frame: 2 },
+        ],
+      },
+    },
+  })
+  expect(JSON.stringify(events)).not.toMatch(/private|secret|api_key/)
+  expect(JSON.stringify(events)).not.toContain(notesId)
 })

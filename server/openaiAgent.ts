@@ -447,6 +447,14 @@ export async function readEventStream(
           onToolStart?.('web_search')
         else if (event.type === 'response.output_item.added' && name) onToolStart?.(name)
         else if (event.type === 'response.output_item.done' && event.item) {
+          const draft = event.output_index === undefined ? undefined : drafts.get(event.output_index)
+          const completed =
+            draft &&
+            name === draft.name &&
+            event.item.status === 'completed' &&
+            (!draft.id || !event.item.id || draft.id === event.item.id)
+          const input = event.item.type === 'custom_tool_call' ? event.item.input : event.item.arguments
+          if (completed && typeof input === 'string') draft.observer?.complete?.(input)
           streamed.push(event.item)
           if (
             onItem &&
@@ -458,9 +466,7 @@ export async function readEventStream(
           )
             onItem(streamed)
           if (event.output_index !== undefined) {
-            const draft = drafts.get(event.output_index)
             drafts.delete(event.output_index)
-            const completed = name === draft?.name && event.item.status === 'completed'
             draft?.observer?.dispose(completed ? event.item.call_id : undefined)
           }
         } else if (event.type === 'response.incomplete') final = { ...event.response, status: 'incomplete' }

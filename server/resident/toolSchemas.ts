@@ -1,3 +1,4 @@
+import { validationFailure, type ToolFailure } from '../orbit/toolDiagnostics.ts'
 import { photoSearchEnabled } from '../imageSearch.ts'
 import { COPY_IMAGE_DESCRIPTION, LIST_FILES_DESCRIPTION, READ_FILE_DESCRIPTION } from '../canvasFiles.ts'
 import { signalsEnabled } from '../glassray.ts'
@@ -651,7 +652,7 @@ const OLD_SPELLINGS: Partial<Record<string, Record<string, string>>> = {
 export function checkedInput(
   name: string,
   input: unknown,
-): { ok: true; input: unknown } | { ok: false; error: string } {
+): { ok: true; input: unknown } | { ok: false; error: string; issue: ToolFailure } {
   const parameters = TOOL_PARAMETERS.get(name)
   if (!parameters) return { ok: true, input }
   const given: Record<string, unknown> = { ...(typeof input === 'object' && input !== null ? input : {}) }
@@ -670,7 +671,11 @@ export function checkedInput(
   const issues = withoutBoundsOfWrongTypes(checked.error.issues).map(
     (issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`,
   )
-  return { ok: false, error: `Invalid arguments for ${name}: ${issues.join('; ')}` }
+  return {
+    ok: false,
+    error: `Invalid arguments for ${name}: ${issues.join('; ')}`,
+    issue: validationFailure(name, shape, checked.error.issues[0]!),
+  }
 }
 
 /** The tools a resident run is offered, as the model sees them. */

@@ -73,13 +73,14 @@ export async function runHarnessTask(
   }
   async function run(workspace?: WorkspaceTools) {
     if (workspace && !workspace.isolated) throw new Error('Managed workspace required')
-    const names = new Set(workspace?.tools.map((t) => t.name))
+    const tools = workspace ? [...task.runTools, ...workspace.tools] : task.runTools
+    const definitions = new Map(tools.map((tool) => [tool.name, tool]))
     task.runState.trace?.record('worker', { workspace: workspace ? 'isolated' : 'none', vision: task.runState.vision })
     waitForModel()
     const result = await target.runHarness({
       ...input,
       canvasId: task.canvasId,
-      tools: workspace ? [...task.runTools, ...workspace.tools] : task.runTools,
+      tools,
       signal: task.abort.signal,
       isCanceled: task.canceled,
       progress(event) {
@@ -89,21 +90,17 @@ export async function runHarnessTask(
       },
       async execute(block) {
         clearTimeout(waiting)
-        const start = Date.now()
+        const definition = definitions.get(block.name)
+        const finish = definition && task.runState.trace?.tool(block, definition, 'harness')
         let failed = true
         try {
-          const isolated = workspace && names.has(block.name)
+          const isolated = workspace && workspace.tools.some((tool) => tool.name === block.name)
           const reply = isolated ? await workspace.execute(block, task.abort.signal) : await task.execute(block)
           if (isolated) await workspace.checkpoint()
           failed = !!reply.is_error
           return reply
         } finally {
-          task.runState.trace?.record('tool', {
-            tool: block.name,
-            source: 'harness',
-            durationMs: Date.now() - start,
-            error: failed,
-          })
+          finish?.(failed, task.abort.signal.aborted)
           waitForModel()
         }
       },

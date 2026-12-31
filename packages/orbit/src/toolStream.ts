@@ -73,15 +73,17 @@ export function toolStream<T>(
         }
         active.add(dispose)
         let ended = false
+        function observeInput(update: () => void) {
+          if (ended || !active.has(dispose)) return
+          try {
+            update()
+          } catch {
+            dispose()
+          }
+        }
         return {
-          push(delta: string) {
-            if (ended || !active.has(dispose)) return
-            try {
-              observer.push(delta)
-            } catch {
-              dispose()
-            }
-          },
+          push: (delta: string) => observeInput(() => observer.push(delta)),
+          complete: (input: string) => observeInput(() => observer.complete?.(input)),
           dispose(callId?: string) {
             if (ended) return
             ended = true

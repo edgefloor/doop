@@ -25,7 +25,7 @@ export interface CodeMode {
  * sees only the values returned by execute. Finish runs after calls settle. */
 export interface ScopedCodeMode<T> extends Omit<CodeMode, 'execute'> {
   instructions: string
-  begin(): {
+  begin(input?: unknown): {
     execute: CodeMode['execute']
     /** Return true when the host will attach this native cell output. */
     media?(kind: 'image' | 'audio', url: string): boolean
@@ -133,7 +133,7 @@ export async function runCode<T = never>(
   interruption?: () => string | undefined,
 ): Promise<{ output: ScriptOutput<T>; store?: Record<string, unknown> }> {
   if (!('begin' in mode)) return runProgram(mode, input, store, signal, interruption)
-  const invocation = mode.begin()
+  const invocation = mode.begin(input)
   const result = await runProgram({ ...mode, execute: invocation.execute }, input, store, signal, interruption).catch(
     (error) => {
       // A worker failure must also release any provisional receipts.

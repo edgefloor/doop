@@ -135,7 +135,7 @@ export function codexCells<T>(
       callId: call.id,
       nestedCalls: 0,
       closed: new AbortController(),
-      scope: 'begin' in mode ? mode.begin() : undefined,
+      scope: 'begin' in mode ? mode.begin(call.input) : undefined,
       notices: new HostNotices(),
       pending: new Set(),
       interrupted,

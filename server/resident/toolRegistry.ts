@@ -170,27 +170,33 @@ export function toolRegistry(
     register(discovery.tool, discovery.execute, false)
     tools.push(discovery.tool)
   }
-  const dispatch: Dispatch = async (block, signal, notify) => {
+  const scriptNames = new Set(scripts.map((tool) => tool.name))
+  const dispatch = async (
+    block: Anthropic.ToolUseBlockParam,
+    signal: AbortSignal,
+    notify?: Parameters<Dispatch>[2],
+    script?: number,
+  ) => {
     const entry = entries.get(block.name)
     if (!entry || (notify && !entry.scripted)) throw new Error('Tool unavailable for this run.')
     signal.throwIfAborted()
     const started = Date.now()
     const frameId = (block.input as { frame_id?: unknown } | null)?.frame_id
     const frame = typeof frameId === 'string' && /^[\w-]{1,100}$/.test(frameId) ? ' frame=' + frameId : ''
-    task.runState.trace?.record('tool-start', { tool: entry.tool.name, source: notify ? 'script' : 'direct' })
-    const settled = notify && (await nested?.(block))
+    const finish = task.runState.trace?.tool(block, entry.tool, notify ? 'script' : 'direct', script)
     let result: Reply | undefined
+    let failed = true
     try {
-      signal.throwIfAborted()
-      result = await entry.run(block, signal, notify)
+      const settled = notify && (await nested?.(block))
+      try {
+        signal.throwIfAborted()
+        result = await entry.run(block, signal, notify)
+      } finally {
+        await settled?.(!result || !!result.is_error)
+      }
+      failed = !!result.is_error
     } finally {
-      await settled?.(!result || !!result.is_error)
-      task.runState.trace?.record('tool', {
-        tool: entry.tool.name,
-        source: notify ? 'script' : 'direct',
-        error: !result || !!result.is_error,
-        durationMs: Date.now() - started,
-      })
+      finish?.(failed, signal.aborted)
     }
     console.log(
       `[resident] tool canvas=${task.canvasId} name=${block.name}${frame} outcome=${result.is_error ? 'error' : 'ok'} durationMs=${Date.now() - started} source=${notify ? 'code_mode' : 'direct'}`,
@@ -204,12 +210,14 @@ export function toolRegistry(
         parallelRead: (name) => PARALLEL_READS.has(name),
         instructions:
           'Frame creation returns {id, name, width, height, updatedAt}. ' +
-          'A script starts only after you finish writing it. Write a ready screen or section to the canvas in the same script that builds it. Generate the next substantial part in a separate call, reusing shared code and IDs with store and load. ' +
           (task.runState.vision
             ? 'Image tools automatically attach pixels to the model response and return text or metadata to JavaScript. Up to 12 images and 8 MiB encoded per program.'
             : ''),
         timeoutMs: 60000,
-        begin: () => scriptInvocation(task.runState, dispatch),
+        begin(input) {
+          const script = task.runState.trace?.script(input, scriptNames)
+          return scriptInvocation(task.runState, (block, signal, notify) => dispatch(block, signal, notify, script))
+        },
       }
     : undefined
   return { tools, execute: dispatch, codeMode, visible: discovery?.visible }

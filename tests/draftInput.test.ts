@@ -82,3 +82,39 @@ it('bounds large plans and preserves the order of writes within each iteration',
     creates: Array.from({ length: 32 }, () => ({})),
   })
 })
+
+it('sees reservations even when the caller stores, destructures or returns the IDs', () => {
+  const box = { width: 402, height: 874 }
+  const action = 'tools.create_frame({...config,width:402,height:874,html:""})'
+  const start = 'const list=["one","two","three"]; const ids=[];'
+  for (const body of [
+    'for (const [i,name] of list.entries()) ids.push((await ' + action + ').id)',
+    'for (const name of list) { ids[name] = await ' + action + ' }',
+    'for (const [name,n] of [["a",0],["b",1],["c",2]]) { store(name,(await ' + action + ').id) }',
+    'store("ids",await Promise.all(list.map(async (name,i)=>(await ' + action + ').id)))',
+    'text(await Promise.all(list.map(async name=>{return {id:(await ' + action + ').id}})))',
+    'const created = [await ' + action + ', await ' + action + ', await ' + action + ']',
+    'const results = await Promise.all([' + action + ',' + action + ',' + action + '].map(p=>p))',
+  ])
+    expect(script(start + body), body).toMatchObject({ creates: [box, box, box] })
+  expect(
+    script(
+      start +
+        'for (const [i,name] of list.entries()) { ids.push((await tools.create_frame({width:402,height:874,html:"',
+    ),
+  ).toMatchObject({ creates: [box, box, box] })
+})
+
+it('does not count calls hidden by destructuring, lazy callbacks or conditional execution', () => {
+  const create = 'tools.create_frame({width:42})'
+  for (const body of [
+    'const {client:tools}=other; await ' + create,
+    'for (const [i,tools] of ["one","two"].entries()) await ' + create,
+    '["a","b"].map(({tools})=>' + create + ')',
+    'ids.push(flag && await ' + create + ')',
+    'ids.push(async () => await ' + create + ')',
+    'store("id",flag ? await ' + create + ' : null)',
+    'for(const [i,name] of load("names").entries()) ids.push(await ' + create + ')',
+  ])
+    expect(script(body) ?? {}, body).not.toHaveProperty('creates')
+})

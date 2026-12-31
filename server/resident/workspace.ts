@@ -1,3 +1,4 @@
+import { validationFailure } from '../orbit/toolDiagnostics.ts'
 import { instructionAccess } from '../access.ts'
 import { basename } from 'node:path'
 import { workerFor, executionTarget } from '../orbit/hostAccess.ts'
@@ -289,6 +290,10 @@ export function workspaceTools(task: WorkspaceTask, user: string, root: string) 
         showOperation(canvasId, actor, block.name, undefined, runState.importedImages.size)
         return { ...result, content: await calls.get(block.name)!(block, signal, notify) }
       } catch (err) {
+        if (err instanceof z.ZodError && err.issues.length) {
+          const fields = tools.find((t) => t.name === block.name)?.input_schema.properties ?? {}
+          runState.trace?.reject(block.id, validationFailure(block.name, fields, err.issues[0]!))
+        }
         return { ...result, is_error: true, content: err instanceof Error ? err.message : 'Workspace operation failed' }
       }
     },

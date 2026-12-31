@@ -192,7 +192,15 @@ it('enforces workspace access and keeps an unverified managed edit reviewable af
     expect(afterRestart.attempts).toContainEqual(
       expect.objectContaining({
         id: trace.id,
-        events: expect.arrayContaining([expect.objectContaining({ phase: 'failed' })]),
+        events: expect.arrayContaining([
+          expect.objectContaining({ phase: 'failed' }),
+          expect.objectContaining({
+            phase: 'tool-start',
+            tool: 'workspace_write',
+            source: 'harness',
+            arguments: { path: { chars: 9 }, text: { chars: 2 } },
+          }),
+        ]),
       }),
     )
     expect(JSON.stringify(afterRestart)).not.toContain('proof.txt')

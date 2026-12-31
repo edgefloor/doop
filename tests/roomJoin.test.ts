@@ -302,10 +302,12 @@ it('replaces only the matching proposed box as creations commit and releases the
     input.push(
       'for (const name of ["One","Two","Three"]) { const {id} = await tools.create_frame({name,width:402,height:874,html:""})',
     )
-    const boxes = presence().upcomingFrames!
+    const initial = presence().upcomingFrames!
+    expect(initial[0]?.label).toBe('Creating a screen…')
     clock.mockReturnValue(Date.now() + 900)
     input.push('} const html = "<main>Private</main>"; await tools.')
-    expect(presence().upcomingFrames).toEqual(boxes)
+    const boxes = presence().upcomingFrames!
+    expect(boxes).toEqual([{ ...initial[0], label: 'Composing layout…' }, ...initial.slice(1)])
     clock.mockRestore()
     expect(boxes.map((b) => [b.x, b.y])).toEqual([
       [120, 120],
@@ -352,7 +354,11 @@ it('advances the active loading label on a direct write without changing other q
     const progress = draftProgress(canvasId, actor, () => false)
     const presence = () => agentsInRoom(canvasId).find((p) => p.agentKey === actor.agentKey)!
     const input = progress.observe('code_mode')!
-    input.push('await tools.create_frame({width:200,height:300});await tools.create_frame({width:400,height:300})')
+    input.push('await tools.create_frame({width:200,height:300});await tools.')
+    expect(presence().upcomingFrames).toMatchObject([{ width: 200 }])
+    input.complete?.(
+      'await tools.create_frame({width:200,height:300});await tools.create_frame({width:400,height:300})',
+    )
     expect(presence().upcomingFrames?.map((f) => f.label)).toEqual(['Creating a screen…', 'Queued'])
     const args = { name: 'New', width: 200, height: 300, html: '<main>Ready</main>' }
     actions.createFrame(canvasId, args, other)

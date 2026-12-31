@@ -1,4 +1,12 @@
-import { parse, type Expression, type Property, type Program, type Statement } from 'acorn'
+import {
+  parse,
+  type Expression,
+  type Pattern,
+  type ArrowFunctionExpression,
+  type Property,
+  type Program,
+  type Statement,
+} from 'acorn'
 
 const writes = new Set([
   'create_frame',
@@ -36,8 +44,8 @@ type Value = Property['value']
 const MAX_UPCOMING = 32
 type Creation = { width?: number; height?: number; x?: number; y?: number; pageId?: string }
 
-// Recognize a small set of unconditional batches. Never run expressions,
-// inspect the contents of list entries, or count code in arbitrary callbacks.
+// Look only at expressions evaluated unconditionally. In particular a function
+// body isn't a call, and a string containing a program is still just data.
 function target(program: Program, length: number) {
   const literals = new Map<string, Value>()
   const creates: Creation[] = []
@@ -47,42 +55,62 @@ function target(program: Program, length: number) {
     if (value?.type !== 'ArrayExpression' || value.elements.some((e) => !e || e.type === 'SpreadElement')) return 0
     return value.elements.length
   }
-  function record(expr: Value | null | undefined, times = 1) {
-    const action = write(expr, length, literals)
-    if (!action) return
-    if (action.frameId) frameId = action.frameId
-    if (action.create) {
-      for (let i = 0; i < times && creates.length < MAX_UPCOMING; i++) creates.push(action.create)
+
+  function visit(expr: Value | null | undefined, depth = 0): void {
+    if (!expr || depth > 64 || creates.length >= MAX_UPCOMING) return
+    const child = (value: Value) => visit(value, depth + 1)
+    switch (expr.type) {
+      case 'AwaitExpression':
+        return child(expr.argument)
+      case 'AssignmentExpression':
+        if (expr.operator === '=') child(expr.right)
+        return
+      case 'MemberExpression':
+        if (expr.object.type !== 'Super') child(expr.object)
+        return
+      case 'ArrayExpression':
+        for (const e of expr.elements) if (e && e.type !== 'SpreadElement') child(e)
+        return
+      case 'ObjectExpression':
+        for (const p of expr.properties) if (p.type === 'Property' && p.kind === 'init') child(p.value)
+        return
+      case 'SequenceExpression':
+        for (const e of expr.expressions) child(e)
+        return
+      case 'CallExpression': {
+        if (expr.optional || expr.callee.type === 'Super') return
+        child(expr.callee)
+        for (const arg of expr.arguments) if (arg.type !== 'SpreadElement') child(arg)
+        const m = expr.callee
+        if (m.type !== 'MemberExpression' || m.optional || m.computed || m.property.type !== 'Identifier') return
+        const arg = expr.arguments[0]
+        if (m.property.name === 'map' && m.object.type !== 'Super' && arg?.type === 'ArrowFunctionExpression') {
+          repeat(arg, count(m.object), arg.params, depth + 1)
+          return
+        }
+        if (m.object.type !== 'Identifier' || m.object.name !== 'tools' || !writes.has(m.property.name)) return
+        const action = write(m.property.name, expr, length, literals)
+        if (action?.frameId) frameId = action.frameId
+        if (action?.create && creates.length < MAX_UPCOMING) creates.push(action.create)
+      }
     }
   }
-  function batch(expr: Value | null | undefined) {
-    const call = expr?.type === 'AwaitExpression' ? expr.argument : expr
-    if (call?.type !== 'CallExpression' || call.optional) return
-    const m = call.callee
-    if (m.type !== 'MemberExpression' || m.optional || m.computed || m.property.type !== 'Identifier') return
-    const arg = call.arguments[0]
-    if (m.object.type === 'Identifier' && m.object.name === 'Promise' && m.property.name === 'all') {
-      if (arg?.type === 'ArrayExpression') {
-        for (const e of arg.elements) if (e && e.type !== 'SpreadElement') record(e)
-      } else if (arg?.type === 'CallExpression') batch(arg)
-    } else if (m.property.name === 'map' && m.object.type !== 'Super' && arg?.type === 'ArrowFunctionExpression') {
-      const times = count(m.object)
-      if (!times || arg.params.some((p) => p.type !== 'Identifier' || p.name === 'tools')) return
-      if (arg.body.type === 'BlockStatement') loopBody(arg.body, times)
-      else record(arg.body, times)
-    } else record(expr)
-  }
-  function loopBody(body: Statement, times: number) {
-    if (!times) return
-    const statements = body.type === 'BlockStatement' ? body.body : [body]
-    // Account for complete iterations in order. A branch, early exit or
-    // shadowed tools binding makes the number of writes unreliable.
+
+  // Inspect a loop once, then repeat only the public placement data. Stop
+  // at branches, unknown bindings, early exits and dynamic list lengths.
+  function repeat(body: Statement | ArrowFunctionExpression, times: number, params: Pattern[], depth = 0) {
+    if (!times || depth > 64 || !params.every(safeBinding)) return
     const calls: Value[] = []
+    let statements: Statement[] = []
+    if (body.type === 'ArrowFunctionExpression') {
+      if (body.body.type === 'BlockStatement') statements = body.body.body
+      else calls.push(body.body)
+    } else statements = body.type === 'BlockStatement' ? body.body : [body]
     for (const s of statements) {
       if (s.type === 'ExpressionStatement') calls.push(s.expression)
       else if (s.type === 'VariableDeclaration') {
         for (const d of s.declarations) {
-          if (d.id.type === 'Identifier' && d.id.name === 'tools') return
+          if (!safeBinding(d.id)) return
           if (d.init) calls.push(d.init)
         }
       } else if (s.type === 'ReturnStatement' && s.argument) {
@@ -91,26 +119,51 @@ function target(program: Program, length: number) {
       } else return
     }
     const start = creates.length
-    for (const call of calls) record(call)
+    for (const call of calls) visit(call, depth)
     const iteration = creates.slice(start)
     if (!iteration.length) return
     for (let i = 1; i < times && creates.length < MAX_UPCOMING; i++)
       creates.push(...iteration.slice(0, MAX_UPCOMING - creates.length))
   }
+
+  function safeBinding(binding: Pattern | Value): boolean {
+    if (binding.type === 'Identifier') return binding.name !== 'tools' && !literals.has(binding.name)
+    if (binding.type === 'ArrayPattern') return binding.elements.every((e) => !e || safeBinding(e))
+    if (binding.type === 'ObjectPattern')
+      return binding.properties.every((p) => p.type === 'Property' && !p.computed && safeBinding(p.value))
+    return false
+  }
+
   for (const statement of program.body) {
+    if (statement.type === 'ThrowStatement') break
+    if (
+      (statement.type === 'FunctionDeclaration' || statement.type === 'ClassDeclaration') &&
+      statement.id?.name === 'tools'
+    )
+      return
     if (statement.type === 'VariableDeclaration') {
       for (const { id, init } of statement.declarations) {
-        if (id.type === 'Identifier') {
-          if (id.name === 'tools') return
-          if (statement.kind === 'const' && init) literals.set(id.name, init)
-        }
-        batch(init)
+        if (!safeBinding(id)) return
+        visit(init)
+        if (id.type === 'Identifier' && statement.kind === 'const' && init) literals.set(id.name, init)
       }
     } else if (statement.type === 'ExpressionStatement') {
-      batch(statement.expression)
+      visit(statement.expression)
     } else if (statement.type === 'ForOfStatement' && statement.left.type === 'VariableDeclaration') {
-      const name = statement.left.declarations[0]?.id
-      if (name?.type === 'Identifier' && name.name !== 'tools') loopBody(statement.body, count(statement.right))
+      const binding = statement.left.declarations[0]?.id
+      const list = statement.right
+      const m = list.type === 'CallExpression' && !list.optional && !list.arguments.length && list.callee
+      const items =
+        m &&
+        m.type === 'MemberExpression' &&
+        !m.optional &&
+        !m.computed &&
+        m.property.type === 'Identifier' &&
+        m.property.name === 'entries' &&
+        m.object.type !== 'Super'
+          ? m.object
+          : list
+      if (binding) repeat(statement.body, count(items), [binding])
     } else if (statement.type === 'ForStatement') {
       // Only a fixed zero-based range. Never run the condition or step.
       const { init, test, update } = statement
@@ -139,31 +192,23 @@ function target(program: Program, length: number) {
         end.property.type === 'Identifier' &&
         end.property.name === 'length'
       )
-        loopBody(statement.body, count(end.object))
+        repeat(statement.body, count(end.object), [d.id])
       if (end?.type === 'Literal' && typeof end.value === 'number' && Number.isSafeInteger(end.value) && end.value > 0)
-        loopBody(statement.body, end.value)
+        repeat(statement.body, end.value, [d.id])
     }
   }
   if (creates.length) return { creates }
   if (frameId) return { frameId }
 }
 
-function write(expr: Value | null | undefined, length: number, literals: Map<string, Value>) {
-  if (!expr) return
-  const call = expr.type === 'AwaitExpression' ? expr.argument : expr
-  if (call.type !== 'CallExpression' || call.optional || call.arguments.length !== 1) return
-  const m = call.callee
-  if (
-    m.type !== 'MemberExpression' ||
-    m.optional ||
-    m.computed ||
-    m.object.type !== 'Identifier' ||
-    m.object.name !== 'tools' ||
-    m.property.type !== 'Identifier' ||
-    !writes.has(m.property.name)
-  )
-    return
-  const creating = m.property.name === 'create_frame' || m.property.name === 'workspace_create_frame'
+function write(
+  name: string,
+  call: Extract<Expression, { type: 'CallExpression' }>,
+  length: number,
+  literals: Map<string, Value>,
+) {
+  if (call.arguments.length !== 1) return
+  const creating = name === 'create_frame' || name === 'workspace_create_frame'
   const args = call.arguments[0]
   if (args?.type !== 'ObjectExpression') {
     // A runtime configuration still represents one call. Use default
@@ -173,7 +218,11 @@ function write(expr: Value | null | undefined, length: number, literals: Map<str
   }
   const fields = new Map<string, Value>()
   for (const prop of args.properties) {
-    if (prop.type !== 'Property' || prop.computed || prop.kind !== 'init') return
+    if (prop.type !== 'Property' || prop.computed || prop.kind !== 'init') {
+      if (!creating) return
+      fields.clear()
+      continue
+    }
     const key = prop.key.type === 'Identifier' ? prop.key.name : prop.key.type === 'Literal' ? prop.key.value : null
     if (typeof key !== 'string' || fields.has(key)) return
     const value = prop.value
@@ -209,12 +258,15 @@ export function inspectDraft(tool: string, input: string) {
   if (!watchesDraft(tool)) return
   const source = tool === 'code_mode' ? input : 'await tools.' + tool + '(' + input
   let kind: keyof typeof draftLabels | undefined
-  let program: Program | undefined
+  // Acorn appends fully parsed statements even when the next statement is
+  // cut in two by the stream. Keep those writes until the next sample.
+  let program: Program = { type: 'Program', start: 0, end: source.length, body: [], sourceType: 'module' }
   const closers: string[] = []
   const options = { ecmaVersion: 'latest', sourceType: 'module' } as const
   try {
     program = parse(source, {
       ...options,
+      program,
       onToken(token) {
         const tag = token.type.label
         if (tag === '(') closers.push(')')
@@ -245,7 +297,7 @@ export function inspectDraft(tool: string, input: string) {
       }
     }
   }
-  const write = program && target(program, source.length)
+  const write = target(program, source.length)
   if (write) return { ...write, kind: kind ?? ('creates' in write ? ('creating' as const) : ('changes' as const)) }
   if (kind) return { kind }
 }

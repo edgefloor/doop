@@ -62,6 +62,7 @@ export async function execTool(
   signal: AbortSignal | undefined = runState.signal,
 ): Promise<Anthropic.ToolResultBlockParam> {
   const checked = checkedInput(given.name, given.input)
+  if (!checked.ok) runState.trace?.reject(given.id, checked.issue)
   const block = checked.ok ? { ...given, input: checked.input } : given
   const input = block.input as { frame_id: string } & Record<string, string>
   const fail = (msg: string): Anthropic.ToolResultBlockParam => ({

@@ -42,24 +42,53 @@ async function loadPlayer(page: Page, dist: URL) {
   await page.goto(origin + '/prototype-check.html', { waitUntil: 'load', timeout: 5000 })
 }
 
+export type PrototypeFailure = {
+  stage: 'frame' | 'snapshot' | 'expect' | 'fill' | 'player' | 'playback' | 'timeout' | 'stale'
+  step?: number
+}
+
+export class PrototypeCheckError extends Error {
+  readonly failure: PrototypeFailure
+  constructor(message: string, failure: PrototypeFailure, cause?: unknown) {
+    super(message, { cause })
+    this.failure = failure
+  }
+}
+
 export async function testPrototype(
   canvas: Canvas,
   { steps }: Input,
   dist = new URL('../dist/', import.meta.url),
   signal?: AbortSignal,
 ) {
+  if (steps.at(-1)?.action !== 'expect')
+    throw new PrototypeCheckError('End the flow with an expect step on the resulting screen.', {
+      stage: 'expect',
+      step: steps.length,
+    })
+  const missing = steps.findIndex((s) => s.action === 'fill' && s.value === undefined)
+  if (missing >= 0)
+    throw new PrototypeCheckError('Supply value for fill at step ' + (missing + 1), {
+      stage: 'fill',
+      step: missing + 1,
+    })
   const ids = new Set(steps.map((s) => s.frame_id))
   const stamps = new Map<string, RenderStamp>()
   const frames = []
   let bytes = 0
   for (const id of ids) {
     const frame = canvas.frames.find((f) => f.id === id && !f.demo)
-    if (!frame) throw new Error('Unknown prototype frame: ' + id)
+    if (!frame)
+      throw new PrototypeCheckError('Unknown prototype frame: ' + id, {
+        stage: 'frame',
+        step: steps.findIndex((s) => s.frame_id === id) + 1,
+      })
     const { name, x, y, width, height, updatedAt } = frame
     stamps.set(id, stampRender(renderStamp(frame), frame, canvas))
     const html = composeFrameHtml(frame.html, resourcesOf(canvas))
     bytes += Buffer.byteLength(html)
-    if (bytes > 12 * 1024 * 1024) throw new Error('Prototype snapshot exceeds 12 MiB. Check a shorter flow.')
+    if (bytes > 12 * 1024 * 1024)
+      throw new PrototypeCheckError('Prototype snapshot exceeds 12 MiB. Check a shorter flow.', { stage: 'snapshot' })
     frames.push({
       id,
       name,
@@ -75,9 +104,14 @@ export async function testPrototype(
       pageId: 'flow',
     })
   }
-  if (steps.at(-1)?.action !== 'expect') throw new Error('End the flow with an expect step on the resulting screen.')
   signal?.throwIfAborted()
-  const { page, close } = await openIsolatedPage()
+  const { page, close } = await openIsolatedPage().catch((cause: unknown) => {
+    throw new PrototypeCheckError(
+      'Unable to open the isolated prototype player. Check Chromium.',
+      { stage: 'player' },
+      cause,
+    )
+  })
   const cancel = () => void close()
   const deadline = AbortSignal.timeout(25000)
   deadline.addEventListener('abort', cancel)
@@ -196,20 +230,24 @@ export async function testPrototype(
     }
     for (const [id, stamp] of stamps) {
       const current = canvas.frames.find((f) => f.id === id)
-      if (!current || !stampCurrent(current, stamp)) throw new Error('Screens changed during playback. Retry.')
+      if (!current || !stampCurrent(current, stamp))
+        throw new PrototypeCheckError('Screens changed during playback. Retry.', { stage: 'stale' })
     }
     const played = ids.size > 1 && steps.some((s) => s.action === 'click') ? stamps : undefined
     return { data: { passed: true, steps: step, observations, network: 'offline' }, played }
   } catch (error) {
     signal?.throwIfAborted()
-    if (deadline.aborted) throw new Error('Prototype check timed out at step ' + step, { cause: error })
+    if (deadline.aborted)
+      throw new PrototypeCheckError('Prototype check timed out at step ' + step, { stage: 'timeout', step }, error)
     if (!step)
-      throw new Error('Unable to load the isolated prototype player. Build the web client and check Chromium.', {
-        cause: error,
-      })
-    if (error instanceof Error && error.message.startsWith('Screens changed')) throw error
+      throw new PrototypeCheckError(
+        'Unable to load the isolated prototype player. Build the web client and check Chromium.',
+        { stage: 'player' },
+        error,
+      )
+    if (error instanceof PrototypeCheckError) throw error
     const failed = steps[step - 1]!
-    throw new Error(
+    throw new PrototypeCheckError(
       'Prototype check failed at step ' +
         step +
         ' (' +
@@ -217,7 +255,8 @@ export async function testPrototype(
         ' on ' +
         failed.frame_id +
         '). Check the active screen, visible CSS selector and expected value.',
-      { cause: error },
+      { stage: 'playback', step },
+      error,
     )
   } finally {
     signal?.removeEventListener('abort', cancel)
