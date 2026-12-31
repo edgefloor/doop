@@ -80,8 +80,7 @@ export function isWholeDocument(frame: Frame): boolean {
 
 /** Fill in what a render of this frame is supplied by its canvas, now that its HTML is at
  *  hand (server/styleVersion.ts): the stamp then goes stale when one of those changes. */
-export function stampRender(stamp: RenderStamp, source: Frame): RenderStamp {
-  const canvas = store.getCanvas(source.canvasId)
+export function stampRender(stamp: RenderStamp, source: Frame, canvas = store.getCanvas(source.canvasId)): RenderStamp {
   if (!canvas || !source.html) return stampDependencies(source.canvasId, stamp, [])
   const { tokens, components } = sharedDependencies(source.html, resourcesOf(canvas))
   return stampDependencies(source.canvasId, stamp, [

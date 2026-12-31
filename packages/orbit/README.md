@@ -104,6 +104,7 @@ Replace `model` with a callback that sends `messages` and `tools` to your provid
 
 - Direct calls use top-level `tools` and `execute(call, signal)`. Return `{ content }` or `{ is_error: true, content }` for a recoverable failure. Thrown errors end the run. Use the generic result type for multimodal tool content.
 - Code Mode has a separate tool list and `execute(name, input, signal)` returning JSON values. QuickJS scripts call `await tools.name(args)`, inspect `ALL_TOOLS` or `await api('name')`, and return a compact JSON value. Scripts can print with `text(value)` or `console.log(value)`. When there is printed output or a host notice, Orbit returns an object with `result` and the applicable `output` and `notices` fields. Otherwise it returns the JSON value directly. Only a successful program commits `store(key, value)` changes for later `load(key)` calls.
+- The host tool executor can call its fourth argument as `notify(text, key)` to replace an earlier notice with the same key before output is collected. Omit the key to keep independent notices. This does not change the script’s `notify(value)` function.
 - Hosts using `runAgent` or `runSession` can supply `ScopedCodeMode<T>` for per-program state. Its `begin()` returns an `execute` callback and a `finish` callback. After calls settle, `finish` can attach host-managed media to the result or discard it on failure. A scoped `media(kind, url)` callback can accept images and audio emitted by V8 for inclusion at the next drain or finish. Only values returned by `execute` enter the VM.
 - Validate arguments and enforce permissions in both callbacks. Schemas describe tools to the model. The host owns validation and concurrency across sessions. Await each operation. Host writes take effect immediately and survive a script failure.
 - A QuickJS script defaults to 15 seconds, a 32 MiB QuickJS heap and 24 host calls including discovery. The same read and write ordering applies across scripts and direct calls. The source and JSON result limits are 32,000 and 24,000 characters. These limits apply per script. Worker threads run within the host process.
@@ -160,6 +161,7 @@ Checkpoints include tool inputs, outputs, provider metadata and committed QuickJ
 
 Set `toolHistoryLimit: { textBytes, imageBytes }` to discard the oldest complete tool exchanges
 from memory and checkpoints. Orbit preserves the latest batch, user instructions and retired call IDs.
+When the host supplies `omitMedia` and images exceed the budget, Orbit drops older media toward 60% of the image limit. This keeps the latest batch and reduces repeated changes to the cached prefix. `onMediaTrim` reports the number of affected exchanges and image bytes removed.
 The limits count serialized text and base64 image data separately. They do not measure model tokens.
 The default keeps all exchanges.
 

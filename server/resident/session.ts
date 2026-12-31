@@ -7,9 +7,9 @@ import { isAgentsTask } from '../../shared/agentIdentity.ts'
 import { store } from '../store.ts'
 import type { AgentModel, AgentTurnRequest } from '../agentModel.ts'
 import { REDESIGN_RE } from './prompts.ts'
-import { type RunState, websiteOf, uncheckedChanges, stillToCheckOn } from './runState.ts'
+import { prototypeEvidence, type RunState, websiteOf, uncheckedChanges, stillToCheckOn } from './runState.ts'
 import { LARGE_FRAME_HINT } from './frameHtml.ts'
-import { drafting, draftProgress } from './progress.ts'
+import { drafting, draftProgress, modelWait } from './progress.ts'
 import { runOnHost } from '../orbit/hostAccess.ts'
 import type { WorkspaceTools } from './workspace.ts'
 import type { Thread } from './thread.ts'
@@ -163,6 +163,7 @@ async function driveSession(
     connectionErrors,
   } = task
   let mutationNudgeSent = false
+  let playbackReminder = false
   let checkReminders = 0
   let outputLimitNudgeSent = false
   const noVisionBlock = runState.vision
@@ -279,6 +280,7 @@ async function driveSession(
           if (!background && !signal.aborted) actions.narrateAgent(canvasId, actor, 'Continuing with saved context…')
         }
       }),
+    onMediaTrim: (event) => runState.trace?.record('media-trim', event),
     omitMedia: (content) =>
       Array.isArray(content)
         ? content.map((b) =>
@@ -323,10 +325,16 @@ async function driveSession(
       signal.throwIfAborted()
       importFailure = undefined
       const started = Date.now()
-      runState.trace?.record('model-start', { turn })
+      runState.trace?.record('model-start', { turn, codeMode: !!registry.codeMode })
       const commentary = live?.activity.turn(signal)
+      let firstWait = true
+      let firstComment = true
       const waiting = () => {
-        if (!signal.aborted && !canceled()) actions.narrateAgent(canvasId, actor, 'Waiting for the model…')
+        if (signal.aborted || canceled()) return
+        modelWait(canvasId, actor, started, firstWait)
+        if (firstWait) runState.trace?.record('model-wait', { turn, durationMs: Date.now() - started })
+        firstWait = false
+        pending = setTimeout(waiting, 15000)
       }
       let pending = live && setTimeout(waiting, 8000)
       function resetWaitingTimer() {
@@ -340,7 +348,8 @@ async function driveSession(
           context,
           onFirstItem: () => runState.trace?.record('model-first-item', { turn, durationMs: Date.now() - started }),
           onToolCall(call, prefix) {
-            runState.trace?.record('tool-ready', { turn })
+            clearTimeout(pending)
+            runState.trace?.record('tool-ready', { turn, durationMs: Date.now() - started })
             onToolCall(call, prefix)
           },
           webSearch: workspace && capabilities?.webSearch,
@@ -348,6 +357,10 @@ async function driveSession(
             commentary &&
             ((id, text) => {
               resetWaitingTimer()
+              if (firstComment) {
+                firstComment = false
+                runState.trace?.record('commentary', { turn, durationMs: Date.now() - started })
+              }
               commentary(id, text)
             }),
           onToolStart(name) {
@@ -390,6 +403,8 @@ async function driveSession(
         interruptedStatus = undefined
       }
       if (response.usage) {
+        const { inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens } = response.usage
+        runState.trace?.record('usage', { turn, inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens })
         console.log('[resident] token usage', { provider: target.provider, turn, ...response.usage })
       }
       const calls = response.content.filter((block) => block.type === 'tool_use')
@@ -449,6 +464,14 @@ async function driveSession(
             : '') +
           'If an edit was requested, it has not been delivered yet. Imported source frames do not count. Make only the requested change, then verify it with screenshot_frame.'
         )
+      }
+      if (
+        !playbackReminder &&
+        task.runTools.some((t) => t.name === 'test_prototype') &&
+        prototypeEvidence(runState).needsPlayback
+      ) {
+        playbackReminder = true
+        return 'These edits include linked screens. Exercise the changed flow with test_prototype, including an assertion after navigation. Report any behavior you could not check.'
       }
       if (checkReminders < MAX_CHECK_REMINDERS && uncheckedChanges(runState, canvasId).length) {
         checkReminders++

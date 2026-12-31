@@ -15,6 +15,7 @@ import {
   INSPIRATION_DESCRIPTION,
 } from '../guide.ts'
 import {
+  PROTOTYPE_CHECK_DESCRIPTION,
   FRAME_REVIEW,
   FRAME_STREAM_DESCRIPTION,
   frameStreamParameters,
@@ -183,6 +184,7 @@ const SHARED_PARAMETERS = {
   set_canvas_pages: residentParameters(TOOL_SHAPES.set_canvas_pages, {
     describe: { expectedPages: 'The ordered pages as you last saw them' },
   }),
+  test_prototype: residentParameters(TOOL_SHAPES.test_prototype),
   get_prototype: residentParameters(TOOL_SHAPES.get_prototype),
   set_prototype_start: residentParameters(TOOL_SHAPES.set_prototype_start, {
     describe: { pageId: "The page; defaults to the start frame's page (the first page when clearing)" },
@@ -508,9 +510,14 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_canvas_pages),
   },
   {
+    name: 'test_prototype',
+    description: PROTOTYPE_CHECK_DESCRIPTION,
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.test_prototype),
+  },
+  {
     name: 'get_prototype',
     description:
-      'List the clickable-prototype wiring of this canvas: each page with its prototype_url and flow start frame, and every interaction (data-tondo-on / data-tondo-action attributes in frame HTML) with its trigger, action and target. Interactions whose target frame does not exist carry a problem; fix them with edit_frame_html. Call it after wiring a flow.',
+      'List the clickable-prototype wiring of this canvas: each page with its prototype_url and flow start frame, and a page of interactions (data-tondo-on / data-tondo-action attributes in frame HTML) with its trigger, action and target. Interactions whose target frame does not exist carry a problem; fix them with edit_frame_html. Use test_prototype for actual playback.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_prototype),
   },
   {

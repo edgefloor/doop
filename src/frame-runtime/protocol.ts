@@ -15,6 +15,7 @@
    Types only: nothing here is in the runtime's bundle. */
 
 import type { Interaction, SideButtonStep } from '../../shared/prototype'
+import type { StorageChange } from '../../shared/prototypeStorage'
 import type {
   ElementInfo,
   ElementMeasure,
@@ -196,6 +197,8 @@ interface FrameCommands {
   'tondo:edit': { on: boolean; x?: number; y?: number; caret?: boolean; protectInstances?: boolean }
   /** a ⌘-clicked #link: scroll to the element it names */
   'tondo:anchor': { id: string }
+  'tondo:storage-init': { entries: [string, string][] }
+  'tondo:storage-sync': { change: StorageChange }
   /** the player's missed click: flash where the hotspots are */
   'tondo:proto-hotspots': NoFields
   'tondo:proto-track-anchor': { anchorId: number; overlayKey: number } | { anchorId: null }
@@ -227,6 +230,7 @@ interface FrameEvents {
   /** a prototype trigger fired; `press` reverts on release */
   'tondo:proto-action': { interaction: Interaction; press: boolean; rect: Rect; anchorId?: number }
   'tondo:proto-anchor': { overlayKey: number; rect: Rect }
+  'tondo:storage-change': { change: StorageChange }
   'tondo:proto-release': NoFields
   /** a wheel no box of a playing screen could take, in px: the player's to scroll */
   'tondo:proto-wheel': { deltaX: number; deltaY: number }

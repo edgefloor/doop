@@ -83,6 +83,8 @@ export const frameStreamParameters = z.object({
   done: z.boolean().optional().describe('true on the final chunk — ends the live stream'),
 })
 
+export const PROTOTYPE_CHECK_DESCRIPTION =
+  'Exercise a flow in the real Tondo player offline. Click, fill and assert visible results across screens. Use after wiring or changing interactive flows. The player supplies temporary sessionStorage for shared state. Screenshots and get_prototype only check appearance and wiring.'
 export const TOOL_SHAPES = {
   delete_frame: { frame_id: z.string() },
   set_page_background: {
@@ -282,7 +284,40 @@ export const TOOL_SHAPES = {
   set_canvas_thumbnail: {
     frame_id: z.string().nullable().describe('The frame to show, or null for the default'),
   },
-  get_prototype: {},
+  get_prototype: {
+    frame_id: z.string().optional().describe('Limit outgoing interactions to this screen'),
+    offset: z.number().int().min(0).optional(),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe('Page size, default 20. Includes counts and a separate list of problems.'),
+  },
+  test_prototype: {
+    steps: z
+      .array(
+        z.object({
+          frame_id: z
+            .string()
+            .regex(/^[\w-]{1,100}$/)
+            .describe('Expected active frame at this step. The first step starts the player.'),
+          selector: z.string().min(1).max(500).describe('CSS selector in the active frame'),
+          action: z.enum(['click', 'fill', 'expect']),
+          value: z
+            .string()
+            .max(1000)
+            .optional()
+            .describe(
+              'Text for fill, or exact trimmed visible text or input value for expect. Omit to inspect a visible element.',
+            ),
+        }),
+      )
+      .min(1)
+      .max(24)
+      .describe('Ordered actions in one fresh session. End with expect. Include each screen visited.'),
+  },
   set_prototype_start: {
     pageId: pageId("Page ID from get_canvas; defaults to the start frame's page"),
     frame_id: z.string().nullable().describe("The start frame, or null to clear the page's start"),

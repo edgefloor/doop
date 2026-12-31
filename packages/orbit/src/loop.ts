@@ -91,6 +91,7 @@ export interface AgentOptions<T = string> {
   compactContext?(request: CompactionRequest<T>): Promise<string>
   /** Drop older media without discarding the corresponding text or call IDs. */
   omitMedia?(content: T): T
+  onMediaTrim?(event: { exchanges: number; imageBytes: number }): void
   /** Reduce evicted exchanges to a rolling, private record of work. */
   compact?(
     previous: string,

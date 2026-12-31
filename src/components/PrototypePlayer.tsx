@@ -1,3 +1,4 @@
+import { applyStorageChange } from '../../shared/prototypeStorage'
 import { useAssetTickets } from '../lib/tondoAssets'
 import {
   Fragment,
@@ -234,6 +235,10 @@ export function PrototypePlayer({
   }
   const running = useRef<Animation[]>([])
   const wrappers = useRef(new Map<number, HTMLDivElement>())
+  const storage = useRef(new Map<string, string>())
+  useLayoutEffect(() => {
+    storage.current.clear()
+  }, [canvasId])
   const windows = useRef(new Map<number, Window>())
   const anchorPoints = useRef(new Map<number, Point>())
   const anchorPlacementFrame = useRef<number | null>(null)
@@ -533,6 +538,7 @@ export function PrototypePlayer({
   /* the start again, in place of the current browser entry (at its depth, so
      the entries behind it still read as earlier screens) */
   function restart() {
+    storage.current.clear()
     settle()
     const depth = syncUrl ? (stackRef.current.at(-1)?.depth ?? 0) : 0
     setOverlays([])
@@ -826,8 +832,10 @@ export function PrototypePlayer({
       return true
     },
     register: (key: number, win: Window | null) => {
-      if (win) windows.current.set(key, win)
-      else windows.current.delete(key)
+      if (win) {
+        windows.current.set(key, win)
+        if (!slides) postToFrame(win, { type: 'tondo:storage-init', entries: [...storage.current] })
+      } else windows.current.delete(key)
     },
     onFullScreen: () => {
       if (topEntry()?.key === entry.key && fullScreen.available) fullScreen.toggle()
@@ -840,7 +848,13 @@ export function PrototypePlayer({
     onMessage: (data: FrameMessage) => {
       /* a covered screen is switched off, but an action it sent before the
          switch reached it must not act over the screen on top */
-      if (data.type === 'tondo:proto-action') {
+      if (data.type === 'tondo:storage-change') {
+        // A click can post navigation in capture and save state in bubble.
+        // Accept its final write while the outgoing screen is still mounted.
+        if (slides || !windows.current.has(entry.key) || !applyStorageChange(storage.current, data.change)) return
+        for (const [key, win] of windows.current)
+          if (key !== entry.key) postToFrame(win, { type: 'tondo:storage-sync', change: data.change })
+      } else if (data.type === 'tondo:proto-action') {
         if (topEntry()?.key === entry.key) run(data, entry.key)
       } else if (data.type === 'tondo:proto-anchor') {
         const overlay = overlaysRef.current.find(({ key }) => key === data.overlayKey)
@@ -1663,7 +1677,8 @@ function ProtoScreen({
   /* the `tondo:proto` switch this screen is waiting on, when its reply is
      also the moment the screen should take the focus */
   const focusOnSwitch = useRef<string | null>(null)
-  useEffect(() => {
+  // WebKit can deliver the bootstrap ready message before passive effects run.
+  useLayoutEffect(() => {
     const key = entry.key
     let first = true
     /* The runtime's private line (frame-runtime/channel.ts), for what the
@@ -1690,8 +1705,8 @@ function ProtoScreen({
           channel.port1.onmessage = onPortMessage
           port = channel.port1
           postToFrame(win, { type: 'tondo:runtime-port' }, [channel.port2])
+          latest.current.register(key, win)
         }
-        latest.current.register(key, win)
         setBooted(true)
       } else if (data.type === 'tondo:html-result') {
         setRendered((n) => n + 1)
@@ -1700,6 +1715,7 @@ function ProtoScreen({
         setShown(true)
         latest.current.onReady(key)
       } else if (data.type === 'tondo:proto-result') {
+        iframeRef.current?.toggleAttribute('data-playing', data.on)
         if (data.reqId === focusOnSwitch.current) {
           focusOnSwitch.current = null
           iframeRef.current?.focus()

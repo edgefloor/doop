@@ -50,6 +50,39 @@ import type { ComponentChange } from './changeChecks.ts'
  * Spec: .context/specs/components.md.
  */
 
+// Shared frame code is an ordinary, versioned component. The component
+// pipeline already expands instances for playback, export and server renders.
+const sharedCode = z
+  .object({
+    css: z.string().max(100000).optional(),
+    script: z.string().max(100000).optional(),
+  })
+  .optional()
+  .describe(
+    'Instead of html, a reusable document stylesheet and/or inline script. Include once at the end of each body with <tondo-use component="Name"></tondo-use>. Replaces both fields on update.',
+  )
+
+const codeRoot = '<div hidden data-shared-code="">'
+
+function codeTemplate(input: Record<string, unknown>) {
+  const code = sharedCode.parse(input.shared_code)
+  if (!code || (!code.css && !code.script)) throw new ComponentError('Provide css or script in shared_code.')
+  if (
+    ['html', 'css', 'template', 'find', 'replace', 'frame_id', 'element', 'props'].some(
+      (key) => input[key] !== undefined,
+    )
+  )
+    throw new ComponentError('Use shared_code on its own instead of component markup or props.')
+  if (/<\/style[\s/>]/i.test(code.css ?? '') || /<\/script[\s/>]/i.test(code.script ?? ''))
+    throw new ComponentError('Escape closing tags inside shared_code.')
+  return (
+    codeRoot +
+    (code.css ? '<style>' + code.css + '</style>' : '') +
+    (code.script ? '<script>' + code.script + '</script>' : '') +
+    '</div>'
+  )
+}
+
 export const propSchema = z.object({
   name: z.string().describe('Lowercase, it becomes an attribute: "label", "tone", "show-icon"'),
   type: z.enum(PROP_TYPES).optional().describe('text (default), image, link, boolean, or enum with options'),
@@ -264,6 +297,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       description: z.string().optional().describe('When to use this. Later agents choose by it'),
       frame_id: z.string().optional().describe('With element: make this existing element the main'),
       element: z.string().optional().describe("The element's data-tondo-id from get_frame"),
+      shared_code: sharedCode,
       html: z.string().optional().describe('New markup, one root element'),
       css: z.string().optional().describe('With html: the rules it needs, unscoped; they get scoped for you'),
       width: z.number().optional().describe(`With html: ${MAIN_WIDTH}`),
@@ -303,10 +337,12 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
             main_frame_id: def.mainFrameId,
             ...inferredProps(inferred),
           },
-          note: [
-            `The main is frame main_frame_id on the Components page. No instance was placed: to use it, write ${usageExample(def)} in a frame's HTML, or call insert_instance. Call get_frame_screenshot on main_frame_id, and fit that frame to it with update_frame's fit_to_content "both".${inferredNote(inferred)}`,
-            ...(optional(() => componentReuseNotes(canvas, def, shared.autoProps)) ?? []),
-          ].join('\n'),
+          note: input.html.startsWith(codeRoot)
+            ? `Include ${usageExample(def)} once at the end of each consuming screen's body. Inspect those screens and use test_prototype for interactions. The code itself has no visible content.`
+            : [
+                `The main is frame main_frame_id on the Components page. No instance was placed: to use it, write ${usageExample(def)} in a frame's HTML, or call insert_instance. Call get_frame_screenshot on main_frame_id, and fit that frame to it with update_frame's fit_to_content "both".${inferredNote(inferred)}`,
+                ...(optional(() => componentReuseNotes(canvas, def, shared.autoProps)) ?? []),
+              ].join('\n'),
           frames: view.frames,
           changed: [changeOf(def, view.frames)],
         }
@@ -428,6 +464,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       component: COMPONENT_REF,
       find: z.string().optional().describe('Exact text in the template; must occur once'),
       replace: z.string().optional(),
+      shared_code: sharedCode,
       html: z.string().optional().describe('New template markup, one root element'),
       template: z.string().optional().describe('The same as html, under the name get_component returns it by'),
       css: z
@@ -844,6 +881,15 @@ export async function runComponentTool(
 ): Promise<{ ok: true; result: ToolResult } | { ok: false; error: string }> {
   const tool = COMPONENT_TOOLS.find((candidate) => candidate.name === name)
   if (!tool) return { ok: false, error: `unknown tool ${name}` }
+  if ((name === 'create_component' || name === 'update_component') && input.shared_code !== undefined) {
+    try {
+      const html = codeTemplate(input)
+      const { shared_code: _code, ...rest } = input
+      input = { ...rest, html, auto_props: false }
+    } catch (error) {
+      return { ok: false, error: error instanceof ComponentError ? error.message : 'Invalid shared_code.' }
+    }
+  }
   const inline = inlineDataRefusal(
     submittedText(name === 'update_component' ? componentUpdateFields(input) : input),
     () => componentMarkup(context.canvas.id, input.component, input.frame_id),

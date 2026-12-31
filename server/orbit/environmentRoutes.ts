@@ -1,3 +1,4 @@
+import { savedAttempts } from './diagnosticStore.ts'
 import { recentAttempts } from './diagnostics.ts'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -27,12 +28,12 @@ async function view(w: Worker, owner?: string) {
 // Session middleware runs first. An administrator may revoke leases and
 // see usage, but only the original author with current edit access gets files.
 export function mountEnvironments(app: express.Express) {
-  app.get('/api/orbit/diagnostics', (req, res) => {
+  app.get('/api/orbit/diagnostics', async (req, res) => {
     if (!isAdmin(req.user)) return res.sendStatus(403)
     res
       .set('Cache-Control', 'private, no-store')
       .attachment('orbit-diagnostics.json')
-      .json({ attempts: recentAttempts() })
+      .json({ attempts: await savedAttempts(recentAttempts()).catch(() => recentAttempts()) })
   })
   app.get('/api/orbit/environments', async (req, res) => {
     const admin = isAdmin(req.user)

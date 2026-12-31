@@ -45,7 +45,7 @@ export interface CompactionRequest<T> {
 // committed exchange, stays usable until its replacement has been accepted.
 export function contextManager<T>(options: AgentOptions<T>, tools: Tool[], cacheKey: string, signal: AbortSignal) {
   const limits = options.toolHistoryLimit
-  const trim = limits && toolHistory<T>(limits, !!options.compact, options.omitMedia)
+  const trim = limits && toolHistory<T>(limits, !!options.compact, options.omitMedia, options.onMediaTrim)
   const retired = new Set(options.history?.retiredCallIds)
   let summary = options.history?.summary ?? ''
   let context = options.history?.context

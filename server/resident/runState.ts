@@ -1,4 +1,6 @@
 import type { beginAttempt } from '../orbit/diagnostics.ts'
+import { scanInteractions, targetsFrame } from '../../shared/prototype.ts'
+import { stampCurrent, type RenderStamp } from '../styleVersion.ts'
 import type { DesignProof } from './images.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from '../store.ts'
@@ -12,6 +14,8 @@ import type { ToolFailures } from '../glassray.ts'
  *  before finishing is the CheckState (server/changeChecks.ts); with `vision`
  *  false screenshots are skipped and nothing has to be looked at. */
 export interface RunState extends CheckState {
+  // Each test is valid only while every screen in its path is current.
+  playedFlows?: Map<string, RenderStamp>[]
   discovered?: Set<string>
   trace?: ReturnType<typeof beginAttempt>
   readonly signal?: AbortSignal
@@ -201,4 +205,22 @@ export function uncheckedChanges(runState: CheckState, canvasId: string) {
 
 export function stillToCheckOn(runState: CheckState, canvasId: string): string {
   return stillToCheck(uncheckedChanges(runState, canvasId), (frameId) => store.getFrame(frameId)?.name ?? frameId)
+}
+
+export function prototypeEvidence(state: RunState) {
+  const valid = (state.playedFlows ?? []).filter((flow) =>
+    [...flow].every(([id, stamp]) => {
+      const f = store.getFrame(id)
+      return f && stampCurrent(f, stamp)
+    }),
+  )
+  const changed = deliverableFrameIds(state)
+  const checked = valid.filter((flow) => changed.some((id) => flow.has(id))).length
+  const needsPlayback =
+    !checked &&
+    changed.some((id) => {
+      const frame = store.getFrame(id)
+      return frame && scanInteractions(frame.html).some((el) => el.interactions.some(targetsFrame))
+    })
+  return { checked, needsPlayback }
 }

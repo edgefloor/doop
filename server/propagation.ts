@@ -529,6 +529,8 @@ const SETTLING_TOOLS: ReadonlySet<string> = new Set([
   'get_frame_html',
   'inspect_frame',
   'screenshot_frame',
+  'test_prototype',
+  'get_prototype',
   /* the agent API's frame read (server/agentApi.ts) */
   'api frame.read',
 ])

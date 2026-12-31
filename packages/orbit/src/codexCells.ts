@@ -4,7 +4,7 @@ import { addAbortListener, once } from 'node:events'
 import { connectHost } from './codexHost.ts'
 import { ToolKind, type ToolCall, type ExecutionOutcome } from './generated/codex.code_mode.v1_pb.js'
 import type { ToolGate } from './batch.ts'
-import type { CodeMode, ScopedCodeMode } from './code.ts'
+import { HostNotices, type CodeMode, type ScopedCodeMode } from './code.ts'
 import type { Call } from './loop.ts'
 import { CellHostError, cellOptions, type CellResult } from './cells.ts'
 
@@ -14,7 +14,7 @@ type Execution<T> = {
   closed: AbortController
   cellId?: string
   scope?: ReturnType<ScopedCodeMode<T>['begin']>
-  notices: string[]
+  notices: HostNotices
   pending: Set<Promise<unknown>>
   interrupted: () => string | undefined
 }
@@ -54,7 +54,7 @@ export function codexCells<T>(
       const reason = exec.interrupted()
       if (reason) throw Error(reason)
       const input = tool.inputJson ? JSON.parse(Buffer.from(tool.inputJson).toString()) : {}
-      return run(name, input, current, (text) => exec.notices.push(text))
+      return run(name, input, current, (text, key) => exec.notices.add(text, key))
     })
     exec.pending.add(job)
     try {
@@ -133,7 +133,7 @@ export function codexCells<T>(
       callId: call.id,
       closed: new AbortController(),
       scope: 'begin' in mode ? mode.begin() : undefined,
-      notices: [],
+      notices: new HostNotices(),
       pending: new Set(),
       interrupted,
     }
@@ -186,14 +186,16 @@ export function codexCells<T>(
           text.push('The host could not attach the ' + item.case + ' output. Check the format and media limits.')
       }
     }
-    const empty = !text.length && !exec.notices.length
+    const notices = exec.notices.read()
+    exec.notices = new HostNotices()
+    const empty = !text.length && !notices
     const output = {
       content: [
         status,
         'Wall time ' + ((performance.now() - started) / 1000).toFixed(1) + ' seconds',
         'Output:',
         ...text,
-        ...exec.notices.splice(0),
+        ...(notices ? [notices.slice(1)] : []),
       ].join('\n'),
       ...(failed && { is_error: true }),
     }

@@ -6,6 +6,10 @@ type Phase =
   | 'workspace-ready'
   | 'workspace-lost'
   | 'checkpoint'
+  | 'media-trim'
+  | 'usage'
+  | 'commentary'
+  | 'model-wait'
   | 'model-start'
   | 'model-first-item'
   | 'tool-draft'
@@ -24,6 +28,13 @@ type Phase =
   | 'failed'
   | 'interrupted'
 type Detail = {
+  exchanges?: number
+  imageBytes?: number
+  codeMode?: boolean
+  inputTokens?: number
+  outputTokens?: number
+  cachedInputTokens?: number
+  cacheWriteTokens?: number
   durationMs?: number
   turn?: number
   clientMs?: number
@@ -40,10 +51,18 @@ type Detail = {
   providerInstructions?: boolean
   search?: boolean
   changed?: number
-  verified?: number
+  captured?: number
+  testedFlows?: number
 }
 type Entry = Detail & { phase: Phase; seq: number; elapsedMs: number }
-const traces = new Map<string, { id: string; start: number; provider: string; events: Entry[] }>()
+export type Attempt = { id: string; start: number; provider: string; events: Entry[] }
+export const keepAttempts = 100
+export const retentionMs = 24 * 3600000
+const traces = new Map<string, Attempt>()
+let publish: ((trace: Attempt) => void) | undefined
+export function persistAttempts(save: (trace: Attempt) => void) {
+  publish = save
+}
 
 // Local, bounded operational data. Never retain the steering handle, tool
 // arguments, user/canvas identifiers, model text, paths or exceptions.
@@ -54,13 +73,14 @@ export function beginAttempt(provider: string, actor?: object) {
   const events: Entry[] = []
   const trace = { id, start, provider, events }
   traces.set(id, trace)
-  if (traces.size > 100) traces.delete(traces.keys().next().value!)
+  if (traces.size > keepAttempts) traces.delete(traces.keys().next().value!)
   let seq = 0
   let finished = false
   function record(phase: Phase, detail: Detail = {}) {
     if (finished && phase !== 'frame-rendered') return
     if (events.length >= 1024) events.splice(1, 1)
     events.push({ seq: ++seq, elapsedMs: Date.now() - start, phase, ...detail })
+    publish?.(trace)
     finished ||= phase === 'completed' || phase === 'failed' || phase === 'interrupted'
   }
   record('started')
@@ -70,7 +90,7 @@ export function beginAttempt(provider: string, actor?: object) {
 }
 
 export function recentAttempts() {
-  const cutoff = Date.now() - 24 * 3600000
+  const cutoff = Date.now() - retentionMs
   for (const [id, trace] of traces) if (trace.start < cutoff) traces.delete(id)
   return [...traces.values()].reverse()
 }

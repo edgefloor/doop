@@ -140,3 +140,12 @@ it('refuses an oversized scan as a whole and leaves the document eligible for a 
   await expect(prototypeReport(c)).rejects.toThrow(/Too many interactions/)
   expect(await indexedPrototypeLinks(c)).toEqual(prototypeLinks(c))
 })
+
+it('bounds large reports, preserving broken target discovery beyond the current page', async () => {
+  const c = canvas(frame('a', button('b').repeat(24)), frame('b', button('gone')))
+  const first = await prototypeReport(c)
+  expect(first.interactions).toHaveLength(20)
+  expect(first).toMatchObject({ nextOffset: 20, total: 25, problemCount: 1, problems: [{ frameId: 'b' }] })
+  expect((await prototypeReport(c, { offset: first.nextOffset })).interactions).toHaveLength(5)
+  expect((await prototypeReport(c, { frame_id: 'b' })).interactions).toHaveLength(1)
+})

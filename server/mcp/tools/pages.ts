@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { TOOL_SHAPES } from '../../agentToolShapes.ts'
+import { PROTOTYPE_CHECK_DESCRIPTION, TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 export function registerPageTools(server: McpServer, ctx: ToolContext): void {
@@ -69,13 +69,24 @@ export function registerPageTools(server: McpServer, ctx: ToolContext): void {
   )
 
   server.registerTool(
+    'test_prototype',
+    {
+      title: 'Test prototype interactions',
+      description: PROTOTYPE_CHECK_DESCRIPTION,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.test_prototype, agent_name: agentName },
+    },
+    sharedHandler('test_prototype'),
+  )
+
+  server.registerTool(
     'get_prototype',
     {
       title: 'Read a canvas prototype',
       description:
-        'List the clickable-prototype wiring of a canvas: each page with its prototype_url and flow start frame, and every interaction with its trigger, action and target. Interactions are attributes on the triggering element in frame HTML, written with edit_frame_html: data-tondo-on (click | hover | press | delay:<ms> | key:<Key>) and data-tondo-action (navigate:<frameId> | back | overlay:<frameId> | swap-overlay:<frameId> | close-overlay | scroll-to:<selector> | url:<https url>), optionally data-tondo-transition and data-tondo-duration, and for overlays data-tondo-overlay-position, -offset, -close-outside and -backdrop; the guide\'s "Prototypes" section has the full syntax. Interactions whose target frame does not exist are flagged with a problem; fix them with edit_frame_html.',
+        'List the clickable-prototype wiring of a canvas: each page with its prototype_url and flow start frame, and a page of interactions with its trigger, action and target. Interactions are attributes on the triggering element in frame HTML, written with edit_frame_html: data-tondo-on (click | hover | press | delay:<ms> | key:<Key>) and data-tondo-action (navigate:<frameId> | back | overlay:<frameId> | swap-overlay:<frameId> | close-overlay | scroll-to:<selector> | url:<https url>), optionally data-tondo-transition and data-tondo-duration, and for overlays data-tondo-overlay-position, -offset, -close-outside and -backdrop; the guide\'s "Prototypes" section has the full syntax. Interactions whose target frame does not exist are flagged with a problem; fix them with edit_frame_html.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      inputSchema: { canvas_id: z.string(), agent_name: agentName },
+      inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.get_prototype, agent_name: agentName },
     },
     sharedHandler('get_prototype'),
   )

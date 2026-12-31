@@ -263,3 +263,39 @@ describe('an attrs override on a part that is a nested instance', () => {
     expect(noted.text).toContain('nested “Logo” instance')
   })
 })
+
+it('shares a stylesheet and script through a revisioned component across screens', async () => {
+  const canvas = store.createCanvas('Shared code', OWNER)
+  const canvas_id = canvas.id
+  const created = await call('create_component', {
+    canvas_id,
+    name: 'Shop code',
+    shared_code: { css: 'body { color: red }', script: 'window.count=1' },
+  })
+  expect(created.isError, created.text).toBe(false)
+  expect(created.text).toContain('test_prototype')
+  expect(created.text).not.toContain('fit_to_content')
+  const ids: string[] = []
+  for (const name of ['Shop', 'Basket']) {
+    const result = await call('create_frame', {
+      canvas_id,
+      name,
+      html: '<!doctype html><html><head></head><body><p>Shop</p><tondo-use component="Shop code"></tondo-use></body></html>',
+    })
+    expect(result.isError, result.text).toBe(false)
+    ids.push(result.data.frame.id)
+    expect(store.getFrame(result.data.frame.id)!.html).toContain('window.count=1')
+  }
+  const changed = await call('update_component', {
+    canvas_id,
+    component: 'Shop code',
+    shared_code: { css: 'body { color: green }', script: 'window.count=2' },
+  })
+  expect(changed.isError, changed.text).toBe(false)
+  for (const id of ids) {
+    const html = store.getFrame(id)!.html
+    expect(html).toContain('color: green')
+    expect(html).toContain('window.count=2')
+    expect(html).not.toContain('count=1')
+  }
+})

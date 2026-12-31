@@ -137,6 +137,42 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     throw new Error(`clicking ${selector} never took effect`)
   }
 
+  it('keeps state inside one play, including the last click before navigation, and clears it on restart', async () => {
+    await page.evaluate(
+      (canvas) => {
+        sessionStorage.setItem('test', 'parent')
+        const fixture = window as unknown as Fixture
+        fixture.seed(canvas)
+        fixture.play('home')
+      },
+      {
+        ...CANVAS,
+        frames: [
+          frame(
+            'home',
+            `<button id="go" data-tondo-on="click" data-tondo-action="navigate:detail">Go</button>
+        <script>go.textContent=sessionStorage.getItem('test')||'empty';go.onclick=()=>sessionStorage.setItem('test','player')</script>`,
+          ),
+          frame(
+            'detail',
+            `<button id="detail">Detail</button><script>detail.textContent=sessionStorage.getItem('test')</script>`,
+            500,
+          ),
+        ],
+      },
+    )
+    await page.waitForSelector('iframe[data-tondo-proto-frame="home"][data-playing]')
+    const home = await screen('home')
+    expect(await home.$eval('#go', (el) => el.textContent)).toBe('empty')
+    await home.$eval('#go', (el) => (el as HTMLElement).click())
+    await page.waitForSelector('iframe[data-tondo-proto-frame="detail"][data-playing]')
+    expect(await (await screen('detail')).$eval('#detail', (el) => el.textContent)).toBe('player')
+    await page.click('[aria-label="Restart prototype"]')
+    await page.waitForSelector('iframe[data-tondo-proto-frame="home"][data-playing]')
+    expect(await (await screen('home')).$eval('#go', (el) => el.textContent)).toBe('empty')
+    expect(await page.evaluate(() => sessionStorage.getItem('test'))).toBe('parent')
+  })
+
   it('navigates on click, goes back, and opens and closes an overlay', async () => {
     await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
     await page.evaluate(() => (window as unknown as Fixture).play('home'))

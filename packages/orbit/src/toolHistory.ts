@@ -21,7 +21,12 @@ function measure<T>(call: Message<T>, reply: Message<T>) {
 
 /** Trim whole tool exchanges. Keep the latest even if it alone exceeds the
  * budget, and never reconstruct retained messages carrying provider state. */
-export function toolHistory<T>(limit: ToolHistoryLimit, compact = false, omitMedia?: (content: T) => T) {
+export function toolHistory<T>(
+  limit: ToolHistoryLimit,
+  compact = false,
+  omitMedia?: (content: T) => T,
+  onMediaTrim?: (event: { exchanges: number; imageBytes: number }) => void,
+) {
   const sizes = new WeakMap<Message<T>, ToolHistoryLimit>()
   return (messages: Message<T>[], retired: string[], reason?: 'overflow' | 'pressure', live?: ReadonlySet<string>) => {
     const exchanges: { index: number; size: ToolHistoryLimit }[] = []
@@ -39,9 +44,13 @@ export function toolHistory<T>(limit: ToolHistoryLimit, compact = false, omitMed
     }
     const removed: Message<T>[] = []
     if (omitMedia && images > limit.imageBytes) {
+      let evicted = 0
+      const previousImages = images
       for (const exchange of exchanges.slice(0, -1)) {
         const { index, size } = exchange
-        if (images <= limit.imageBytes) break
+        // Evict in batches. Replacing the oldest image on every subsequent
+        // screenshot invalidates the provider's cache prefix on every turn.
+        if (images <= limit.imageBytes * 0.6) break
         const reply = messages[index + 1]!
         if (!size.imageBytes || reply.role !== 'user' || !Array.isArray(reply.content)) continue
         const next = {
@@ -57,8 +66,10 @@ export function toolHistory<T>(limit: ToolHistoryLimit, compact = false, omitMed
         text += updated.textBytes - size.textBytes
         images += updated.imageBytes - size.imageBytes
         sizes.set(next, updated)
+        if (updated.imageBytes < size.imageBytes) evicted++
         exchange.size = updated
       }
+      if (evicted) onMediaTrim?.({ exchanges: evicted, imageBytes: previousImages - images })
       // The newest result must reach the model even when oversized.
       if (
         images === exchanges.at(-1)?.size.imageBytes &&

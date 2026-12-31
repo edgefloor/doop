@@ -26,6 +26,7 @@ export const CANVAS_READS: ReadonlySet<string> = new Set([
   'inspect_frame',
   'screenshot_frame',
   'get_prototype',
+  'test_prototype',
   'list_components',
   'get_component',
   'screenshot_component',

@@ -1,3 +1,4 @@
+import { installPrototypeStorage, receiveStorageChange } from './prototypeStorage'
 import { designRect } from './bleed'
 import { TONDO_ATTR } from '../../shared/tondoAttrs'
 import { elementIdSelector, isElementId } from '../../shared/elementId'
@@ -26,7 +27,13 @@ import { cancelAnimationFrame, clearTimeout, requestAnimationFrame, setTimeout }
 
 /** what the editor sends the prototype runtime (commands.ts hears the rest) */
 export type ProtoMessageType = EditorMessageOf<
-  'tondo:proto' | 'tondo:proto-hotspots' | 'tondo:proto-key' | 'tondo:proto-scan' | 'tondo:proto-track-anchor'
+  | 'tondo:storage-init'
+  | 'tondo:storage-sync'
+  | 'tondo:proto'
+  | 'tondo:proto-hotspots'
+  | 'tondo:proto-key'
+  | 'tondo:proto-scan'
+  | 'tondo:proto-track-anchor'
 >['type']
 
 interface ProtoHit {
@@ -367,6 +374,8 @@ export function installProto(): void {
          after this reply meets a runtime that is listening */
       if (d.reqId) postToEditor({ type: 'tondo:proto-result', reqId: d.reqId, on: protoOn })
     }
+    if (d.type === 'tondo:storage-init') installPrototypeStorage(d.entries)
+    if (d.type === 'tondo:storage-sync') receiveStorageChange(d.change)
     if (d.type === 'tondo:proto-hotspots') protoFlash()
     if (d.type === 'tondo:proto-track-anchor') trackAnchor(d)
     if (d.type === 'tondo:proto-key') {

@@ -182,7 +182,9 @@ it('keeps the exception lists honest', async () => {
 })
 
 it('gives resident agents the prototype tools', () => {
-  expect(RESIDENT_TOOL_NAMES).toEqual(expect.arrayContaining(['get_prototype', 'set_prototype_start']))
+  expect(RESIDENT_TOOL_NAMES).toEqual(
+    expect.arrayContaining(['get_prototype', 'set_prototype_start', 'test_prototype']),
+  )
 })
 
 it('gives a tool on both surfaces the same parameters, or records why not', async () => {

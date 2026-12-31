@@ -5,7 +5,7 @@ pressed, keyed, or after a delay), the player runs those interactions full scree
 wires them up visually. Code: `shared/prototype.ts` (model, parser, canonical writer, HTML
 scanner), `src/frame-runtime/proto.ts` (triggers inside the frame), `src/components/
 PrototypePlayer.tsx` (player), `src/components/InteractionsPanel.tsx`, `PrototypeOverlay.tsx` and `PrototypeAnchorPreview.tsx`
-(editor), `server/mcp.ts` (`get_prototype`, `set_prototype_start`).
+(editor), `server/mcp.ts` (`get_prototype`, `test_prototype`, `set_prototype_start`).
 
 ## Data model
 
@@ -197,7 +197,8 @@ its trigger with close-outside on and no backdrop; its items swap, open or close
 says plainly that menus, dropdowns and popovers are overlays, not in-frame scripts that show and
 hide hidden elements; it is the guide's "Prototypes"
 section and part of the resident agents' system prompt. `get_prototype` lists each page's start
-and every interaction (an overlay's non-default settings as `overlay`, in attribute form),
+and a page of interactions (20 by default, up to 100). Use `frame_id` to scope the list and
+`nextOffset` as the next `offset`. The report lists problems separately,
 flagging targets that are not on the canvas; `set_prototype_start` sets or
 clears a page's start and rejects unknown frames and frames on another page. Both are implemented
 once in `server/prototypeTools.ts` and exposed over MCP and to the resident agents, both of which
@@ -205,6 +206,18 @@ pass a null `frame_id` to clear (the resident still takes the empty string it us
 `tests/agentToolParity.test.ts` holds the resident tool set to the MCP server's: every MCP tool is
 a resident tool, an equivalent, covered by the run's context, or a listed gap, and a tool on both
 takes the same parameters, defined once (`server/agentToolShapes.ts`), unless the test lists why not.
+
+The player gives design scripts the string methods of `sessionStorage` in a fresh, in-memory
+store. Screens and overlays share up to 128 keys and 32,768 characters per player. Restarting
+clears the store. Sandboxed screens never get access to the parent’s browser storage.
+To share CSS or scripts, create a component with `shared_code` and include it once at the end
+of each consuming screen’s body. Updating the component replaces its CSS and script together.
+
+Both agents can exercise the player with `test_prototype`. It loads only the named screens
+in a fresh offline browser context. Pass up to 24 ordered `steps`, each with the active
+`frame_id`, a CSS `selector` and an `action` of `click`, `fill` or `expect`. Supply `value` for
+a fill or an exact text or field assertion. End with `expect`. If a screen changes during
+playback the check fails. Remote assets and network-dependent behavior are outside this check.
 
 ## Tests
 

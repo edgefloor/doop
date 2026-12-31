@@ -777,8 +777,10 @@ export async function runResidentTool(
             reference: !!elsewhere,
             automated: runState.automated,
             previewUpload: runState.vision,
+            signal,
           })
           if (!outcome.ok) return fail(outcome.error)
+          if (outcome.played) (runState.playedFlows ??= []).push(outcome.played)
           if (
             block.name === 'upload_asset' &&
             !input.data &&

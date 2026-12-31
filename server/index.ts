@@ -1,3 +1,4 @@
+import { startDiagnostics } from './orbit/diagnosticStore.ts'
 import { env } from './env.ts'
 import http from 'node:http'
 import { startLiveActivityDelivery } from './liveActivities.ts'
@@ -19,6 +20,7 @@ const PORT = env.PORT
 const HOST = env.HOST
 
 const data = await bootstrap()
+startDiagnostics()
 
 /* image descriptions for agents: recover the backlog and listen for new assets. */
 void imageDescriptions.startImageDescriptions(broadcast)

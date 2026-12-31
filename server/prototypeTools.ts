@@ -18,13 +18,23 @@ export function prototypeUrl(canvasId: string, pageId?: string): string {
 }
 
 /** Each page's flow start and every interaction, flagging targets that are not on the canvas. */
-export async function prototypeReport(canvas: Canvas) {
+export async function prototypeReport(
+  canvas: Canvas,
+  { frame_id, offset = 0, limit = 20 }: { frame_id?: string; offset?: number; limit?: number } = {},
+) {
   // Read all metadata in the same turn that takes the worker's snapshot.
   const names = new Map(canvas.frames.map((f) => [f.id, f.name]))
+  const pages = canvasPages(canvas).map((page) => ({ ...page, start: flowStartFrame(canvas, page.id) }))
+  const links = await indexedPrototypeLinks(canvas)
+  const matching = frame_id ? links.filter((l) => l.fromFrameId === frame_id) : links
+  const problems = matching.filter((l) => l.problem)
   return {
+    total: matching.length,
+    ...(offset + limit < matching.length ? { nextOffset: offset + limit } : {}),
+    problemCount: problems.length,
+    problems: problems.slice(0, 20).map((l) => ({ frameId: l.fromFrameId, problem: l.problem })),
     prototype_url: prototypeUrl(canvas.id),
-    pages: canvasPages(canvas).map((page) => {
-      const start = flowStartFrame(canvas, page.id)
+    pages: pages.map(({ start, ...page }) => {
       return {
         id: page.id,
         name: page.name,
@@ -33,7 +43,7 @@ export async function prototypeReport(canvas: Canvas) {
         startIsExplicit: !!page.startFrameId && page.startFrameId === start?.id,
       }
     }),
-    interactions: (await indexedPrototypeLinks(canvas)).map((link) => ({
+    interactions: matching.slice(offset, offset + limit).map((link) => ({
       frameId: link.fromFrameId,
       frameName: names.get(link.fromFrameId),
       element: link.element,

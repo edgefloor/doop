@@ -58,7 +58,7 @@ export async function execTool(
   canvasId: string,
   actor: ReturnType<typeof actions.resolveActor>,
   runState: RunState,
-  notify?: (note: string) => void,
+  notify?: (note: string, key?: string) => void,
   signal: AbortSignal | undefined = runState.signal,
 ): Promise<Anthropic.ToolResultBlockParam> {
   const checked = checkedInput(given.name, given.input)
@@ -153,12 +153,12 @@ export async function execTool(
 function withNote(
   result: Anthropic.ToolResultBlockParam,
   note: string,
-  notify?: (note: string) => void,
+  notify?: (note: string, key?: string) => void,
 ): Anthropic.ToolResultBlockParam {
   // Script consumers need a stable JSON value even when an edit adds a
   // verification requirement. Send the reminder to the model separately.
   if (notify) {
-    notify(note)
+    notify(note, 'pending-screenshots')
     return result
   }
   const content = result.content
@@ -191,7 +191,7 @@ export function bindCanvasTools(options: {
   const names = new Set(options.tools.map((tool) => tool.name))
   return async (
     block: Anthropic.ToolUseBlockParam,
-    notify?: (note: string) => void,
+    notify?: (note: string, key?: string) => void,
     signal: AbortSignal | undefined = options.runState.signal,
   ): Promise<Anthropic.ToolResultBlockParam> => {
     const fail = (content: string): Anthropic.ToolResultBlockParam => ({

@@ -1486,4 +1486,7 @@ export * from './teams.ts'
 export { templateVersions, templateCopies } from '../tondo/templates/schema.ts'
 export { brandAssetRefs, brandLinks, brandVersions } from '../tondo/brands/schema.ts'
 export { brandUploads } from '../tondo/brands/uploads.ts'
-export const { projectInstructions, organizationInstructions, orbitSessions } = orbitTables(canvases.id, workspaces.id)
+export const { projectInstructions, organizationInstructions, orbitSessions, orbitDiagnostics } = orbitTables(
+  canvases.id,
+  workspaces.id,
+)

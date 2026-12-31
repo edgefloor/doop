@@ -34,6 +34,7 @@ import {
   describeCommentAnchor,
 } from './resident/prompts.ts'
 import {
+  prototypeEvidence,
   newRunState,
   placementFor,
   deliverableFrameIds,
@@ -612,7 +613,8 @@ async function runQueuedTask(
     const changed = deliverableFrameIds(runState)
     const mains = new Set(store.getComponents(canvasId).map((component) => component.mainFrameId))
     const designs = changed.filter((id) => !mains.has(id))
-    const verifiedDesigns = designs.filter((id) => runState.verifiedFrames.has(id))
+    const verifiedDesigns = runState.vision ? designs.filter((id) => runState.verifiedFrames.has(id)) : []
+    const playback = prototypeEvidence(runState)
     /* a website it could not reach fails only that call: the run carries on and is
        judged by its work. It names the failure of a run that delivered nothing after it,
        which stopped there to ask for screenshots as the website error tells it to. */
@@ -639,12 +641,16 @@ async function runQueuedTask(
     else if (unverifiedMutation)
       await actions.setAgentStatus(canvasId, actor, 'Change not verified — waiting for a retry', { failed: true })
     console.log(
-      `[resident] run end attempt=${trace.id} canvas=${canvasId} agent=${role.name} turns=${turnsUsed} finished=${finished} capped=${exhausted} refused=${refused} crashed=${crashed} mutations=${runState.mutatedFrames.size} sources=${runState.sourceFrames.size} componentMains=${changed.length - designs.length} deliverables=${designs.length} verifiedDeliverables=${verifiedDesigns.length} imagesGenerated=${runState.imagesGenerated} tokenWrites=${runState.tokenWrites} arrangeWrites=${runState.arrangeWrites} componentWrites=${runState.componentWrites} verified=${runState.verifiedFrames.size}`,
+      `[resident] run end attempt=${trace.id} canvas=${canvasId} agent=${role.name} turns=${turnsUsed} finished=${finished} capped=${exhausted} refused=${refused} crashed=${crashed} mutations=${runState.mutatedFrames.size} sources=${runState.sourceFrames.size} componentMains=${changed.length - designs.length} deliverables=${designs.length} capturedDeliverables=${verifiedDesigns.length} imagesGenerated=${runState.imagesGenerated} tokenWrites=${runState.tokenWrites} arrangeWrites=${runState.arrangeWrites} componentWrites=${runState.componentWrites} testedFlows=${playback.checked}`,
     )
     let summary = ''
     const accepted = finished && !blockedWebsiteAccess && !incompleteWork && !unverifiedMutation
     if (accepted) {
       summary = runState.noChange?.answer ?? closingText
+      if (playback.needsPlayback)
+        summary = [summary.trim(), 'Orbit has no passing playback check for the changed prototype.']
+          .filter(Boolean)
+          .join('\n\n')
       if (runState.imagesGenerated) {
         const count = runState.imagesGenerated
         summary = [summary.trim(), `Orbit generated ${count} ${count === 1 ? 'image' : 'images'} during this run.`]
@@ -706,7 +712,8 @@ async function runQueuedTask(
     }
     trace.record(accepted ? 'completed' : 'failed', {
       changed: runState.mutatedFrames.size,
-      verified: runState.verifiedFrames.size,
+      captured: verifiedDesigns.length,
+      testedFlows: playback.checked,
     })
   } finally {
     trace.record('interrupted')

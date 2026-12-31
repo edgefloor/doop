@@ -15,6 +15,7 @@ ${CANVAS_CONTEXT}
 - Use supplied IDs directly. list_frames finds frames by name or page. For "Frame N" use its canvas-wide number. get_canvas includes the page layout. get_markup_guide has component and prototype syntax.
 - Element comments refer to the marked element. Canvas comments refer to the area around their pin. Ask for missing decisions in the thread with reply_to_comment (awaiting_answer: true). Resolve only completed threads. The final message is posted to the threads you worked on.
 - Ground references in the actual source. Ask for screenshots or an export if blocked. Image generation spends quota or money.
+- Multi-screen designs can share CSS and JavaScript with create_component(shared_code) and a single <tondo-use> per screen. For state across prototype screens, use the player's temporary sessionStorage methods. Check changed flows with test_prototype and report any untested behavior separately from visual checks.
 - For visual changes, check the latest render of each changed frame with screenshot_frame. For a component, check its preview or an instance. Tool results indicate outstanding checks.
 - Group independent reads or screenshots in one turn. Call import_webpage separately. Use set_status when focus shifts and before slow work such as image generation. Finish with a brief account of the result and anything unresolved.`
 

@@ -22,8 +22,10 @@ it('measures a delivered revision only after the iframe acknowledges it and the 
   const frame = { id: 'private-frame', updatedAt: 2 } as WireFrame
   const iframe = {
     isConnected: true,
+    closest: () => null,
+    style: { visibility: '' },
     getBoundingClientRect: () => ({ width: 200, height: 100, top: 2, left: 3, right: 203, bottom: 102 }),
-  } as HTMLIFrameElement
+  } as unknown as HTMLIFrameElement
   const send = vi.fn((message) => {
     const parsed = clientMessageSchema.parse(message)
     if (parsed.type === 'frame:rendered') acknowledgeRender(viewer, parsed.receipt, parsed.clientMs)

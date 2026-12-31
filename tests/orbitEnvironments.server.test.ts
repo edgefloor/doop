@@ -188,6 +188,14 @@ it('enforces workspace access and keeps an unverified managed edit reviewable af
     const change = review.frames[0]!
     await server.stop({ keepData: true })
     server = await startServer(env, server.dataDir)
+    const afterRestart = await (await admin.get(diagnostics)).json()
+    expect(afterRestart.attempts).toContainEqual(
+      expect.objectContaining({
+        id: trace.id,
+        events: expect.arrayContaining([expect.objectContaining({ phase: 'failed' })]),
+      }),
+    )
+    expect(JSON.stringify(afterRestart)).not.toContain('proof.txt')
     const restore = () =>
       alice.post(`/api/frames/${frameId}/versions/${change.beforeId}/restore`, {
         expectedUpdatedAt: change.updatedAt,

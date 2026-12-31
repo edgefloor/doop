@@ -90,7 +90,12 @@ only run in the player):
   screen's own script that handles Escape (a combobox or date picker closing on it) should call
   event.preventDefault(): the player then leaves that key press alone.
 - Use real frame ids from the canvas, never invented ones. Size overlay frames to the modal itself, not the page.
-- set_prototype_start picks the frame the flow starts on; get_prototype lists every interaction
+- In the player, sessionStorage.getItem, setItem, removeItem, key and clear share strings across
+  screens for this play only (128 keys, 32768 characters including keys). Restart clears them.
+  Canvas thumbnails and isolated screenshots have no player session. Use sample data only.
+- Exercise interactions with test_prototype. Each step names the active frame_id and a CSS selector.
+  Use click or fill, then expect the resulting text or value on the destination. Network is offline.
+- set_prototype_start picks the frame the flow starts on; get_prototype pages through interactions
   and flags missing targets. After wiring, fix any problems and share the prototype_url returned
   by set_prototype_start or listed on the chosen page in get_prototype. A ?page=<id> link follows
   that page's flow start. Bare /c/<canvasId>/proto opens the first page. Use ?frame=<id> to link
@@ -98,6 +103,11 @@ only run in the player):
 
 export const COMPONENTS = `A component is one design used in many places: change its main and every instance follows.
 get_canvas and list_components show a canvas's components with their props.
+
+For shared document code use create_component with name and shared_code containing css and/or
+script strings. Put <tondo-use component="Shop code"></tondo-use> once at the end of each consuming
+body. update_component with shared_code replaces both strings. Scope styles to your screens and
+guard script setup for missing elements. The player runs each screen in a separate document.
 
 create_components creates a set in one call. Components can also be extracted later.
 

@@ -9,7 +9,12 @@ export interface CodeMode {
   runtime?: 'codex' | 'quickjs'
   /** Advertise the signatures of these granted tools alongside the script interface. */
   inlineTools?: ReadonlySet<string>
-  execute(name: string, input: unknown, signal: AbortSignal, notify?: (text: string) => void): Promise<unknown>
+  execute(
+    name: string,
+    input: unknown,
+    signal: AbortSignal,
+    notify?: (text: string, key?: string) => void,
+  ): Promise<unknown>
   timeoutMs?: number
   memoryLimitBytes?: number
   maxCalls?: number
@@ -89,6 +94,28 @@ const MAX_RESULT = 24000
 const MAX_NOTICES = MAX_RESULT / 2
 const TRUNCATED = '\n[Notices truncated]'
 
+// A host tool may replace an earlier status until the next yield. Normal
+// notices and notifications from user code remain ordered, individual events.
+export class HostNotices {
+  private readonly items = new Map<number | string, string>()
+  private size = 0
+  private next = 0
+  private truncated = false
+  add(text: string, key: string | number = this.next++) {
+    this.size -= this.items.get(key)?.length ?? 0
+    this.items.delete(key)
+    const room = MAX_NOTICES - this.size - 1
+    if (text.length > room) this.truncated = true
+    if (room <= 0) return
+    const saved = '\n' + text.slice(0, room)
+    this.items.set(key, saved)
+    this.size += saved.length
+  }
+  read() {
+    return [...this.items.values()].join('') + (this.truncated ? TRUNCATED : '')
+  }
+}
+
 export interface CellHost {
   gate: ToolGate
   print(text: string): void
@@ -130,10 +157,10 @@ export async function runProgram(
 }> {
   let dispatched = false
   // Keep host notices outside the VM so selecting a field or throwing can't discard them.
-  let notices = ''
+  const hostNotices = new HostNotices()
   const fail = (content: string) => {
     const warning = dispatched ? ' Host calls may have taken effect. Inspect the current state before retrying.' : ''
-    const suffix = warning + notices
+    const suffix = warning + hostNotices.read()
     return { output: { content: content.slice(0, MAX_RESULT - suffix.length) + suffix, is_error: true } }
   }
   if (signal.aborted) return fail('Execution canceled.')
@@ -170,10 +197,8 @@ export async function runProgram(
           dispatched = true
           // A background process or tab can outlive its initiating VM call.
           const callSignal = AbortSignal.any([signal, ctx.signal])
-          return mode.execute(tool.name, args, callSignal, (text) => {
-            if (ctx.signal.aborted || notices.length > MAX_NOTICES) return
-            notices += `\n[${tool.name}] ${text}`
-            if (notices.length > MAX_NOTICES) notices = notices.slice(0, MAX_NOTICES) + TRUNCATED
+          return mode.execute(tool.name, args, callSignal, (text, key) => {
+            if (!ctx.signal.aborted) hostNotices.add(`[${tool.name}] ${text}`, key)
           })
         })
         pending.push(result.catch(() => {}))
@@ -244,6 +269,7 @@ export async function runProgram(
       return fail(['Unfinished calls. Await every tool call.', ...output].join('\n'))
     const value = result.value ?? null
     // Escaping a large notice can otherwise crowd out even a one-character answer.
+    let notices = hostNotices.read()
     while (notices && JSON.stringify(notices).length > MAX_NOTICES)
       notices = notices.slice(0, notices.length / 2) + TRUNCATED
     const content = JSON.stringify(

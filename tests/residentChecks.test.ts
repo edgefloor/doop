@@ -1160,7 +1160,7 @@ describe('finishing a card', () => {
     expect(card.reply).toContain('Orbit generated 1 image')
     const logs = log.mock.calls.map((args) => String(args[0])).join('\n')
     expect(logs).toContain('name=generate_image outcome=error durationMs=')
-    expect(logs).toContain('componentMains=1 deliverables=1 verifiedDeliverables=1 imagesGenerated=1')
+    expect(logs).toContain('componentMains=1 deliverables=1 capturedDeliverables=1 imagesGenerated=1')
     expect(logs).not.toContain('private photo prompt')
   })
 
@@ -2378,4 +2378,25 @@ it('stops a live append when a user changes the frame between chunks', async () 
   )
   expect(result.is_error).toBe(true)
   expect(store.getFrame(notesId)?.html).toBe(replacement)
+})
+
+it('distinguishes screenshot checks from playback and expires the entire path after a later edit', async () => {
+  const { prototypeEvidence } = await import('../server/resident/runState.ts')
+  const { renderStamp } = await import('../server/styleVersion.ts')
+  const state = runState()
+  const from = store.getFrame(notesId)!,
+    to = store.getFrame(hoursId)!
+  from.html = '<button data-tondo-on="click" data-tondo-action="navigate:' + hoursId + '">Go</button>'
+  state.mutatedFrames.add(notesId)
+  state.verifiedFrames.add(notesId)
+  expect(prototypeEvidence(state)).toEqual({ needsPlayback: true, checked: 0 })
+  state.playedFlows = [
+    new Map([
+      [notesId, renderStamp(from)],
+      [hoursId, renderStamp(to)],
+    ]),
+  ]
+  expect(prototypeEvidence(state)).toEqual({ needsPlayback: false, checked: 1 })
+  to.updatedAt++
+  expect(prototypeEvidence(state)).toEqual({ needsPlayback: true, checked: 0 })
 })

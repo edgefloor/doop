@@ -519,3 +519,42 @@ it('charges a late notification to its sampled exec once and retires its ID once
   expect(compactContext).toHaveBeenCalledOnce()
   expect(result.history.retiredCallIds).toEqual(['a'])
 })
+
+it('retains the cached prefix between batches of screenshot evictions', async () => {
+  const trim = vi.fn()
+  const image = { type: 'image', source: { type: 'base64', data: 'x'.repeat(100) } }
+  await runAgent<(typeof image)[]>({
+    prompt: 'go',
+    tools: [tool('read')],
+    toolHistoryLimit: { imageBytes: 500, textBytes: 20000 },
+    omitMedia: () => [],
+    onMediaTrim: trim,
+    execute: async () => ({ content: [image] }),
+    model: async ({ turn: n }) => (n < 9 ? turn(call(String(n), 'read')) : answer),
+  })
+  expect(trim.mock.calls).toEqual([[{ exchanges: 3, imageBytes: 300 }]])
+})
+
+it.for(['codex', 'quickjs'] as const)(
+  'coalesces host status updates without losing distinct warnings on %s',
+  async (runtime) => {
+    const result = await runAgent({
+      prompt: 'go',
+      codeMode: {
+        runtime,
+        tools: [tool('write')],
+        execute: async (_, __, ___, notify) => {
+          notify?.('before', 'status')
+          notify?.('individual')
+          notify?.('after', 'status')
+          return true
+        },
+      },
+      model: async ({ turn: n }) => (n === 1 ? exec('await tools.write({})') : answer),
+    })
+    const history = JSON.stringify(result.history.messages)
+    expect(history).not.toContain('before')
+    expect(history).toContain('individual')
+    expect(history).toContain('after')
+  },
+)

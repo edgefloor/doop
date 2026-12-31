@@ -48,6 +48,7 @@ interface SharedToolContext {
   reference?: boolean
   automated?: boolean
   previewUpload?: boolean
+  signal?: AbortSignal
 }
 
 type SharedToolOutcome =
@@ -58,6 +59,7 @@ type SharedToolOutcome =
       /** What a run that made the call delivered (server/resident.ts `deliveredWork`): the call changed how the canvas
        *  is organised (its name, its pages), or wrote this many tokens. */
       preview?: Buffer
+      played?: Map<string, import('./styleVersion.ts').RenderStamp>
       arranged?: boolean
       deletedFrame?: string
       tokenWrites?: number
@@ -211,11 +213,23 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
       return { ok: true, data: { ok: true, pages: saved.value }, arranged: !samePages(before, saved.value) }
     },
   },
+  test_prototype: {
+    access: 'view',
+    async run(input, { canvas, signal }) {
+      try {
+        const { testPrototype } = await import('./prototypeCheck.ts')
+        return { ok: true, ...(await testPrototype(canvas, input, undefined, signal)) }
+      } catch (error) {
+        signal?.throwIfAborted()
+        return { ok: false, error: error instanceof Error ? error.message : 'Prototype check failed.' }
+      }
+    },
+  },
   get_prototype: {
     access: 'view',
-    async run(_input, { canvas }) {
+    async run(input, { canvas }) {
       try {
-        return { ok: true, data: await prototypeReport(canvas) }
+        return { ok: true, data: await prototypeReport(canvas, input) }
       } catch (error) {
         if (error instanceof PrototypeScanError) return { ok: false, error: error.message }
         throw error

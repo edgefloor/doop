@@ -38,7 +38,17 @@ export function draftProgress(canvasId: string, actor: Actor, name: string, byte
   agentTouch(canvasId, actor, undefined, drafts[name] + ' · ' + size)
 }
 
+// Keep presence live while a provider is silent, without emitting dozens
+// of history events or suggesting that any canvas write has happened.
+export function modelWait(canvasId: string, actor: Actor, started: number, initial: boolean) {
+  const status = 'Waiting for the model · ' + Math.floor((Date.now() - started) / 1000) + 's'
+  if (initial) narrateAgent(canvasId, actor, status)
+  else agentTouch(canvasId, actor, undefined, status)
+}
+
 const operations: Record<string, string> = {
+  test_prototype: 'Testing prototype interactions',
+  get_prototype: 'Checking screen connections',
   workspace_browser: 'Inspecting in Chromium',
   workspace_exec: 'Running a command',
   workspace_process: 'Checking command output',

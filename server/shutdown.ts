@@ -1,3 +1,4 @@
+import { flushDiagnostics } from './orbit/diagnosticStore.ts'
 import { stopHostRuns } from './orbit/hostAccess.ts'
 import { flushSignals } from './glassray.ts'
 import { env } from './env.ts'
@@ -63,6 +64,7 @@ export function installShutdown() {
       .then(async ([waiting]) => {
         // A request can still queue a reaction while shutdown is waiting for it.
         await Promise.all([persist.flush(getFrame), flushSignals()])
+        await flushDiagnostics()
         await closeDb()
         /* a write that failed its last try is still not stored: a dirty frame, above all */
         console.log(

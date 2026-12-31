@@ -82,10 +82,12 @@ function scriptInvocation(state: RunState, dispatch: Dispatch): ReturnType<Scope
         throw new Error('Expected tool arguments as an object.')
       const capture = name === 'screenshot_frame' || name === 'screenshot_component'
       const rollback = capture ? captureChecks(state, 'frame_id' in input ? input.frame_id : undefined) : undefined
-      const notes: string[] = []
+      const notes: [string, string?][] = []
       try {
-        const result = await dispatch({ type: 'tool_use', id: randomUUID(), name, input }, signal, (note) =>
-          notes.push(note),
+        const result = await dispatch(
+          { type: 'tool_use', id: randomUUID(), name, input },
+          signal,
+          (note, key?: string) => notes.push([note, key]),
         )
         signal.throwIfAborted()
         const blocks = result.content
@@ -112,7 +114,7 @@ function scriptInvocation(state: RunState, dispatch: Dispatch): ReturnType<Scope
           }
         }
         if (rollback) undo.push(rollback)
-        for (const note of notes) notify(note)
+        for (const [note, key] of notes) notify(note, key)
         return parse(text)
       } catch (error) {
         rollback?.()
