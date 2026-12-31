@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { DEFAULT_CAPTURE_DELAY_MS, MAX_CAPTURE_DELAY_MS } from './renderLimits.ts'
+import { DEFAULT_CAPTURE_DELAY_MS, MAX_CAPTURE_DELAY_MS, MAX_PROTOTYPE_STEPS } from './renderLimits.ts'
 import { keyed } from '../shared/schemaFields.ts'
 import { AGENT_IDEA_CATEGORIES, AGENT_ISSUE_CATEGORIES, MAX_AGENT_FEEDBACK_CHARS } from '../shared/agentFeedback.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
@@ -83,7 +83,6 @@ export const frameStreamParameters = z.object({
   done: z.boolean().optional().describe('true on the final chunk — ends the live stream'),
 })
 
-export const MAX_PROTOTYPE_STEPS = 64
 export const PROTOTYPE_CHECK_DESCRIPTION = `Exercise a flow in the real Tondo player offline. Supply 1–${MAX_PROTOTYPE_STEPS} steps in a fresh session. Each step needs frame_id, selector and action (click, fill or expect). Fill requires value. End with expect on the resulting screen. Session storage resets between calls.`
 export const TOOL_SHAPES = {
   delete_frame: { frame_id: z.string() },

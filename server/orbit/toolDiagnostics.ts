@@ -1,4 +1,5 @@
 import { tokenizer } from 'acorn'
+import { MAX_PROTOTYPE_STEPS } from '../renderLimits.ts'
 import type { z } from 'zod'
 import type Anthropic from '@anthropic-ai/sdk'
 
@@ -54,7 +55,7 @@ export function callArguments(tool: Anthropic.Tool, input: unknown, frame: (id: 
       // frame IDs, expected text or form contents.
       args.steps = {
         items: value.length,
-        actions: value.slice(0, 64).map((s) => {
+        actions: value.slice(0, MAX_PROTOTYPE_STEPS).map((s) => {
           if (!s || typeof s !== 'object') return 'invalid'
           return {
             frame: frame(s.frame_id),

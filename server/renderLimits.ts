@@ -3,6 +3,7 @@ import type { Frame } from '../shared/types.ts'
 
 export const DEFAULT_CAPTURE_DELAY_MS = 120
 export const MAX_CAPTURE_DELAY_MS = 10_000
+export const MAX_PROTOTYPE_STEPS = 64
 
 /** A frame dimension as a renderer takes it: whole design px, at least 1. */
 export function designPx(value: number): number {
